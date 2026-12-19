@@ -1,0 +1,216 @@
+#include <cuda_runtime.h>
+#include <stdint.h>
+using U=unsigned long long;
+struct Word {U a,b;};
+__device__ __forceinline__ Word plus3(Word x,Word y){
+ U z=~(x.a|x.b),w=~(y.a|y.b);
+ return {(x.b&y.b)|(x.a&w)|(y.a&z),(x.a&y.a)|(x.b&w)|(y.b&z)};
+}
+// One representative from each pair +/-Z. Balanced base 3 uses digit 1 for zero.
+constexpr int D=21523360,N=6561;
+__global__ void prepare(const Word* input,Word* table,int nr){
+ int id=blockIdx.x*blockDim.x+threadIdx.x;
+ if(id>=N*2*nr)return;
+ int j=id/N, a=id%N;
+ Word v={0,0};
+ for(int i=0;i<8;i++){
+   int t=a%3;a/=3;Word w=input[16*(j/2)+8*(j%2)+i];
+   if(t!=1)v=plus3(v,t==2?w:Word{w.b,w.a});
+ }
+ table[id]=v;
+}
+__global__ void initialize(unsigned char* ranks){
+ int id=blockIdx.x*blockDim.x+threadIdx.x;
+ if(id>=D)return;
+ int code=id+D+1,rank=0;
+ int a[16];
+ #pragma unroll
+ for(int i=0;i<16;i++){a[i]=(code%3+2)%3;code/=3;}
+ for(int j=0;j<4;j++){
+    int s=rank;while(s<4&&a[s*4+j]==0)s++;
+    if(s==4)continue;
+    for(int k=j;k<4;k++){int q=a[rank*4+k];a[rank*4+k]=a[s*4+k];a[s*4+k]=q;}
+    for(int i=rank+1;i<4;i++){
+       int h=3-(a[rank*4+j]*a[i*4+j])%3;
+       for(int l=j;l<4;l++)a[4*i+l]=(a[4*i+l]+h*a[4*rank+l])%3;
+    }
+    rank++;
+ }
+ ranks[id]=(unsigned char)rank;
+}
+
+// Record directions up to one above the support threshold. The search
+// can reuse this list when editing either of the other two legs.
+template<bool cache,bool shear=false>
+__global__ void metrics(const Word* table,const unsigned char* ranks,int* results,Word* critical){
+ int id=blockIdx.x*blockDim.x+threadIdx.x;
+ if(id>=D)return;
+ int n=id+D+1,j=blockIdx.y;
+ auto x=table[j*2*N+n%N],y=table[(j*2+1)*N+n/N];
+ int w=__popcll((x.a^y.b)|(x.b^y.a)),d=4*ranks[id]-w;
+ if(d>0){atomicAdd(results+1506*j,1);atomicAdd(results+1506*j+1,d);}
+ if(cache&&d>=-1){
+    U bits=0;
+    for(int i=0,a=n;i<16;i++,a/=3)bits|=(U)((a%3+2)%3)<<(2*i);
+    int slot=atomicAdd((int*)(critical+16385*j),1);
+    if(slot<16384){
+       auto z=plus3(x,y);
+       critical[16385*j+1+slot]={z.a|((bits&65535)<<47),z.b|((bits>>16)<<47)};
+    }
+ }
+ // A single edit can change a word's weight by at most one. At d=0
+ // only a loss matters. Index [i,delta,t] enumerates 16*2*47 edits.
+ if(d<0)return;
+ Word v=plus3(x,y);
+ // At equality a shear X_s <- X_s - alpha X_t violates support
+ // exactly when X_s and alpha X_t agree and are nonzero here.
+ // The host uses these masks only for legs already passing support.
+ if(shear&&d==0){
+    U* blocked=reinterpret_cast<U*>(results+1506*gridDim.y)+94*j;
+    U bits=v.a|v.b;
+    while(bits){
+       int t=__ffsll(bits)-1;
+       bits&=bits-1;
+       bool neg=(v.b>>t)&1;
+       atomicOr(blocked+2*t,neg?v.b:v.a);
+       atomicOr(blocked+2*t+1,neg?v.a:v.b);
+    }
+ }
+ #pragma unroll 1
+ for(int k=0;k<16;k++){
+    int m=n%3;n/=3;
+    if(m==1)continue;
+    int* tally=results+1506*j+2+94*k;
+    for(int t=0;t<47;t++){
+       U bit=1ull<<t;
+       if(v.a&bit)atomicAdd(tally+47*(m==2)+t,1);
+       else if(v.b&bit)atomicAdd(tally+47*(m==0)+t,1);
+       else if(d){atomicAdd(tally+t,-1);atomicAdd(tally+t+47,-1);}
+    }
+ }
+}
+constexpr U mask=(1ull<<47)-1;
+__device__ int Profile(Word* r,U active,int* scores,int sign){
+ // Rank change after adding delta e_i e_t^T.
+ Word trans[16];int cols[16],rank=0;
+ #pragma unroll
+ for(int i=0;i<16;i++)trans[i]={1ull<<i,0};
+ for(int i=0;i<16;i++){
+   U nz=r[i].a|r[i].b;
+   if(!nz)continue;
+   int k=__ffsll(nz)-1;U bit=1ull<<k;
+   Word x=r[i],y=trans[i];
+   if(x.b&bit){x={x.b,x.a};y={y.b,y.a};}
+   for(int j=0;j<16;j++)if(j!=i){
+      auto v=r[j];
+      if(v.a&bit){r[j]=plus3(v,{x.b,x.a});trans[j]=plus3(trans[j],{y.b,y.a});}
+      else if(v.b&bit){r[j]=plus3(v,x);trans[j]=plus3(trans[j],y);}
+   }
+   r[i]=x;trans[i]=y;cols[i]=k;rank++;
+ }
+ U left=0,rows=0;
+ for(int i=0;i<16;i++){
+   U v=r[i].a|r[i].b;
+   if(!v)left|=trans[i].a|trans[i].b;
+   else if((v&(v-1))==0)rows|=v;
+ }
+ for(int j=0;j<16;j++)if(left>>j&1){
+     U v=active&~rows;
+     while(v){
+        int t=__ffsll(v)-1;v&=v-1;
+        atomicAdd(scores+94*j+t,sign);atomicAdd(scores+94*j+47+t,sign);
+     }
+ }
+ for(int i=0;i<16;i++)if((r[i].a|r[i].b)&rows&active){
+    U v=(trans[i].a|trans[i].b)&~left;
+    while(v){
+       int j=__ffsll(v)-1;v&=v-1;
+       atomicAdd(scores+94*j+47*int((trans[i].a>>j)&1)+cols[i],-sign);
+    }
+ }
+ return rank;
+}
+__global__ void inclusion(const Word* in,const Word* obs,int* out,int step){
+ int id=blockIdx.x*blockDim.x+threadIdx.x,k=blockIdx.y;
+ obs+=k*16385;
+ if(obs[0].a>16384){
+    if(id==0)out[1506*k]=-1;
+    return;
+ }
+ if(id>=obs[0].a)return;
+ auto h=obs[1+id];U active=(h.a|h.b)&mask;
+ unsigned code=unsigned((h.a>>47)&65535)|unsigned(h.b>>47)<<16;
+ int* dst=out+1506*k;
+ Word r[16],q[16];
+ for(int j=0;j<16;j++){
+    auto v=in[16*k+j];v.a&=active;v.b&=active;r[j]=v;
+    for(int l=0;l<4;l++){
+       int pos=step==1?4*l+j/4:4*(j%4)+l;
+       int target=step==1?4*(j%4)+l:4*l+j/4;
+       unsigned d=(code>>(2*pos))&3;
+       if(d==1)v.a|=1ull<<(47+target);
+       if(d==2)v.b|=1ull<<(47+target);
+    }
+    q[j]=v;
+ }
+ int base=Profile(r,active,dst+2,-1);
+ int aug=Profile(q,active,dst+2,1);
+ if(aug>base){atomicAdd(dst,1);atomicAdd(dst+1,aug-base);}
+}
+
+#define CHECK(x) do{cudaError_t e=(x);if(e!=cudaSuccess)return int(e);}while(0)
+static int scan_support(Word* source,int rows,int* res,int axis,int step,bool shear){
+ // step=0 refreshes one leg. step=1 or 2 compares another leg
+ // against the cached active products. A negative axis disables caching.
+ static Word* cache=nullptr;
+ static int sizes[3]={0,0,0};
+ static unsigned char* ranks=nullptr;
+ static Word *input=nullptr,*table=nullptr;static int* out=nullptr;
+ if(!source||!res||rows>128||rows<1)return -1;
+ if(axis< -1||axis>2||step<0||step>2||(axis<0&&step)||(axis>=0&&rows>16))return -2;
+ if(axis>=0&&!cache)CHECK(cudaMalloc(&cache,3*16*16385*sizeof(Word)));
+ Word* list=axis<0?nullptr:cache+axis*16*16385;
+ if(!ranks){
+   unsigned char* built=nullptr;
+   CHECK(cudaMalloc(&built,D));
+   CHECK(cudaMalloc(&input,128*16*sizeof(Word)));
+   CHECK(cudaMalloc(&table,2*N*128*sizeof(Word)));
+   CHECK(cudaMalloc(&out,(1694*128)*sizeof(int)));
+   initialize<<<(D+255)/256,256>>>(built);
+   CHECK(cudaGetLastError());
+   ranks=built;
+ }
+ CHECK(cudaMemcpy(input,source,rows*16*sizeof(Word),cudaMemcpyHostToDevice));
+ const int bytes=(shear?1694:1506)*rows*sizeof(int);
+ CHECK(cudaMemset(out,0,bytes));
+ if(step){
+    if(sizes[axis]!=rows)return -3;
+    inclusion<<<dim3(256,rows),64>>>(input,list,out,step);
+    CHECK(cudaGetLastError());
+    CHECK(cudaMemcpy(res,out,1506*rows*sizeof(int),cudaMemcpyDeviceToHost));
+    return 0;
+ }
+ prepare<<<(N*2*rows+255)/256,256>>>(input,table,rows);
+ CHECK(cudaGetLastError());
+ if(list){
+    sizes[axis]=0;
+    CHECK(cudaMemset2D(list,16385*sizeof(Word),0,sizeof(Word),rows));
+    if(shear)metrics<true,true><<<dim3((D+255)/256,rows),256>>>(table,ranks,out,list);
+    else metrics<true><<<dim3((D+255)/256,rows),256>>>(table,ranks,out,list);
+ }else if(shear)metrics<false,true><<<dim3((D+255)/256,rows),256>>>(table,ranks,out,nullptr);
+ else metrics<false><<<dim3((D+255)/256,rows),256>>>(table,ranks,out,nullptr);
+ CHECK(cudaGetLastError());
+ CHECK(cudaMemcpy(res,out,bytes,cudaMemcpyDeviceToHost));
+ if(list)sizes[axis]=rows;
+ return 0;
+}
+
+extern "C" __declspec(dllexport) int rank_support_scan(Word* source,int rows,int* res,int axis,int step){
+ return scan_support(source,rows,res,axis,step,false);
+}
+extern "C" __declspec(dllexport) int rank_support_shear(Word* source,int rows,int* res,int axis){
+ return scan_support(source,rows,res,axis,0,true);
+}
+extern "C" __declspec(dllexport) int rank_support_gradient(Word* source,int rows,int* res){
+ return rank_support_scan(source,rows,res,-1,0);
+}

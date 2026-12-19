@@ -1,0 +1,6 @@
+*.sqlite binary
+*.bin binary
+*.cert binary
+*.npz binary
+*.br binary
+*.zip binary

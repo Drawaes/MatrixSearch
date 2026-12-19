@@ -1,0 +1,9 @@
+[submodule "upstream/finite-extraction"]
+	path = upstream/finite-extraction
+	url = https://github.com/SECQUOIA/finite-extraction-matrix-multiplication.git
+[submodule "upstream/schemes"]
+	path = upstream/schemes
+	url = https://github.com/dronperminov/FastMatrixMultiplication.git
+[submodule "upstream/ternary-flips"]
+	path = upstream/ternary-flips
+	url = https://github.com/dronperminov/ternary_flip_graph.git

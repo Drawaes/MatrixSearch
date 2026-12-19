@@ -1,0 +1,15 @@
+bin/
+obj/
+native/*.obj
+native/*.lib
+native/*.exp
+*.tmp
+/tmp/
+__pycache__/
+*.pyc
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+run.lock
+campaign.lock
+/results/live-*/

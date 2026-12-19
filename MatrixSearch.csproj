@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup><Compile Include="src/**/*.cs" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankCutStarts.txt" LogicalName="RankCutStarts.txt" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankRepairCore.json" LogicalName="RankRepairCore.json" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankCore.json" LogicalName="RankCore.json" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankCoreDirections.bin" LogicalName="RankCoreDirections.bin" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankCoreMaps.csv" LogicalName="RankCoreMaps.csv" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankDeficient.csv" LogicalName="RankDeficient.csv" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankBorders.bin" LogicalName="RankBorders.bin" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankTriples.csv" LogicalName="RankTriples.csv" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankPencils.csv" LogicalName="RankPencils.csv" /></ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="src/RankCodes.csv" LogicalName="RankCodes.csv" />
+    <EmbeddedResource Include="src/RankNine.br" LogicalName="RankNine.br" />
+    <EmbeddedResource Include="src/RankChartPoints.br" LogicalName="RankChartPoints.br" />
+  </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankCoreSupport.bin" LogicalName="RankCoreSupport.bin" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankSix.br" LogicalName="RankSix.br" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankParents.bin" LogicalName="RankParents.bin" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="src/RankSkewFamily.json" LogicalName="RankSkewFamily.json" /></ItemGroup>
+</Project>

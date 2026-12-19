@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Catalog/Actions.cs;../Catalog/Orbits.cs;../Catalog/Fit.cs" />
+    <None Include="../../../results/discovery-audit/Gpu/bin/matrix_discovery.dll" Link="matrix_discovery.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

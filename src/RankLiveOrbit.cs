@@ -1,0 +1,67 @@
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+internal static unsafe partial class RankGpu
+{
+    [LibraryImport("matrix_discovery",EntryPoint="polish_projected")]
+    private static partial int ProjectedDiscovery(double* data,double* stats,int rank,int count,int steps,
+        int history,out float ms,int dim,int* offsets,int* index,double* weights);
+
+    private sealed record LiveTemplate(int Rank,int Dim,double[] Seed,int[] Offsets,int[] Index,double[] Weights)
+    {
+        public static LiveTemplate Read(string label,int rank){
+            using var input=File.OpenRead($"tools/Discovery/GpuCatalog/templates/{label}.br");
+            using var br=new BrotliStream(input,System.IO.Compression.CompressionMode.Decompress);
+            var t=JsonSerializer.Deserialize<LiveTemplate>(br)!;
+            int n=rank*48;
+            if(t.Rank!=rank||t.Dim<1||t.Dim>n||t.Seed.Length!=n||t.Offsets.Length!=1+n+t.Dim||
+                t.Offsets[0]!=0||t.Offsets[^1]!=t.Index.Length||t.Index.Length!=t.Weights.Length||
+                !double.IsFinite(Loss(t.Seed)))throw new InvalidDataException(label);
+            for(int i=0;i<t.Offsets.Length-1;i++){
+                if(t.Offsets[i]>t.Offsets[i+1])throw new InvalidDataException(label);
+                for(int h=t.Offsets[i];h<t.Offsets[i+1];h++)
+                    if((uint)t.Index[h]>=(uint)(i<t.Dim?n:t.Dim)||!double.IsFinite(t.Weights[h]))throw new InvalidDataException(label);
+            }
+            t.Check(t.Seed);
+            return t;
+        }
+        private void Check(double[] f){
+            double[] y=new double[Dim];
+            for(int i=0;i<Dim;i++)for(int k=Offsets[i];k<Offsets[i+1];k++)y[i]+=f[Index[k]]*Weights[k];
+            for(int i=0;i<f.Length;i++){
+                double z=0;
+                for(int k=Offsets[Dim+i];k<Offsets[Dim+i+1];k++)z+=y[Index[k]]*Weights[k];
+                if(!double.IsFinite(z)||Math.Abs(z-f[i])>1e-7*(1+Math.Abs(z)))throw new InvalidDataException("Orbit projection drift");
+            }
+        }
+        public (double[] Best,double Ms) Search(double[] parent,int seed){
+            const int count=64;
+            int n=Rank*48;
+            var data=new double[n*count];var stats=new double[count*5];
+            var rng=new Random(seed);
+            var y=new double[Dim];
+            parent.CopyTo(data,0);
+            for(int lane=1;lane<count;lane++){
+                double scale=lane>=32?Math.Sqrt(n*.75/Dim):lane%2==0?.02:.12;
+                for(int j=0;j<Dim;j++)y[j]=(rng.NextDouble()-.5)*scale;
+                for(int i=0;i<n;i++){
+                    double value=lane>=32?0:parent[i];
+                    for(int k=Offsets[Dim+i];k<Offsets[Dim+i+1];k++)value+=y[Index[k]]*Weights[k];
+                    data[n*lane+i]=value;
+                }
+            }
+            float ms;
+            fixed(double* a=data,b=stats,w=Weights)fixed(int* o=Offsets,ix=Index){
+                int rc=ProjectedDiscovery(a,b,Rank,count,128,1,out ms,Dim,o,ix,w);
+                if(rc!=0)throw new Exception($"CUDA orbit optimization error {rc}");
+            }
+            int winner=Enumerable.Range(0,count).MinBy(i=>stats[5*i+1]);
+            var f=data.AsSpan(n*winner,n).ToArray();
+            Check(f);
+            if(!double.IsFinite(Loss(f))||Math.Abs(Loss(f)-stats[5*winner+1])>1e-8*(1+Loss(f)))
+                throw new InvalidDataException("Orbit replay");
+            return (f,ms);
+        }
+    }
+}
