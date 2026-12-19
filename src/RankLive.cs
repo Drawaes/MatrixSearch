@@ -349,6 +349,7 @@ internal static unsafe partial class RankGpu
         public List<int[]> Drain(Candidate[][] population,Progress[] history,int round){
             List<int[]> proofs=[];
             Walk.Graph.Survey(round,true,Walk.Pending);
+            Walk.Graph.WideTick(round,true,Walk.Pending);
             while(Walk.Pending.Count>0){
                 var factors=Walk.Step(0,1,out int field);
                 if(Lift(factors,field,48) is {} exact)proofs.Add(exact);

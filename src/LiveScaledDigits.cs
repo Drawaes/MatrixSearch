@@ -4,13 +4,19 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveScaled
     {
-        public sealed record Node(int[] X,int Modulus);
+        public sealed record Node(int[] X,int Modulus)
+        {
+            public bool Retry {get;init;}
+        }
         private const int QueueLimit=16,MaxModulus=256;
 
         // Solve all 16 coordinate fibres on one leg with the same binary
         // elimination. For a column B*C divisible by 2^v, the legal step
         // m/2^v reaches the next digit without changing lower digits.
         internal static int[]? RepairDigit(int[] x,int q,int axis,Random rng)
+            =>RepairDigit(x,q,axis,rng,-1);
+
+        private static int[]? RepairDigit(int[] x,int q,int axis,Random rng,int anchor)
         {
             int errors=Inspect(x,q,out _,out int m);
             if(errors==0)return null;
@@ -38,7 +44,7 @@ internal static unsafe partial class RankGpu
             // Pivot a damaged equation first. If every fibre is obstructed,
             // the resulting partial solution still supplies a different
             // high digit for GPU refinement without touching lower digits.
-            int start=rng.Next(4096);
+            int start=anchor<0?rng.Next(4096):anchor;
             while(residual[start]==0)start=(start+1)&4095;
             int first=axis==0?start&255:axis==1?16*(start%16)+start/256:start/16;
             int inconsistent=0,active=0;
@@ -81,15 +87,19 @@ internal static unsafe partial class RankGpu
 
         // Below 2q keep the unexamined digits. Once a full modular zero
         // has been reached, branches carry ordinary nonnegative residues.
-        internal static void Enqueue(Lane lane,int[] x,int m,int q)
+        internal static void Enqueue(Lane lane,int[] x,int m,int q)=>Enqueue(lane,x,m,q,false);
+
+        private static void Enqueue(Lane lane,int[] x,int m,int q,bool retry)
         {
             int mask=Math.Max(m,2*q)-1;
             int[] y=Array.ConvertAll(x,v=>v&mask);
+            if(!HasProducts(y))return;
             if(lane.Pending.Any(b=>b.Modulus==m && b.X.AsSpan().SequenceEqual(y)))return;
             int pos=lane.Pending.FindIndex(b=>b.Modulus<m);
             if(pos<0)pos=lane.Pending.Count;
             if(pos==QueueLimit)return;
-            lane.Pending.Insert(pos,new(y,m));
+            lane.Pending.Insert(pos,new(y,m){Retry=retry});
+            if(retry)lane.Retries++;
             if(lane.Pending.Count>QueueLimit)lane.Pending.RemoveAt(QueueLimit);
             if(m==2*q)lane.Liftable++;
             lane.HighestModulus=Math.Max(lane.HighestModulus,m);
@@ -106,7 +116,8 @@ internal static unsafe partial class RankGpu
         internal static int[]? Advance(Lane lane,int q,int seed)
         {
             if(lane.Pending.Count==0)return null;
-            var (x,m)=lane.Pending[0];
+            var node=lane.Pending[0];
+            var (x,m)=node;
             lane.Pending.RemoveAt(0);
             if(m<2 || m>MaxModulus || !BitOperations.IsPow2(m) || x.Length is 0 or >3072 ||
                 x.Length%48!=0 || x.Any(v=>(uint)v>=Math.Max(m,2*q)) || !HasProducts(x) ||
@@ -118,8 +129,24 @@ internal static unsafe partial class RankGpu
             // computing the RHS, so free columns retain their small values.
             if(m>=2*q)x=Array.ConvertAll(x,v=>v>m/2?v+m:v);
             int[] residual=Residual(x,q,2*m);
-            var corrections=JointCorrections(x,residual,m,seed);
-            if(corrections==null){lane.Obstructions++;return null;}
+            var corrections=JointCorrections(x,residual,m,seed,out var conflict);
+            if(corrections==null){
+                lane.Obstructions++;
+                var failure=new Obstruction(m,Array.ConvertAll(x,v=>checked((byte)v)),
+                    conflict??throw new InvalidDataException("Missing scaled obstruction"));
+                if(!VerifyObstruction(failure,q))throw new InvalidDataException("Scaled obstruction replay failed");
+                if(!lane.Failed.Any(w=>w.Modulus==m && w.Data.AsSpan().SequenceEqual(failure.Data))){
+                    if(lane.Failed.Count>=4)lane.Failed.RemoveAt(0);
+                    lane.Failed.Add(failure);
+                }
+                // Bound backtracking to one retry per failed branch at
+                // this modulus. A successful lift opens a new digit.
+                var rng=new Random(seed);
+                if(!node.Retry && ChangeDigit(failure,q,rng,lane.Failed) is {} retry)
+                    Enqueue(lane,Refine(retry,failure,q,rng),m,q,true);
+                return null;
+            }
+            if(node.Retry)lane.RetryWins++;
             for(int bit=1;bit<=4;bit<<=1){
                 var y=x.ToArray();
                 for(int j=0;j<y.Length;j++)if((corrections[j]&bit)!=0)y[j]^=m;
@@ -128,9 +155,9 @@ internal static unsafe partial class RankGpu
                 int next=2*m;
                 if(m<2*q){
                     lane.DigitRepairs++;
-                    int errors=Inspect(y,q,out ulong support,out next);
+                    int errors=Inspect(y,q,out ulong support,out next,out long precision);
                     var bytes=Array.ConvertAll(y,v=>unchecked((byte)(v>=q?v-2*q:v)));
-                    Retain(lane,new(bytes,errors,support,next));
+                    Retain(lane,new(bytes,errors,support,next){Precision=precision});
                     lane.DeletionBest=Math.Min(lane.DeletionBest,errors);
                 }
                 else lane.Digits++;

@@ -153,6 +153,7 @@ internal static unsafe partial class RankGpu
             int size = s.Rank * Width, generated = 0;
             var parents = s.Archive.Where(e => !e.Trap).ToArray();
             buffer.Plan = guided ? TransitionPlan.Create(s) : null;
+            buffer.Search = null;
             for (int i = 0; i < count; i++)
             {
                 var dst = buffer.Input.Slice(i * size, size);

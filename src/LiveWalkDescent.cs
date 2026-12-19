@@ -124,7 +124,7 @@ internal static unsafe partial class RankGpu
         // Parallel workers only read immutable samples. Commit verified results
         // in sample order on the owner of the graph and the pending queue.
         private Parent? ReduceSamples(int route, List<Parent> fresh, int source, HashSet<string> observed,
-            List<Parent> continuations)
+            List<Parent> continuations, Journal? journal = null)
         {
             int p = Routes[route].P;
             if (fresh.Count == 0) return null;
@@ -185,6 +185,7 @@ internal static unsafe partial class RankGpu
                     var bytes = MemoryMarshal.AsBytes(Pack(best.Factors).AsSpan()).ToArray();
                     result = new(bytes, Changed(Unpack(result), best.Factors), null);
                     fresh.Add(result);
+                    journal?.TrackReduction(result, samples[pick.i]);
                     if (p == 2 && best.Factors.Length <= 54 * Width) continuations.Add(result);
                 }
             }

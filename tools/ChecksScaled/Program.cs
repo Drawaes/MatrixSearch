@@ -99,19 +99,28 @@ internal static unsafe partial class RankGpu
         int n=48*rank,count=b.Plan.Length;
         var copy=b.Data.AsSpan(0,n*b.Templates).ToArray();
         var scores=new int[b.Templates];
+        var precision=new long[b.Templates];
+        var depth=new int[b.Templates];
         for(int t=0;t<scores.Length;t++){
             var x=Array.ConvertAll(copy.AsSpan(n*t,n).ToArray(),v=>(int)v);
             var r=LiveScaled.Residual(x,q,2*q);
             RequireScaled(HasProducts(x) && r.All(v=>(v&1)==0),"binary invariant");
             scores[t]=r.Count(v=>v!=0);
-            RequireScaled(scores[t]==LiveScaled.Inspect(x,q,out _,out _),"residual mismatch");
+            precision[t]=((long)r.Count(v=>v%4!=0)<<26)+((long)r.Count(v=>v%8!=0)<<13)+scores[t];
+            RequireScaled(scores[t]==LiveScaled.Inspect(x,q,out _,out depth[t],out long merit) &&
+                merit==precision[t],"residual mismatch");
         }
         Array.Fill(b.Scores,4097);
-        for(int g=0;g<8;g++){
+        for(int g=0;g<11;g++){
             int lo=g<6?g*b.Cuts/6:b.Cuts+(g-6)*(count-b.Cuts)/2;
             int hi=g<6?(g+1)*b.Cuts/6:b.Cuts+(g-5)*(count-b.Cuts)/2;
+            if(g>=8){lo=0;hi=b.Cuts;}
             if(lo==hi)continue;
-            int winner=Enumerable.Range(lo,hi-lo).MinBy(i=>scores[b.Plan[i]]);
+            bool precise=g>=8 || (g<6 && g%2==1);
+            int winner=Enumerable.Range(lo,hi-lo)
+                .Where(i=>g<8 || depth[b.Plan[i]]==(2<<(g-8)))
+                .DefaultIfEmpty(-1).MinBy(i=>i<0?long.MaxValue:precise?precision[b.Plan[i]]:scores[b.Plan[i]]);
+            if(winner<0)continue;
             b.Scores[winner]=scores[b.Plan[winner]];
             copy.AsSpan(n*b.Plan[winner],n).CopyTo(b.Data.AsSpan(winner*n,n));
         }
@@ -133,22 +142,33 @@ internal static unsafe partial class RankGpu
             }
         string json=JsonSerializer.Serialize(scaled);
         scaled=JsonSerializer.Deserialize<LiveScaled>(json)!;
+        var summary=JsonSerializer.SerializeToElement(scaled.Summary());
         Console.WriteLine($"Checkpoint {json.Length} characters");
         for(int k=0;k<6;k++){
             var lane=scaled.Lanes[k];
             int rank=47-k/3,q=2<<(k%3);
-            Console.WriteLine($"rank={rank} q={q} population={lane.Deleted.Count} best={lane.DeletionBest} reused={lane.Reused} coordinated={lane.Coordinated} joint={lane.DigitRepairs} obstructed={lane.Obstructions}");
+            var depths=summary[k].GetProperty("depths");
+            RequireScaled(depths.GetArrayLength()>0 &&
+                (depths[0].GetProperty("fail8").ValueKind==JsonValueKind.Null)==(q==2) &&
+                summary[k].GetProperty("witnesses").GetArrayLength()==lane.Failed.Count,"scaled summary");
+            Console.WriteLine($"rank={rank} q={q} population={lane.Deleted.Count} best={lane.DeletionBest} depths={lane.Depths.Count} transfers={lane.Redistributed} guided={lane.GuidedRepairs}/{lane.Guided} joint={lane.DigitRepairs} obstructed={lane.Obstructions} retry wins={lane.RetryWins}/{lane.Retries}");
             RequireScaled(lane.Deleted.Count>0 && lane.Deleted[0].Errors==lane.DeletionBest && lane.Reused>0,"deleted checkpoint");
+            RequireScaled(lane.PrecisionStarts>0 && lane.Depths.Count>0 && lane.Redistributed>0 &&
+                lane.Depths.GroupBy(e=>e.Modulus).All(g=>g.Count()<=3) && lane.Failed.Count<=4 &&
+                lane.Failed.All(w=>LiveScaled.VerifyObstruction(w,q)),"checkpoint depth or witness");
             var batch=scaled.Prepare(lane,rank,k%3,64,k);
             RequireScaled(batch.Reused>0 && batch.Plan[0]==0 &&
                 lane.Deleted[0].Data.Select(b=>(sbyte)b).SequenceEqual(batch.Data.Take(rank*48)),"retained template");
-            foreach(var e in lane.Deleted){
+            foreach(var e in lane.Deleted.Concat(lane.Depths)){
                 var x=Array.ConvertAll(e.Data,v=>(int)(sbyte)v);
                 RequireScaled(LiveScaled.Residual(x,q,2*q).Count(v=>v!=0)==e.Errors,"stored residual");
+                LiveScaled.Inspect(x,q,out _,out int m,out long merit);
+                RequireScaled(e.Modulus==m && e.Precision==merit,"stored precision");
             }
         }
         var legacy=JsonSerializer.Deserialize<LiveScaled.Lane>("""{"DeletionBest":6,"Best":40,"Trials":500}""")!;
-        RequireScaled(legacy.Deleted.Count==0 && legacy.Pending.Count==0 && legacy.DeletionBest==6,"legacy lane");
+        RequireScaled(legacy.Deleted.Count==0 && legacy.Pending.Count==0 && legacy.DeletionBest==6 &&
+            legacy.Depths.Count==0 && legacy.Failed.Count==0,"legacy lane");
         var corrupt=scaled.Prepare(legacy,47,0,64,42);
         Shortlist(corrupt,47,2);
         corrupt.Scores[Array.FindIndex(corrupt.Scores,v=>v<4097)]++;
@@ -163,9 +183,12 @@ internal static unsafe partial class RankGpu
             int templates=0;
             const int runs=40;
             var watch=Stopwatch.StartNew();
-            for(int j=0;j<runs;j++)templates+=scaled.Prepare(sl,47,idx,1024,j).Templates;
+            for(int j=0;j<runs;j++){
+                templates+=scaled.Prepare(sl,47,idx,1024,j).Templates;
+                sl.Turns++;
+            }
             double elapsed=watch.Elapsed.TotalMilliseconds/runs;
-            Console.WriteLine($"q={2<<idx} 1024 proposals mean preparation {elapsed:F3} ms, templates {templates/runs}, upload {templates/runs*47*48+4096} bytes, normal readback {8*(64*48+8)} bytes");
+            Console.WriteLine($"q={2<<idx} 1024 proposals mean preparation {elapsed:F3} ms, templates {templates/runs}, upload {templates/runs*47*48+4096} bytes, normal readback {11*(64*48+8)} bytes");
         }
     }
 
@@ -192,11 +215,17 @@ internal static unsafe partial class RankGpu
 
     private static void Main(string[] args)
     {
-        foreach(int q in new[]{2,4,8})CheckDigits(q);
+        foreach(int q in new[]{2,4,8}){
+            CheckDigits(q);
+            CheckRedistribution(q);
+            CheckObstructions(q);
+        }
+        CheckPrecision();
         CheckJoint(46);
         CheckJoint(47);
         CheckPopulation();
         if(!args.Contains("--gpu"))return;
+        CheckPrecisionDevice();
         foreach(int q in new[]{2,4,8})CheckDevice(q);
         var scaled=new LiveScaled();
         for(int visit=0;visit<6;visit++)for(int slot=0;slot<2;slot++){

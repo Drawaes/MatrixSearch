@@ -26,16 +26,21 @@ internal static unsafe partial class RankGpu
         public sealed record LaunchFrame(uint Random, int Mode, byte[]? ExtraRows);
         public sealed record GpuTransition(int Version, string Kind, long Batch, int Seed, int Route, int Source,
             int Lane, int Count, int P, int Denominator, int Limit, int Descent, bool Band, int Offset,
-            int LastSteps, byte[] Input, byte[] Output, LaunchFrame[] Frames, byte[]? GraphOrigin);
+            int LastSteps, byte[] Input, byte[] Output, LaunchFrame[] Frames, byte[]? GraphOrigin,
+            string? Origin = null, SquareStart? Square = null, bool Delayed = false, byte[]? Reduced = null);
         public Queue<GpuTransition> Transitions { get; set; } = [];
         public Queue<GpuTransition> Endpoints { get; set; } = [];
 
         private sealed class Journal(LiveWalk owner, int seed, int route, int source, int count, int den,
-            int limit, int descent, bool band, int[][] seeds)
+            int limit, int descent, bool band, int[][] seeds, string? origin = null,
+            SquareStart[]? starts = null, bool delayed = false, SourceStats? profile = null)
         {
+            public bool Independent => starts != null;
+            public SourceStats Profile { get; } = profile ?? new();
             private sealed record Launch(uint Random, byte[]? Injection, ulong[]? Catalogue);
             private readonly List<Launch> launches = [];
             private readonly Dictionary<byte[], (int Lane, int Segment)> samples = [];
+            private readonly Dictionary<byte[], Parent> reduced = [];
             private readonly Dictionary<int, int> restarts = [];
             public bool KnownRecorded;
             public bool DefectRecorded;
@@ -47,13 +52,16 @@ internal static unsafe partial class RankGpu
 
             public void Track(Parent parent, int lane) => samples[parent.Data] = (lane, launches.Count - 1);
 
+            public void TrackReduction(Parent child, Parent root) => reduced[child.Data] = root;
+
             public void ParentSample(Parent parent, string kind = "parent")
             {
-                if (samples.TryGetValue(parent.Data, out var pos))
-                    Save(kind, pos.Lane, 1024, parent.Data, pos.Segment);
+                var root = reduced.GetValueOrDefault(parent.Data) ?? parent;
+                if (samples.TryGetValue(root.Data, out var pos))
+                    Save(kind, pos.Lane, 1024, root.Data, pos.Segment, root == parent ? null : parent.Data);
             }
 
-            public void Save(string kind, int id, int steps, byte[] data, int segment = -1)
+            public void Save(string kind, int id, int steps, byte[] data, int segment = -1, byte[]? reduction = null)
             {
                 if ((uint)id >= count || steps is < 1 or > 1024) throw new InvalidDataException("Walk capture position");
                 int last = segment < 0 ? launches.Count - 1 : segment;
@@ -77,9 +85,10 @@ internal static unsafe partial class RankGpu
                 }
                 var queue = kind is "endpoint" or "square48" ? owner.Endpoints : owner.Transitions;
                 while (queue.Count >= 16) queue.Dequeue();
-                queue.Enqueue(new(1, kind, owner.Batches, seed, route, source, id, count, Routes[route].P, den,
+                queue.Enqueue(new(2, kind, owner.Batches, seed, route, source, id, count, Routes[route].P, den,
                     limit, descent, band, start * 1024, steps, input, data, frames,
-                    source >= 0 && start > 0 ? MemoryMarshal.AsBytes(Pack(seeds[0]).AsSpan()).ToArray() : null));
+                    source >= 0 && start > 0 ? MemoryMarshal.AsBytes(Pack(seeds[0]).AsSpan()).ToArray() : null,
+                    origin, starts?[id % seeds.Length], delayed, reduction));
                 owner.Recorded++;
             }
         }
@@ -89,7 +98,7 @@ internal static unsafe partial class RankGpu
         // contain the cyclic start and grouping bit for the ten-column scan.
         public static uint[] Replay(GpuTransition item)
         {
-            if (item.Version != 1 || item.Count is < 1 or > 65536 || (uint)item.Lane >= item.Count ||
+            if (item.Version is not (1 or 2) || item.Count is < 1 or > 65536 || (uint)item.Lane >= item.Count ||
                 item.Offset < 0 || item.Offset % 1024 != 0 || item.Offset > 64512 ||
                 item.LastSteps is < 1 or > 1024 || item.Frames.Length is < 1 or > 64 ||
                 item.Offset + item.Frames.Length * 1024 > 65536 || item.P is not (0 or 2 or 3 or 5 or 7) ||
@@ -99,6 +108,19 @@ internal static unsafe partial class RankGpu
             var expected = MemoryMarshal.Cast<byte, sbyte>(item.Output);
             Verify(Expand(input), item.P, item.Denominator);
             Verify(Expand(expected), item.P, item.Denominator);
+            if (item.Square is { } square)
+            {
+                var plan = new SquarePlan(square.Moves.Length, item.Limit, item.Delayed);
+                if (item.Version != 2 || item.Route != 3 || item.Source != -1 || item.P != 2 || item.Band ||
+                    item.Limit is < 53 or > 55 || item.Origin != plan.Name ||
+                    item.Frames.Any(x => x.Mode == 3) || !input.SequenceEqual(Pack(ReplaySquare(square))))
+                    throw new InvalidDataException("Invalid Strassen ancestry");
+            }
+            else if (item.Delayed || item.Version == 2 &&
+                (item.Kind == "square48" || item.Origin?.StartsWith("Strassen", StringComparison.Ordinal) == true))
+                throw new InvalidDataException("Missing Strassen ancestry");
+            int flags = (item.Version == 2 ? ProfileFlag : 0) | (item.Delayed ? DelayFlag : 0) |
+                (item.Band ? BandFlag : 0);
             int rank = input.Length / Width;
             var output = new sbyte[33 * 64 * Width];
             var moves = new uint[item.Frames.Length * 1024];
@@ -117,13 +139,13 @@ internal static unsafe partial class RankGpu
                 int rows = (catalogue?.Length ?? 0) / 48;
                 int steps = k + 1 == item.Frames.Length ? item.LastSteps : 1024;
                 fixed (sbyte* x = input, y = output)
-                fixed (int* slots = new int[34 + (rows + 31) / 32], events = new int[35 + rows])
+                fixed (int* slots = new int[34 + (rows + 31) / 32], events = new int[35 + rows + ProfileWords])
                 fixed (ulong* known = catalogue)
                 fixed (uint* trace = &moves[k * 1024])
                 {
                     int rc = DiscoverCapture(item.P, rank, item.Limit, steps, k == 0 ? 1 : 2, 1, 1, frame.Random,
                         x, y, &stat, out _, slots, known, rows, item.Offset + k * 1024, item.Descent, metrics,
-                        item.Band ? 1 : 0, item.Lane, events, null, trace);
+                        flags, item.Lane, events, null, trace);
                     if (rc != 0) throw new InvalidOperationException($"GPU replay error {rc}");
                 }
             }
@@ -131,6 +153,13 @@ internal static unsafe partial class RankGpu
             // Known rows are stored in catalogue order rather than lane order.
             if (item.Kind == "known" ? Key(actual, 2) != Key(expected, 2) : !actual.SequenceEqual(expected))
                 throw new InvalidDataException("GPU transition replay mismatch");
+            if (item.Reduced is { } reduced)
+            {
+                var cpu = new Descent(item.P, item.Denominator);
+                cpu.Run(Expand(actual));
+                if (cpu.Best == null || !Pack(cpu.Best.Factors).AsSpan().SequenceEqual(MemoryMarshal.Cast<byte, sbyte>(reduced)))
+                    throw new InvalidDataException("Host reduction replay mismatch");
+            }
             return moves[..((item.Frames.Length - 1) * 1024 + item.LastSteps)];
         }
     }

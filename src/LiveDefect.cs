@@ -37,6 +37,16 @@ internal static unsafe partial class RankGpu
             public long TransitionGains { get; set; }
             public long TransitionEscapes { get; set; }
             public long TransitionBests { get; set; }
+            public Scout[] Scouts { get; set; } = [];
+            public Complement[] Complements { get; set; } = [];
+            public long UphillAdmissions { get; set; }
+            public long ScoutReturns { get; set; }
+            public long MultiRepairs { get; set; }
+            public long EquationsFixed { get; set; }
+            public long PairsStored { get; set; }
+            public long Recombined { get; set; }
+            public long CrossMixes { get; set; }
+            public long Canceled { get; set; }
             public long WalkSamples { get; set; }
             public long WalkInvalid { get; set; }
             public long WalkRepeats { get; set; }
@@ -112,6 +122,12 @@ internal static unsafe partial class RankGpu
             s.JointTrials, s.Joint4, s.Joint5, s.Joint6, s.JointGains,
             s.Directed, s.Replayed, s.Novel, s.TransitionGains, s.TransitionEscapes, s.TransitionBests,
             Learning = TransitionSummary(s),
+            Exploration = new
+            {
+                Scouts = s.Scouts.Length, Pairs = s.Complements.Length,
+                s.UphillAdmissions, s.ScoutReturns, s.MultiRepairs, s.EquationsFixed,
+                s.PairsStored, s.Recombined, s.CrossMixes, s.Canceled
+            },
             s.WalkSamples, s.WalkInvalid, s.WalkRepeats, s.WalkFull, s.WalkDeletions, s.WalkEscapes, s.WalkSeedDuplicates,
             s.BoxMoves, s.TripleBoxes, s.CrossoverBoxes, s.CircuitTrials, s.CircuitClosures, s.CircuitProjections,
             s.RewriteChildren, s.TrapBypasses, RankOneResiduals = s.Archive.Count(e => e.Trap),
@@ -267,6 +283,7 @@ internal static unsafe partial class RankGpu
                     ? s.Archive[0] : Parent(s, parents, rng);
                 Rewrites(s, source, rng, rewrites, Math.Min(32, count - pending));
             }
+            buffer.Search = Exploration.Create(s, pending + rewrites.Count, count);
             if (count < 2048)
                 Generate(s, parents, rewrites, pending, 0, count, rng, buffer, job);
             else
@@ -300,8 +317,9 @@ internal static unsafe partial class RankGpu
                 buffer.Trials[i] = default;
                 if (i < pending) s.Pending[i].Factors.CopyTo(dst);
                 else if (lane < 0) rewrites[i - pending].Factors.CopyTo(dst);
-                else if ((lane & 127) != 13 || buffer.Plan is not { } plan ||
-                    !Direct(plan, s, dst, rng, out buffer.Trials[i]))
+                else if (!(buffer.Search?.Generate(i, dst, rng) ?? false) &&
+                    ((lane & 127) != 13 || buffer.Plan is not { } plan ||
+                    !Direct(plan, s, dst, rng, out buffer.Trials[i])))
                     Evolve(s, parents, rewrites, dst, lane, rng);
 
                 buffer.Hashes[i] = FactorComparer.Hash(dst);
@@ -406,6 +424,7 @@ internal static unsafe partial class RankGpu
                         hit = Complete(new(comparer.Get(i).ToArray(), errors, [v.A, v.B, v.C], [], []), s.P, rng);
                 }
                 if (!seen.Add(i)) { s.Duplicates++; continue; }
+                if (i >= 0) buffer.Search?.Observe(v);
                 Insert(bins.Slice(v.Minimum, 1), v, 3);
                 Insert(bins.Slice(sum + v.Total, 1), v, 3);
                 Insert(bins.Slice(hamming, 8), v, 3);
@@ -446,6 +465,7 @@ internal static unsafe partial class RankGpu
             var alternate = s.Archive.FirstOrDefault(e => !e.Trap);
             if (alternate != null && !next.Any(e => !e.Trap && e.Errors <= alternate.Errors))
                 next.Add(alternate);
+            buffer.Search?.Finish(s, comparer, next);
             if (buffer.Plan is { } plan) s.Transitions = plan.Finish(s.Steps);
             s.Archive = next.OrderBy(e => e.Errors).ThenBy(e => e.Total).ToArray();
             return hit;

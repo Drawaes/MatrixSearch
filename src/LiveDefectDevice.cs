@@ -34,6 +34,7 @@ internal static unsafe partial class RankGpu
             internal int[] Scores = [];
             internal Trial[] Trials = [];
             internal TransitionPlan? Plan;
+            internal Exploration? Search;
             internal readonly FactorComparer Comparer;
             internal readonly HashSet<int> Seen;
 

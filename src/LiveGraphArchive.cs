@@ -52,6 +52,36 @@ internal static unsafe partial class RankGpu
 
         private static int[] Decode(byte[] bytes)=>RankBinary.Expand(MemoryMarshal.Cast<byte,ulong>(bytes).ToArray());
 
+        private void PrepareDescents()
+        {
+            // The trigger and backfill are installed atomically. A crash
+            // between witness chunks cannot leave a missing queue entry.
+            using var transaction=db!.BeginTransaction();
+            if(Scalar("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='queue_descent'")==0){
+                using var init=Query("""
+                    CREATE TABLE IF NOT EXISTS descent_queue(id INTEGER PRIMARY KEY,source INTEGER,
+                        span INTEGER,done INTEGER NOT NULL DEFAULT 0);
+                    INSERT OR IGNORE INTO descent_queue(id,source,span)
+                        SELECT b,a,length(steps) FROM witnesses WHERE reverse=1;
+                    INSERT OR IGNORE INTO descent_queue(id,source,span)
+                        SELECT p.b,0,0 FROM paths p JOIN vertices v ON v.id=p.b
+                        WHERE p.reverse=1 AND v.r=48;
+                    CREATE INDEX IF NOT EXISTS descent_fifo ON descent_queue(id) WHERE done=0;
+                    CREATE INDEX IF NOT EXISTS descent_deep ON descent_queue(span DESC,id DESC) WHERE done=0;
+                    CREATE INDEX IF NOT EXISTS survey_fifo ON survey_queue(id) WHERE done=0;
+                    UPDATE survey_queue SET done=CASE WHEN id IN (SELECT id FROM descent_queue) THEN 1 ELSE 0 END;
+                    CREATE TRIGGER queue_descent AFTER INSERT ON witnesses WHEN NEW.reverse=1
+                    BEGIN
+                        INSERT INTO descent_queue(id,source,span) VALUES(NEW.b,NEW.a,length(NEW.steps))
+                            ON CONFLICT(id) DO UPDATE SET source=NEW.a,span=length(NEW.steps) WHERE source=0;
+                        UPDATE survey_queue SET done=1 WHERE id=NEW.b;
+                    END;
+                    """);
+                init.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+
         private static long Lookup(SqliteCommand cmd,byte[] bytes,LiveEquivalence eq)
         {
             cmd.Parameters[0].Value=eq.Signature;
@@ -95,7 +125,8 @@ internal static unsafe partial class RankGpu
                 ArchivedEdges++;
                 if(parent.Rank is >=48 and <=54){
                     using var queue=Query("""
-                        INSERT INTO survey_queue(id,r,low,near) VALUES($p0,$p1,$p2,$p3)
+                        INSERT INTO survey_queue(id,r,low,near,done)
+                        VALUES($p0,$p1,$p2,$p3,EXISTS(SELECT 1 FROM descent_queue WHERE id=$p0))
                         ON CONFLICT(id) DO UPDATE SET low=low+excluded.low,near=near+excluded.near
                         """,parent.Key,parent.Rank,child.Rank==47?1:0,child.Rank==48?1:0);
                     queue.ExecuteNonQuery();

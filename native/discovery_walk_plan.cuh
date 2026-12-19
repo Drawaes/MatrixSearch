@@ -7,6 +7,7 @@ struct PlannedWalk {
     size_t capacity=0;
     int count=0,prime=0,nextOffset=0,ceiling=0;
     bool extended=false;
+    int flags=0;
     cudaEvent_t begin=nullptr,end=nullptr;
     ~PlannedWalk(){
         if(data)cudaFree(data);
@@ -31,9 +32,9 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
     PLAN_CHECK(cudaGetDevice(&device));
     auto &w=(logical<0?plannedWalks:replayWalks)[device];
     size_t capture=early?32*144:0;
-    size_t eventWords=events?34+rows+count:0;
+    size_t eventWords=events?34+rows+count+((flags&4)?3:0):0;
     size_t traceWords=trace?steps:0;
-    if(mode!=Start && (count!=w.count || w.prime!=p || offset!=w.nextOffset || w.ceiling!=limit || w.extended!=(metrics!=nullptr)))return -4;
+    if(mode!=Start && (count!=w.count || w.prime!=p || offset!=w.nextOffset || w.ceiling!=limit || w.flags!=flags || w.extended!=(metrics!=nullptr)))return -4;
     int words=(rows+31)/32;
     size_t inForms=size_t(seeds)*rank*3;
     size_t indices=count+33+words;
@@ -70,7 +71,8 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
     WalkPlan plan{offset,descent,rows?reinterpret_cast<unsigned*>(ids+count+33):nullptr,
         metrics?cursor:nullptr,metrics?packed:nullptr,metrics?reinterpret_cast<unsigned*>(ids+indices):nullptr,
         events?detail:nullptr,early?snapshots:nullptr,
-        trace?reinterpret_cast<unsigned*>(detail+eventWords):nullptr,logical+1};
+        trace?reinterpret_cast<unsigned*>(detail+eventWords):nullptr,
+        (flags&4)?detail+34+rows+count:nullptr,logical+1};
     if(!w.begin)PLAN_CHECK(cudaEventCreate(&w.begin));
     if(!w.end)PLAN_CHECK(cudaEventCreate(&w.end));
     PLAN_CHECK(cudaEventRecord(w.begin));
@@ -78,6 +80,7 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
         int stop=first+16384<count?first+16384:count;
         #define PLANNED(P) case P: walk<P><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);break
         if(flags&1)walk<2,true><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);
+        else if(flags&2)walk<2,false,true><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);
         else switch(p){PLANNED(0);PLANNED(2);PLANNED(3);PLANNED(5);PLANNED(7);default:return -2;}
         #undef PLANNED
         PLAN_CHECK(cudaGetLastError());
@@ -102,6 +105,7 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
     if(events)PLAN_CHECK(cudaMemcpy(events,detail,eventWords*sizeof(int),cudaMemcpyDeviceToHost));
     if(early)PLAN_CHECK(cudaMemcpy(early,snapshots,capture*sizeof(Form),cudaMemcpyDeviceToHost));
     if(trace)PLAN_CHECK(cudaMemcpy(trace,detail+eventWords,traceWords*sizeof(unsigned),cudaMemcpyDeviceToHost));
+    w.flags=flags;
     w.extended=metrics!=nullptr;
     w.count=count;w.prime=p;w.nextOffset=offset+steps;w.ceiling=limit;
     return 0;
@@ -125,6 +129,10 @@ extern "C" __declspec(dllexport) int discover_walk_circuits(int p,int rank,int l
 
 // events: blocked proposals (odd fields: basis moves), steps at 48..51, 32 snapshot positions,
 // one first-return position per catalogue row, then terminal step per walk.
+// The band argument is a bit mask. Bit 0 selects the original 51 band,
+// bit 1 delays binary pair reductions and bit 2 opts into three extra
+// event words: 49 -> 48, >49 -> 48, and steps under the delay policy.
+// Existing 0/1 calls retain identical buffer sizes and move semantics.
 // Positions use (one-based local step << 16) | zero-based walk ID.
 // Optional replay runs one original walk in isolated buffers. Each trace
 // word encodes opcode, i, j, axis, t+1, q+1 and drop count (3/6/6/2/3/3/4 bits).
@@ -133,7 +141,9 @@ extern "C" __declspec(dllexport) int discover_walk_capture(int p,int rank,int li
         int *index,const uint64_t *known,int rows,int offset,int descent,unsigned *metrics,
         int band,int logical,int *events,Form *early,unsigned *trace){
     if(!metrics || !events || steps<1 || steps>1024 || offset>65536-steps ||
-       (band && (band!=1 || p!=2 || rank<47 || limit!=51)) ||
+       (band&~7) || ((band&3)==3) ||
+       ((band&1) && (p!=2 || rank<47 || limit!=51)) ||
+       ((band&2) && (p!=2 || rank<47 || limit<53 || limit>55)) ||
        logical< -1 || logical>65535 || (logical>=0 && (count!=1 || seeds!=1 || mode==Reinforce)) ||
        (trace && logical<0))return -1;
     return launchPlan(p,rank,limit,steps,mode,count,seeds,random,input,out,stats,ms,index,known,rows,

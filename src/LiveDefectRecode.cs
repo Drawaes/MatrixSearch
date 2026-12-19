@@ -52,7 +52,8 @@ internal static unsafe partial class RankGpu
         // An independent prefix starting at pivot interpolates the residual;
         // shorter prefixes leave free variables for full-support alternatives.
         private static bool SolveEdits(Entry parent, Span<byte> dst, ReadOnlySpan<int> edits,
-            int pivot, int p, Random rng, out int errors)
+            int pivot, int p, Random rng, out int errors,
+            ReadOnlySpan<int> required = default, bool opposite = false)
         {
             int n = edits.Length, length = 0;
             Span<ulong> rows = stackalloc ulong[4096];
@@ -62,6 +63,7 @@ internal static unsafe partial class RankGpu
             rows.Clear();
             rhs.Clear();
             errors = parent.Errors;
+            if (required.Length > n) return false;
             foreach (int packed in parent.Support) rhs[packed >> 8] = (byte)(packed & 255);
             int outside = parent.Errors;
             for (int h = 0; h < n; h++)
@@ -91,19 +93,22 @@ internal static unsafe partial class RankGpu
             if (rows[pivot] == 0 || rhs[pivot] == 0) return false;
 
             Span<int> basis = stackalloc int[6 * 7], pivots = stackalloc int[6];
-            int rank = 0;
+            int rank = 0, minimum = 1;
             int[] inv = Inverses[p == 3 ? 0 : p == 5 ? 1 : 2];
             // Interpolate the sampled error first, then other affected errors,
             // then zero constraints in a random cyclic order.
             int start = rng.Next(length);
-            for (int q = -1; q < 2 * length && rank < n; q++)
+            // Each mandatory row must contribute an independent constraint.
+            // A doubled correction gives the complementary residue -R.
+            for (int q = -Math.Max(1, required.Length); q < 2 * length && rank < n; q++)
             {
-                int cell = q < 0 ? pivot : cells[(start + q) % length];
+                bool hard = q < 0 && !required.IsEmpty;
+                int cell = hard ? required[required.Length + q] : q < 0 ? pivot : cells[(start + q) % length];
                 if (q >= 0 && (cell == pivot || (rhs[cell] == 0) != (q >= length))) continue;
                 var row = basis.Slice(7 * rank, n + 1);
                 ulong packed = rows[cell];
                 for (int h = 0; h < n; h++) row[h] = (byte)(packed >> (8 * h));
-                row[n] = rhs[cell];
+                row[n] = hard && opposite ? 2 * rhs[cell] % p : rhs[cell];
                 for (int j = 0; j < rank; j++)
                 {
                     int v = row[pivots[j]];
@@ -112,15 +117,20 @@ internal static unsafe partial class RankGpu
                         row[h] = (row[h] + (p - v) * basis[7 * j + h]) % p;
                 }
                 int col = row[..n].IndexOfAnyExcept(0);
-                if (col < 0) continue;
+                if (col < 0)
+                {
+                    if (hard) return false;
+                    continue;
+                }
                 int scale = inv[row[col]];
                 for (int h = 0; h <= n; h++) row[h] = row[h] * scale % p;
                 pivots[rank++] = col;
+                if (hard) minimum = rank;
             }
 
             Span<int> delta = stackalloc int[6], winner = stackalloc int[6];
             int best = int.MaxValue;
-            for (int r = rank; r > 0 && best != outside; r--)
+            for (int r = rank; r >= minimum && best != outside; r--)
             for (int sample = 0; sample < (r == n ? 1 : 3); sample++)
             {
                 for (int h = 0; h < n; h++)

@@ -13,6 +13,8 @@ internal static unsafe partial class RankGpu
             {
                 Steps = source.Steps,
                 Transitions = source.Transitions,
+                Scouts = source.Scouts,
+                Complements = source.Complements,
                 Archive = [.. source.Archive],
                 Pending = [.. source.Pending]
             };
@@ -208,6 +210,8 @@ internal static unsafe partial class RankGpu
             s.Pending.RemoveRange(0, job.Pending);
             s.Archive = job.Bank.Archive;
             s.Transitions = job.Bank.Transitions;
+            s.Scouts = job.Bank.Scouts;
+            s.Complements = job.Bank.Complements;
             Credit(s, job.Bank);
             s.Steps++;
             s.Proposals += job.Count;
@@ -344,6 +348,14 @@ internal static unsafe partial class RankGpu
             s.TransitionGains += delta.TransitionGains;
             s.TransitionEscapes += delta.TransitionEscapes;
             s.TransitionBests += delta.TransitionBests;
+            s.UphillAdmissions += delta.UphillAdmissions;
+            s.ScoutReturns += delta.ScoutReturns;
+            s.MultiRepairs += delta.MultiRepairs;
+            s.EquationsFixed += delta.EquationsFixed;
+            s.PairsStored += delta.PairsStored;
+            s.Recombined += delta.Recombined;
+            s.CrossMixes += delta.CrossMixes;
+            s.Canceled += delta.Canceled;
             s.PairMoves += delta.PairMoves;
             s.SupportMoves += delta.SupportMoves;
             s.Crossovers += delta.Crossovers;

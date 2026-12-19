@@ -65,6 +65,7 @@ struct WalkPlan {
     int *events;
     Form *early;
     unsigned *trace;
+    int *profile; // Opt-in counts of drops to 48 and delayed steps.
     int tag; // One plus the original walk ID during single-walk replay.
 };
 
@@ -136,7 +137,7 @@ __device__ bool reduction(const Sum &s,int n,int lane,int first,int second,int &
 
 // A warp owns one walk. Preserve RNG and scan state on long walks.
 // Rebuild the projective index cooperatively on each launch.
-template<int P,bool Band=false> __global__ void walk(const Form *input,Form *output,WalkStats *stats,int rank,
+template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form *input,Form *output,WalkStats *stats,int rank,
     int limit,int steps,int pairs,int count,int seeds,unsigned random,int mode,
     const uint64_t *known,int rows,int *sample,int firstId,int baseStep,WalkPlan plan={}){
     __shared__ Sum sums[4];
@@ -178,12 +179,13 @@ template<int P,bool Band=false> __global__ void walk(const Form *input,Form *out
         rng=cursor.rng;changed=cursor.changed;other=cursor.other;
     }
     int windows=0,elapsed=0;
+    int from49=0,fromHigher=0,delayed=0;
     [[maybe_unused]] int blocked=0,resident=0;
     for(int step=baseStep;step<steps && step-baseStep<1024 && !st.hit && n>=2*stride;step++){
         elapsed=step+1;
         int global=plan.offset+step;
         [[maybe_unused]] bool probe=plan.scratch && ((global+logical)&511)==0 && n>=3;
-        [[maybe_unused]] int before=n;
+        int before=n;
         [[maybe_unused]] uint64_t left=0,right=0;
         if constexpr(Band){
             resident+=n>=48 && n<=51;
@@ -227,6 +229,14 @@ template<int P,bool Band=false> __global__ void walk(const Form *input,Form *out
             if(i>=n)i%=n;
             // Allow repeated excursions from 47 even late in a descent.
             bool descend=(plan.descent?plan.offset+step>=plan.descent:step>=steps/2) && n>47;
+            // For the first 24 steps of each 32-step ascent cycle, let
+            // aligned products interact before undoing a split. The last
+            // eight steps and the entire final descent allow eager merges.
+            [[maybe_unused]] bool hold=Delay && n>=50 && global<plan.descent && (global&31)<24;
+            if constexpr(Delay){
+                if(hold)delayed++;
+                else if(n>=50)descend=true;
+            }
             bool reopen=Band && (n==47 || changed==-3) && n<limit;
             if constexpr(Band)descend=!reopen && (n==51 || (n>=49 && (global&31)<8));
             bool split=reopen || (!descend && n+stride<=limit && next(rng)%(n==47?2:11)==0);
@@ -246,6 +256,12 @@ template<int P,bool Band=false> __global__ void walk(const Form *input,Form *out
                     bool u=x==s.key[0][q],v=y==s.key[1][q],w=z==s.key[2][q];
                     int bits=(int(u)|int(v)<<1|int(w)<<2);
                     bool edge=valid && bits;
+                    if constexpr(Delay){
+                        // A binary pair with two common legs drops one
+                        // term, three common legs drop two. Always admit
+                        // paths to 48 or lower, including cancellation.
+                        if(hold && (bits&(bits-1)) && !(n==50 && bits==7))edge=false;
+                    }
                     unsigned active=__ballot_sync(~0u,edge);
                     if(active){
                         unsigned best=prefer?__ballot_sync(~0u,edge && (bits&(bits-1))):0;
@@ -321,7 +337,13 @@ template<int P,bool Band=false> __global__ void walk(const Form *input,Form *out
             atomicMax(plan.metrics+5,unsigned(weight));
         }
         if(plan.trace && !lane)plan.trace[step]=move;
-        if(plan.early && n==48){
+        // Count committed moves before sampling. A lane can revisit 48
+        // many times, but a flip at 48 or a restart there is not a drop.
+        if(plan.profile && n==48){
+            from49+=before==49;
+            fromHigher+=before>49;
+        }
+        if(plan.early && n==48 && (P!=2 || !plan.profile || before>48)){
             int bit=step<32?1:2;
             if(!(windows&bit)){
                 take48(s,plan,lane,id,step);
@@ -372,6 +394,11 @@ template<int P,bool Band=false> __global__ void walk(const Form *input,Form *out
         if constexpr(Band){
             if(blocked)atomicAdd(plan.events,blocked);
             atomicAdd(plan.events+1,resident);
+        }
+        if(plan.profile){
+            if(from49)atomicAdd(plan.profile,from49);
+            if(fromHigher)atomicAdd(plan.profile+1,fromHigher);
+            if(delayed)atomicAdd(plan.profile+2,delayed);
         }
         if(plan.cursor)plan.cursor[id]={rng,changed,other};
         stats[id]=st;

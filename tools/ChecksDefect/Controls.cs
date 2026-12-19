@@ -236,6 +236,11 @@ internal static unsafe partial class RankGpu
 
         internal static void Controls(string[] args)
         {
+            if (args is ["--exploration-bench", var checkpoint])
+            {
+                ExplorationBenchmark(checkpoint);
+                return;
+            }
             if (args is ["--transition-bench", var snapshot])
             {
                 TransitionBenchmark(snapshot);
@@ -247,6 +252,7 @@ internal static unsafe partial class RankGpu
             foreach (var s in d.Pools) d.RoundTrip(s);
             JointControls(args.Contains("--bench") || args.Contains("--joint-bench"));
             TransitionControls();
+            ExplorationControls();
             Deletions();
             PipelineControls(d);
             if (args.Contains("--bench")) d.Measure();

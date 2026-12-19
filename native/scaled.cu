@@ -5,8 +5,11 @@
 // One warp per output coordinate of a leg. The signed input sums to
 // zero modulo two. Every move preserves this invariant.
 namespace {
-__device__ int cost(int x,int mask) {
+// A warp affects at most 256 equations. Base 512 makes the three
+// failure counts lexicographic even when their differences have opposite signs.
+__device__ int cost(int x,int mask,bool precision) {
     int v=x&mask;
+    if(precision)return ((v&3)!=0)*262144+((v&7)!=0)*512+(v!=0);
     return v ? 16+min(v,mask+1-v) : 0;
 }
 
@@ -19,13 +22,15 @@ __device__ unsigned parity(const signed char* x,int j,int l) {
 
 template<bool population>
 __global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,int offset,
-                       const signed char* seeds,const int* plan,int cuts,unsigned seed) {
+                       const signed char* seeds,const int* plan,int cuts,unsigned seed,unsigned long long* merit) {
     __shared__ signed char f[64*48];
     __shared__ unsigned char e[4096];
-    __shared__ int total;
+    __shared__ int total,fail4,fail8;
     int n=rank*48,t=threadIdx.x,i=t/32,l=t%32,mask=2*q-1;
     auto x=batch+blockIdx.x*n;
-    if(!t) total=0;
+    // This inverse of the gather boundaries also handles partial groups.
+    bool precision=population && blockIdx.x<cuts && (((6*blockIdx.x+5)/cuts)&1);
+    if(!t){total=0;if(population)fail4=fail8=0;}
     auto input=population?seeds+plan[blockIdx.x]*n:x;
     for(int j=t;j<n;j+=512) f[j]=input[j];
     if(population && blockIdx.x<cuts){
@@ -84,11 +89,11 @@ __global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,
         #pragma unroll
         for(int j=l;j<256;j+=32){
             int h=axis==0?256*i+j:axis==1?256*(j%16)+16*i+j/16:16*j+i;
-            int d=f[v+j/16]*f[w+j%16],r=e[h],z=cost(r,mask);
+            int d=f[v+j/16]*f[w+j%16],r=e[h],z=cost(r,mask,precision);
             if(pair)d+=sign*f[v+shift+j/16]*f[w+shift+j%16];
-            a+=z-cost(r-step*d,mask);
-            b+=z-cost(r+step*d,mask);
-            c+=z-cost(r-high*d,mask);
+            a+=z-cost(r-step*d,mask,precision);
+            b+=z-cost(r+step*d,mask,precision);
+            c+=z-cost(r-high*d,mask,precision);
         }
         for(int s=16;s;s/=2){
             a+=__shfl_xor_sync(0xffffffff,a,s);
@@ -108,8 +113,16 @@ __global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,
         }
         __syncthreads();
     }
-    int bad=0;
-    for(int h=t;h<4096;h+=512) bad+=e[h]!=0;
+    int bad=0,lo=0,mid=0;
+    for(int h=t;h<4096;h+=512){
+        int v=e[h];
+        bad+=v!=0;
+        if(population){lo+=(v&3)!=0;mid+=(v&7)!=0;}
+    }
+    if(population){
+        if(lo)atomicAdd(&fail4,lo);
+        if(mid)atomicAdd(&fail8,mid);
+    }
     if(population && t<3*rank){
         int any=0;
         for(int j=0;j<16;j++)any|=f[t*16+j];
@@ -121,6 +134,9 @@ __global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,
     if(!t){
         int errors=total&8191;
         scores[blockIdx.x]=errors && total!=errors?4097:errors;
+        // Thirteen bits per count accommodate all 4096 equations.
+        if(population)merit[blockIdx.x]=(static_cast<unsigned long long>(fail4)<<26)
+            |(static_cast<unsigned long long>(fail8)<<13)|errors;
     }
 }
 }
@@ -141,7 +157,7 @@ extern "C" __declspec(dllexport) int scaled_repair(signed char* data,int* result
     size_t bytes=size_t(count)*r*48;
     CHECK(cudaMemcpy(buffer,data,bytes,cudaMemcpyHostToDevice));
     CHECK(cudaEventRecord(start));
-    repair<false><<<count,512>>>(buffer,scores,r,q,sweeps,seed%r,nullptr,nullptr,0,0);
+    repair<false><<<count,512>>>(buffer,scores,r,q,sweeps,seed%r,nullptr,nullptr,0,0,nullptr);
     CHECK(cudaGetLastError());
     CHECK(cudaEventRecord(end));
     CHECK(cudaEventSynchronize(end));
@@ -152,26 +168,41 @@ extern "C" __declspec(dllexport) int scaled_repair(signed char* data,int* result
 }
 
 
-// Six deletion strata and two ordinary strata. One transfer returns the
-// winners. A zero triggers full readback so that no modular hit is lost.
+// Six deletion strata alternate objectives. Two ordinary winners and
+// one survivor at each achieved depth complete the shortlist. The public
+// score remains the exact failure count. A zero triggers full readback.
 namespace {
+constexpr int winnerCount=11;
 struct Winner { int index,score; signed char x[64*48]; };
 
-__global__ void gather(const signed char* batch,const int* scores,Winner* out,int n,int cuts,int count){
+__global__ void gather(const signed char* batch,const int* scores,const unsigned long long* merit,Winner* out,int n,int cuts,int count){
     int i=blockIdx.x,t=threadIdx.x;
     int from=i<6?i*cuts/6:cuts+(i-6)*(count-cuts)/2;
     int to=i<6?(i+1)*cuts/6:cuts+(i-5)*(count-cuts)/2;
-    __shared__ int choice[128];
-    int key=4097*4096;
-    for(int j=from+t;j<to;j+=128)key=min(key,scores[j]*4096+j);
+    if(i>=8){from=0;to=cuts;}
+    __shared__ unsigned long long choice[128];
+    unsigned long long key=~0ull;
+    for(int j=from+t;j<to;j+=128){
+        if(scores[j]==4097)continue;
+        unsigned long long quality=merit[j];
+        if(i>=8){
+            int depth=(quality>>26)?2:(quality>>13)?4:quality?8:16;
+            if(depth!=(2<<(i-8)))continue;
+        }else if(i>=6 || !(i&1))quality=scores[j];
+        key=min(key,(quality<<12)|static_cast<unsigned>(j));
+    }
     choice[t]=key;
     __syncthreads();
     for(int s=64;s;s/=2){
         if(t<s)choice[t]=min(choice[t],choice[t+s]);
         __syncthreads();
     }
-    int index=choice[0]%4096;
-    if(!t){out[i].index=index;out[i].score=choice[0]/4096;}
+    if(choice[0]==~0ull){
+        if(!t)out[i].score=4097;
+        return;
+    }
+    int index=int(choice[0]&4095);
+    if(!t){out[i].index=index;out[i].score=scores[index];}
     for(int j=t;j<n;j+=128)out[i].x[j]=batch[index*n+j];
 }
 }
@@ -185,6 +216,7 @@ extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* pl
     std::lock_guard<std::mutex> lock(gate);
     static signed char *buffer=nullptr,*input=nullptr;
     static int *scores=nullptr,*indices=nullptr;
+    static unsigned long long* merit=nullptr;
     static Winner *selected=nullptr,*host=nullptr;
     static cudaEvent_t start=nullptr,end=nullptr;
     static cudaStream_t stream=nullptr;
@@ -193,24 +225,25 @@ extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* pl
     if(!input)CHECK(cudaMalloc(&input,4096*64*48));
     if(!indices)CHECK(cudaMalloc(&indices,4096*sizeof(int)));
     if(!scores)CHECK(cudaMalloc(&scores,4096*sizeof(int)));
-    if(!selected)CHECK(cudaMalloc(&selected,8*sizeof(Winner)));
-    if(!host)CHECK(cudaMallocHost(&host,8*sizeof(Winner)));
+    if(!merit)CHECK(cudaMalloc(&merit,4096*sizeof(unsigned long long)));
+    if(!selected)CHECK(cudaMalloc(&selected,winnerCount*sizeof(Winner)));
+    if(!host)CHECK(cudaMallocHost(&host,winnerCount*sizeof(Winner)));
     if(!start)CHECK(cudaEventCreate(&start));
     if(!end)CHECK(cudaEventCreate(&end));
     int n=rank*48;
     CHECK(cudaMemcpyAsync(input,data,templates*n,cudaMemcpyHostToDevice,stream));
     CHECK(cudaMemcpyAsync(indices,plan,count*sizeof(int),cudaMemcpyHostToDevice,stream));
     CHECK(cudaEventRecord(start,stream));
-    repair<true><<<count,512,0,stream>>>(buffer,scores,rank,q,sweeps,seed%rank,input,indices,cuts,seed);
+    repair<true><<<count,512,0,stream>>>(buffer,scores,rank,q,sweeps,seed%rank,input,indices,cuts,seed,merit);
     CHECK(cudaGetLastError());
-    gather<<<8,128,0,stream>>>(buffer,scores,selected,n,cuts,count);
+    gather<<<winnerCount,128,0,stream>>>(buffer,scores,merit,selected,n,cuts,count);
     CHECK(cudaGetLastError());
     CHECK(cudaEventRecord(end,stream));
-    CHECK(cudaMemcpyAsync(host,selected,8*sizeof(Winner),cudaMemcpyDeviceToHost,stream));
+    CHECK(cudaMemcpyAsync(host,selected,winnerCount*sizeof(Winner),cudaMemcpyDeviceToHost,stream));
     CHECK(cudaStreamSynchronize(stream));
     CHECK(cudaEventElapsedTime(ms,start,end));
     for(int j=0;j<count;j++)result[j]=4097;
-    for(int i=0;i<8;i++){
+    for(int i=0;i<winnerCount;i++){
         if(host[i].score==4097)continue;
         if(!host[i].score){
             CHECK(cudaMemcpy(data,buffer,count*n,cudaMemcpyDeviceToHost));

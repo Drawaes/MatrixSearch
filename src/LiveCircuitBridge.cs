@@ -8,7 +8,7 @@ internal static unsafe partial class RankGpu
         public long PairExchanges {get;set;}
         public long CircuitCertificates {get;set;}
         public long CircuitConnections {get;set;}
-        private object CircuitSummary()=>new{CircuitRoots,PairExchanges,CircuitCertificates,CircuitConnections};
+        private object CircuitSummary()=>new{CircuitRoots,PairExchanges,CircuitCertificates,CircuitConnections,wide=WideSummary()};
 
         // Keep these witnesses apart from ordinary walk edges. Both local
         // legs and the simultaneous pair exchange must replay successfully.

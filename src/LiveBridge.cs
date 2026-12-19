@@ -18,10 +18,25 @@ internal static unsafe partial class RankGpu
         public int PolicyVersion {get;set;}
 
         private sealed record Candidate(LiveEquivalence Descriptor,byte[] Packed,long Key,byte[] Back);
-        private sealed record Prepared(Neighborhood.Survey Visit,Candidate[] Index,long Watermark);
-        private Task<Prepared>? job;
-        private Prepared? readySurvey;
-        private int cursor,orientation;
+        private sealed record Prepared(long Origin,Neighborhood.Survey Visit,Candidate[] Index,long Watermark,int Returns=0);
+        private sealed record SurveyBatch(Prepared[] Pages,double WorkerMs);
+        private enum Direction { Forward, Reverse, Alternative }
+        public sealed class SurveyRate
+        {
+            public long Batches {get;set;}
+            public long Roots {get;set;}
+            public long Last {get;set;}
+            public double Gain {get;set;}
+            public double Seconds {get;set;}
+            public double Rate=>Gain/Math.Max(.001,Seconds);
+        }
+        public SurveyRate[] SurveyRates {get;set;}=[new(),new(),new()];
+        public long SourceReturns {get;set;}
+        private Direction direction;
+        private Task<SurveyBatch>? job;
+        private SurveyBatch? readySurvey;
+        private int page,cursor,orientation,goalOrientation;
+        private double batchGain,batchMs;
         private long origin,target,scan,reversePass;
         private long nextSurvey;
         private long resolved;
@@ -82,6 +97,7 @@ internal static unsafe partial class RankGpu
                     """);
                 init.ExecuteNonQuery();
             }
+            PrepareDescents();
             reversePass=Scalar("SELECT count(*) FROM scans WHERE reverse=1 AND layers IS NOT NULL");
             legacyConnections=Scalar("SELECT count(*) FROM bridges");
             legacyPaths=Scalar("SELECT count(*) FROM paths");
@@ -126,12 +142,18 @@ internal static unsafe partial class RankGpu
             return steps.ToArray();
         }
 
+        private static int GoalOrientation(int seed,int pass)
+        {
+            int value=(int)(unchecked((uint)seed*2654435761u)&0x7fffffff);
+            return value==pass?(value^0x40000000):value;
+        }
+
         // The worker owns its WAL reader. No graph objects or writer
         // commands are shared. The live thread rechecks only later inserts.
         private static Prepared PrepareSurvey(string file,long source,int[] start,int[]? opposite,int depth,int pass,int seed)
         {
             int[] oriented=Neighborhood.Orient(start,pass);
-            ulong[]? goal=opposite==null?null:RankBinary.Pack(Neighborhood.Orient(opposite,pass));
+            ulong[]? goal=opposite==null?null:RankBinary.Pack(Neighborhood.Orient(opposite,GoalOrientation(seed,pass)));
             var visit=Neighborhood.Search(oriented,true,depth,goal,seed);
             using SqliteConnection reader=new(new SqliteConnectionStringBuilder{
                 DataSource=file,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
@@ -161,47 +183,144 @@ internal static unsafe partial class RankGpu
                 candidates.Add(new(eq,bytes,key,back));
                 unique.Add(path);
             }
-            return new(visit with{Results=unique.ToArray()},candidates.ToArray(),watermark);
+            return new(source,visit with{Results=unique.ToArray()},candidates.ToArray(),watermark);
+        }
+
+        private static Prepared Forward(long key,int[] factors,int depth,int seed,LiveEquivalence? source,bool alternative=false)
+        {
+            var visit=Neighborhood.Search(factors,false,depth,null,seed,alternative?1024:12000);
+            if(source==null)return new(key,visit,[],0);
+            // A split almost always has a cheap way home. Suppress only
+            // certified matches to this root's own endpoint. A distinct
+            // known endpoint can still complete a directed bridge.
+            List<Neighborhood.Path> exits=[];
+            List<LiveEquivalence> seen=[];
+            int returns=0;
+            foreach(var path in visit.Results){
+                var eq=new LiveEquivalence(RankBinary.Expand(path.Terms));
+                if(source.Equivalent(eq)){returns++;continue;}
+                if(seen.Any(previous=>previous.Equivalent(eq)))continue;
+                seen.Add(eq);
+                exits.Add(path);
+            }
+            return new(key,visit with{Results=exits.ToArray()},[],0,returns);
+        }
+
+        private static Prepared[] AlternativeDescents(string file,int depth)
+        {
+            using SqliteConnection reader=new(new SqliteConnectionStringBuilder{
+                DataSource=file,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+            reader.Open();
+            // Interleave old and deep entries, even when a slow batch
+            // stops early. Both queries seek partial indexes.
+            List<(long Key,long Source)> Read(string sql)
+            {
+                using var cmd=Command(reader,sql);
+                using var rows=cmd.ExecuteReader();
+                List<(long,long)> result=[];
+                while(rows.Read())result.Add((rows.GetInt64(0),rows.GetInt64(1)));
+                return result;
+            }
+            var oldest=Read("SELECT id,source FROM descent_queue INDEXED BY descent_fifo WHERE done=0 ORDER BY id LIMIT 64");
+            var deep=Read("SELECT id,source FROM descent_queue INDEXED BY descent_deep WHERE done=0 ORDER BY span DESC,id DESC LIMIT 64");
+            var inputs=oldest.Zip(deep).SelectMany(pair=>new[]{pair.First,pair.Second}).Distinct();
+            using var cmd=Command(reader,"SELECT f FROM vertices WHERE id=$p0",0L);
+            int[] Factors(long id)
+            {
+                cmd.Parameters[0].Value=id;
+                return Decode((byte[])cmd.ExecuteScalar()!);
+            }
+            Dictionary<long,LiveEquivalence> sources=[];
+            List<Prepared> pages=[];
+            long start=Stopwatch.GetTimestamp();
+            foreach(var (key,source) in inputs){
+                // Legacy paths nominate roots but cannot prove a return.
+                LiveEquivalence? eq=null;
+                if(source!=0 && !sources.TryGetValue(source,out eq))sources.Add(source,eq=new(Factors(source)));
+                pages.Add(Forward(key,Factors(key),depth,(int)(key&int.MaxValue),eq,true));
+                if(pages.Count>=2 && Stopwatch.GetElapsedTime(start).TotalMilliseconds>=80)break;
+            }
+            return pages.ToArray();
+        }
+
+        private void Launch(Direction kind,Func<Prepared[]> prepare)
+        {
+            direction=kind;
+            job=Task.Run(()=>{
+                long start=Stopwatch.GetTimestamp();
+                var pages=prepare();
+                return new SurveyBatch(pages,Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            });
+        }
+
+        private double Priority(Direction kind,bool backlog)
+        {
+            var stats=SurveyRates[(int)kind];
+            long age=SurveyRates.Sum(s=>s.Batches)-stats.Last;
+            if(stats.Batches==0)return double.PositiveInfinity;
+            if(age>=5)return 1e12+age;
+            // Generating thousands of split classes is much cheaper than
+            // exploring them. Reserve service when the queue grows.
+            if(backlog && kind==Direction.Alternative && age>=1)return 1e10+age;
+            return stats.Rate+.01*age;
         }
 
         private void ScheduleSurvey()
         {
             string file=db!.DataSource;
-            scan=target=orientation=0;
-            if(Surveys%2==0){
-                using var cmd=Query("""
-                    SELECT q.id,v.f FROM survey_queue q JOIN vertices v ON v.id=q.id
-                    WHERE q.done=0 ORDER BY q.low DESC,q.near DESC,q.r,q.id LIMIT 1
-                    """);
-                using var reader=cmd.ExecuteReader();
-                if(reader.Read()){
-                    origin=reader.GetInt64(0);
-                    int[] start=Decode((byte[])reader[1]);
-                    job=Task.Run(()=>new Prepared(Neighborhood.Explore(start,false,3),[],0));
-                    return;
-                }
+            origin=scan=target=orientation=goalOrientation=0;
+            bool backlog=Scalar("""
+                SELECT EXISTS(SELECT 1 FROM descent_queue INDEXED BY descent_fifo
+                    WHERE done=0 LIMIT 1 OFFSET 511)
+                """)!=0;
+            foreach(var kind in Enum.GetValues<Direction>().OrderByDescending(k=>Priority(k,backlog))){
+                long turn=SurveyRates[(int)kind].Batches;
+                if(kind==Direction.Forward){
+                    // Reserve one turn in four for the oldest pending root.
+                    using var cmd=Query(turn%4==3?"""
+                        SELECT id FROM survey_queue INDEXED BY survey_fifo WHERE done=0 ORDER BY id LIMIT 1
+                        """:"""
+                        SELECT id FROM survey_queue WHERE done=0 ORDER BY low DESC,near DESC,r,id LIMIT 1
+                        """);
+                    if(cmd.ExecuteScalar() is not long key)continue;
+                    origin=key;
+                    using var get=Query("SELECT f FROM vertices WHERE id=$p0",key);
+                    int[] start=Decode((byte[])get.ExecuteScalar()!);
+                    int depth=4+(int)(turn%4);
+                    Launch(kind,()=>[Forward(key,start,depth,(int)(key&int.MaxValue),null)]);
+                }else if(kind==Direction.Alternative){
+                    if(Scalar("SELECT EXISTS(SELECT 1 FROM descent_queue INDEXED BY descent_fifo WHERE done=0)")==0)
+                        continue;
+                    int depth=5+(int)(turn%4);
+                    Launch(kind,()=>AlternativeDescents(file,depth));
+                }else if(!ScheduleReverse(file))continue;
+                return;
             }
+        }
 
-            // Both members of a pair search towards one another. Rotate the
-            // partner after covering depths 3..6 and use new bases on repeats.
+        private bool ScheduleReverse(string file)
+        {
+            // Sweep the endpoints once per depth. Change both the relative
+            // basis and the partner before returning to the same source.
             var endpoints=Nodes.Where(n=>n.Rank==47).OrderBy(n=>n.Key).ToArray();
             int n=endpoints.Length;
-            if(n==0)return;
-            long cycle=reversePass/(n<=2?n:2*n);
-            int left=(int)(reversePass/2%n),right=n==1?left:(left+1+(int)(cycle/4%(n-1)))%n;
-            if(n==2)(left,right)=(0,1);
-            if(reversePass%2!=0)(left,right)=(right,left);
-            int depth=3+(int)(cycle%4);
-            int pass=orientation=(int)(cycle%int.MaxValue);
+            if(n==0)return false;
+            long cycle=reversePass/n;
+            int left=(int)(reversePass%n);
+            int right=n==1?left:(left+1+(int)((cycle%6+cycle/6)%(n-1)))%n;
+            int depth=3+(int)(cycle%6);
+            int pass=orientation=(int)(reversePass%int.MaxValue);
             int seed=1+(int)(reversePass%(int.MaxValue-1));
             long source=origin=endpoints[left].Key;
             int[] root=endpoints[left].Expand();
             int[]? opposite=null;
             if(n>1){
                 target=endpoints[right].Key;
+                goalOrientation=GoalOrientation(seed,pass);
                 opposite=endpoints[right].Expand();
             }
-            job=Task.Run(()=>PrepareSurvey(file,source,root,opposite,depth,pass,seed));
+            Launch(Direction.Reverse,()=>[PrepareSurvey(file,source,root,opposite,depth,pass,seed)]);
+            return true;
         }
 
         // a -> via is always a split/flip sequence. via -> b is either a
@@ -225,90 +344,141 @@ internal static unsafe partial class RankGpu
             Meetings+=added;
         }
 
+        private void StorePage(Prepared batch,bool finish,Queue<LiveWalk.Hit> pending)
+        {
+            var visit=batch.Visit;
+            origin=batch.Origin;
+            active=-1;
+            int id=Nodes.FindIndex(n=>n.Key==origin);
+            if(id<0)id=Resolve(RankBinary.Expand(visit.Root),-1,out _);
+            if(cursor==0 && !finish) CircuitSurvey(id,origin,visit.Root,pending);
+            if(scan==0){
+                using var begin=Query("""
+                    INSERT INTO scans(origin,target,orientation,reverse,depth,root)
+                    VALUES($p0,$p1,$p2,$p3,$p4,$p5) RETURNING id
+                    """,origin,target,orientation,visit.Reverse?1:0,visit.Depth,
+                    MemoryMarshal.AsBytes(visit.Root.AsSpan()).ToArray());
+                scan=(long)begin.ExecuteScalar()!;
+            }
+            do{
+                using var transaction=db!.BeginTransaction();
+                long before=Connections,endpoints=NewEndpoints;
+                var clock=Stopwatch.GetTimestamp();
+                using var recent=Query("SELECT id,f FROM vertices WHERE s=$p0 AND id>$p1","",batch.Watermark);
+                using var vertex=VertexInsert();
+                using var insert=Query("INSERT OR IGNORE INTO witnesses VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
+                    origin,0L,visit.Reverse?1:0,scan,Array.Empty<byte>(),Array.Empty<byte>());
+                int limit=Math.Min(cursor+(visit.Reverse?32:4),visit.Results.Length);
+                while(cursor<limit){
+                    int index=cursor++;
+                    var path=visit.Results[index];
+                    long key;
+                    bool fresh=false;
+                    byte[] back=[];
+                    if(visit.Reverse){
+                        // Keep the cold frontier on disk, outside Nodes and
+                        // the checkpoint. Recall promotes it on demand.
+                        var entry=batch.Index[index];
+                        key=entry.Key;
+                        if(key==0)key=Lookup(recent,entry.Packed,entry.Descriptor);
+                        if(key==0){
+                            key=AddVertex(vertex,path.Terms.Length,entry.Descriptor,entry.Packed);
+                            fresh=true;
+                        }
+                        back=entry.Back;
+                    }else{
+                        int[] f=RankBinary.Expand(path.Terms);
+                        if(Observe(id,f,f.Length<=47*Width))pending.Enqueue(new(2,1,f));
+                        key=resolved;
+                    }
+                    insert.Parameters[1].Value=key;
+                    insert.Parameters[4].Value=EncodeSteps(path.Steps);
+                    insert.Parameters[5].Value=back;
+                    if(insert.ExecuteNonQuery()!=0){
+                        StoredPaths++;
+                        witnessedPaths++;
+                        // Reward new structures once. Intermediate
+                        // splits count less than verified descents.
+                        batchGain+=visit.Reverse ? (fresh ? .002 : 0) : path.Terms.Length<=47 ? .25 : .01;
+                        if(!fresh)JoinWitness(key,visit.Reverse,path.Terms.Length);
+                    }
+                    if(!finish && Stopwatch.GetElapsedTime(clock).TotalMilliseconds>=1)break;
+                }
+                if(Connections>before)Nodes[id].Reward+=.5;
+                batchGain+=16*(Connections-before)+32*(NewEndpoints-endpoints);
+                transaction.Commit();
+            }while(finish && cursor<visit.Results.Length);
+            if(cursor==visit.Results.Length){
+                using var done=Query("INSERT OR IGNORE INTO surveys VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)",
+                    origin,visit.Reverse?1:0,visit.Depth,JsonSerializer.Serialize(visit.Layers),
+                    JsonSerializer.Serialize(visit.Reducible),visit.Drops,visit.Truncated?1:0);
+                done.ExecuteNonQuery();
+                using var complete=Query("""
+                    UPDATE scans SET layers=$p1,truncated=$p2 WHERE id=$p0;
+                    UPDATE survey_queue SET done=1 WHERE id=$p3;
+                    """,scan,JsonSerializer.Serialize(visit.Layers),visit.Truncated?1:0,origin);
+                complete.ExecuteNonQuery();
+            }
+        }
+
+        private void CompleteBatch(SurveyBatch batch,long round)
+        {
+            long start=Stopwatch.GetTimestamp();
+            if(direction==Direction.Alternative){
+                // Mark a root only after all its exits have been committed.
+                // Replaying a partially committed batch is idempotent.
+                using var transaction=db!.BeginTransaction();
+                using var mark=Query("UPDATE descent_queue SET done=$p1 WHERE id=$p0",0L,0);
+                foreach(var item in batch.Pages){
+                    mark.Parameters[0].Value=item.Origin;
+                    mark.Parameters[1].Value=item.Visit.Depth;
+                    mark.ExecuteNonQuery();
+                }
+                transaction.Commit();
+            }
+            foreach(var item in batch.Pages){
+                Surveys++;
+                if(item.Visit.Reverse){ReverseSurveys++;reversePass++;}
+                if(item.Visit.Truncated)Limited++;
+                Enumerated+=item.Visit.Layers.Sum();
+                Reductions+=item.Visit.Drops;
+                SourceReturns+=item.Returns;
+            }
+            var stats=SurveyRates[(int)direction];
+            stats.Batches++;
+            stats.Roots+=batch.Pages.Length;
+            stats.Last=SurveyRates.Sum(s=>s.Batches);
+            stats.Gain=.8*stats.Gain+batchGain;
+            stats.Seconds=.8*stats.Seconds+batchMs/1000+Stopwatch.GetElapsedTime(start).TotalSeconds;
+            readySurvey=null;
+            nextSurvey=round+(direction==Direction.Alternative?1:4);
+        }
+
         public void Survey(long round,bool finish,Queue<LiveWalk.Hit> pending)
         {
             if(db==null)return;
             if(job is {} task && (finish || task.IsCompleted)){
                 readySurvey=task.GetAwaiter().GetResult();
                 job=null;
-                cursor=0;
+                page=cursor=0;
+                batchGain=0;
+                batchMs=readySurvey.WorkerMs;
             }
             if(readySurvey is {} batch){
-                var visit=batch.Visit;
-                active=-1;
-                int id=Nodes.FindIndex(n=>n.Key==origin);
-                if(id<0)id=Resolve(RankBinary.Expand(visit.Root),-1,out _);
-                if(cursor==0 && !finish) CircuitSurvey(id,origin,visit.Root,pending);
-                if(scan==0){
-                    using var begin=Query("""
-                        INSERT INTO scans(origin,target,orientation,reverse,depth,root)
-                        VALUES($p0,$p1,$p2,$p3,$p4,$p5) RETURNING id
-                        """,origin,target,orientation,visit.Reverse?1:0,visit.Depth,
-                        MemoryMarshal.AsBytes(visit.Root.AsSpan()).ToArray());
-                    scan=(long)begin.ExecuteScalar()!;
+                long start=Stopwatch.GetTimestamp();
+                while(page<batch.Pages.Length){
+                    var item=batch.Pages[page];
+                    // Most alternative roots lead only home. Do not churn
+                    // the hot frontier or store empty scans for them.
+                    if(direction!=Direction.Alternative || item.Visit.Results.Length!=0)
+                        StorePage(item,finish,pending);
+                    if(cursor!=item.Visit.Results.Length)break;
+                    page++;
+                    scan=cursor=0;
+                    if(!finish && Stopwatch.GetElapsedTime(start).TotalMilliseconds>=1)break;
                 }
-                do{
-                    using var transaction=db.BeginTransaction();
-                    long before=Connections;
-                    var clock=Stopwatch.GetTimestamp();
-                    using var recent=Query("SELECT id,f FROM vertices WHERE s=$p0 AND id>$p1","",batch.Watermark);
-                    using var vertex=VertexInsert();
-                    using var insert=Query("INSERT OR IGNORE INTO witnesses VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
-                        origin,0L,visit.Reverse?1:0,scan,Array.Empty<byte>(),Array.Empty<byte>());
-                    int limit=Math.Min(cursor+(visit.Reverse?32:4),visit.Results.Length);
-                    while(cursor<limit){
-                        int index=cursor++;
-                        var path=visit.Results[index];
-                        long key;
-                        bool fresh=false;
-                        byte[] back=[];
-                        if(visit.Reverse){
-                            // Keep the cold frontier on disk, outside Nodes and
-                            // the checkpoint. Recall promotes it on demand.
-                            var entry=batch.Index[index];
-                            key=entry.Key;
-                            if(key==0)key=Lookup(recent,entry.Packed,entry.Descriptor);
-                            if(key==0){
-                                key=AddVertex(vertex,path.Terms.Length,entry.Descriptor,entry.Packed);
-                                fresh=true;
-                            }
-                            back=entry.Back;
-                        }else{
-                            int[] f=RankBinary.Expand(path.Terms);
-                            if(Observe(id,f,f.Length<=47*Width))pending.Enqueue(new(2,1,f));
-                            key=resolved;
-                        }
-                        insert.Parameters[1].Value=key;
-                        insert.Parameters[4].Value=EncodeSteps(path.Steps);
-                        insert.Parameters[5].Value=back;
-                        if(insert.ExecuteNonQuery()!=0){
-                            StoredPaths++;
-                            witnessedPaths++;
-                            if(!fresh)JoinWitness(key,visit.Reverse,path.Terms.Length);
-                        }
-                        if(!finish && Stopwatch.GetElapsedTime(clock).TotalMilliseconds>=1)break;
-                    }
-                    if(Connections>before)Nodes[id].Reward+=.5;
-                    transaction.Commit();
-                }while(finish && cursor<visit.Results.Length);
-                if(cursor==visit.Results.Length){
-                    using var done=Query("INSERT OR IGNORE INTO surveys VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)",
-                        origin,visit.Reverse?1:0,visit.Depth,JsonSerializer.Serialize(visit.Layers),
-                        JsonSerializer.Serialize(visit.Reducible),visit.Drops,visit.Truncated?1:0);
-                    done.ExecuteNonQuery();
-                    using var complete=Query("""
-                        UPDATE scans SET layers=$p1,truncated=$p2 WHERE id=$p0;
-                        UPDATE survey_queue SET done=1 WHERE id=$p3;
-                        """,scan,JsonSerializer.Serialize(visit.Layers),visit.Truncated?1:0,origin);
-                    complete.ExecuteNonQuery();
-                    Surveys++;
-                    if(visit.Reverse){ReverseSurveys++;reversePass++;}
-                    if(visit.Truncated)Limited++;
-                    Enumerated+=visit.Layers.Sum();
-                    Reductions+=visit.Drops;
-                    readySurvey=null;
-                    nextSurvey=round+64;
-                }
+                batchMs+=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if(page==batch.Pages.Length)CompleteBatch(batch,round);
             }
             if(!finish && job==null && readySurvey==null && round>=nextSurvey){
                 nextSurvey=round+128;
@@ -319,6 +489,8 @@ internal static unsafe partial class RankGpu
         private object BridgeSummary()=>new{Surveys,ReverseSurveys,Limited,Enumerated,Reductions,StoredPaths,
             Meetings,Connections,LegacyConnections=legacyConnections,LegacyPaths=legacyPaths,
             WitnessedPaths=witnessedPaths,Origin=origin,Target=target,Orientation=orientation,
+            GoalOrientation=goalOrientation,SourceReturns,Direction=direction.ToString(),
+            Forward=SurveyRates[0],Reverse=SurveyRates[1],Alternative=SurveyRates[2],
             CircuitStatus=CircuitSummary()};
     }
 }

@@ -108,23 +108,31 @@ internal static unsafe partial class RankGpu
         public List<Parent> Square48 { get; set; } = [];
         public long Square48Starts { get; set; }
 
-        // Only pure Strassen-square batches are eligible. Their feedback
-        // branches are drawn exclusively from this same batch.
-        private void KeepSquareReturns(List<Parent> samples, Action<Parent>? accepted = null)
+        // Only uninterrupted Strassen-square batches are eligible.
+        private void KeepSquareReturns(List<Parent> samples, SourceStats profile, Action<Parent> accepted)
         {
             DependencySearch? check = null;
             foreach (var sample in samples)
             {
                 if (sample.Data.Length != 48 * Width) continue;
                 int[] f = Unpack(sample);
-                if (Square48.Any(parent => Changed(Unpack(parent), f) < 3)) continue;
+                if (Square48.Any(parent => Changed(Unpack(parent), f) < 3))
+                {
+                    profile.RejectedSimilar++;
+                    continue;
+                }
                 check ??= new DependencySearch(2);
-                if (check.Analyze(f, false).Relations.Count != 0) continue;
+                if (check.Analyze(f, false).Relations.Count != 0)
+                {
+                    profile.RejectedDependent++;
+                    continue;
+                }
                 Verify(f, 2, 1);
                 if (Square48.Count >= 16) Square48.RemoveAt(0);
                 Square48.Add(sample);
                 SquareAccepted++;
-                accepted?.Invoke(sample);
+                profile.Accepted48++;
+                accepted(sample);
             }
         }
 
@@ -285,10 +293,21 @@ internal static unsafe partial class RankGpu
                 if (lane >= count || step is < 1 or > 1024 || (slot < 16) != (step <= 32))
                     throw new InvalidDataException("Invalid GPU rank-48 sample");
                 var data = early.AsSpan(slot * 48 * Width, 48 * Width);
-                if (!seen.Add(Key(data, p))) continue;
+                journal.Profile.SnapshotSlots++;
+                if (!seen.Add(Key(data, p)))
+                {
+                    journal.Profile.DuplicateSnapshots++;
+                    continue;
+                }
                 int[] f = Expand(data);
                 Verify(f, p, 1);
                 EarlyVerified++;
+                journal.Profile.VerifiedSnapshots++;
+                if (p == 2 && !journal.Independent)
+                {
+                    journal.Profile.Ineligible48++;
+                    continue;
+                }
                 if (p == 2) SquareCaptures++;
                 int[] root = seeds[lane % seeds.Length];
                 int distance = Changed(root, f);
@@ -301,7 +320,7 @@ internal static unsafe partial class RankGpu
             if (candidates.Count == 0) return;
             if (p == 2)
             {
-                KeepSquareReturns(candidates, item =>
+                KeepSquareReturns(candidates, journal.Profile, item =>
                 {
                     int pos = positions[item.Data];
                     journal.Save("square48", pos & 65535, pos >> 16, item.Data);

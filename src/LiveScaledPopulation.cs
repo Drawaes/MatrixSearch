@@ -5,7 +5,10 @@ internal static unsafe partial class RankGpu
     private sealed partial class LiveScaled
     {
         // Signed bytes in the balanced residue interval, serialized as base64.
-        public sealed record Elite(byte[] Data,int Errors,ulong Support,int Modulus);
+        public sealed record Elite(byte[] Data,int Errors,ulong Support,int Modulus)
+        {
+            public long Precision {get;init;}
+        }
         private const int Capacity=12;
 
         internal sealed class Batch(int count,int n)
@@ -22,7 +25,7 @@ internal static unsafe partial class RankGpu
         internal Batch Prepare(Lane lane,int rank,int idx,int count,int seed)
         {
             AddFamily();
-            int n=rank*48;
+            int n=rank*48,q=2<<idx;
             if(scratch==null || scratch.Plan.Length!=count || scratch.Data.Length<count*n)
                 scratch=new(count,47*48);
             var batch=scratch;
@@ -39,27 +42,59 @@ internal static unsafe partial class RankGpu
                 if(member.Data.Length!=n)throw new InvalidDataException("Scaled deletion rank mismatch");
                 MemoryMarshal.Cast<byte,sbyte>(member.Data.AsSpan()).CopyTo(batch.Data.AsSpan(n*used++,n));
             }
-            // Try a coordinated digit correction before fanning out the
-            // retained rows. Keep the unchanged parents available as well.
+            // Leave the error-count leaders intact. Give their alternative
+            // gauges, precision survivors and witness-directed repairs
+            // independent templates before fanning out the retained rows.
+            int firstDepth=used;
+            foreach(var member in lane.Depths){
+                if(used+2>=reuse)break;
+                if(member.Data.Length!=n)throw new InvalidDataException("Scaled depth rank mismatch");
+                MemoryMarshal.Cast<byte,sbyte>(member.Data.AsSpan()).CopyTo(batch.Data.AsSpan(n*used++,n));
+            }
+            int afterDepth=used,guidedIndex=-1;
+            if(used+1<reuse && lane.Failed.Count!=0 && lane.Turns%4==0){
+                var failure=lane.Failed[(int)(lane.Turns/4%lane.Failed.Count)];
+                if(failure.Data.Length==n && failure.Modulus<2*q && GuidedTemplate(failure,q,rng,lane) is {} directed){
+                    for(int j=0;j<n;j++)batch.Data[n*used+j]=(sbyte)directed[j];
+                    guidedIndex=used++;
+                }
+            }
+            for(int i=0;i<afterDepth && used+1<reuse;i++){
+                var row=batch.Data.AsSpan(n*used,n);
+                batch.Data.AsSpan(n*i,n).CopyTo(row);
+                int changed=Redistribute(row,q,rng);
+                if(changed==0)continue;
+                lane.Redistributed+=changed;
+                used++;
+            }
             if(reuse>parents){
                 int index=(int)(lane.Turns%parents);
                 var x=Array.ConvertAll(lane.Deleted[index].Data,b=>(int)(sbyte)b);
-                if(RepairDigit(x,2<<idx,(int)(lane.Turns/parents%3),rng) is {} child){
+                if(RepairDigit(x,q,(int)(lane.Turns/parents%3),rng) is {} child){
                     for(int j=0;j<n;j++)batch.Data[n*used+j]=(sbyte)child[j];
                     used++;
                     lane.Coordinated++;
-                    int q=2<<idx;
                     if(Inspect(child,q,out _,out _)==0)Enqueue(lane,child,2*q,q);
                 }
             }
-            for(int i=0;i<reuse;i++)
-                batch.Plan[i]=i%8==0?(i/8)%used:i%4==0?0:i%4==1?used-1:rng.Next(used);
+            for(int i=0;i<reuse;i++){
+                bool precision=(((6*i+5)/cuts)&1)!=0;
+                batch.Plan[i]=i%8==0?(i/8)%used:
+                    precision && firstDepth<afterDepth && i%3==0?rng.Next(firstDepth,afterDepth):
+                    i%4==0?0:i%4==1?used-1:rng.Next(used);
+            }
+            // Rows divisible by eight enter CUDA without a perturbation.
+            // Give the directed child a guaranteed intact traversal even
+            // in small batches where random draws might omit it.
+            if(guidedIndex>=0 && reuse>8)batch.Plan[8]=guidedIndex;
 
             int fresh=Math.Min(cuts-reuse,(count+7)/8);
             if(sources.Count==0)lane.SquareStarts+=cuts-reuse;
             for(int i=0;i<fresh;i++){
                 var source=sources.Count==0?(square[idx]??=Square(2<<idx)):sources[rng.Next(sources.Count)];
-                Delete(batch.Data.AsSpan(n*(used+i),n),rank,source,rng);
+                var row=batch.Data.AsSpan(n*(used+i),n);
+                Delete(row,rank,source,rng);
+                if(i%4==0)lane.Redistributed+=Redistribute(row,q,rng);
             }
             for(int i=reuse;i<cuts;i++)batch.Plan[i]=used+(i-reuse)%fresh;
             used+=fresh;
@@ -74,6 +109,7 @@ internal static unsafe partial class RankGpu
                         int t=2*rng.Next(rank/2),r=rank-t==3?3:2;
                         Start(f.Slice(t*48,r*48),r,rng);
                     }
+                    if(i%2==0)lane.Redistributed+=Redistribute(f,q,rng);
                 }
             }
             batch.Templates=used;
@@ -83,6 +119,9 @@ internal static unsafe partial class RankGpu
         // Sparse replay in the CPU trace layout. The same pass checks the
         // binary invariant, counts failures and identifies the next digit.
         internal static int Inspect(int[] x,int q,out ulong support,out int modulus)
+            =>Inspect(x,q,out support,out modulus,out _);
+
+        internal static int Inspect(int[] x,int q,out ulong support,out int modulus,out long precision)
         {
             Span<int> r=stackalloc int[4096];
             r.Clear();
@@ -97,22 +136,26 @@ internal static unsafe partial class RankGpu
                         for(int c=0;c<16;c++)r[256*a+16*b+c]-=ab*x[t+32+c];
                     }
                 }
-            int errors=0,bits=2*q;
+            int errors=0,bits=2*q,fail4=0,fail8=0;
             support=14695981039346656037UL;
             for(int h=0;h<4096;h++){
                 int v=r[h]&(2*q-1);
                 if(v==0)continue;
                 bits|=v;
+                if((v&3)!=0)fail4++;
+                if((v&7)!=0)fail8++;
                 support=unchecked((support^(uint)h)*1099511628211UL);
                 errors++;
             }
             modulus=bits&-bits;
+            precision=((long)fail4<<26)|((long)fail8<<13)|(uint)errors;
             if(modulus<2)throw new InvalidDataException("Scaled binary invariant lost");
             return errors;
         }
 
         private static void Retain(Lane lane,Elite child)
         {
+            RetainDepth(lane,child);
             var pool=lane.Deleted;
             // Limit clones with the same residual support while allowing
             // different binary derivatives on the same set of defects.
@@ -142,17 +185,18 @@ internal static unsafe partial class RankGpu
             lane.Deletions+=batch.Cuts;
             lane.Templates+=batch.Templates;
             lane.Reused+=batch.Reused;
+            for(int i=1;i<6;i+=2)lane.PrecisionStarts+=(i+1)*batch.Cuts/6-i*batch.Cuts/6;
             double reward=0;
             for(int i=0;i<batch.Scores.Length;i++){
                 int score=batch.Scores[i];
                 if(score==4097)continue;
                 bool cut=i<batch.Cuts;
-                if(score>0 && (cut?lane.Deleted.Count==Capacity && score>lane.Deleted[^1].Errors:score>=lane.Best))continue;
+                if(score>0 && !cut && score>=lane.Best)continue;
                 var row=batch.Data.AsSpan(n*i,n);
                 int[] values=new int[n];
                 for(int k=0;k<n;k++)values[k]=row[k];
                 lane.Replayed++;
-                if(Inspect(values,q,out ulong support,out int m)!=score)
+                if(Inspect(values,q,out ulong support,out int m,out long precision)!=score)
                     throw new InvalidDataException("Scaled CUDA replay mismatch");
                 bool full=HasProducts(values);
                 if(!full){
@@ -161,7 +205,7 @@ internal static unsafe partial class RankGpu
                     if(values.Length==0)throw new InvalidDataException("Empty scaled sum");
                 }
                 if(cut){
-                    if(full)Retain(lane,new(MemoryMarshal.AsBytes(row).ToArray(),score,support,m));
+                    if(full)Retain(lane,new(MemoryMarshal.AsBytes(row).ToArray(),score,support,m){Precision=precision});
                     if(score<lane.DeletionBest){
                         if(lane.DeletionBest!=4097){lane.Improvements++;reward+=.25;}
                         lane.DeletionBest=score;
@@ -177,7 +221,9 @@ internal static unsafe partial class RankGpu
             // Spend one digit per visit. Occasionally try the full joint
             // Jacobian on a retained near miss as well.
             if(lane.Pending.Count==0 && lane.Deleted.Count>0 && lane.Turns%8==0){
-                var parent=lane.Deleted[(int)((lane.Turns/8-1)%lane.Deleted.Count)];
+                long turn=lane.Turns/8-1;
+                var pool=turn%2==1 && lane.Depths.Count>0?lane.Depths:lane.Deleted;
+                var parent=pool[(int)(turn/2%pool.Count)];
                 if(parent.Modulus<2*q)
                     Enqueue(lane,Array.ConvertAll(parent.Data,b=>(int)(sbyte)b),parent.Modulus,q);
             }

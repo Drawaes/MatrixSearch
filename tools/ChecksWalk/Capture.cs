@@ -8,21 +8,23 @@ internal static unsafe partial class RankGpu
         private sealed class CaptureRun(int count)
         {
             public readonly sbyte[] Early = new sbyte[32 * 48 * Width];
-            public readonly int[] Events = new int[34 + 48 + count];
+            public readonly int[] Events = new int[34 + 48 + count + ProfileWords];
             public readonly Stats[] Stats = new Stats[count];
             private readonly sbyte[] output = new sbyte[(count + 32) * 64 * Width];
             private readonly int[] index = new int[count + 35];
 
-            public float Run(int[] f, int p, bool band, int steps, uint random, bool verify = true)
+            public float Run(int[] f, int p, bool band, int steps, uint random, bool verify = true,
+                int limit = 51, bool profile = false, bool delay = false, int seeds = 1)
             {
+                int flags = (band ? BandFlag : 0) | (profile ? ProfileFlag : 0) | (delay ? DelayFlag : 0);
                 uint* metrics = stackalloc uint[6];
                 float ms;
                 fixed (sbyte* x = Pack(f), y = output, early = Early)
                 fixed (Stats* z = Stats)
                 fixed (int* slots = index, events = Events)
                 fixed (ulong* known = DeviceKnown.Value)
-                    Require(DiscoverCapture(p, f.Length / Width, 51, steps, 1, count, 1, random, x, y, z,
-                        out ms, slots, known, p == 2 ? 48 : 0, 0, 512, metrics, band ? 1 : 0, -1, events,
+                    Require(DiscoverCapture(p, f.Length / Width / seeds, limit, steps, 1, count, seeds, random, x, y, z,
+                        out ms, slots, known, p == 2 ? 48 : 0, 0, 512, metrics, flags, -1, events,
                         early, null) == 0, "capture launch");
                 Require(index[0] == Stats.Count(x => x.Hit == 1), "capture hit count");
                 Require(Stats.All(x => x.Start + x.Splits - x.Merges == x.Rank), "capture rank accounting");
@@ -138,7 +140,7 @@ internal static unsafe partial class RankGpu
             using var json = JsonDocument.Parse(File.ReadAllBytes(path));
             var item = json.RootElement.Deserialize<GpuTransition>()!;
             uint[] moves = Replay(item);
-            string output = "tmp/R7Walk/moves.json";
+            string output = "tmp/R8Walk/moves.json";
             File.WriteAllText(output, JsonSerializer.Serialize(new { item, moves }));
             Console.WriteLine($"replayed {moves.Length} steps to {output}");
         }

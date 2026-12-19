@@ -25,7 +25,16 @@ internal static unsafe partial class RankGpu
             public int DeletionBest {get;set;}=4097;
             public int[]? Parent {get;set;}
             public List<Elite> Deleted {get;set;}=[];
+            public List<Elite> Depths {get;set;}=[];
+            public List<Obstruction> Failed {get;set;}=[];
             public List<Node> Pending {get;set;}=[];
+            public long DepthAdmissions {get;set;}
+            public long PrecisionStarts {get;set;}
+            public long Redistributed {get;set;}
+            public long Guided {get;set;}
+            public long GuidedRepairs {get;set;}
+            public long Retries {get;set;}
+            public long RetryWins {get;set;}
             public long Reused {get;set;}
             public long Admissions {get;set;}
             public long Coordinated {get;set;}
@@ -41,7 +50,12 @@ internal static unsafe partial class RankGpu
         public object Summary()=>Lanes.Select((l,i)=>new{rank=47-i/3,q=2<<(i%3),l.Trials,l.Best,l.Deletions,l.DeletionBest,l.Improvements,l.Liftable,l.Digits,
             retained=l.Deleted.Count,retainedBest=l.Deleted.Count==0?(int?)null:l.Deleted[0].Errors,
             pending=l.Pending.Count,l.Reused,l.Admissions,l.Coordinated,l.DigitRepairs,l.Obstructions,
-            l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts});
+            l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts,
+            l.DepthAdmissions,l.PrecisionStarts,l.Redistributed,l.Guided,l.GuidedRepairs,l.Retries,l.RetryWins,
+            witnesses=l.Failed.Select(w=>new{w.Modulus,rows=w.Rows.Length}),
+            depths=l.Depths.GroupBy(e=>e.Modulus).Select(g=>new{modulus=g.Key,count=g.Count(),
+                fail4=g.First().Precision>>26,fail8=i%3==0?(long?)null:(g.First().Precision>>13)&8191,
+                fail2q=g.First().Errors})});
 
         // Each pair or triple cancels over Z. Mix the three directions,
         // sharing one fibre of T and drawing from its four entries.

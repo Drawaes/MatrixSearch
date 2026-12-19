@@ -5,12 +5,40 @@ internal static unsafe partial class RankGpu
     private static void Main(string[] args)
     {
         if(args.Contains("--bridge")){
+            CheckHub();
             LiveQuotient.CheckBridges();
             return;
         }
         static void Check(bool ok,string why)
         {
             if (!ok) throw new InvalidDataException(why);
+        }
+        static void CheckHub()
+        {
+            // Rank-54 exact binary control with a broad flip neighbourhood.
+            ulong[] hub=[
+                0x002058209af7UL,0x312208000c68UL,0x0dda30029008UL,0x550200080398UL,
+                0x770090080098UL,0x018856204000UL,0x0daa74028008UL,0x010a03752002UL,
+                0xc10630a80200UL,0x01220e007417UL,0x716698000c08UL,0x011a03206365UL,
+                0x011603020501UL,0x7add10000008UL,0x01669a020400UL,0x000700010001UL,
+                0x052294028418UL,0x00025bb03057UL,0x110b00100002UL,0x055200029508UL,
+                0x110053c50064UL,0xaa00504000a8UL,0x01000d953013UL,0x02220400d148UL,
+                0x0020b8208088UL,0x101800900367UL,0xc146b8200808UL,0x0404040e1110UL,
+                0x062607951110UL,0x011101000004UL,0xa700d0481200UL,0x2202d0481288UL,
+                0x11005b551174UL,0xc1d630200a08UL,0x8802004030a8UL,0x0700940c0010UL,
+                0x872058c02220UL,0x002256207057UL,0x000a00453002UL,0xa10058c03310UL,
+                0x00b000206a08UL,0x0106039b1011UL,0x17225b551110UL,0x8502d0009a08UL,
+                0x110600980301UL,0x752290000c98UL,0x0aaa5400c008UL,0x00d030009a08UL,
+                0x812258006a08UL,0x8a225000c0a8UL,0x011203006507UL,0xa72258c03330UL,
+                0x0d0a30461000UL,0x011a03b00367UL];
+            var survey=Neighborhood.Explore(RankBinary.Expand(hub),false);
+            Check(!survey.Truncated && survey.Layers[1]==32 && survey.Reducible[1]==4 && survey.Results.Length>0,
+                "exhaustive shallow graph control");
+            var broken=survey.Results[0].Terms.ToArray();
+            broken[0]^=2;
+            try{Neighborhood.Replay(survey.Root,new(broken,survey.Results[0].Steps));throw new Exception("bad path accepted");}
+            catch(InvalidDataException){}
+            Console.WriteLine($"Graph survey layers={string.Join(',',survey.Layers)}, reduction branches={survey.Drops}.");
         }
         if(args.Contains("--layouts")){
             foreach(int rank in new[]{47,46})
@@ -77,30 +105,7 @@ internal static unsafe partial class RankGpu
         }
         Check(clone.Graph.Surveys==2 && clone.Graph.ReverseSurveys==1 && clone.Graph.StoredPaths>0,"bidirectional survey");
         clone.Graph.Dispose();
-        // Rank-54 exact binary control with a broad flip neighbourhood.
-        ulong[] hub=[
-            0x002058209af7UL,0x312208000c68UL,0x0dda30029008UL,0x550200080398UL,
-            0x770090080098UL,0x018856204000UL,0x0daa74028008UL,0x010a03752002UL,
-            0xc10630a80200UL,0x01220e007417UL,0x716698000c08UL,0x011a03206365UL,
-            0x011603020501UL,0x7add10000008UL,0x01669a020400UL,0x000700010001UL,
-            0x052294028418UL,0x00025bb03057UL,0x110b00100002UL,0x055200029508UL,
-            0x110053c50064UL,0xaa00504000a8UL,0x01000d953013UL,0x02220400d148UL,
-            0x0020b8208088UL,0x101800900367UL,0xc146b8200808UL,0x0404040e1110UL,
-            0x062607951110UL,0x011101000004UL,0xa700d0481200UL,0x2202d0481288UL,
-            0x11005b551174UL,0xc1d630200a08UL,0x8802004030a8UL,0x0700940c0010UL,
-            0x872058c02220UL,0x002256207057UL,0x000a00453002UL,0xa10058c03310UL,
-            0x00b000206a08UL,0x0106039b1011UL,0x17225b551110UL,0x8502d0009a08UL,
-            0x110600980301UL,0x752290000c98UL,0x0aaa5400c008UL,0x00d030009a08UL,
-            0x812258006a08UL,0x8a225000c0a8UL,0x011203006507UL,0xa72258c03330UL,
-            0x0d0a30461000UL,0x011a03b00367UL];
-        var survey=Neighborhood.Explore(RankBinary.Expand(hub),false);
-        Check(!survey.Truncated && survey.Layers[1]==32 && survey.Reducible[1]==4 && survey.Results.Length>0,
-            "exhaustive shallow graph control");
-        var broken=survey.Results[0].Terms.ToArray();
-        broken[0]^=2;
-        try{Neighborhood.Replay(survey.Root,new(broken,survey.Results[0].Steps));throw new Exception("bad path accepted");}
-        catch(InvalidDataException){}
-        Console.WriteLine($"Graph survey layers={string.Join(',',survey.Layers)}, reduction branches={survey.Drops}.");
+        CheckHub();
         Check(!clone.Graph.Observe(0,rotated,true),"checkpoint obstruction");
         Console.WriteLine("Graph controls passed including 48 seeds, rotations, corruption, repeated terms, recycling and resume.");
 

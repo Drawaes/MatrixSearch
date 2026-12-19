@@ -197,7 +197,8 @@ internal static unsafe partial class RankGpu
             int choice=-1;
             double high=double.NegativeInfinity;
             var random=new Random(seed);
-            if(!reduced && Selections%7==0)choice=Recall(random);
+            if(!reduced && Selections%5==0)choice=SpanStart();
+            if(choice<0 && !reduced && Selections%7==0)choice=Recall(random);
             bool recalled=choice>=0;
             for (int i=0;!recalled && i<Nodes.Count;i++)
             {

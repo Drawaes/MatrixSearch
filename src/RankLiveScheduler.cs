@@ -153,7 +153,16 @@ internal static unsafe partial class RankGpu
             int engine=Engine(verified);
             int index=2*engine+slot;
             Visits[slot]++;
+            double circuitMs=0;
             if(verified==null){
+                var wide=Walk.Graph.WideTick(round,false,Walk.Pending);
+                if(wide.Wall>0 || wide.Ms>0){
+                    circuitMs=wide.Ms;
+                    Device[0]+=wide.Ms;
+                    Wall[0]+=wide.Wall;
+                    WalkMs+=wide.Wall;
+                    Allocation.Charge(0,wide.Ms,wide.Wall,wide.Reward);
+                }
                 long bridges=Walk.Graph.Connections;
                 Walk.Graph.Survey(round,false,Walk.Pending);
                 if(Walk.Graph.Connections>bridges){
@@ -162,7 +171,7 @@ internal static unsafe partial class RankGpu
                 }
             }
             var hit=Collect(slot,round,fresh,false);
-            if(hit!=null)return (hit,0);
+            if(hit!=null)return (hit,circuitMs);
             // Credit only results produced by this engine. Concurrent QR, gauge
             // and schedule completions use the same leaders but a separate ledger.
             double previousBest=RankBest[slot];
@@ -241,7 +250,7 @@ internal static unsafe partial class RankGpu
             if(Lifts>lifts)reward+=4;
             if(hit!=null)reward+=10;
             Allocation.Charge(engine,ms,elapsed,reward);
-            return (hit,ms);
+            return (hit,ms+circuitMs);
         }
 
         public ulong[] WalkOffers {get;set;}=[];

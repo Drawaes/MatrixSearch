@@ -111,12 +111,13 @@ internal static unsafe partial class RankGpu
         internal static Survey Explore(int[] factors,bool reverse,int depth=3)
             =>Search(factors,reverse,depth,null,0);
 
-        internal static Survey Search(int[] factors,bool reverse,int depth,ulong[]? target,int seed)
+        internal static Survey Search(int[] factors,bool reverse,int depth,ulong[]? target,int seed,int budget=Limit)
         {
+            if(factors.Length%48!=0 || factors.Length>54*48 || factors.AsSpan().ContainsAnyExcept(0,1))
+                throw new InvalidDataException("Invalid neighbourhood seed");
             ulong[] root=RankBinary.Pack(factors);
             Array.Sort(root);
-            if(root.Length>54 || !root.All(Whole) || FieldResidual(factors,2).Any(v=>v!=0))
-                throw new InvalidDataException("Invalid neighbourhood seed");
+            if(!Exact(root))throw new InvalidDataException("Invalid neighbourhood seed");
             int[] layers=new int[depth+1],reducible=new int[depth+1];
             HashSet<ulong[]> seen=new(new Multiset()){root},ends=new(new Multiset());
             Queue<Path> queue=new();
@@ -133,11 +134,16 @@ internal static unsafe partial class RankGpu
                 if(target!=null)
                     for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)foreach(ulong term in target)
                         splits.Add(new(a,t,-1,Split:(ushort)Part(term,a)));
+                // Matching a third term at the source opens flips that
+                // involve more than the two halves of the split.
+                if(depth>=4 && seed!=0)
+                    for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)foreach(ulong term in root)
+                        splits.Add(new(a,t,-1,Split:(ushort)Part(term,a)));
                 if(seed!=0)new Random(seed).Shuffle(
                     System.Runtime.InteropServices.CollectionsMarshal.AsSpan(splits)[(depth==3?basis:0)..]);
                 // Narrow the starting layer on deeper passes so a broad
                 // shallow frontier does not consume the entire state budget.
-                int width=seed==0?int.MaxValue:depth switch{3=>3200,4=>1024,5=>640,_=>384};
+                int width=seed==0?int.MaxValue:depth switch{3=>3200,4=>1024,5=>512,6=>256,_=>192};
                 foreach(var split in splits){
                     if(Part(root[split.I],split.Axis)==split.Split)continue;
                     var x=Apply(root,split);
@@ -151,6 +157,7 @@ internal static unsafe partial class RankGpu
                 var x=p.Terms;
                 int d=p.Steps.Length;
                 if(d<=depth)layers[d]++;
+                int branches=int.MaxValue;
                 if(!reverse && x.Length>47 && Reductions(x) is {} moves){
                     if(d<=depth)reducible[d]++;
                     foreach(var move in moves){
@@ -161,26 +168,39 @@ internal static unsafe partial class RankGpu
                             results.Add(child);
                             if(z.Length>47 && seen.Add(z))queue.Enqueue(child);
                         }
-                        if(results.Count>=Limit){truncated=true;break;}
+                        if(results.Count>=budget || seen.Count>=budget){truncated=true;goto Full;}
                     }
-                    if(results.Count>=Limit)break;
-                    continue;
+                    // A reduction can just undo the incoming split. Keep
+                    // several fixed-rank exits as well as every direct drop.
+                    if(seed!=0)branches=4;
                 }
                 if(reverse)results.Add(p);
-                if(d>=depth || x.Length<root.Length)continue;
-                for(int i=0;i<x.Length;i++)for(int j=0;j<x.Length;j++)if(i!=j)
-                for(int a=0;a<3;a++)if(Part(x[i],a)==Part(x[j],a)){
-                    Move op=new(a,i,j);
-                    var z=Apply(x,op);
-                    // Zero legs remove terms. The reverse search only
-                    // uses reversible, fixed-rank flips after a split.
-                    if(reverse && z.Length!=x.Length || !seen.Add(z))continue;
-                    if(z.Length<x.Length){
-                        drops++;
-                        if(ends.Add(z))results.Add(new(z,[..p.Steps,op]));
-                    }else{
-                        queue.Enqueue(new(z,[..p.Steps,op]));
-                        if(seen.Count>=Limit){truncated=true;goto Full;}
+                if(d>=depth || (!reverse && x.Length<=47))continue;
+                int offset=reverse?0:(int)((uint)(seed+d*17)%x.Length);
+                for(int h=0;h<x.Length;h++){
+                    int i=(h+offset)%x.Length;
+                    for(int j=0;j<x.Length;j++)if(i!=j)
+                    for(int a=0;a<3;a++)if(Part(x[i],a)==Part(x[j],a)){
+                        Move op=new(a,i,j);
+                        var z=Apply(x,op);
+                        // Zero legs remove terms. The reverse search only
+                        // uses reversible, fixed-rank flips after a split.
+                        if(reverse && z.Length!=x.Length)continue;
+                        if(z.Length==x.Length && branches==0){
+                            if(!seen.Contains(z))truncated=true;
+                            continue;
+                        }
+                        if(!seen.Add(z))continue;
+                        if(z.Length<x.Length){
+                            drops++;
+                            Path child=new(z,[..p.Steps,op]);
+                            if(ends.Add(z))results.Add(child);
+                            if(z.Length>47)queue.Enqueue(child);
+                        }else{
+                            branches--;
+                            queue.Enqueue(new(z,[..p.Steps,op]));
+                        }
+                        if(seen.Count>=budget || results.Count>=budget){truncated=true;goto Full;}
                     }
                 }
                 continue;
