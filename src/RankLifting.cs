@@ -121,7 +121,7 @@ internal static unsafe partial class RankGpu
         return y;
     }
 
-    private static int[]? LiftField(int[] residues, int p, out int power, ConstraintPool? pool = null, bool fromMod4 = false)
+    private static int[]? LiftField(int[] residues, int p, out int power, ConstraintPool? pool = null, bool fromMod4 = false, Action<string>? publish = null)
     {
         power = 0;
         if (fromMod4 && p != 2) throw new ArgumentException("Expected a binary lift");
@@ -165,6 +165,6 @@ internal static unsafe partial class RankGpu
                 depth++;
             }
         }
-        return deep is {} d?DeepLift(d.X,p,d.M,d.Depth,ref power):null;
+        return deep is {} d?DeepLift(d.X,p,d.M,d.Depth,ref power,publish):null;
     }
 }

@@ -189,6 +189,15 @@ internal static class LiveQR
     }
 
     // Reassociate the products and reverse term order to check all 4,096 entries.
+    internal static double Replay(ReadOnlySpan<double> re,ReadOnlySpan<double> im)
+    {
+        if(re.Length!=im.Length || re.Length==0 || re.Length%48!=0)
+            throw new ArgumentException("Expected complex triples");
+        var x=new Complex[re.Length];
+        for(int i=0;i<x.Length;i++)x[i]=new(re[i],im[i]);
+        return Replay(x);
+    }
+
     private static double Replay(Complex[] x)
     {
         double total = 0;

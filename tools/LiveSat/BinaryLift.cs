@@ -2,14 +2,30 @@ using System.Numerics;
 
 internal static class BinaryLift
 {
+    internal sealed record Analysis(int[]? Lift, int[] Certificate, int Failures);
+
+    internal static int[]? Solve(int[] x, int[] target, out int conflict)
+    {
+        var analysis = Analyze(x, target);
+        conflict = analysis.Certificate.LastOrDefault(-1);
+        return analysis.Lift;
+    }
+
     // Solve J(x) h = (target - sum(x))/2 over F2 for all coefficients,
     // including zeros and products outside the current CP-SAT window.
-    internal static int[]? Solve(int[] x, int[] target, out int conflict)
+    internal static Analysis Analyze(int[] x, int[] target)
     {
         int words = (x.Length + 63) / 64;
         ulong[]?[] basis = new ulong[x.Length][];
         int[] rhs = new int[x.Length];
         ulong[] row = new ulong[words];
+        // Each pivot records the earlier pivot rows used to obtain it.
+        // Expand the dependencies only for inconsistent equations.
+        int[] source = new int[x.Length];
+        ulong[][] dependencies = new ulong[target.Length][];
+        ulong[] used = new ulong[(target.Length + 63) / 64];
+        int failures = 0;
+        int[] certificate = [];
         for (int u = 0; u < target.Length; u++)
         {
             int d = target[u];
@@ -24,6 +40,7 @@ internal static class BinaryLift
             }
             if ((d & 1) != 0) throw new InvalidDataException("Inexact binary candidate");
             d = (d >> 1) & 1;
+            Array.Clear(used);
             int w = 0;
             while (w < words)
             {
@@ -33,21 +50,39 @@ internal static class BinaryLift
                 {
                     basis[lead] = row;
                     rhs[lead] = d;
+                    source[lead] = u;
+                    dependencies[u] = used[..((u >> 6) + 1)];
                     row = new ulong[words];
                     d = 0;
                     break;
                 }
                 for (int j = w; j < words; j++) row[j] ^= pivot[j];
+                int origin = source[lead];
+                used[origin >> 6] ^= 1UL << (origin & 63);
                 d ^= rhs[lead];
             }
-            if (d != 0)
+            if (d == 0) continue;
+            failures++;
+            if (failures <= 8)
             {
-                conflict = u;
-                return null;
+                // The resulting set S satisfies XOR J[S] = 0 and XOR rhs[S] = 1.
+                List<int> cells = [u];
+                for (int i = u - 1; i >= 0; i--)
+                {
+                    if ((used[i >> 6] & (1UL << (i & 63))) == 0) continue;
+                    cells.Add(i);
+                    var previous = dependencies[i];
+                    for (int j = 0; j < previous.Length; j++) used[j] ^= previous[j];
+                }
+                if (certificate.Length == 0 || cells.Count < certificate.Length)
+                {
+                    cells.Reverse();
+                    certificate = cells.ToArray();
+                }
             }
         }
 
-        conflict = -1;
+        if (failures != 0) return new(null, certificate, failures);
         int[] result = (int[])x.Clone();
         ulong[] high = new ulong[words];
         for (int i = x.Length - 1; i >= 0; i--)
@@ -59,6 +94,6 @@ internal static class BinaryLift
             high[i >> 6] |= 1UL << (i & 63);
             result[i] += 2;
         }
-        return result;
+        return new(result, [], 0);
     }
 }

@@ -2,10 +2,10 @@
 
 Run from the repository root in PowerShell on Windows x64 with .NET 10.
 The checks use the local AlphaTensor submodule and archived CPU inputs.
-Both builds and all worker copies stay under `tmp/QSat`.
+Both builds and all worker copies stay under `tmp/TrialSat`.
 
 ```powershell
-$root = Join-Path $PWD 'tmp/QSat'
+$root = Join-Path $PWD 'tmp/TrialSat'
 function Build-SatControl([string]$project, [string]$name) {
     $obj = "$root/obj/$name/"
     dotnet build $project -c Release -m:1 --no-incremental `
@@ -24,17 +24,27 @@ Copy-Item "$worker/*" "$out/LiveSat"
 if ($LASTEXITCODE) { throw 'LiveSat controls failed' }
 & "$out/ChecksSat.exe" windows
 if ($LASTEXITCODE) { throw 'Coordinated window controls failed' }
+& "$out/ChecksSat.exe" parallel
+if ($LASTEXITCODE) { throw 'Independent clients failed' }
 ```
 
-The window controls use synthetic tensors to test simultaneous support edits,
-one-error relocation and an infeasible support constraint in F3 and F5.
+The window controls replay synthetic tensors with simultaneous low-bit
+changes, high bits outside the window, mod-4 carries and inconsistent lifts.
+They also test one-error relocation and an infeasible support constraint in
+F3 and F5. The parallel controls use three independent persistent clients.
 For a frozen checkpoint with rank-47 one-error entries in both fields, run
 the following commands with the same isolated build.
 
 ```powershell
+& "$out/ChecksSat.exe" binary "$root/checkpoint.json" 3000
 & "$out/ChecksSat.exe" snapshot "$root/checkpoint.json" 8 3000
 & "$out/ChecksSat.exe" diversity "$root/checkpoint.json"
 ```
+
+`binary` replays rank-47 graph vertices, checks each obstruction certificate
+against the full Jacobian, and verifies returned graph variants independently.
+Failure counts depend on the equation order. Class indices refer to the
+checkpoint's rank-47 vertices, with -1 for a variant matching none of them.
 
 `snapshot` tests up to eight one-error entries and one other archive entry
 per field with a 3,000 ms budget. It verifies each result on matrix units.
@@ -45,7 +55,8 @@ factor matrices. Equal counts leave basis equivalence undecided.
 field, ignoring product order and nonzero coefficient values.
 
 The timeout test runs a separate copy of the checks executable as a stalled
-worker. A second request tests rejection of a forged mod-4 witness.
+worker. Further requests test rejection of a forged mod-4 witness and an
+invalid binary graph variant.
 
 ```powershell
 $hang = "$root/hang"

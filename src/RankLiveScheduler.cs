@@ -3,19 +3,29 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    [LibraryImport("matrix_discovery",EntryPoint="polish_regularized")]
-    private static partial int PolishRegularized(double* data,double* stats,int rank,int count,int steps,
-        int history,out float ms,double lambda);
+    [LibraryImport("matrix_discovery",EntryPoint="polish_matched")]
+    private static partial int PolishMatched(double* data,double* stats,int rank,int count,int steps,
+        int history,out float ms,double fraction);
+
+    private static readonly string[] OrbitLayouts=["SkewS3","Split","Cycle","Skew","SplitS3",
+        "C5","C15","D5","A4","S4","Q8","D4","Z2^3"];
+
+    private static string OrbitLabel(long visit,int rank)
+    {
+        int group=(int)(visit%OrbitLayouts.Length);
+        string suffix=visit/OrbitLayouts.Length%2==0?"":"Alt";
+        return $"{OrbitLayouts[group]}{suffix}-{rank}";
+    }
 
     private sealed partial class LiveState
     {
-        private static readonly string[] Engines=["walk","defect","polish","orbit","als"];
+        private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex"];
         public LiveAllocation Allocation {get;set;}=new();
         private static readonly int[] Caps=[..NormLimits,4096];
         public int? ScheduleRound {get;set;}
-        public double[] Device {get;set;}=new double[10];
-        public double[] Wall {get;set;}=new double[5];
-        public long[] Batches {get;set;}=new long[10];
+        public double[] Device {get;set;}=new double[12];
+        public double[] Wall {get;set;}=new double[6];
+        public long[] Batches {get;set;}=new long[12];
         public long[] Repairs {get;set;}=new long[3];
         public int[] RepairBest {get;set;}=[4097,4097,4097];
         public long RepairRequests {get;set;}
@@ -45,7 +55,16 @@ internal static unsafe partial class RankGpu
 
         private void InitializeSchedule(Candidate[][] population,int round){
             Walk.InitializeGraph();
+            Walk.Graph.Open(directory);
             Walk.Graph.Import(directory);
+            if(Device.Length==10 && Batches.Length==10 && Wall.Length==5 && Allocation.Targets.Length==5){
+                Device=[..Device,0,0];
+                Batches=[..Batches,0,0];
+                Wall=[..Wall,0];
+                Allocation=new();
+            }
+            if(Device.Length!=12 || Batches.Length!=12 || Wall.Length!=6 || Allocation.Targets.Length!=6)
+                throw new InvalidDataException("Inconsistent live allocation dimensions");
             if(Allocation.FirstRound==null){
                 Allocation.FirstRound=round;
                 if(RepairBest[2]!=0)RepairBest[2]=4097;
@@ -67,6 +86,7 @@ internal static unsafe partial class RankGpu
 
         private double Remember(int slot,IEnumerable<Candidate> fresh,int engine=-1){
             double improvement=0;
+            Candidate? winner=null;
             foreach(var c in fresh){
                 double ratio=NormRatio(c.Factors);
                 if(!double.IsFinite(c.Loss)||!(ratio<=4096))continue;
@@ -76,7 +96,7 @@ internal static unsafe partial class RankGpu
                         if(Leaders[k] is {} old && old.Loss>0){
                             double gain=1-c.Loss/old.Loss;
                             if(engine>=0 && gain>=1e-6)Allocation.TierRecords[engine]++;
-                            improvement=Math.Max(improvement,gain);
+                            if(gain>improvement){improvement=gain;winner=c;}
                         }
                         Leaders[k]=c;
                         BoundedWins[slot]++;
@@ -84,6 +104,7 @@ internal static unsafe partial class RankGpu
                 }
                 if(c.Loss<RankBest[slot]){RankBest[slot]=c.Loss;Records[slot]++;}
             }
+            if(winner!=null)Allocation.Attribute(winner,engine,improvement);
             return improvement;
         }
 
@@ -131,7 +152,7 @@ internal static unsafe partial class RankGpu
             int first=fresh.Count;
             double reward=0;
             long lifts=Lifts;
-            Candidate[] parents=engine is 2 or 4 || refine[slot]==null || recovery[slot]==null || explore[slot]==null?
+            Candidate[] parents=engine is 2 or 4 or 5 || refine[slot]==null || recovery[slot]==null || explore[slot]==null?
                 Parents(slot,population):[];
             Launch(slot,seed,parents,verified==null && slot==0);
             var watch=Stopwatch.StartNew();
@@ -140,23 +161,19 @@ internal static unsafe partial class RankGpu
                 case 0:{
                     double before=Walk.KernelMs;
                     var graph=Walk.Graph;
-                    long classes=graph.NewEndpoints,descents=graph.FreshDescents,edges=graph.FreshExits;
+                    long classes=graph.NewEndpoints,descents=graph.FreshDescents;
+                    if(Walk.Batches%4==1)FeedWalk(seed);
                     var x=Walk.Step(seed,16384,out int p);
                     ms=Walk.KernelMs-before;
                     WalkMs+=watch.Elapsed.TotalMilliseconds;
                     hit=Lift(x,p,48);
-                    reward=2*(graph.NewEndpoints-classes)+.05*(graph.FreshDescents-descents)+.005*(graph.FreshExits-edges);
+                    reward=2*(graph.NewEndpoints-classes)+.02*(graph.FreshDescents-descents);
                     break;
                 }
                 case 1:{
                     long step=Projections[slot]++;
                     int p=Prime(step);
-                    if(Batches[index]%12==0){
-                        int modulus=ModularVisits[slot]++%2==0?5:101;
-                        var y=Modular.Step(rank,modulus,seed);
-                        if(!FieldResidual(y,modulus).Any(v=>v!=0))hit=Lift(y,modulus,verified??48);
-                        else if(HasProducts(y))Defect.Seed(y,modulus);
-                    }
+                    if(Batches[index]%12==0)StartModular(slot,seed);
                     double before=Defect.KernelMs;
                     int[]? x;
                     // The consumed buffer stays immutable while the producer
@@ -164,7 +181,7 @@ internal static unsafe partial class RankGpu
                     Defect.BeforeScore=()=>PrefetchDefect(settings.Seed,verified,slot);
                     try { x=Defect.Step(p,rank,ProposalSeed(settings.Seed,slot,step),8192); }
                     finally { Defect.BeforeScore=null; }
-                    reward=Allocation.Measure(Defect.Pools.Single(s=>s.P==p && s.Rank==rank));
+                    reward=Defect.MeasureCompleted(Allocation.Measure);
                     ms=Defect.KernelMs-before;
                     DefectMs+=watch.Elapsed.TotalMilliseconds;
                     hit??=Lift(x,p,verified??48);
@@ -174,8 +191,7 @@ internal static unsafe partial class RankGpu
                     ms=Polish(slot,round,seed,parents,fresh);
                     break;
                 case 3:{
-                    string[] names=["SkewS3","Split","Cycle","Skew","SplitS3"];
-                    string label=$"{names[OrbitBatches[slot]++%names.Length]}-{rank}";
+                    string label=OrbitLabel(OrbitBatches[slot]++,rank);
                     if(!templates.TryGetValue(label,out var t))templates[label]=t=LiveTemplate.Read(label,rank);
                     double[] parent=OrbitLeaders.GetValueOrDefault(label)??t.Seed;
                     var endpoint=t.Search(NormRatio(parent)<=4096?parent:t.Seed,seed);
@@ -187,6 +203,9 @@ internal static unsafe partial class RankGpu
                     }else NormRejects++;
                     break;
                 }
+                case 5:
+                    ms=GpuExplore(slot,round,seed,parents,fresh,out hit);
+                    break;
                 default:
                     ms=Generate(slot,round,seed,h,parents,fresh);
                     break;
@@ -210,6 +229,23 @@ internal static unsafe partial class RankGpu
             if(hit!=null)reward+=10;
             Allocation.Charge(engine,ms,elapsed,reward);
             return (hit,ms);
+        }
+
+        public ulong[] WalkOffers {get;set;}=[];
+        private void FeedWalk(int seed)
+        {
+            foreach(var pool in Defect.Pools){
+                if(pool.P is not (3 or 5) || Walk.Offers.Any(o=>o.P==pool.P))continue;
+                var entries=pool.Archive.Where(e=>e.Trap).ToArray();
+                for(int i=0;i<entries.Length;i++){
+                    var entry=entries[(int)(((long)seed+i)%entries.Length)];
+                    ulong key=(ulong)pool.P;
+                    foreach(byte v in entry.Factors)key=unchecked((key^v)*1099511628211UL);
+                    if(WalkOffers.Contains(key))continue;
+                    WalkOffers=[..WalkOffers.TakeLast(255),key];
+                    if(Walk.Offer(pool.P,Array.ConvertAll(entry.Factors,b=>(int)b)))break;
+                }
+            }
         }
 
         private static void Scatter(Span<double> f,Candidate? basis,Random random,double noise){
@@ -267,10 +303,10 @@ internal static unsafe partial class RankGpu
                 initial[i]=Loss(f);
             }
             double ms=0;
-            double last=(Batches[4+slot]%3) switch{0=>1e-6,1=>1e-8,_=>1e-10};
+            bool plain=Batches[4+slot]%6==5;
             fixed(double* a=data,b=stats){
-                foreach(double lambda in new[]{1e-5,last}){
-                    int rc=PolishRegularized(a,b,rank,count,64,1,out float elapsed,lambda);
+                foreach(double fraction in new[]{.01,.001}){
+                    int rc=PolishMatched(a,b,rank,count,128,1,out float elapsed,plain?0:fraction);
                     if(rc!=0)throw new InvalidOperationException($"CUDA L-BFGS error {rc}");
                     ms+=elapsed;
                     for(int i=0;i<count;i++){
@@ -279,28 +315,32 @@ internal static unsafe partial class RankGpu
                             throw new InvalidDataException("L-BFGS initial loss mismatch");
                         initial[i]=end;
                     }
+                    Retain();
                 }
             }
             Polished[slot]+=count;
             PolishMs+=ms;
-            HashSet<int> winners=[];
-            foreach(int cap in Caps){
-                int best=-1;
-                for(int i=0;i<count;i++){
-                    if(best>=0 && initial[i]>=initial[best])continue;
-                    if(NormRatio(data.AsSpan(i*n,n))<=cap)best=i;
-                }
-                if(best>=0)winners.Add(best);
-            }
-            foreach(int i in winners){
-                Candidate? parent=parents.Length==0?null:parents[i%parents.Length];
-                var result=Make(data.AsSpan(i*n,n).ToArray(),round,parent,"regularized GPU L-BFGS");
-                if(!double.IsFinite(result.Loss)||Math.Abs(result.Loss-initial[i])>1e-9*(1+initial[i]))
-                    throw new InvalidDataException("L-BFGS replay mismatch");
-                if(result.Loss<(parent?.Loss??double.MaxValue))Improvements[slot]++;
-                fresh.Add(result);
-            }
             return ms;
+
+            void Retain(){
+                HashSet<int> winners=[];
+                foreach(int cap in Caps){
+                    int best=-1;
+                    for(int i=0;i<count;i++){
+                        if(best>=0 && initial[i]>=initial[best])continue;
+                        if(NormRatio(data.AsSpan(i*n,n))<=cap)best=i;
+                    }
+                    if(best>=0)winners.Add(best);
+                }
+                foreach(int i in winners){
+                    Candidate? parent=parents.Length==0?null:parents[i%parents.Length];
+                    var result=Make(data.AsSpan(i*n,n).ToArray(),round,parent,"regularized GPU L-BFGS");
+                    if(!double.IsFinite(result.Loss)||Math.Abs(result.Loss-initial[i])>1e-9*(1+initial[i]))
+                        throw new InvalidDataException("L-BFGS replay mismatch");
+                    if(result.Loss<(parent?.Loss??double.MaxValue))Improvements[slot]++;
+                    fresh.Add(result);
+                }
+            }
         }
     }
 }

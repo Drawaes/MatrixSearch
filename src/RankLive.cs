@@ -46,19 +46,22 @@ internal static unsafe partial class RankGpu
         private readonly Dictionary<string,LiveQR.Session>[] sessions=[new(),new()];
         private readonly Task<RefinementResult>?[] refine=new Task<RefinementResult>?[2];
         private readonly Task<Recovery>?[] recovery=new Task<Recovery>?[2];
-        private Task<SatResult>? sat;
+        private readonly Task<SatResult>?[] sat=new Task<SatResult>?[3];
         private string directory="";
-        private readonly LiveSatClient solver=new();
-        public void Dispose()=>solver.Dispose();
+        private readonly LiveSatClient[] solvers=[new(),new(),new()];
+        public void Dispose(){
+            Walk.Graph.Dispose();
+            foreach(var solver in solvers)solver.Dispose();
+        }
         private const string AuditRoot="results/discovery-audit";
         private const int Steps=768;
         private sealed record RefinementResult(string Key,Stream Value,Candidate? Parent,int[]? Proof);
         private sealed record Recovery(double[] Refined,Candidate Parent,int[]? Exact);
-        private sealed record SatResult(int P,int[] Values,int Original,int Errors,bool Changed);
+        private sealed record SatResult(int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants);
 
         public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         public object Summary()=>new{
-            scheduler=ScheduleSummary(),complex=ComplexSummary(),modularOrbits=Modular.Summary(),FirstRound,Imported,rankOrder=new[]{47,46},Visits,Elapsed,Polished,Improvements,PolishMs,
+            research=ResearchSummary(),scheduler=ScheduleSummary(),complex=ComplexSummary(),modularOrbits=Modular.Summary(),FirstRound,Imported,rankOrder=new[]{47,46},Visits,Elapsed,Polished,Improvements,PolishMs,
             Iterations,Starts,ScheduleTrials,ScheduleGains,GaugeTrials,Projections,WalkMs,DefectMs,Lifts,ModularHits,
             SatRuns,SatGains,SatFailures,SatBest,NumericalFailures,LastFailure,Records,OrbitBatches,OrbitMs,CatalogImports,
             orbitRelative=OrbitLeaders.ToDictionary(k=>k.Key,k=>Math.Sqrt(Loss(k.Value))/8),
@@ -145,12 +148,13 @@ internal static unsafe partial class RankGpu
                 return null;
             }
             Lifts++;
-            var proof=LiftField(x,p==4?2:p,out _,fromMod4:p==4);
+            var proof=LiftField(x,p==4?2:p,out _,fromMod4:p==4,publish:Publish);
             if(proof!=null&&!Exact(proof))throw new InvalidDataException("Bad lift");
             return proof;
         }
 
         private int[]? Collect(int slot,int round,List<Candidate> candidates,bool finish){
+            if(CollectResearch(slot,finish) is {} found)return found;
             if(CollectExploration(slot,round,candidates,finish) is {} exact)return exact;
             if(refine[slot] is {} q && (finish||q.IsCompleted)){
                 refine[slot]=null;
@@ -186,23 +190,34 @@ internal static unsafe partial class RankGpu
                     }
                 }catch(ArithmeticException e){NumericalFailures++;Failure(e);}
             }
-            if(slot==0 && sat is {} task && (finish||task.IsCompleted)){
-                sat=null;
+            if(slot==0)for(int j=0;j<sat.Length;j++){
+                if(sat[j] is not {} task || (!finish&&!task.IsCompleted))continue;
+                sat[j]=null;
                 SatResult result;
                 try{result=task.GetAwaiter().GetResult();}
                 catch(Exception e)when(e is IOException or TimeoutException or JsonException){
-                    SatFailures++;Failure(e);return null;
+                    SatFailures++;Failure(e);continue;
                 }
                 SatRuns++;
                 int index=Array.IndexOf(Primes,result.P);
                 Repairs[index]++;
                 if(result.P!=2 || result.Changed)RepairBest[index]=Math.Min(result.Errors,RepairBest[index]);
                 if(result.P==3)SatBest=Math.Min(result.Errors,SatBest??4097);
-                if(!result.Changed)return null;
+                foreach(var variant in result.Variants){
+                    BinaryVariants++;
+                    if(Walk.Graph.Observe(-1,variant,true) && Lift(variant,2,48) is {} proof)return proof;
+                }
+                if(!result.Changed)continue;
                 if(result.Errors<result.Original)SatGains++;
                 else if(result.Errors==result.Original)RepairTies[index]++;
-                if(result.Errors==0)return Lift(result.Values,result.P==2?4:result.P,48);
-                if(result.P!=2 && HasProducts(result.Values))Defect.Seed(result.Values,result.P);
+                if(result.Errors==0){
+                    if(Lift(result.Values,result.P==2?4:result.P,48) is {} repaired)return repaired;
+                    continue;
+                }
+                if(result.P!=2 && HasProducts(result.Values)){
+                    Defect.Seed(result.Values,result.P);
+                    if(result.Errors==1 && !Walk.Offers.Any(o=>o.P==result.P))Walk.Offer(result.P,result.Values);
+                }
             }
             return null;
         }
@@ -211,8 +226,9 @@ internal static unsafe partial class RankGpu
         public long[] RepairTies {get;set;}=new long[3];
         public long[] TrapRepairs {get;set;}=new long[3];
 
-        private void RepairWindow(int seed){
-            int prime=Primes[RepairRequests++%Primes.Length];
+        public long BinaryVariants {get;set;}
+        private void RepairWindow(int seed,int index){
+            int prime=Primes[index];
             int[] x;
             if(prime==2){
                 x=Walk.Graph.RepairParent(seed);
@@ -222,18 +238,20 @@ internal static unsafe partial class RankGpu
                 if(all.Length==0)return;
                 var diverse=all.Where(e=>!e.Trap).Take(12).ToArray();
                 var traps=all.Where(e=>e.Trap).Take(6).ToArray();
-                var entry=traps.Length>0 && RepairRequests%2==0?traps[seed%traps.Length]:
+                var entry=traps.Length>0 && Repairs[index]%5==0?traps[seed%traps.Length]:
                     diverse.Length==0?all[0]:diverse[seed%diverse.Length];
                 if(entry.Trap)TrapRepairs[Array.IndexOf(Primes,prime)]++;
                 x=Array.ConvertAll(entry.Factors,b=>(int)b);
             }
-            sat=Task.Run(()=>{
+            RepairRequests++;
+            var solver=solvers[index];
+            sat[index]=Task.Run(()=>{
                 int m=prime==2?4:prime;
                 int errors=FieldResidual(x,m).Count(v=>v!=0);
                 var y=solver.Repair(x,prime,seed,3000);
                 bool changed=!x.AsSpan().SequenceEqual(y);
                 int after=changed?FieldResidual(y,m).Count(v=>v!=0):errors;
-                return new SatResult(prime,y,errors,after,changed);
+                return new SatResult(prime,y,errors,after,changed,solver.TakeBinaryVariants());
             });
         }
 
@@ -253,7 +271,9 @@ internal static unsafe partial class RankGpu
         }
 
         private void Launch(int slot,int seed,Candidate[] parents,bool allowSat){
-            if(allowSat && sat==null)RepairWindow(seed);
+            if(allowSat)for(int i=0;i<sat.Length;i++)
+                if(sat[i]==null)RepairWindow(seed^(i*0x1ab23c7),i);
+            StartResearch(slot,seed);
             if(parents.Length==0)return;
             StartExploration(slot,seed^0x29be71d,parents);
             int rank=47-slot;
@@ -316,7 +336,7 @@ internal static unsafe partial class RankGpu
             List<int[]> proofs=[];
             for(int slot=0;slot<2;slot++){
                 List<Candidate> last=[];
-                if(Collect(slot,round,last,true) is {} proof)proofs.Add(proof);
+                while(Collect(slot,round,last,true) is {} proof)proofs.Add(proof);
                 foreach(var c in last){
                     if(Reconstruct(c.Factors) is {} exact && Exact(exact))proofs.Add(exact);
                 }

@@ -10,7 +10,7 @@ internal static unsafe partial class RankGpu
         if (args.Contains("--legacy"))
         {
             Discovery(["--walks", "16", "--steps", "128", "--rounds", "1", "--batch", "8",
-                "--checkpoint", "tmp/QWalk/absent.json", "--out", "tmp/QWalk/legacy"]);
+                "--checkpoint", "tmp/TrialWalk/absent.json", "--out", "tmp/TrialWalk/legacy"]);
             return;
         }
         LiveWalk.Controls(args.Length == 0 ? 64 : int.Parse(args[0]), args.Length < 2 ? 12 : int.Parse(args[1]));
@@ -229,6 +229,7 @@ internal static unsafe partial class RankGpu
 
         public static void Controls(int count, int batches)
         {
+            DependencyControl();
             foreach (int p in new[] { 0, 3, 5, 7 })
             {
                 MathControl(p, true, false);
@@ -243,19 +244,20 @@ internal static unsafe partial class RankGpu
             var state = JsonSerializer.Deserialize<LiveWalk>("""{"Batches":0,"KernelMs":7}""")!;
             for (int i = 0; i < batches; i++)
             {
+                long segments = state.Segments;
                 double previous = state.KernelMs;
                 long flips = state.Flips, known = state.Known, scored = state.Scored, reinforced = state.Reinforced;
                 var watch = Stopwatch.StartNew();
                 int[]? result = state.Step(7919 + i, count, out int prime);
                 watch.Stop();
-                Console.WriteLine($"batch={i} route={Schedule[i % Schedule.Length]} count={count} gpu={state.KernelMs - previous:F2} wall={watch.Elapsed.TotalMilliseconds:F2} flips={state.Flips - flips} known={state.Known - known} scored={state.Scored - scored} reinforced={state.Reinforced - reinforced} novel={state.Hits.Count}");
-                Require(state.Segments == 4 * (i + 1) && state.KernelMs > previous, "segment accounting");
+                Console.WriteLine($"batch={i} route={Schedule[i % Schedule.Length]} count={count} gpu={state.KernelMs - previous:F2} wall={watch.Elapsed.TotalMilliseconds:F2} steps={state.LastSteps} ceiling={state.LastLimit} descent={state.LastDescent} flips={state.Flips - flips} known={state.Known - known} scored={state.Scored - scored} reinforced={state.Reinforced - reinforced} novel={state.Hits.Count}");
+                Require((state.Segments - segments) * 1024 == state.LastSteps && state.KernelMs > previous, "segment accounting");
                 if (i == 0) Require(state.Scored > 2 && state.Reinforced > 0, "binary feedback");
                 int id = 0;
                 while (result != null)
                 {
                     int? failures = prime == 2 ? RankBinary.Obstructions(result, 4, out _, out _) : null;
-                    string path = $"tmp/QWalk/return-{count}-{i}-{id++}.json";
+                    string path = $"tmp/TrialWalk/return-{count}-{i}-{id++}.json";
                     File.WriteAllText(path, JsonSerializer.Serialize(new { p = prime, factors = result, failures }));
                     Console.WriteLine($"return={path} rank={result.Length / Width} p={prime} failures={failures}");
                     if (state.Pending.Count == 0) break;
@@ -263,6 +265,7 @@ internal static unsafe partial class RankGpu
                 }
                 state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
             }
+            Console.WriteLine(JsonSerializer.Serialize(new { state.Reduction, state.DepthBatches, state.ChartStarts, state.LaurentStarts, state.DistinctReturns }));
             Console.WriteLine(JsonSerializer.Serialize(state.Graph.Summary()));
         }
     }

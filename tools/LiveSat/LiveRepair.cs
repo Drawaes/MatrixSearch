@@ -4,22 +4,36 @@ using Google.OrTools.Sat;
 internal static class LiveRepair
 {
     // Requests have three little-endian Int32s and one byte per coefficient.
-    // Only the fixed-size coefficient vector goes to stdout.
+    // Wire field -2 opts into an F2 reply followed by a byte count and
+    // up to four verified low-bit vectors. Ordinary field codes retain the
+    // fixed-size response for existing callers.
     internal static int Serve()
     {
         using var input = new BinaryReader(Console.OpenStandardInput());
         using var output = Console.OpenStandardOutput();
+        var binary = new BinaryRepair();
         try
         {
             while (true)
             {
                 int p = input.ReadInt32(), seed = input.ReadInt32(), budget = input.ReadInt32();
+                bool extended = p == -2;
+                if (extended) p = 2;
                 byte[] bytes = new byte[47 * 48];
                 input.BaseStream.ReadExactly(bytes);
                 if (p is not (2 or 3 or 5) || budget <= 0 || bytes.Any(v => v >= p))
                     throw new InvalidDataException("Invalid LiveSat request");
-                var x = Search(Array.ConvertAll(bytes, v => (int)v), p, seed, budget);
+                var original = Array.ConvertAll(bytes, v => (int)v);
+                List<int[]> variants = [];
+                var x = p == 2
+                    ? binary.Search(original, Target, Residual(original, 2), new Random(seed), Stopwatch.StartNew(), budget, variants)
+                    : SearchOdd(original, p, seed, budget);
                 output.Write(Array.ConvertAll(x, v => checked((byte)v)));
+                if (extended)
+                {
+                    output.WriteByte(checked((byte)variants.Count));
+                    foreach (var y in variants) output.Write(Array.ConvertAll(y, v => checked((byte)v)));
+                }
                 output.Flush();
             }
         }
@@ -46,42 +60,31 @@ internal static class LiveRepair
         return d;
     }
 
-    internal static int[] Search(int[] original, int p, int seed, int budget)
+    private static int[] SearchOdd(int[] original, int p, int seed, int budget)
     {
         var watch = Stopwatch.StartNew();
         var rng = new Random(seed);
         int[] current = original;
         int[] residual = Residual(current, p);
-        int score = residual.Count(d => d != 0), conflict = -1;
-        if (p != 2 && score > 1 && budget >= 250)
+        int score = residual.Count(d => d != 0);
+        if (score == 1 && budget > 15) return Plateau(current, residual, p, rng, watch, budget);
+        if (score > 1 && budget >= 250)
         {
             (current, score) = Basis.Change(current, score, rng, p, y => Residual(y, p).Count(d => d != 0));
             residual = Residual(current, p);
             if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid basis change");
         }
         int round = 0;
-        while (true)
+        while (score > 1 && watch.ElapsedMilliseconds + 15 < budget)
         {
-            if (p != 2 && score == 1 && watch.ElapsedMilliseconds + 15 < budget)
-                return Plateau(current, residual, p, rng, watch, budget);
-            if (score == 0 && conflict == -1)
-            {
-                if (p != 2) break;
-                if (BinaryLift.Solve(current, Target, out conflict) is { } lifted)
-                {
-                    if (Audit.Check("live", lifted, 4) != 0) throw new InvalidDataException("Invalid mod-4 lift");
-                    return lifted;
-                }
-            }
-            if (watch.ElapsedMilliseconds + 15 >= budget) break;
             var errors = Enumerable.Range(0, 4096).Where(u => residual[u] != 0).ToArray();
             rng.Shuffle(errors);
-            int focus = errors.Length == 0 ? conflict : errors[0];
+            int focus = errors[0];
             int size = rng.Next(8, 13);
             // For noisy odd-field starts, spend up to a fifth of the budget on
             // linear slices. Each varies one coordinate in all selected products.
             int slice = -1;
-            if (p != 2 && score > 1 && watch.ElapsedMilliseconds < budget / 5)
+            if (watch.ElapsedMilliseconds < budget / 5)
             {
                 int axis = rng.Next(3);
                 slice = axis * 16 + (focus >> (8 - axis * 4) & 15);
@@ -94,19 +97,21 @@ internal static class LiveRepair
             if (candidate == null) continue;
             var next = Residual(candidate, p);
             int count = next.Count(d => d != 0);
-            if ((p == 2 ? count != 0 : count >= score) || Audit.Check("live", candidate, p) != count)
+            if (count >= score || Audit.Check("live", candidate, p) != count)
                 throw new InvalidDataException("Invalid CP-SAT assignment");
             current = candidate;
             residual = next;
             score = count;
-            conflict = -1;
         }
-        return p == 2 ? original : current;
+        return current;
     }
 
     private static int[] Plateau(int[] x, int[] residual, int p, Random rng, Stopwatch watch, int budget)
     {
         var neighbors = Deletion.Neighbors(x, residual, p, rng);
+        // Repeated deletions with identical incidence counts are poor seeds.
+        // Keep a bounded coordinated and exact probe on the original parent.
+        if (neighbors.Count == 0) budget = Math.Min(budget, Math.Max(200, budget / 4));
         // Prefer sparse neighborhoods without always visiting the same deletion.
         int[] best = neighbors.Take(4).MinBy(y => y.Count(v => v != 0)) ?? x;
         int[] current = best;
@@ -215,7 +220,6 @@ internal static class LiveRepair
         int p = window.P, radius = p / 2, score = patch.Score;
         var model = new CpModel();
         var vars = new IntVar[window.Start.Length];
-        List<ILiteral> changes = [];
         var changed = patch.Terms.Select(_ => new List<ILiteral>()).ToArray();
         var editable = patch.Editable;
         int Signed(int v) => v > radius ? v - p : v;
@@ -244,23 +248,14 @@ internal static class LiveRepair
                 }
                 var present = model.NewBoolVar("");
                 active.Add(present);
-                if (p == 2)
-                {
-                    vars[i] = present;
-                    changes.Add(value == 0 ? present : present.Not());
-                }
-                else
-                {
-                    var v = vars[i] = model.NewIntVar(-radius, radius, "");
-                    model.Add(v != 0).OnlyEnforceIf(present);
-                    model.Add(v == 0).OnlyEnforceIf(present.Not());
-                    model.AddHint(v, Signed(value));
-                    if (editable != null) changed[i / 48].Add(value == 0 ? present : present.Not());
-                }
+                var v = vars[i] = model.NewIntVar(-radius, radius, "");
+                model.Add(v != 0).OnlyEnforceIf(present);
+                model.Add(v == 0).OnlyEnforceIf(present.Not());
+                model.AddHint(v, Signed(value));
+                if (editable != null) changed[i / 48].Add(value == 0 ? present : present.Not());
             }
             if (!fixedNonzero && (patch.Slice < 0 || !OtherNonzero(window.Start, leg[0]))) model.AddBoolOr(active);
         }
-        if (p == 2 && score == 0) model.AddBoolOr(changes);
         if (editable != null)
         {
             List<BoolVar> touched = [];
@@ -283,22 +278,7 @@ internal static class LiveRepair
             int rhs = window.Target[u];
             if (row.Count == 0)
             {
-                if (rhs != 0 && (++fixedErrors >= score || p == 2)) return null;
-                continue;
-            }
-            if (p == 2)
-            {
-                List<ILiteral> parity = [];
-                foreach (var (a, b, c) in row)
-                {
-                    ILiteral[] factors = [(BoolVar)vars[a], (BoolVar)vars[b], (BoolVar)vars[c]];
-                    var product = model.NewBoolVar("");
-                    model.AddBoolAnd(factors).OnlyEnforceIf(product);
-                    model.AddBoolOr(factors.Select(v => v.Not())).OnlyEnforceIf(product.Not());
-                    parity.Add(product);
-                }
-                if (rhs == 0) parity.Add(model.TrueLiteral());
-                model.AddBoolXor(parity);
+                if (rhs != 0 && ++fixedErrors >= score) return null;
                 continue;
             }
 

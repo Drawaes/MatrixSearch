@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/LiveSatClient.cs;../../src/RankBinary.cs;../LiveSat/BinaryLift.cs;../Discovery/Sat/Audit.cs" />
+    <Compile Include="../../src/LiveSatClient.cs;../../src/RankBinary.cs;../../src/LiveEquivalence.cs;../LiveSat/BinaryLift.cs;../Discovery/Sat/Audit.cs" />
   </ItemGroup>
 </Project>

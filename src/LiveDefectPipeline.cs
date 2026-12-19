@@ -71,6 +71,12 @@ internal static unsafe partial class RankGpu
                     SamePoolSkips = samePoolSkips,
                     Synchronous = synchronous, Failures = failures, FailedSteps = failedSteps, LastFailure = lastFailure,
                     WaitMs = waitMs, PrefetchedMs = prefetchedMs, ForegroundMs = foregroundMs,
+                    UploadBytes = uploadBytes, UploadMs = uploadMs, KernelMs = kernelMs, ScoreWallMs = scoreWallMs,
+                    PinnedBatches = pinnedBatches, PageableBatches = pageableBatches,
+                    AsyncSelections = asyncSelections, FailedSelections = failedSelections,
+                    SelectMs = selectMs, SelectWaitMs = selectWaitMs, OverlappedScores = overlappedScores,
+                    SelectScoreOverlapMs = selectScoreOverlapMs,
+                    Selecting = selecting != null, SelectReady = selecting?.Work.IsCompletedSuccessfully == true,
                     P = forecast?.Bank.P, Rank = forecast?.Bank.Rank, Count = forecast?.Count,
                     Running = producer != null, Ready = forecast != null && producer == null && forecast.Failure == null
                 };
@@ -157,7 +163,7 @@ internal static unsafe partial class RankGpu
                 {
                     forecast = null;
                     // The producer has stopped. Swap both factors and hashes.
-                    // Only the spare can be written during CUDA and Select.
+                    // A selector can still be reading the third buffer.
                     (foreground, background) = (background, foreground);
                     prefetched = true;
                     return job;
@@ -173,18 +179,91 @@ internal static unsafe partial class RankGpu
         public int[]? Step(int p, int rank, int seed, int count) =>
             RunStep(p, rank, seed, count, ScoreDevice);
 
-        private float ScoreDevice(Population s, int count)
+        private readonly record struct Interval(long Start, long End);
+        private sealed record Selection(Population Pool, Batch Job, float GpuMs, Task<Interval> Work);
+        private Selection? selecting;
+        private readonly HashSet<Population> completed = [];
+        private long asyncSelections, failedSelections, overlappedScores;
+        private double selectMs, selectWaitMs, selectScoreOverlapMs;
+
+        // Selection may finish one scheduler turn after scoring. Consume each
+        // changed pool once without forcing the current batch to finish.
+        internal double MeasureCompleted(Func<Population, double> measure)
         {
-            fixed (byte* x = foreground.Input)
-            fixed (int* z = scores)
+            lock (gate)
             {
-                int rc = Discover(s.P, s.Rank, s.Rank, 0, 0, 3 * count, 1, 0, (sbyte*)x, null, z, out float ms);
-                if (rc != 0) throw new InvalidOperationException($"Discovery GPU error {rc}");
-                return ms;
+                if (selecting?.Work.IsCompleted == true) FinishSelection();
+                double reward = 0;
+                foreach (var s in completed) reward += measure(s);
+                completed.Clear();
+                return reward;
             }
         }
 
-        private int[]? RunStep(int p, int rank, int seed, int count, Func<Population, int, float> score)
+        private void Commit(Population s, Batch job, float ms, bool exact)
+        {
+            // Remove only the snapshotted prefix. All later offers survive.
+            s.Pending.RemoveRange(0, job.Pending);
+            s.Archive = job.Bank.Archive;
+            Credit(s, job.Bank);
+            s.Steps++;
+            s.Proposals += job.Count;
+            s.GpuMs += ms;
+            if (exact) s.Exact++;
+            completed.Add(s);
+        }
+
+        private void FinishSelection(long scoreStart = 0, long scoreEnd = 0)
+        {
+            if (selecting is not { } prior) return;
+            long start = Stopwatch.GetTimestamp();
+            try
+            {
+                var cpu = prior.Work.GetAwaiter().GetResult();
+                selectMs += Stopwatch.GetElapsedTime(cpu.Start, cpu.End).TotalMilliseconds;
+                // Intersect wall intervals, excluding time queued on the thread
+                // pool. CUDA event times remain separate from host overlap.
+                long first = Math.Max(cpu.Start, scoreStart), last = Math.Min(cpu.End, scoreEnd);
+                if (last > first)
+                {
+                    overlappedScores++;
+                    selectScoreOverlapMs += Stopwatch.GetElapsedTime(first, last).TotalMilliseconds;
+                }
+                Commit(prior.Pool, prior.Job, prior.GpuMs, false);
+            }
+            catch (Exception ex)
+            {
+                failedSelections++;
+                lock (queueLock) lastFailure = ex.GetBaseException().Message;
+                throw;
+            }
+            finally
+            {
+                selectWaitMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                selecting = null;
+            }
+        }
+
+        // No solver hit is ever deferred. Zero defects take the synchronous
+        // path, including reconstruction and full tensor validation.
+        private static bool NeedsCompletion(ReadOnlySpan<int> result)
+        {
+            foreach (int score in result)
+                if ((score & 31) == 0) return true;
+            return false;
+        }
+
+        private static Interval SelectNonzero(ProposalBuffer buffer, Batch job)
+        {
+            long start = Stopwatch.GetTimestamp();
+            if (Select(buffer, job.Bank, job.Count, job.Random) != null)
+                throw new InvalidDataException("Unexpected completion on a positive-defect batch");
+            GC.KeepAlive(buffer);
+            return new(start, Stopwatch.GetTimestamp());
+        }
+
+        private int[]? RunStep(int p, int rank, int seed, int count, Func<Population, int, float> score,
+            bool deferSelection = true)
         {
             lock (gate)
             {
@@ -197,19 +276,29 @@ internal static unsafe partial class RankGpu
                     var job = Acquire(s, seed, count, out prefetched, out bool wasReady);
                     scoring = s;
                     BeforeScore?.Invoke();
-                    if (scores.Length < 3 * count) scores = new int[3 * count];
+                    long scoreStart = Stopwatch.GetTimestamp();
                     float ms = score(job.Bank, count);
-                    var hit = Select(job.Bank, count, job.Random);
-
-                    // Publish only after scoring, validation and selection succeed.
-                    // Seed/Offer may have appended entries since the snapshot.
-                    s.Pending.RemoveRange(0, job.Pending);
-                    s.Archive = job.Bank.Archive;
-                    Credit(s, job.Bank);
-                    s.Steps++;
-                    s.Proposals += count;
-                    s.GpuMs += ms;
-                    if (hit != null) s.Exact++;
+                    long scoreEnd = Stopwatch.GetTimestamp();
+                    int[]? hit = null;
+                    if (!deferSelection || NeedsCompletion(foreground.Scores.AsSpan(0, 3 * count)))
+                    {
+                        // A possible proof takes priority over a previous
+                        // pool's selection. Its buffer does not need recycling.
+                        long start = Stopwatch.GetTimestamp();
+                        hit = Select(foreground, job.Bank, count, job.Random);
+                        selectMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                        Commit(s, job, ms, hit != null);
+                    }
+                    else
+                    {
+                        // Another pool can use the GPU while the selector reads
+                        // its predecessor. Join before recycling that buffer.
+                        FinishSelection(scoreStart, scoreEnd);
+                        var buffer = foreground;
+                        (foreground, spare) = (spare, foreground);
+                        selecting = new(s, job, ms, Task.Run(() => SelectNonzero(buffer, job)));
+                        asyncSelections++;
+                    }
                     if (prefetched)
                     {
                         consumed++;
@@ -225,7 +314,6 @@ internal static unsafe partial class RankGpu
                 }
                 catch
                 {
-                    // A consumed forecast whose scoring failed cannot be reused.
                     if (prefetched) discarded++;
                     failedSteps++;
                     throw;

@@ -1,0 +1,96 @@
+using System.Text.Json;
+
+internal static unsafe partial class RankGpu
+{
+    private sealed partial class LiveState
+    {
+        private LiveModularOrbit? workspace;
+        private Task<(int P,int[] X)>? modularJob;
+        private readonly Task<LiveBorder.Fit>?[] borderJobs=new Task<LiveBorder.Fit>?[2];
+        private readonly Task<string?>?[] recoverJobs=new Task<string?>?[2];
+        public LiveBorder.Fit?[] Border {get;set;}=new LiveBorder.Fit?[2];
+        public long[] BorderTrials {get;set;}=new long[2];
+        public long[] ReconstructionTrials {get;set;}=new long[2];
+        public Dictionary<string,int> Certificates {get;set;}=[];
+        public ulong[][] Recovered {get;set;}=[[],[]];
+
+        private object ResearchSummary()=>new{
+            BinaryVariants,ReconstructionTrials,Certificates,BorderTrials,
+            border=Border.Select(f=>f==null?null:new{
+                constant=Math.Sqrt(f.Constant)/8,linear=Math.Sqrt(f.Linear)/8,
+                relative=Math.Sqrt(f.Loss)/8,maxCoefficient=f.Coefficients.Max(Math.Abs)})
+        };
+
+        private void StartModular(int slot,int seed)
+        {
+            if(modularJob!=null)return;
+            workspace??=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(Modular))!;
+            int p=ModularVisits[slot]++%2==0?5:101;
+            modularJob=Task.Run(()=>(p,workspace.Step(47-slot,p,seed)));
+        }
+
+        private void StartResearch(int slot,int seed)
+        {
+            var leaders=Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>()
+                .DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
+            if(leaders.Length==0)return;
+            if(borderJobs[slot]==null && Visits[slot]%12==1){
+                var basis=leaders[seed%leaders.Length];
+                var prior=BorderTrials[slot]%7==0?null:Border[slot];
+                borderJobs[slot]=Task.Run(()=>LiveBorder.Search(basis.Factors,prior,seed));
+            }
+            if(recoverJobs[slot]!=null || Visits[slot]%4!=1)return;
+            var streams=new[]{ComplexBest[slot],WideFits[slot]}.OfType<Stream>()
+                .Concat(leaders.Select(c=>new Stream(c.Factors,null,0,0)))
+                .Concat(Recent[slot].Take(1).Select(c=>new Stream(c.Factors,null,0,0)));
+            foreach(var item in streams){
+                ulong key=Fingerprint(item.Real)^(item.Imaginary==null?0:System.Numerics.BitOperations.RotateLeft(Fingerprint(item.Imaginary),17));
+                if(Recovered[slot].Contains(key))continue;
+                Recovered[slot]=[..Recovered[slot].TakeLast(127),key];
+                recoverJobs[slot]=Task.Run(()=>LiveReconstruction.Recover(item.Real,item.Imaginary));
+                break;
+            }
+        }
+
+        private void Publish(string json)
+        {
+            using var doc=JsonDocument.Parse(json);
+            var root=doc.RootElement;
+            int rank=root.GetProperty("Terms").GetArrayLength();
+            bool rational=!root.TryGetProperty("Radicand",out var d);
+            string tag=rational?"rational":"quadratic-"+d.GetInt32();
+            if(rank>=Certificates.GetValueOrDefault(tag,int.MaxValue))return;
+            string folder=Path.Combine(directory,"certificates",tag,rank.ToString());
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,$"improvement-{rank}.json");
+            File.WriteAllText(path+".tmp",json);
+            File.Move(path+".tmp",path,true);
+            if(rational)DyadicGpuSearch.Verify(folder);
+            Certificates[tag]=rank;
+            Console.WriteLine($"Verified {tag} formula of rank {rank} saved in {path}");
+        }
+
+        private int[]? CollectResearch(int slot,bool finish)
+        {
+            if(borderJobs[slot] is {} job && (finish || job.IsCompleted)){
+                borderJobs[slot]=null;
+                var result=job.GetAwaiter().GetResult();
+                BorderTrials[slot]++;
+                if(result.Loss<(Border[slot]?.Loss??double.MaxValue))Border[slot]=result;
+            }
+            if(recoverJobs[slot] is {} task && (finish || task.IsCompleted)){
+                recoverJobs[slot]=null;
+                ReconstructionTrials[slot]++;
+                if(task.GetAwaiter().GetResult() is {} json)Publish(json);
+            }
+            if(modularJob is {} pending && (finish || pending.IsCompleted)){
+                modularJob=null;
+                var (p,x)=pending.GetAwaiter().GetResult();
+                Modular=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(workspace))!;
+                if(!FieldResidual(x,p).Any(v=>v!=0))return Lift(x,p,48);
+                if(HasProducts(x))Defect.Seed(x,p);
+            }
+            return null;
+        }
+    }
+}

@@ -93,18 +93,16 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private int Prepare(Population s, int count, Random rng)
-        {
-            if (scores.Length < 3 * count) scores = new int[3 * count];
-            return Prepare(s, count, rng, foreground, null);
-        }
+        private int[] scores => foreground.Scores;
+        private int Prepare(Population s, int count, Random rng) => Prepare(s, count, rng, foreground, null);
+        private int[]? Select(Population s, int count, Random rng) => Select(foreground, s, count, rng);
 
         private void ScoreCpu(Population s, int count, bool rotations)
         {
             int size = s.Rank * Width;
             for (int i = 0; i < count; i++)
             {
-                int[] f = Expand(Factors(i, size).ToArray());
+                int[] f = Expand(foreground.Input.Slice(i * size, size).ToArray());
                 Require(HasProducts(f) && f.All(v => v < s.P), "malformed proposal");
                 int errors = RankSpanProjection.Wrong(f, s.P);
                 for (int a = 0; a < 3; a++)
@@ -112,10 +110,10 @@ internal static unsafe partial class RankGpu
                     int d = RankSpanProjection.Axis(f, s.P, a);
                     scores[3 * i + a] = errors * 32 + d;
                     if (!rotations) continue;
-                    var rotated = Expand(foreground.Input.AsSpan((3 * i + a) * size, size).ToArray());
+                    var rotated = new int[size];
                     for (int t = 0; t < size; t += Width)
                         for (int j = 0; j < Width; j++)
-                            Require(rotated[t + j] == f[t + (j + 16 * a) % Width], "rotation");
+                            rotated[t + j] = f[t + (j + 16 * a) % Width];
                     Require(RankSpanProjection.Wrong(rotated, s.P) == errors &&
                         RankSpanProjection.Axis(rotated, s.P, 0) == d, "orientation mismatch");
                 }

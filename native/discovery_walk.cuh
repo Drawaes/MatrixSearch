@@ -54,11 +54,39 @@ __device__ int known47(const Sum &s,const uint64_t *known,int rows,int lane){
 struct WalkStats { int n,flips,plus,merges,rejected,minimum,known,hit,start; };
 enum { Full, Start, Continue, Reinforce };
 
+struct WalkPlan {
+    int offset, descent;
+    unsigned *returns;
+};
+
+// After a complete negative scan a shear can only introduce a merge at
+// one of its two modified terms. Rescan all pairs after a rank change.
+__device__ bool reduction(const Sum &s,int n,int lane,int first,int second,int &i,int &j,int &axis){
+    int l=lane+32<n?lane+32:lane;
+    unsigned x=s.key[0][lane],y=s.key[1][lane],z=s.key[2][lane];
+    unsigned u=s.key[0][l],v=s.key[1][l],w=s.key[2][l];
+    for(int k=0;k<(first<0?n:2);k++){
+        int q=first<0?k:(k?second:first);
+        unsigned a=s.key[0][q],b=s.key[1][q],c=s.key[2][q];
+        int lo=int(x==a)+int(y==b)+int(z==c);
+        int hi=int(u==a)+int(v==b)+int(w==c);
+        bool left=lane<n && lane!=q && lo>=2;
+        unsigned mask=__ballot_sync(~0u,left || (lane+32<n && l!=q && hi>=2));
+        if(mask){
+            int winner=__ffs(mask)-1;
+            i=__shfl_sync(~0u,left?lane:l,winner);j=q;
+            axis=s.key[0][i]==a?0:1;
+            return true;
+        }
+    }
+    return false;
+}
+
 // A warp owns one walk. Between live segments only the raw sums and ranks
 // survive. Rebuild the projective index cooperatively on each launch.
 template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *stats,int rank,
     int limit,int steps,int pairs,int count,int seeds,unsigned random,int mode,
-    const uint64_t *known,int rows,int *sample,int firstId,int baseStep){
+    const uint64_t *known,int rows,int *sample,int firstId,int baseStep,WalkPlan plan={}){
     __shared__ Sum sums[4];
     int lane=threadIdx.x%32,id=firstId+blockIdx.x*4+threadIdx.x/32;
     if(id>=count)return;
@@ -66,7 +94,7 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
     // A newly classified binary return is in the refreshed catalogue.
     // Continue that exact walk unless its slot was chosen for reinforcement.
     bool resume=baseStep>0 || (mode>=Continue && !(mode==Reinforce && id%4==0) &&
-        (!stats[id].hit || (P==2 && sample && stats[id].n==47)));
+        (!stats[id].hit || (P==2 && (sample || plan.returns) && stats[id].n==47)));
     if(baseStep && stats[id].hit)return;
     int n=resume?stats[id].n:rank,stride=1+pairs;
     const Form *seed=input+(id%seeds)*rank*3;
@@ -81,18 +109,25 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
     if(mode!=Full && n<=47){
         st.hit=1;
         if constexpr(P==2)if(n==47 && known47(s,known,rows,lane)>=0)st.hit=0;
+        // A supplied odd-field rank-47 seed has already been harvested.
+        if constexpr(P>2)if(plan.descent && n==47 && !resume)st.hit=0;
     }
+    int changed=-1,other=-1;
     for(int step=baseStep;step<steps && step-baseStep<1024 && !st.hit && n>=2*stride;step++){
         int offset=next(rng)%n,axis=next(rng)%3,start=next(rng)%n;
         int i=offset+lane,j=-1,a=-1;
         if(i>=n)i%=n;
         // Allow repeated excursions from 47 even late in a descent.
-        bool descend=step>=steps/2 && n>47;
+        bool descend=(plan.descent?plan.offset+step>=plan.descent:step>=steps/2) && n>47;
         bool split=!descend && n+stride<=limit && next(rng)%(n==47?2:11)==0;
-        if(!split){
+        // A bounded integer merge can overflow. Give a rejected pair a
+        // chance to change before retrying the full scan.
+        bool eager=plan.descent && descend && changed!=-2;
+        bool reduce=eager && reduction(s,n,lane,changed,other,i,j,a);
+        if(!split && !reduce){
             // Compare a rotating set of 32 terms against the whole sum.
             // Periodically prioritize a reduction during descent.
-            bool prefer=descend && step%16==0;
+            bool prefer=descend && !plan.descent && step%16==0;
             unsigned mask=0;
             int q=start;
             unsigned x=s.key[0][i],y=s.key[1][i],z=s.key[2][i];
@@ -114,7 +149,8 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
                 if(++q==n)q=0;
             }
             if(!mask){
-                if(n+stride>limit)continue;
+                // Occasionally reopen a disconnected state during descent.
+                if(n+stride>limit || (plan.descent && descend && step%8!=0))continue;
                 split=true;
             }else{
                 int winner=__ffs(mask)-1;
@@ -132,7 +168,9 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
         int drop=0;
         if(lane<stride)drop=change<P>(s,i^lane,j^lane,a,n+lane,split,t,q);
         drop=__shfl_sync(~0u,drop,0);
-        if(drop<0){st.rejected++;continue;}
+        if(drop<0){st.rejected++;changed=reduce?-2:-1;continue;}
+        changed=eager && !drop && !split?i:-1;
+        other=j;
         if(split){n+=stride;st.plus+=stride;}
         else{
             st.flips+=stride;
@@ -166,7 +204,10 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
                 if constexpr(P==2)if(n==47){
                     int match=known47(s,known,rows,lane);
                     if(match>=0){
-                        returned=max(returned,match);
+                        if(plan.returns){
+                            if(!lane && returned!=match)atomicOr(plan.returns+match/32,1u<<(match%32));
+                            returned=match;
+                        }else returned=max(returned,match);
                         st.known++;
                         continue;
                     }
@@ -213,3 +254,5 @@ __global__ void gather(const Form *state,const WalkStats *stats,int count,Form *
     __syncthreads();
     if(!threadIdx.x)index[1+slot]=id;
 }
+
+#include "discovery_walk_plan.cuh"

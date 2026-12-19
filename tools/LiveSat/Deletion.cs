@@ -33,11 +33,12 @@ internal static class Deletion
         }
 
         var original = Profile(47);
-        List<int[]> neighbors = [], alternateSupports = [];
+        List<int[]> neighbors = [];
         var support = Supports(x);
         for (int t = 0; t < x.Length; t += 48)
         {
-            if (!RankOne(full, t, p) || !RankOne(full, t + 16, p) || !RankOne(full, t + 32, p)) continue;
+            if (!RankOne(full, t, p) || !RankOne(full, t + 16, p) || !RankOne(full, t + 32, p)
+                || Profile(t / 48).AsSpan().SequenceEqual(original)) continue;
             int[] y = (int[])full.Clone();
             for (int axis = 0; axis < 3; axis++) ReduceEdge(y, t, axis, p, rng);
             for (int a = t; a < t + 48; a += 16)
@@ -45,12 +46,8 @@ internal static class Deletion
             Array.Copy(y, x.Length, y, t, 48);
             var next = y[..x.Length];
             if (Supports(next).AsSpan().SequenceEqual(support)) continue;
-            if (Profile(t / 48).AsSpan().SequenceEqual(original)) alternateSupports.Add(next);
-            else neighbors.Add(next);
+            neighbors.Add(next);
         }
-        // Some completions have identical incidence profiles at all eligible
-        // deletions. Different supports still expose different sparse CP models.
-        if (neighbors.Count == 0) neighbors = alternateSupports;
         rng.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(neighbors));
         return neighbors;
     }

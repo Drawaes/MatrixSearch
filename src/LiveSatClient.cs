@@ -10,6 +10,19 @@ internal sealed class LiveSatClient : IDisposable
     private Process? child;
     private SafeFileHandle? job;
     private bool disposed, busy;
+    private int[][] variants = [];
+
+    // Drain once after Repair, before starting another request on this client.
+    internal int[][] TakeBinaryVariants()
+    {
+        lock (gate)
+        {
+            if (busy) throw new InvalidOperationException("LiveSat request still running");
+            var result = variants;
+            variants = [];
+            return result;
+        }
+    }
 
     // One caller owns the pipes until the entire reply has been checked.
     internal int[] Repair(int[] original, int p, int seed, int milliseconds)
@@ -23,12 +36,13 @@ internal sealed class LiveSatClient : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (busy) throw new InvalidOperationException("LiveSat is already processing a request");
+            variants = [];
             busy = true;
         }
 
         try
         {
-            Task<int[]> reply;
+            Task<(int[] Values, int[][] Variants)> reply;
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
@@ -47,12 +61,17 @@ internal sealed class LiveSatClient : IDisposable
             {
                 throw new IOException("LiveSat pipe exchange failed", e.GetBaseException());
             }
-            var result = reply.Result;
-            if (result.AsSpan().SequenceEqual(original)) return original;
+            var (result, extra) = reply.Result;
+            bool unchanged = result.AsSpan().SequenceEqual(original);
             int modulus = p == 2 ? 4 : p;
-            if (result.Any(v => v >= modulus) || Errors(result, modulus) > (p == 2 ? 0 : Errors(original, p)))
+            if (!unchanged && (result.Any(v => v >= modulus) || Errors(result, modulus) > (p == 2 ? 0 : Errors(original, p))))
                 throw new IOException("LiveSat returned an invalid repair");
-            return result;
+            foreach (var y in extra)
+                if (y.Any(v => v > 1) || y.AsSpan().SequenceEqual(original) ||
+                    y.Chunk(16).Any(leg => !leg.Contains(1)) || Errors(y, 2) != 0)
+                    throw new IOException("LiveSat returned an invalid binary variant");
+            lock (gate) variants = extra;
+            return unchanged ? original : result;
         }
         catch (Exception e)
         {
@@ -67,17 +86,26 @@ internal sealed class LiveSatClient : IDisposable
         }
     }
 
-    private static int[] Exchange(Stream input, Stream output, int[] original, int p, int seed, int milliseconds)
+    private static (int[], int[][]) Exchange(Stream input, Stream output, int[] original, int p, int seed, int milliseconds)
     {
         using var writer = new BinaryWriter(input, System.Text.Encoding.UTF8, leaveOpen: true);
-        writer.Write(p);
+        writer.Write(p == 2 ? -2 : p);
         writer.Write(seed);
         writer.Write(milliseconds);
         writer.Write(Array.ConvertAll(original, v => (byte)v));
         writer.Flush();
         byte[] values = new byte[Length];
-        output.ReadExactly(values);
-        return Array.ConvertAll(values, v => (int)v);
+        int[] ReadVector()
+        {
+            output.ReadExactly(values);
+            return Array.ConvertAll(values, v => (int)v);
+        }
+        var result = ReadVector();
+        int count = p == 2 ? output.ReadByte() : 0;
+        if ((uint)count > 4) throw new IOException("Invalid LiveSat variant count");
+        int[][] extra = new int[count][];
+        for (int i = 0; i < count; i++) extra[i] = ReadVector();
+        return (result, extra);
     }
 
     private static int Errors(int[] x, int modulus)

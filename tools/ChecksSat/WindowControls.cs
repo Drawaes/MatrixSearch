@@ -8,6 +8,7 @@ internal static class WindowControls
     internal static void Run(string exe)
     {
         var assembly = Assembly.LoadFrom(Path.ChangeExtension(exe, ".dll"));
+        BinaryControls.Run(assembly);
         var worker = assembly.GetType("LiveRepair", throwOnError: true)!;
         var window = worker.GetMethod("Window", BindingFlags.NonPublic | BindingFlags.Static)!;
         var solve = worker.GetMethod("Solve", BindingFlags.NonPublic | BindingFlags.Static)!;

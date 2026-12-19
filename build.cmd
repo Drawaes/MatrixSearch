@@ -9,6 +9,8 @@ dotnet restore tools\LiveSat\LiveSat.csproj --locked-mode
 if errorlevel 1 exit /b 1
 dotnet build tools\LiveSat\LiveSat.csproj -c Release --no-restore -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
 if errorlevel 1 exit /b 1
+nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64" -O3 -std=c++17 -arch=sm_120 --shared -Xcompiler /MD native\complex_varpro.cu -o bin\Release\net10.0\matrix_complex.dll
+if errorlevel 1 exit /b 1
 nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64" -O3 -std=c++17 -arch=sm_120 --shared -Xcompiler /MD native\discovery.cu native\discovery_polish.cu -o bin\Release\net10.0\matrix_discovery.dll
 if errorlevel 1 exit /b 1
 nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64" -O3 -std=c++17 -arch=sm_120 --shared -Xcompiler /MD -Xptxas=-v native\search.cu -o bin\Release\net10.0\matrix_cuda.dll -lcublas

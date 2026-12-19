@@ -158,6 +158,92 @@ internal static unsafe partial class RankGpu
             throw new InvalidDataException("No admissible walk exchange");
         }
 
+        public List<Hit> Offers { get; set; } = [];
+        public long Offered { get; set; }
+        public long CompletionStarts { get; set; }
+        public long ChartStarts { get; set; }
+        public long LaurentStarts { get; set; }
+
+        // Accept only complete identities, or a residual with an exact
+        // one-product factorization reconstructed from a nonzero pivot.
+        public bool Offer(int p, int[] factors)
+        {
+            if (p is not (3 or 5 or 7) || factors.Length % Width != 0 ||
+                factors.Length / Width is < 46 or > 49 || !HasProducts(factors) ||
+                factors.AsSpan().ContainsAnyExceptInRange(0, p - 1)) return false;
+            var f = (int[])factors.Clone();
+            int[] residual = FieldResidual(f, p);
+            int pivot = residual.AsSpan().IndexOfAnyExcept(0);
+            if (pivot >= 0)
+            {
+                if (f.Length > 47 * Width) return false;
+                int inv = Reciprocal(residual[pivot], p);
+                int offset = f.Length;
+                Array.Resize(ref f, offset + Width);
+                for (int h = 0; h < 16; h++)
+                {
+                    f[offset + h] = residual[256 * h + pivot % 256];
+                    f[offset + 16 + h] = residual[(pivot & ~240) + 16 * h] * inv % p;
+                    f[offset + 32 + h] = residual[(pivot & ~15) + h] * inv % p;
+                }
+                if (FieldResidual(f, p).AsSpan().ContainsAnyExcept(0)) return false;
+            }
+            Verify(f, p, 1);
+            if (f.Length <= 47 * Width)
+            {
+                int before = Hits.Count;
+                Inspect(Pack(f), p, 1, -1);
+                return before != Hits.Count;
+            }
+            return RememberOffer(p, f);
+        }
+
+        private bool RememberOffer(int p, int[] f)
+        {
+            string key = Key(Pack(f), p);
+            if (Offers.Any(x => x.P == p && Key(Pack(x.Factors), p) == key) ||
+                !Remember("offer/" + key, p, 1)) return false;
+            if (Offers.Count >= 24) Offers.RemoveAt(0);
+            Offers.Add(new Hit(p, 1, (int[])f.Clone()));
+            Offered++;
+            return true;
+        }
+
+        private int[] Alternative(int p, bool chart, Random random)
+        {
+            for (int trial = 0; trial < 24; trial++)
+            {
+                int[] point;
+                if (chart) point = ChartBank.Value[random.Next(ChartBank.Value.Length)];
+                else
+                {
+                    var (a, b) = LaurentParameters[random.Next(LaurentParameters.Length)];
+                    point = LaurentPoint(a, b);
+                }
+                int[]? f;
+                if (p == 0)
+                {
+                    const int unit = Scale / 16;
+                    if (point.Any(x => x % unit != 0 || Math.Abs(x / unit) > 127)) continue;
+                    f = Array.ConvertAll(point, x => x / unit);
+                }
+                else
+                {
+                    f = FieldPoint(point, Scale, p, out int zeros);
+                    if (f == null) continue;
+                    if (zeros != 0)
+                    {
+                        int[] reduced = f.Chunk(Width).Where(HasProducts).SelectMany(t => t).ToArray();
+                        Inspect(Pack(reduced), p, 1, -1);
+                        continue;
+                    }
+                }
+                if (chart) ChartStarts++; else LaurentStarts++;
+                return f;
+            }
+            return p == 0 ? ExpansionControl.Value : FieldPoint(ExpansionControl.Value, 16, p, out _)!;
+        }
+
         private int[][] Fresh(int p, int rank, int count, long pass, Random random)
         {
             int size = Math.Min(count, rank == 47 ? 48 : 8);
@@ -172,8 +258,10 @@ internal static unsafe partial class RankGpu
                 }
                 else
                 {
-                    f = rank == 48 ? ExpansionControl.Value : Square(random, i == 0);
-                    if (p != 0)
+                    bool alternate = rank == 48 && (i != 0 || pass % 3 != 0);
+                    f = alternate ? Alternative(p, (pass + i) % 2 == 0, random) :
+                        rank == 48 ? ExpansionControl.Value : Square(random, i == 0);
+                    if (p != 0 && !alternate)
                     {
                         int scale = rank == 48 ? Reciprocal(16 % p, p) : 1;
                         f = Array.ConvertAll(f, x => Mod(x * scale, p));
@@ -181,8 +269,8 @@ internal static unsafe partial class RankGpu
                     if (i != 0 && p != 2)
                     {
                         int dst = random.Next(4);
-                        f = Sandwich(f, p, 4, random.Next(3), dst, (dst + random.Next(1, 4)) % 4);
-                        Sandwiches++;
+                        var mixed = Sandwich(f, p, 4, random.Next(3), dst, (dst + random.Next(1, 4)) % 4);
+                        if (!mixed.AsSpan().ContainsAnyExceptInRange(-127, 127)) { f = mixed; Sandwiches++; }
                     }
                 }
                 seeds[i] = pass % 2 == 0 ? f : Exchange(f, p, random);

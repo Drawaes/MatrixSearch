@@ -64,6 +64,7 @@ internal static unsafe partial class RankGpu
                 (name, _, _) => name == "matrix_discovery" ?
                     System.Runtime.InteropServices.NativeLibrary.Load(library) : IntPtr.Zero);
 
+            CheckDeviceLayout();
             const int count = 8192;
             var target = new[] { new LiveDefect(), new LiveDefect() };
             foreach (var d in target)
@@ -80,21 +81,27 @@ internal static unsafe partial class RankGpu
                     int mode = (j + round) % 2;
                     var d = target[mode];
                     long begin = Stopwatch.GetTimestamp();
-                    for (int i = 0; i < d.Pools.Length; i++)
+                    for (int i = 0; i < d.pools.Length; i++)
                     {
-                        var s = d.Pools[i];
+                        var s = d.pools[i];
                         int seed = 1303 + 6 * round + i;
                         void Next()
                         {
-                            if (i + 1 == d.Pools.Length) return;
-                            var next = d.Pools[i + 1];
+                            if (i + 1 == d.pools.Length) return;
+                            var next = d.pools[i + 1];
                             d.Prefetch(next.P, next.Rank, seed + 1, count);
                         }
-                        if (mode == 1) d.BeforeScore = Next;
-                        try { Require(d.Step(s.P, s.Rank, seed, count) == null, "unexpected GPU hit"); }
+                        d.BeforeScore = Next;
+                        try
+                        {
+                            var hit = mode == 0 ? d.RunStep(s.P, s.Rank, seed, count, d.ScoreDevice, false)
+                                : d.Step(s.P, s.Rank, seed, count);
+                            Require(hit == null, "unexpected GPU hit");
+                        }
                         finally { d.BeforeScore = null; }
-                        if (mode == 0) Next();
+                        d.MeasureCompleted(_ => 0);
                     }
+                    d.FinishSelection();
                     if (round > 0) bursts[mode].Add(Stopwatch.GetElapsedTime(begin).TotalMilliseconds);
                 }
             }
@@ -104,7 +111,7 @@ internal static unsafe partial class RankGpu
                 bursts[mode].Sort();
                 int mid = bursts[mode].Count / 2;
                 double median = (bursts[mode][mid - 1] + bursts[mode][mid]) / 2;
-                Console.WriteLine($"GPU 8192 BeforeScore={mode} median six-step burst={median:F3} ms " +
+                Console.WriteLine($"GPU 8192 asyncSelect={mode} median six-step burst={median:F3} ms " +
                     $"mean={bursts[mode].Average():F3} ms total kernel with warmup={d.KernelMs:F3} ms");
                 Console.WriteLine(JsonSerializer.Serialize(d.PipelineSummary()));
                 Require(d.consumed == rounds * 5 && d.synchronous == rounds && d.failures == 0,
@@ -165,8 +172,87 @@ internal static unsafe partial class RankGpu
                 "same pool should not displace a valid prediction");
             Console.WriteLine("BeforeScore protected factors and hashes through six buffer handoffs.");
         }
+        private static void CheckSelection(LiveDefect populated)
+        {
+            var d = Clone(populated);
+            var reference = Clone(populated);
+            double gpu = d.KernelMs;
+            d.CpuStep(3, 47, 321, 96);
+            Require(d.selecting != null && d.KernelMs == gpu + 1.25, "deferred clock");
+            var first = d.spare;
+            d.RunStep(5, 46, 322, 96, (bank, count) =>
+            {
+                Require(d.selecting?.Pool.P == 3 && first != d.foreground && first != d.background,
+                    "overlap across different pools");
+                d.ScoreCpu(bank, count, false);
+                return 1.25f;
+            });
+            reference.ReferenceStep(3, 47, 321, 96);
+            reference.ReferenceStep(5, 46, 322, 96);
+            // Serialization must join, publish and credit the most recent job.
+            var restored = Clone(d);
+            SameState(reference, restored, "snapshot omitted a completed GPU batch");
+            Require(d.KernelMs == gpu + 2.5 && d.selecting == null && restored.asyncSelections == 0,
+                "serialized task or duplicate kernel charge");
+            Require(d.MeasureCompleted(_ => 1) == 2 && d.MeasureCompleted(_ => 1) == 0,
+                "allocation consumed a pool more than once");
+            d.CpuStep(101, 47, 323, 48);
+            d.CpuStep(101, 47, 324, 48);
+            reference.ReferenceStep(101, 47, 323, 48);
+            reference.ReferenceStep(101, 47, 324, 48);
+            SameState(reference, d, "same-pool restart used stale parents");
+
+            // A spurious zero must be rejected before the caller returns.
+            try
+            {
+                d.RunStep(3, 47, 325, 1, (_, _) =>
+                {
+                    d.scores.AsSpan(0, 3).Clear();
+                    return 1;
+                });
+                throw new Exception("unverified zero defect returned");
+            }
+            catch (InvalidDataException ex) when (ex.Message.Contains("identity")) { }
+            SameState(reference, d, "failed validation mutated the archive");
+
+            // Invalid nonzero scores must fail the join without publishing a
+            // partial selection or advancing the checkpoint.
+            d.RunStep(3, 47, 326, 1, (_, _) =>
+            {
+                d.scores[0] = d.scores[1] = 33;
+                d.scores[2] = 65;
+                return 1;
+            });
+            try
+            {
+                d.FinishSelection();
+                throw new Exception("asynchronous validation fault lost");
+            }
+            catch (InvalidDataException ex) when (ex.Message.Contains("Inconsistent")) { }
+            Require(d.failedSelections == 1 && d.selecting == null, "failed selection still pending");
+            SameState(reference, d, "failed selector mutated the archive");
+
+            // Exercise the genuine exact path with the 48-product reference
+            // without adding a rank-48 production pool.
+            using var file = JsonDocument.Parse(File.ReadAllText("src/RankOrbitSeeds.json"));
+            var dyadic = file.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!;
+            foreach (int p in new[] { 3, 5, 101 })
+            {
+                int inv = Reciprocal(16 % p, p);
+                var x = dyadic.Select(v => Mod(v * inv, p)).ToArray();
+                var buffer = new ProposalBuffer();
+                buffer.EnsureCapacity(2);
+                Pack(x).CopyTo(buffer.Input);
+                buffer.Hashes[0] = FactorComparer.Hash(buffer.Input[..x.Length]);
+                Require(NeedsCompletion(buffer.Scores.AsSpan(0, 3)) &&
+                    Select(buffer, new Population(p, 48), 1, new Random(1))!.SequenceEqual(x), "exact hit lost");
+            }
+            Console.WriteLine("Selection overlap, checkpoint drain, reward accounting and exact validation passed.");
+        }
+
         private static void PipelineControls(LiveDefect populated)
         {
+            CheckSelection(populated);
             BufferHandoff(populated);
             const int count = 48;
             var d = Clone(populated);

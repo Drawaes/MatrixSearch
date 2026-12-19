@@ -30,14 +30,47 @@ if (args is ["--worker"])
 {
     using var input = new BinaryReader(Console.OpenStandardInput());
     input.ReadInt32();
-    if (input.ReadInt32() == 0) Thread.Sleep(10000);
-    else Console.OpenStandardOutput().Write(Enumerable.Repeat((byte)3, 2256).ToArray());
+    int seed = input.ReadInt32();
+    if (seed == 0) Thread.Sleep(10000);
+    else if (seed == 1) Console.OpenStandardOutput().Write([.. Enumerable.Repeat((byte)3, 2256), 0]);
+    else Console.OpenStandardOutput().Write([.. new byte[2256], 1, .. Enumerable.Repeat((byte)1, 2256)]);
     return;
 }
 
 string sibling = Path.Combine(AppContext.BaseDirectory, "LiveSat/LiveSat.exe");
 Require(File.Exists(sibling), "Place the isolated worker at " + sibling);
 using var client = new LiveSatClient();
+if (args is ["parallel"])
+{
+    var tasks = new[] { 2, 3, 5 }.Select(p => Task.Run(() =>
+    {
+        using var solver = new LiveSatClient();
+        int[] x = p == 2 ? RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47) : Sparse(p);
+        HashSet<string> seen = [];
+        int pid = -1;
+        for (int j = 0; j < 2; j++)
+        {
+            int[] y = solver.Repair(x, p, 72, 1500);
+            if (p == 2) Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Parallel lift");
+            else Require(Audit.Check("live", y, p) < Audit.Check("live", x, p), "Parallel repair");
+            foreach (var v in solver.TakeBinaryVariants())
+                Require(p == 2 && seen.Add(string.Join(',', RankBinary.Pack(v).Order()))
+                    && RankBinary.Exact(v, 4) && !RankBinary.Liftable(v, 4, out _, out _), "Duplicate or invalid variant");
+            if (j == 0) pid = Pid(solver);
+            else Require(pid == Pid(solver), "Lost persistent worker");
+        }
+        if (p == 2) Require(seen.Count > 0, "No alternative parents");
+        Console.WriteLine($"Concurrent F{p} requests passed, distinct variants={seen.Count}");
+        return pid;
+    })).ToArray();
+    Require(Task.WhenAll(tasks).GetAwaiter().GetResult().Distinct().Count() == 3, "Shared worker");
+    return;
+}
+if (args is ["binary", string path, string milliseconds])
+{
+    Snapshot.Binary(client, path, int.Parse(milliseconds));
+    return;
+}
 if (args is ["snapshot", string checkpoint, string count, string budget])
 {
     Snapshot.Run(client, checkpoint, int.Parse(count), int.Parse(budget));
@@ -77,6 +110,16 @@ if (args is ["timeout"])
     catch (IOException e) when (e.Message.Contains("invalid repair"))
     {
         Console.WriteLine("Rejected invalid mod-4 witness after restart");
+    }
+    try
+    {
+        client.Repair(new int[2256], 2, 2, 100);
+        throw new Exception("Accepted a false graph variant");
+    }
+    catch (IOException e) when (e.Message.Contains("invalid binary variant"))
+    {
+        Require(client.TakeBinaryVariants().Length == 0, "Stale graph variant");
+        Console.WriteLine("Rejected forged binary graph variant");
     }
     return;
 }

@@ -18,15 +18,17 @@ internal static unsafe partial class RankGpu
 
         private object ComplexSummary()=>new{
             ExploreStarts,ExploreFinished,ExploreWins,ExploreRejected,ProjectedBest,FocusedStarts,
+            GpuFits,RealFits,GpuRelative,GpuRejected,
+            wide=WideFits.Select(s=>s==null?null:new{s.Relative,s.Ridge,norm=CombinedNorm(s)}),
             best=ComplexBest.Select(s=>s==null?null:new{s.Relative,s.Ridge,norm=CombinedNorm(s)})
         };
 
         private void StartExploration(int slot,int seed,Candidate[] parents){
             if(explore[slot]!=null || parents.Length==0)return;
             long visit=ExploreStarts[slot]++;
-            bool focused=visit%13==0;
-            int variant=focused?4:(int)(visit%6);
-            int cap=focused?768:ExploreCaps[(visit/6+visit)%ExploreCaps.Length];
+            bool focused=visit%2==0;
+            int variant=focused?4:(int)(visit/2%6);
+            int cap=focused?ExploreCaps[(visit/2%4) switch { 2=>2,3=>7,_=>0 }]:ExploreCaps[(visit/2)%ExploreCaps.Length];
             Candidate? parent=Leaders[slot*Caps.Length+Array.IndexOf(Caps,cap)]??
                 parents.MinBy(c=>Math.Abs(NormRatio(c.Factors)-cap))!;
             var continuation=ComplexBest[slot];

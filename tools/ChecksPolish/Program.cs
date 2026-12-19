@@ -6,6 +6,13 @@ internal static unsafe partial class RankGpu
     [LibraryImport("matrix_discovery",EntryPoint="polish_regularized")]
     private static partial int Regular(double* x,double* s,int r,int count,int steps,int history,out float ms,double lambda);
 
+    [LibraryImport("matrix_discovery",EntryPoint="polish_matched")]
+    private static partial int Matched(double* x,double* s,int r,int count,int steps,int history,out float ms,double fraction);
+
+    [LibraryImport("matrix_discovery",EntryPoint="polish_projected_regularized")]
+    private static partial int ProjectedDiscovery(double* data,double* stats,int rank,int count,int steps,
+        int history,out float ms,int dim,int* offsets,int* index,double* weights,double lambda);
+
     [LibraryImport("matrix_discovery",EntryPoint="polish")]
     private static partial int Legacy(double* x,double* s,int r,int count,int steps,int history,out float ms);
 
@@ -13,8 +20,12 @@ internal static unsafe partial class RankGpu
     private static partial int LegacyProjected(double* x,double* s,int r,int count,int steps,int history,out float ms,
         int dim,int* offset,int* index,double* weight);
 
-    private static double TermNorm(ReadOnlySpan<double> x,int i) =>
-        Math.Sqrt(Square(x.Slice(i,16))*Square(x.Slice(i+16,16))*Square(x.Slice(i+32,16)));
+    private static double NormRatio(ReadOnlySpan<double> x){
+        double sum=0;
+        for(int i=0;i<x.Length;i+=48)
+            sum+=Math.Sqrt(Square(x.Slice(i,16))*Square(x.Slice(i+16,16))*Square(x.Slice(i+32,16)));
+        return sum/8;
+    }
 
     private static double Square(ReadOnlySpan<double> x){
         double s=0;
@@ -26,7 +37,7 @@ internal static unsafe partial class RankGpu
     // checks the GPU's factored norm calculation even when one leg is zero.
     private static double Loss(ReadOnlySpan<double> x) => Reference(x,0,null).Sse;
 
-    private static (double Sse,double Objective) Reference(ReadOnlySpan<double> x,double lambda,double[]? gradient){
+    private static (double Sse,double Objective,double Squares) Reference(ReadOnlySpan<double> x,double lambda,double[]? gradient){
         double sse=0,penalty=0;
         for(int i=0;i<16;i++)for(int j=0;j<16;j++)for(int k=0;k<16;k++){
             double error=i/4==k%4 && j/4==i%4 && k/4==j%4?-1:0;
@@ -45,7 +56,12 @@ internal static unsafe partial class RankGpu
                 gradient[c]+=w*x[a]*x[b];
             }
         }
-        return (sse,sse+lambda*penalty);
+        return (sse,sse+lambda*penalty,penalty);
+    }
+
+    private static double Coefficient(ReadOnlySpan<double> x,double fraction){
+        var m=Reference(x,0,null);
+        return m.Squares==0?0:fraction*m.Sse/m.Squares;
     }
 
     private static double[] Project(double[] g,LiveTemplate template){
@@ -69,8 +85,8 @@ internal static unsafe partial class RankGpu
             throw new InvalidDataException($"{test}: {a} vs {b}");
     }
 
-    private static double[] Check(double[] start,int r,int steps,int history,double lambda,
-        LiveTemplate? template=null,bool legacy=false){
+    private static double[] Check(double[] start,int r,int steps,int history,double scale,
+        LiveTemplate? template=null,bool legacy=false,bool matched=false){
         int n=r*48,count=start.Length/n;
         var x=(double[])start.Clone();
         var stats=new double[5*count];
@@ -79,9 +95,11 @@ internal static unsafe partial class RankGpu
         fixed(double* a=x,s=stats,w=template?.Weights)
         fixed(int* offsets=template?.Offsets,index=template?.Index){
             if(template==null)rc=legacy?Legacy(a,s,r,count,steps,history,out ms)
-                                     :Regular(a,s,r,count,steps,history,out ms,lambda);
+                                 :matched?Matched(a,s,r,count,steps,history,out ms,scale)
+                                         :Regular(a,s,r,count,steps,history,out ms,scale);
             else rc=legacy?LegacyProjected(a,s,r,count,steps,history,out ms,template.Dim,offsets,index,w)
-                          :ProjectedDiscovery(a,s,r,count,steps,history,out ms,template.Dim,offsets,index,w,lambda);
+                   :matched?ProjectedMatched(a,s,r,count,steps,history,out ms,template.Dim,offsets,index,w,scale)
+                           :ProjectedDiscovery(a,s,r,count,steps,history,out ms,template.Dim,offsets,index,w,scale);
         }
         if(rc!=0||!float.IsFinite(ms)||ms<=0)throw new Exception($"CUDA error {rc}, {ms} ms");
         for(int lane=0;lane<count;lane++){
@@ -89,15 +107,20 @@ internal static unsafe partial class RankGpu
             var g=new double[n];
             var input=start.AsSpan(lane*n,n);
             var output=x.AsSpan(lane*n,n);
+            double lambda=matched?Coefficient(input,scale):scale;
             var before=Reference(input,lambda,g);
             var after=Reference(output,lambda,null);
-            if(template!=null)g=Project(g,template);
+            if(template!=null){
+                g=Project(g,template);
+                var projected=Project(output.ToArray(),template);
+                for(int i=0;i<n;i++)Close(projected[i],output[i],"projected endpoint");
+            }
             Close(before.Sse,stats[h],"initial SSE");
             Close(after.Sse,stats[h+1],"final SSE");
             Close(Square(g),stats[h+2],"initial gradient");
             if(after.Objective>before.Objective+1e-10*(1+before.Objective)||stats[h+3]>steps||
                stats[h+4]<stats[h+3]+1||!double.IsFinite(after.Objective))throw new Exception("Objective or counters");
-            if(steps==1){
+            if(steps==1 && Square(g)>0){
                 double slope=Square(g),alpha=Math.Min(1,1/Math.Sqrt(slope));
                 int calls=1;
                 var trial=new double[n];
@@ -111,13 +134,71 @@ internal static unsafe partial class RankGpu
                 Close(calls,stats[h+4],"evaluations");
             }
         }
-        Console.WriteLine($"r{r} count={count} steps={steps} accepted={stats[3]} calls={stats[4]} lambda={lambda} SSE={stats[0]:G7}->{stats[1]:G7} {ms:F3} ms");
+        Console.WriteLine($"r{r} count={count} steps={steps} accepted={stats[3]} calls={stats[4]} {(matched?"fraction":"lambda")}={scale} SSE={stats[0]:G7}->{stats[1]:G7} {ms:F3} ms");
         return x;
     }
 
-    private static void Main(){
+    // Dyadic coordinates make the initial sums exact in either reduction order.
+    // A matched batch must follow the same trajectory as independent fixed-lambda
+    // calls, even after several history wraps and changes in the product norms.
+    private static void CheckFrozenCoefficient(){
+        const int r=3,n=r*48;
+        var rng=new Random(23);
+        var x=new double[3*n];
+        for(int i=0;i<2*n;i++)x[i]=rng.Next(-4,5)/(i<n?16d:4d);
+        x[2*n+16]=x[2*n+32]=1; // zero product mass with a nonzero SSE gradient
+        int[] active=Enumerable.Range(0,n).Where(i=>i%4!=3).ToArray();
+        var rows=new int[active.Length+n+1];
+        for(int i=0;i<active.Length;i++)rows[i+1]=i+1;
+        for(int i=0;i<n;i++){
+            rows[active.Length+i+1]=rows[active.Length+i]+(i%4==3?0:1);
+            if(i%4==3)for(int lane=0;lane<3;lane++)x[lane*n+i]=0;
+        }
+        var template=new LiveTemplate(r,active.Length,x[..n],rows,[..active,..Enumerable.Range(0,active.Length)],
+            Enumerable.Repeat(1d,2*active.Length).ToArray());
+        foreach(var t in new LiveTemplate?[]{null,template}){
+            var matched=Check(x,r,48,1,.01,t,matched:true);
+            for(int i=0;i<3;i++){
+                var lane=x.AsSpan(i*n,n).ToArray();
+                var single=Check(lane,r,48,1,Coefficient(lane,.01),t);
+                if(!single.AsSpan().SequenceEqual(matched.AsSpan(i*n,n)))throw new Exception("Changed penalty during call");
+            }
+            if(matched[2*n]==0)throw new Exception("Zero-mass gradient was lost");
+        }
+        var s=new double[15];
+        fixed(double* a=x,b=s)
+        foreach(double invalid in new[]{-1d,double.NaN,double.PositiveInfinity})
+            if(Matched(a,b,r,3,1,1,out _,invalid)==0)throw new Exception("Accepted invalid fraction");
+    }
+
+    private static void CheckPenaltyStep(){
+        // This product exactly fits one target entry. Only the penalty can move
+        // it, and the accepted step must increase raw SSE from 63.
+        foreach(int r in new[]{1,49}){
+            var x=new double[48*r];
+            x[0]=x[16]=x[32]=1;
+            int[] rows=new int[4+x.Length];
+            rows[1]=1;rows[2]=2;rows[3]=3;
+            for(int i=0;i<x.Length;i++)rows[4+i]=rows[3+i]+(x[i]==1?1:0);
+            var t=new LiveTemplate(r,3,x,rows,[0,16,32,0,1,2],[1,1,1,1,1,1]);
+            var output=Check(x,r,1,0,.01,t,matched:true);
+            if(Loss(output)<=63)throw new Exception("Rejected a valid matched Armijo step");
+            if(!output.SequenceEqual(Check(x,r,1,0,.01,matched:true)))throw new Exception("Projection changed an in-span step");
+        }
+    }
+
+    private static void Main(string[] args){
         var dll=NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"matrix_discovery.dll"));
         NativeLibrary.SetDllImportResolver(typeof(RankGpu).Assembly,(name,_,_)=>name=="matrix_discovery"?dll:0);
+        if(args is ["--replay",var path]){
+            Replay(path);
+            return;
+        }
+        if(args is ["--orbits",var checkpoint]){
+            ReplayOrbits(checkpoint);
+            return;
+        }
+        if(args.Length!=0)throw new ArgumentException("Expected [--replay|--orbits <checkpoint.json>]");
         var rng=new Random(235);
         double[] RandomBatch(int r,int count) => Enumerable.Range(0,r*48*count).Select(_=>rng.NextDouble()-.5).ToArray();
         var data=RandomBatch(47,4);
@@ -129,24 +210,33 @@ internal static unsafe partial class RankGpu
         Check(RandomBatch(49,2),49,15,1,.005);
         var x=Check(data,47,17,1,0,legacy:true);
         if(!x.SequenceEqual(Check(data,47,17,1,0)))throw new Exception("Legacy polish disagreement");
+        if(!x.SequenceEqual(Check(data,47,17,1,0,matched:true)))throw new Exception("Zero fraction disagreement");
+        Check(data,47,1,0,.01,matched:true);
+        Check(RandomBatch(49,2),49,15,1,.01,matched:true);
+        CheckFrozenCoefficient();
+        CheckPenaltyStep();
         using var doc=JsonDocument.Parse(File.ReadAllBytes("src/RankOrbitSeeds.json"));
         var exact=doc.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!.Select(v=>v/16d).ToArray();
         Close(0,Loss(exact),"exact seed");
         if(!exact.SequenceEqual(Check(exact,48,4,1,0)))throw new Exception("Changed exact solution");
+        if(!exact.SequenceEqual(Check(exact,48,4,1,.01,matched:true)))throw new Exception("Matched exact solution");
         if(Loss(Check(exact,48,1,1,.001))<=0)throw new Exception("Penalty must move exact seed");
-        var batch=Check(RandomBatch(47,256),47,64,1,1e-5);
-        Check(batch,47,64,1,1e-8);
+        var batch=Check(RandomBatch(47,256),47,128,1,.01,matched:true);
+        Check(batch,47,128,1,.001,matched:true);
         foreach(string label in new[]{"SkewS3-47","Split-46"}){
             int r=int.Parse(label[^2..]);
             var t=LiveTemplate.Read(label,r);
             Check(t.Seed,r,1,1,1e-4,t);
+            double[] mixed=[..t.Seed,..t.Seed.Select(v=>v*.125),..t.Seed.Select(v=>v*1.5)];
+            Check(mixed,r,1,1,.01,t,matched:true);
+            Check(mixed,r,40,1,.001,t,matched:true);
             var old=Check(t.Seed,r,16,1,0,t,true);
             if(!old.SequenceEqual(Check(t.Seed,r,16,1,0,t)))throw new Exception("Legacy projection disagreement");
+            if(!old.SequenceEqual(Check(t.Seed,r,16,1,0,t,matched:true)))throw new Exception("Zero projected fraction");
             var result=t.Search(t.Seed,123);
-            var before=Reference(t.Seed,1e-7,null);
-            var after=Reference(result.Best,1e-7,null);
-            if(!(result.Ms>0&&after.Objective<=before.Objective+1e-9))throw new Exception(label);
-            Console.WriteLine($"{label} 256 lanes SSE={before.Sse:G10}->{after.Sse:G10} objective={before.Objective:G10}->{after.Objective:G10} {result.Ms:F3} ms");
+            double before=Loss(t.Seed),after=Loss(result.Best);
+            if(!(result.Ms>0&&after<=before+1e-9&&NormRatio(result.Best)<=4096))throw new Exception(label);
+            Console.WriteLine($"{label} 256 lanes SSE={before:G10}->{after:G10} norm={NormRatio(result.Best):F4} {result.Ms:F3} ms");
         }
         Console.WriteLine($"Maximum |GPU-CPU|/(1+|CPU|) for SSE={maxSseError:G4}, squared gradient={maxGradientError:G4}");
         Console.WriteLine("Polish controls passed.");

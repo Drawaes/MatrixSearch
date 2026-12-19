@@ -51,11 +51,19 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        public Population[] Pools { get; set; } =
+        private Population[] pools =
             [new(3, 47), new(3, 46), new(5, 47), new(5, 46), new(101, 47), new(101, 46)];
 
+        // The checkpoint serializer sees only complete batches. Normal
+        // scheduling reads kernel time without waiting for the CPU selector.
+        public Population[] Pools
+        {
+            get { lock (gate) { FinishSelection(); return pools; } }
+            set { lock (gate) { FinishSelection(); Discard(); completed.Clear(); pools = value; } }
+        }
+
         [System.Text.Json.Serialization.JsonIgnore]
-        public double KernelMs { get { lock (gate) return Pools.Sum(s => s.GpuMs); } }
+        public double KernelMs { get { lock (gate) return pools.Sum(s => s.GpuMs) + (selecting?.GpuMs ?? 0); } }
 
         public LiveDefect() { }
 
@@ -63,7 +71,9 @@ internal static unsafe partial class RankGpu
         {
             if (p is not (3 or 5 or 101)) throw new ArgumentOutOfRangeException(nameof(p));
             if (rank is not (46 or 47)) throw new ArgumentOutOfRangeException(nameof(rank));
-            return Pools.Single(s => s.P == p && s.Rank == rank);
+            var pool = pools.Single(s => s.P == p && s.Rank == rank);
+            if (selecting?.Pool == pool) FinishSelection();
+            return pool;
         }
 
         public object Summary()
@@ -196,23 +206,14 @@ internal static unsafe partial class RankGpu
             return new(f, support.Length, defects, support, ranks);
         }
 
-        // The first rotation is also the proposal store. Only survivors need a copy.
-        private sealed class ProposalBuffer
-        {
-            internal byte[] Input = [];
-            internal int[] Hashes = [];
-        }
-
         private ProposalBuffer foreground = new();
         private ProposalBuffer background = new();
-        private int[] scores = [];
-        private Span<byte> Factors(int i, int size) => foreground.Input.AsSpan(3 * i * size, size);
+        private ProposalBuffer spare = new();
 
         private static int Prepare(Population s, int count, Random rng, ProposalBuffer buffer, Batch? job)
         {
-            int size = s.Rank * Width;
             int pending = Math.Min(count, s.Pending.Count);
-            if (buffer.Input.Length < 3 * count * size) buffer.Input = GC.AllocateUninitializedArray<byte>(3 * count * 47 * Width);
+            buffer.EnsureCapacity(count);
             var parents = s.Archive.Where(e => !e.Trap).ToArray();
             var rewrites = new List<Entry>();
             if (count > pending)
@@ -221,7 +222,6 @@ internal static unsafe partial class RankGpu
                     ? s.Archive[0] : Parent(s, parents, rng);
                 Rewrites(s, source, rng, rewrites, Math.Min(32, count - pending));
             }
-            if (buffer.Hashes.Length < count) buffer.Hashes = new int[count];
             if (count < 2048)
                 Generate(s, parents, rewrites, pending, 0, count, rng, buffer, job);
             else
@@ -246,26 +246,19 @@ internal static unsafe partial class RankGpu
             int begin, int end, Random rng, ProposalBuffer buffer, Batch? job)
         {
             int size = s.Rank * Width;
+            var input = buffer.Input;
             for (int i = begin; i < end; i++)
             {
                 if ((i & 63) == 0 && job is { Discarded: true }) return;
                 int lane = i - pending - rewrites.Count;
-                var dst = buffer.Input.AsSpan(3 * i * size, 3 * size);
+                var dst = input.Slice(i * size, size);
                 if (i < pending) s.Pending[i].Factors.CopyTo(dst);
                 else if (lane < 0) rewrites[i - pending].Factors.CopyTo(dst);
-                else Evolve(s, parents, rewrites, dst[..size], lane, rng);
+                else Evolve(s, parents, rewrites, dst, lane, rng);
 
-                buffer.Hashes[i] = FactorComparer.Hash(dst[..size]);
-                // ABC, BCA and CAB use the native kernel's existing strided layout.
-                var legs = MemoryMarshal.Cast<byte, Vector128<byte>>(dst);
-                int n = size / 16;
-                for (int j = 0; j < n; j += 3)
-                {
-                    legs[n + j] = legs[2 * n + j + 2] = legs[j + 1];
-                    legs[n + j + 1] = legs[2 * n + j] = legs[j + 2];
-                    legs[n + j + 2] = legs[2 * n + j + 1] = legs[j];
-                }
+                buffer.Hashes[i] = FactorComparer.Hash(dst);
             }
+            GC.KeepAlive(buffer);
         }
 
         private static int[] Complete(Entry e, int p, Random rng)
@@ -291,12 +284,13 @@ internal static unsafe partial class RankGpu
 
         // Compare the full factor bytes on a hash collision. Negative ids address
         // the immutable archive, nonnegative ids address the current input.
-        private sealed class FactorComparer(LiveDefect owner) : IEqualityComparer<int>
+        private sealed class FactorComparer(ProposalBuffer buffer) : IEqualityComparer<int>
         {
             public Population Bank = null!;
-            public ReadOnlySpan<byte> Get(int i) => i < 0 ? Bank.Archive[~i].Factors : owner.Factors(i, Bank.Rank * Width);
+            public ReadOnlySpan<byte> Get(int i) => i < 0 ? Bank.Archive[~i].Factors :
+                buffer.Input.Slice(i * Bank.Rank * Width, Bank.Rank * Width);
             public bool Equals(int x, int y) => Get(x).SequenceEqual(Get(y));
-            public int GetHashCode(int id) => id < 0 ? Hash(Get(id)) : owner.foreground.Hashes[id];
+            public int GetHashCode(int id) => id < 0 ? Hash(Get(id)) : buffer.Hashes[id];
             internal static int Hash(ReadOnlySpan<byte> bytes)
             {
                 var hash = Vector256<uint>.Zero;
@@ -309,8 +303,6 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private FactorComparer? comparer;
-        private HashSet<int>? seen;
 
         private static void Insert(Span<Score> top, Score next, int axis)
         {
@@ -332,10 +324,11 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private int[]? Select(Population s, int count, Random rng)
+        private static int[]? Select(ProposalBuffer buffer, Population s, int count, Random rng)
         {
-            comparer ??= new(this);
-            seen ??= new(comparer);
+            var scores = buffer.Scores;
+            var comparer = buffer.Comparer;
+            var seen = buffer.Seen;
             seen.Clear();
             comparer.Bank = s;
             seen.EnsureCapacity(count + s.Archive.Length);

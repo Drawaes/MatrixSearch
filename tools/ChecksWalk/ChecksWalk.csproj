@@ -13,6 +13,8 @@
     <Compile Include="../../src/**/*.cs" />
     <EmbeddedResource Include="../../src/RankCutStarts.txt" LogicalName="RankCutStarts.txt" />
     <EmbeddedResource Include="../../src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" />
+    <EmbeddedResource Include="../../src/RankCore.json" LogicalName="RankCore.json" />
+    <EmbeddedResource Include="../../src/RankChartPoints.br" LogicalName="RankChartPoints.br" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
   </ItemGroup>
 </Project>

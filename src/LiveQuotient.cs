@@ -4,7 +4,7 @@ internal static unsafe partial class RankGpu
 {
     // A vertex represents a class of exact binary sums. An edge records a
     // verified endpoint reached from a single known source, possibly many moves away.
-    private sealed class LiveQuotient
+    private sealed partial class LiveQuotient
     {
         public sealed class Node
         {
@@ -15,6 +15,7 @@ internal static unsafe partial class RankGpu
             public long LastUse { get; set; }
             public double Reward { get; set; }
             public Dictionary<int,long> Next { get; set; } = [];
+            internal long Key;
             internal int Rank => Factors.Length / Width;
             internal int[] Expand() => Array.ConvertAll(Factors, x => (int)x);
         }
@@ -44,6 +45,8 @@ internal static unsafe partial class RankGpu
         {
             InitialClasses, Imports, Selections, Observations, Transitions, NewEdges, Returns,
             Equivalents, Suppressed, NewEndpoints, Descents, FreshExits, FreshDescents, Replacements,
+            archive = new { vertices=Archived.Sum(), edges=ArchivedEdges, Reentries, Recalled,
+                ranks=Archived.Select((count,rank)=>new{rank,count}).Where(x=>x.count>0), Trials, Yield },
             vertices = Nodes.Count, edges = Nodes.Sum(x => x.Next.Count),
             ranks = Nodes.GroupBy(x => x.Rank).OrderBy(g => g.Key).Select(g => new { rank = g.Key, count = g.Count() }),
             endpoints = Nodes.Select((n,id) => new { id, rank=n.Rank, n.Starts, n.Arrivals, n.Obstructed, outgoing=n.Next.Count })
@@ -114,6 +117,12 @@ internal static unsafe partial class RankGpu
                     if (descriptors[id].Equivalent(eq)) { added=false; return id; }
             }
             added=true;
+            long keyId=db==null?0:Intern(x,eq,out added);
+            if(!added){
+                Reentries++;
+                int existing=Nodes.FindIndex(n=>n.Key==keyId);
+                if(existing>=0)return existing;
+            }
             int target=Nodes.Count;
             if (x.Length>47*Width && Nodes.Count(n => n.Rank>47)>=Frontier)
             {
@@ -128,7 +137,7 @@ internal static unsafe partial class RankGpu
                 foreach (var node in Nodes) node.Next.Remove(target);
                 Replacements++;
             }
-            Node n=new(){ Factors=Array.ConvertAll(x,v => (byte)v),LastUse=Observations };
+            Node n=new(){ Key=keyId, Factors=Array.ConvertAll(x,v => (byte)v),LastUse=Observations };
             if (target==Nodes.Count) Nodes.Add(n); else Nodes[target]=n;
             Index(target,eq);
             return target;
@@ -152,17 +161,20 @@ internal static unsafe partial class RankGpu
                 var parent=Nodes[source];
                 long previous=parent.Next.GetValueOrDefault(id);
                 parent.Next[id]=previous+1;
+                bool unseen=db==null?previous==0:Record(parent,child,1);
                 if (id==source) Returns++;
                 else
                 {
                     Transitions++;
-                    if (previous==0) NewEdges++;
+                    if (unseen) NewEdges++;
                     if (child.Rank<parent.Rank) Descents++;
-                    if (previous==0 && !child.Obstructed)
+                    if (unseen && !child.Obstructed)
                     {
                         FreshExits++;
                         if (child.Rank<parent.Rank) FreshDescents++;
-                        parent.Reward+=child.Rank<=47 ? 8 : child.Rank<parent.Rank ? 2 : .25;
+                        double gain=added && child.Rank<=47 ? 8 : child.Rank<parent.Rank ? (added?1:.1) : 0;
+                        parent.Reward+=gain;
+                        if(source==active)Yield[arm]+=gain;
                     }
                 }
             }
@@ -183,7 +195,9 @@ internal static unsafe partial class RankGpu
             int choice=-1;
             double high=double.NegativeInfinity;
             var random=new Random(seed);
-            for (int i=0;i<Nodes.Count;i++)
+            if(!reduced && Selections%7==0)choice=Recall(random);
+            bool recalled=choice>=0;
+            for (int i=0;!recalled && i<Nodes.Count;i++)
             {
                 var n=Nodes[i];
                 if (n.Rank<47 || n.Rank>54 || reduced && n.Rank!=47) continue;
@@ -193,6 +207,7 @@ internal static unsafe partial class RankGpu
             }
             if (choice<0) throw new InvalidOperationException("Missing quotient seeds");
             var selected=Nodes[choice];
+            ChooseDepth(choice,random);
             selected.Starts++;
             selected.LastUse=Observations;
             return (choice,selected.Expand());

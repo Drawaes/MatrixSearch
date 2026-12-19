@@ -87,7 +87,7 @@ internal static unsafe partial class RankGpu
         return HasProducts(y)&&Exact(y)?y:null;
     }
 
-    private static int[]? DeepLift(int[] start,int p,int modulus,int depth,ref int power)
+    private static int[]? DeepLift(int[] start,int p,int modulus,int depth,ref int power,Action<string>? publish=null)
     {
         BigInteger m=modulus;
         var x=Array.ConvertAll(start,v=>(BigInteger)v);
@@ -96,7 +96,15 @@ internal static unsafe partial class RankGpu
             power=Math.Max(power,depth);
             if(depth>=32||depth%8==0){
                 var answer=RebuildLattice(x,p,m);
-                if(answer!=null||depth>=32)return answer;
+                if(answer!=null)return answer;
+                var framed=PrimeFrame(x,p,m);
+                answer=RebuildLattice(framed,p,m);
+                if(answer!=null)return answer;
+                if(publish!=null && (RecoverPrime(x,p,m)??RecoverPrime(framed,p,m)) is {} json){
+                    publish(json);
+                    publish=null;
+                }
+                if(depth>=32)return null;
             }
             // Give free coordinates the next digit of a small rational
             // approximation. Setting every free digit to zero can destroy

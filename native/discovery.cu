@@ -6,32 +6,44 @@
 
 // Form [B (columnwise Kronecker) C | T]. Each thread owns one row.
 // After eliminating the first r columns count pivots in the last 16.
-template<int P> __global__ void defect(const unsigned char *input,int *result,int r){
+template<int P, bool cyclic=false> __global__ void defect(const unsigned char *input,int *result,int r){
     __shared__ unsigned char m[64][256];
-    __shared__ int pivot,errors;
+    __shared__ int pivot[64],errors;
     int i=threadIdx.x,b=i/16,c=i%16;
+    int axis=cyclic?blockIdx.y:0;
+    int ia=16*axis,ib=16*((axis+1)%3),ic=16*((axis+2)%3);
     auto src=input+blockIdx.x*r*48;
-    for(int t=0;t<r;t++)m[t][i]=(src[48*t+16+b]*src[48*t+32+c])%P;
-    for(int t=0;t<16;t++)m[r+t][i]=b%4==c/4 && t==4*(c%4)+b/4;
     if(!i)errors=0;
-    __syncthreads();
-    int bad=0;
-    for(int a=0;a<16;a++){
-        int v=0;
-        for(int t=0;t<r;t++)v+=m[t][i]*src[48*t+a];
-        bad+=v%P!=m[r+a][i];
+    if(i<64)pivot[i]=256;
+    // Reuse each pair coefficient for all sixteen slices while it is in
+    // a register. Even at p=101 each accumulator is at most 48*100*100.
+    unsigned sums[16]={};
+    for(int t=0;t<r;t++){
+        unsigned value=(src[48*t+ib+b]*src[48*t+ic+c])%P;
+        m[t][i]=value;
+        #pragma unroll
+        for(int a=0;a<16;a++)sums[a]+=value*src[48*t+ia+a];
     }
-    atomicAdd(&errors,bad);
+    int bad=0;
+    #pragma unroll
+    for(int a=0;a<16;a++){
+        unsigned target=b%4==c/4 && a==4*(c%4)+b/4;
+        m[r+a][i]=target;
+        bad+=sums[a]%P!=target;
+    }
+    __syncthreads();
+    for(int shift=16;shift;shift>>=1)bad+=__shfl_down_sync(~0u,bad,shift);
+    if(!(i&31))atomicAdd(&errors,bad);
     bool live=true;
     int d=0;
     for(int k=0;k<r+16;k++){
-        if(!i)pivot=256;
-        __syncthreads();
+        // Every column has a separate pivot slot. The barrier publishes both
+        // the pivot and the preceding elimination. Pivot rows never change.
         int a=m[k][i];
-        if(live && a)atomicMin(&pivot,i);
+        unsigned mask=__ballot_sync(~0u,live && a);
+        if(!(i&31) && mask)atomicMin(pivot+k,i+__ffs(mask)-1);
         __syncthreads();
-        int j=pivot;
-        __syncthreads();
+        int j=pivot[k];
         if(j==256)continue;
         d+=k>=r;
         if(i==j)live=false;
@@ -41,7 +53,7 @@ template<int P> __global__ void defect(const unsigned char *input,int *result,in
                 m[t][i]=(m[t][i]*u+P*P-a*m[t][j])%P;
         }
     }
-    if(!i)result[blockIdx.x]=d+32*errors;
+    if(!i)result[cyclic?3*blockIdx.x+axis:blockIdx.x]=d+32*errors;
 }
 
 template<class T> struct Buffer{
@@ -67,11 +79,12 @@ struct Workspace{
     Buffer<int> scores,index;
     Buffer<WalkStats> stats;
     Buffer<uint64_t> known;
-    cudaEvent_t begin=nullptr,end=nullptr;
+    cudaEvent_t begin=nullptr,end=nullptr,upload=nullptr;
     int count=0,p=0;
     ~Workspace(){
         if(begin)cudaEventDestroy(begin);
         if(end)cudaEventDestroy(end);
+        if(upload)cudaEventDestroy(upload);
     }
     int start(){
         if(!begin)CHECK(cudaEventCreate(&begin));
@@ -91,6 +104,45 @@ struct Workspace{
 // Synchronous calls on a host thread can share allocations and event pairs.
 // Keep continuation state separate from the benchmark and defect buffers.
 static thread_local std::map<int,Workspace> workspaces;
+
+// The live producer writes directly into these CPU-readable pages. They
+// outlive individual CUDA submissions and belong to the caller's buffer.
+extern "C" __declspec(dllexport) int defect_host_alloc(void **ptr,size_t bytes){
+    if(!ptr || !bytes)return -1;
+    auto rc=cudaHostAlloc(ptr,bytes,cudaHostAllocPortable);
+    // The caller can still submit a pageable buffer after allocation failure.
+    if(rc==cudaErrorMemoryAllocation)cudaGetLastError();
+    return int(rc);
+}
+extern "C" __declspec(dllexport) int defect_host_free(void *ptr){
+    return int(cudaFreeHost(ptr));
+}
+
+// One ABC input per proposal, three adjacent (errors << 5 | defect) scores.
+// The legacy discover entry point still scores one orientation per input.
+extern "C" __declspec(dllexport) int discover_defect3(int p,int rank,int count,
+        const unsigned char *input,int *scores,float *kernelMs,float *uploadMs){
+    if(count<1 || count>65536 || rank<2 || rank>48 || !input || !scores || !kernelMs || !uploadMs)return -1;
+    if(p!=3 && p!=5 && p!=101)return -3;
+    int device;
+    CHECK(cudaGetDevice(&device));
+    auto &w=workspaces[device*2];
+    size_t forms=size_t(count)*rank*3;
+    CHECK(w.input.reserve(forms));
+    CHECK(w.scores.reserve(3*count));
+    if(!w.upload)CHECK(cudaEventCreate(&w.upload));
+    CHECK(cudaEventRecord(w.upload));
+    CHECK(cudaMemcpy(w.input.ptr,input,forms*sizeof(Form),cudaMemcpyHostToDevice));
+    int rc=w.start();if(rc)return rc;
+    dim3 grid(count,3);
+    #define DEFECT3(P) case P: defect<P,true><<<grid,256>>>((const unsigned char*)w.input.ptr,w.scores.ptr,rank);break
+    switch(p){DEFECT3(3);DEFECT3(5);DEFECT3(101);}
+    #undef DEFECT3
+    rc=w.finish(kernelMs);if(rc)return rc;
+    CHECK(cudaEventElapsedTime(uploadMs,w.upload,w.begin));
+    CHECK(cudaMemcpy(scores,w.scores.ptr,3*count*sizeof(int),cudaMemcpyDeviceToHost));
+    return 0;
+}
 
 static int runWalk(int p,int rank,int limit,int steps,int paired,int count,int seeds,unsigned random,
         void *input,void *out,int *stats,float *ms,int mode,int *index,const uint64_t *known,int catalogue=0){

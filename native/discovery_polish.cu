@@ -8,8 +8,9 @@ namespace {
 constexpr int H=12;
 constexpr int CachedRank=48;
 constexpr int VectorStride=3*48+3; // iterate, trial, direction and three squared leg norms
-__host__ __device__ constexpr int workStride(int rank,bool history,bool cached){
-    return rank*((2+(history?2*H:0))*48+(cached?0:VectorStride));
+__host__ __device__ constexpr int workStride(int n,int dim,bool history,bool cached){
+    int m=dim?dim:n;
+    return (2+(history?2*H:0))*m+(dim?n:0)+(cached?0:VectorStride*(n/48));
 }
 __device__ double sum(double v){
     __shared__ double s[8];
@@ -31,10 +32,13 @@ __device__ double dot(double *x,double *y,int n){
 // Pad both tensor strides so a warp reading along any leg spreads across banks.
 constexpr int Plane=16*17+1;
 struct Loss {
-    double sse,objective;
+    double sse,squares;
+    __device__ double objective(double lambda) const {
+        return 0.5*(sse+lambda*squares);
+    }
 };
 // Direct residuals keep the loss meaningful when two products nearly cancel.
-__device__ Loss loss(const double *x,double *e,int n,double lambda,double *norm){
+__device__ Loss loss(const double *x,double *e,int n,bool needNorm,double *norm){
     double v=0;
     int b=threadIdx.x/16,c=threadIdx.x%16;
     // Reuse the second and third legs across four independent accumulators.
@@ -53,8 +57,8 @@ __device__ Loss loss(const double *x,double *e,int n,double lambda,double *norm)
             v+=w[j]*w[j];
         }
     }
-    double sse=sum(v),penalty=0;
-    if(lambda){
+    double sse=sum(v),squares=0;
+    if(needNorm){
         EACH(i,n){
             double q=x[i]*x[i];
             // Each leg occupies exactly half a warp, including the last partial warp.
@@ -63,114 +67,137 @@ __device__ Loss loss(const double *x,double *e,int n,double lambda,double *norm)
             if(i%16==0)norm[i/16]=q;
         }
         __syncthreads();
-        EACH(t,n/48)penalty+=norm[3*t]*norm[3*t+1]*norm[3*t+2];
-        penalty=lambda*sum(penalty);
+        EACH(t,n/48)squares+=norm[3*t]*norm[3*t+1]*norm[3*t+2];
+        squares=sum(squares);
     }
-    return {sse,0.5*(sse+penalty)};
+    return {sse,squares};
 }
 __device__ void gradient(const double *x,const double *e,double *g,int n,double lambda,const double *norm){
-    EACH(i,n){
-        int t=i/48*48,l=i%48/16,a=i%16;
-        int stride=l==0?Plane:l==1?17:1;
-        int sb=l==0?17:l==1?1:Plane,sc=l==0?1:l==1?Plane:17;
-        double v=0;
-        for(int b=0;b<16;b++){
-            double u=0;
+    // One half-warp per product. Visit (a,b) by diagonals so the contraction
+    // M[a,b] = sum_c E[a,b,c] w[c] serves both M v and M^T u. The lane
+    // computing row a sends its column contribution to lane b.
+    EACH(i,n/3){
+        int t=i/16*48,a=i%16;
+        unsigned mask=0xffffu<<(threadIdx.x&16);
+        double du=0,dv=0,dw=0;
+        for(int j=0;j<16;j++){
+            int b=(a+j)&15;
+            double ab=0,bc=0;
             #pragma unroll
-            for(int c=0;c<16;c++)u+=x[t+(l+2)%3*16+c]*e[a*stride+b*sb+c*sc];
-            v+=u*x[t+(l+1)%3*16+b];
+            for(int k=0;k<16;k++){
+                ab+=e[a*Plane+b*17+k]*x[t+32+k];
+                bc+=e[k*Plane+j*17+a]*x[t+k];
+            }
+            du+=ab*x[t+16+b];
+            dv+=__shfl_sync(mask,ab*x[t+a],(a+16-j)&15,16);
+            dw+=bc*x[t+16+j];
         }
         // Differentiate the half objective directly, including at a zero leg.
-        if(lambda)v+=lambda*x[i]*norm[t/16+(l+1)%3]*norm[t/16+(l+2)%3];
-        g[i]=v;
+        if(lambda){
+            double u=norm[t/16],v=norm[t/16+1],w=norm[t/16+2];
+            du+=lambda*x[t+a]*v*w;
+            dv+=lambda*x[t+16+a]*w*u;
+            dw+=lambda*x[t+32+a]*u*v;
+        }
+        g[t+a]=du;
+        g[t+16+a]=dv;
+        g[t+32+a]=dw;
     }
     __syncthreads();
 }
 
-// The orthonormal columns Q span a catalog template. Store Q^T, Q in
-// consecutive CSR rows. Apply Q Q^T to each gradient before the two-loop update.
+// The orthonormal columns Q span a catalog template. The CSR rows store
+// Q^T followed by Q. Keep gradients, directions and history in the smaller
+// coordinate space; expand only the final direction for the line search.
 struct Projection {
     const int *offset,*index;
     const double *weight;
     int dim;
-    __device__ void apply(double *g,double *temp,int n){
-        if(!dim)return;
-        EACH(i,dim){
+    __device__ void multiply(const double *input,double *output,int first,int rows) const {
+        EACH(i,rows){
             double v=0;
-            for(int t=offset[i];t<offset[i+1];t++)v+=weight[t]*g[index[t]];
-            temp[i]=v;
-        }
-        __syncthreads();
-        EACH(i,n){
-            double v=0;
-            for(int t=offset[i+dim];t<offset[i+dim+1];t++)v+=weight[t]*temp[index[t]];
-            g[i]=v;
+            for(int t=offset[first+i];t<offset[first+i+1];t++)v+=weight[t]*input[index[t]];
+            output[i]=v;
         }
         __syncthreads();
     }
 };
 __global__ void optimize(double *data,double *work,double *report,int n,int steps,int history,
-                         Projection proj,double lambda,bool cached){
+                         Projection proj,double scale,bool matched,bool cached){
     __shared__ double e[16*Plane],rho[H],alpha[H];
     extern __shared__ double vectors[];
     int lane=blockIdx.x;
-    int stride=workStride(n/48,history!=0,cached);
-    double *g=work+size_t(lane)*stride,*gz=g+n;
-    double *x=cached?vectors:gz+n,*z=x+n,*p=z+n,*norm=p+n;
-    double *S=cached?gz+n:norm+n/16,*Y=S+(history?H*n:0);
+    int m=proj.dim?proj.dim:n;
+    int stride=workStride(n,proj.dim,history!=0,cached);
+    double *g=work+size_t(lane)*stride,*gz=g+m;
+    double *S=gz+m,*Y=S+(history?H*m:0);
+    double *raw=Y+(history?H*m:0);
+    double *x=cached?vectors:raw+(proj.dim?n:0),*z=x+n,*p=z+n,*norm=p+n;
     data+=size_t(lane)*n;
     EACH(i,n)x[i]=data[i];
     __syncthreads();
     double gamma=1;
     int next=0,used=0,calls=1,accepted=0;
-    Loss f=loss(x,e,n,lambda,norm);
+    Loss f=loss(x,e,n,scale!=0,norm);
     double initial=f.sse;
-    gradient(x,e,g,n,lambda,norm);
-    proj.apply(g,p,n);
-    double g0=dot(g,g,n);
-    for(int k=0;k<steps && f.objective>1.e-24;k++){
-        EACH(i,n)p[i]=g[i];
+    // Match once per lane, before the first gradient. Every line search and
+    // curvature pair in this call must refer to the same objective. At zero
+    // product mass the penalty and its gradient vanish, so use plain SSE.
+    const double lambda=matched?(f.squares>0?scale*initial/f.squares:0):scale;
+    double objective=f.objective(lambda);
+    gradient(x,e,proj.dim?raw:g,n,lambda,norm);
+    if(proj.dim)proj.multiply(raw,g,0,m);
+    double g0=dot(g,g,m);
+    for(int k=0;k<steps && objective>1.e-24;k++){
+        EACH(i,m)p[i]=g[i];
         for(int h=1;h<=used;h++){
             int j=(next+H-h)%H;
-            double a=rho[j]*dot(S+j*n,p,n);
+            double a=rho[j]*dot(S+j*m,p,m);
             if(threadIdx.x==0)alpha[j]=a;
-            EACH(i,n)p[i]-=a*Y[j*n+i];
+            EACH(i,m)p[i]-=a*Y[j*m+i];
         }
-        EACH(i,n)p[i]*=gamma;
+        EACH(i,m)p[i]*=gamma;
         for(int h=used;h>=1;h--){
             int j=(next+H-h)%H;
-            double beta=rho[j]*dot(Y+j*n,p,n);
-            EACH(i,n)p[i]+=(alpha[j]-beta)*S[j*n+i];
+            double beta=rho[j]*dot(Y+j*m,p,m);
+            EACH(i,m)p[i]+=(alpha[j]-beta)*S[j*m+i];
         }
-        double slope=dot(g,p,n);
-        if(!(slope>0) || !isfinite(slope) || !isfinite(f.objective))break;
+        double slope=dot(g,p,m);
+        if(!(slope>0) || !isfinite(slope) || !isfinite(objective))break;
+        if(proj.dim)proj.multiply(p,raw,m,n);
+        const double *direction=proj.dim?raw:p;
         double a=used?1.:min(1.,1./sqrt(slope));
         Loss trial{};
         bool ok=false;
         for(int h=0;h<60;h++){
-            EACH(i,n)z[i]=x[i]-a*p[i];
+            EACH(i,n)z[i]=x[i]-a*direction[i];
             __syncthreads();
-            trial=loss(z,e,n,lambda,norm);calls++;
-            if(trial.objective<=f.objective-1.e-4*a*slope){ok=true;break;}
+            trial=loss(z,e,n,lambda!=0,norm);calls++;
+            if(trial.objective(lambda)<=objective-1.e-4*a*slope){ok=true;break;}
             a*=.5;
         }
         if(!ok)break;
-        gradient(z,e,gz,n,lambda,norm);
-        proj.apply(gz,p,n);
+        gradient(z,e,proj.dim?raw:gz,n,lambda,norm);
+        if(proj.dim)proj.multiply(raw,gz,0,m);
         double sy=0,yy=0;
-        EACH(i,n){
-            double y=gz[i]-g[i];sy+=(z[i]-x[i])*y;yy+=y*y;
+        EACH(i,m){
+            double s=proj.dim?-a*p[i]:z[i]-x[i];
+            double y=gz[i]-g[i];sy+=s*y;yy+=y*y;
         }
         sy=sum(sy);yy=sum(yy);
         if(history && sy>1.e-24 && yy>0 && isfinite(sy) && isfinite(yy)){
-            EACH(i,n){S[next*n+i]=z[i]-x[i];Y[next*n+i]=gz[i]-g[i];}
+            EACH(i,m){
+                S[next*m+i]=proj.dim?-a*p[i]:z[i]-x[i];
+                Y[next*m+i]=gz[i]-g[i];
+            }
             if(threadIdx.x==0)rho[next]=1./sy;
             gamma=sy/yy;
             next=(next+1)%H;used=min(used+1,H);
         }
-        EACH(i,n){x[i]=z[i];g[i]=gz[i];}
+        EACH(i,n)x[i]=z[i];
+        EACH(i,m)g[i]=gz[i];
         __syncthreads();
-        f=trial;accepted++;
+        f=trial;objective=f.objective(lambda);accepted++;
     }
     EACH(i,n)data[i]=x[i];
     if(threadIdx.x==0){
@@ -202,10 +229,10 @@ struct Workspace {
     bool cacheVectors=false;
 };
 #define CHECK(x) do{auto err=(x);if(err!=cudaSuccess)return int(err);}while(0)
-int run(double *data,double *stats,int r,int count,int steps,int history,float *ms,double lambda,
-        int dim=0,int *offset=nullptr,int *index=nullptr,double *weight=nullptr){
-    if(!data||!stats||!ms||r<1||r>INT_MAX/workStride(1,true,false)||count<1||count>INT_MAX/5||
-       steps<0||steps>(INT_MAX-1)/60||!std::isfinite(lambda)||lambda<0||dim<0||dim>48*r||
+int run(double *data,double *stats,int r,int count,int steps,int history,float *ms,double scale,
+        bool matched=false,int dim=0,int *offset=nullptr,int *index=nullptr,double *weight=nullptr){
+    if(!data||!stats||!ms||r<1||r>INT_MAX/workStride(48,48,true,false)||count<1||count>INT_MAX/5||
+       steps<0||steps>(INT_MAX-1)/60||!std::isfinite(scale)||scale<0||dim<0||dim>48*r||
        (dim&&(!offset||!weight||!index)))return int(cudaErrorInvalidValue);
     static std::mutex lock;
     static std::map<int,Workspace> devices;
@@ -240,12 +267,12 @@ int run(double *data,double *stats,int r,int count,int steps,int history,float *
     bool cached=ws.cacheVectors && r<=CachedRank;
     size_t shared=cached?VectorStride*r*sizeof(double):0;
     size_t elements=size_t(count)*n,sb=count*5*sizeof(double);
-    size_t scratch=size_t(count)*workStride(r,history!=0,cached);
+    size_t scratch=size_t(count)*workStride(n,dim,history!=0,cached);
     CHECK(ws.batch.reserve((elements+scratch)*sizeof(double)+sb));
     double *x=ws.batch.ptr,*work=x+elements,*report=work+scratch;
     CHECK(cudaMemcpy(x,data,elements*sizeof(double),cudaMemcpyHostToDevice));
     CHECK(cudaEventRecord(ws.begin));
-    optimize<<<count,256,shared>>>(x,work,report,n,steps,history,projection,lambda,cached);
+    optimize<<<count,256,shared>>>(x,work,report,n,steps,history,projection,scale,matched,cached);
     CHECK(cudaGetLastError());CHECK(cudaEventRecord(ws.end));CHECK(cudaEventSynchronize(ws.end));
     CHECK(cudaEventElapsedTime(ms,ws.begin,ws.end));
     CHECK(cudaMemcpy(data,x,elements*sizeof(double),cudaMemcpyDeviceToHost));
@@ -253,13 +280,21 @@ int run(double *data,double *stats,int r,int count,int steps,int history,float *
     return 0;
 }
 }
+extern "C" __declspec(dllexport) int polish_matched(double *data,double *stats,int r,int count,
+        int steps,int history,float *ms,double fraction){
+    return run(data,stats,r,count,steps,history,ms,fraction,true);
+}
+extern "C" __declspec(dllexport) int polish_projected_matched(double *data,double *stats,int r,int count,
+        int steps,int history,float *ms,int dim,int *offset,int *index,double *weight,double fraction){
+    return run(data,stats,r,count,steps,history,ms,fraction,true,dim,offset,index,weight);
+}
 extern "C" __declspec(dllexport) int polish_projected_regularized(double *data,double *stats,int r,int count,
         int steps,int history,float *ms,int dim,int *offset,int *index,double *weight,double lambda){
-    return run(data,stats,r,count,steps,history,ms,lambda,dim,offset,index,weight);
+    return run(data,stats,r,count,steps,history,ms,lambda,false,dim,offset,index,weight);
 }
 extern "C" __declspec(dllexport) int polish_projected(double *data,double *stats,int r,int count,int steps,int history,float *ms,
                 int dim,int *offset,int *index,double *weight){
-    return run(data,stats,r,count,steps,history,ms,0,dim,offset,index,weight);
+    return run(data,stats,r,count,steps,history,ms,0,false,dim,offset,index,weight);
 }
 extern "C" __declspec(dllexport) int polish_regularized(double *data,double *stats,int r,int count,int steps,int history,float *ms,double lambda){
     return run(data,stats,r,count,steps,history,ms,lambda);

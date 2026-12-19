@@ -8,7 +8,7 @@ internal static unsafe partial class RankGpu
         // A route keeps its own rank, field and grid across restarts.
         private static readonly (int P, int Rank)[] Routes =
             [(2,47), (3,48), (0,48), (2,49), (5,48), (3,49), (7,48), (0,49), (5,49), (7,49)];
-        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 5, 0, 6, 7, 0, 8, 9];
+        private static readonly int[] Schedule = [0, 1, 2, 0, 4, 3, 6, 0, 5, 1, 7, 4, 0, 8, 6, 9];
 
         public sealed record Parent(byte[] Data, int Changed, int? Failures);
         public sealed record Hit(int P, int Denominator, int[] Factors);
@@ -38,12 +38,19 @@ internal static unsafe partial class RankGpu
         public long Repeats { get; set; }
         public int Minimum { get; set; } = 65;
         public double KernelMs { get; set; }
+        public long[] DepthBatches { get; set; } = new long[3];
+        public int LastSteps { get; set; }
+        public int LastLimit { get; set; }
+        public int LastDescent { get; set; }
+        public long DistinctReturns { get; set; }
 
         public object Summary() => new
         {
             Batches, Walks, Flips, Splits, Merges, Rejected, KernelMs, Sandwiches, Exchanges, Aligned,
             Meta, Sampled, Scored, Segments, Reinforced, Minimum, Known, Repeats, Novel = Hits.Count, Pending = Pending.Count,
             quotient = Graph.Summary(),
+            Reduction, DepthBatches, LastSteps, LastLimit, LastDescent, DistinctReturns,
+            ChartStarts, LaurentStarts, CompletionStarts, Offered, OfferedPending = Offers.Count,
             Routes = Routes.Select((route, i) => new
             {
                 route.P, route.Rank, Visits = Visits[i],
@@ -94,24 +101,27 @@ internal static unsafe partial class RankGpu
             return string.Concat(keys);
         }
 
-        private void Inspect(ReadOnlySpan<sbyte> data, int p, int den, int source, bool sampledKnown = false)
+        private void Inspect(ReadOnlySpan<sbyte> data, int p, int den, int source, bool sampledKnown = false,
+            HashSet<string>? observed = null)
         {
             string key = Key(data, p);
             bool reference = p == 2 && Obstructed.Value.Contains(key);
             key = $"{p}/{den}/{key}";
             bool repeat = Hits.Contains(key);
-            // The GPU already counted a sampled return. Its exact factors
-            // still identify a real graph edge, even for an old raw key.
-            if (!sampledKnown)
+            bool record = p == 2 && observed != null && observed.Add(key);
+            if (!sampledKnown && (reference || repeat))
             {
-                if (reference) { Known++; return; }
-                if (repeat) { Repeats++; return; }
+                if (reference) Known++; else Repeats++;
+                if (!record) return;
             }
+            if (sampledKnown && !record) return;
             int[] f = Expand(data);
             Verify(f, p, den);
             bool lift = p != 2 || Graph.Observe(source, f, true);
+            if (record) DistinctReturns++;
             if (reference || repeat) return;
             Hits.Add(key);
+            if (p > 2 && f.Length == 47 * Width) RememberOffer(p, f);
             if (lift || f.Length < 47 * Width) Pending.Enqueue(new Hit(p, den, f));
         }
 
@@ -154,6 +164,11 @@ internal static unsafe partial class RankGpu
         private static partial int DiscoverBinary(int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known, int rows);
 
+        [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_plan")]
+        private static partial int DiscoverPlan(int p, int rank, int limit, int steps, int mode, int count,
+            int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
+            int rows, int offset, int descent);
+
         [StructLayout(LayoutKind.Sequential)]
         private struct Stats
         {
@@ -163,8 +178,9 @@ internal static unsafe partial class RankGpu
         // Sample the lowest ranks in 16 buckets plus 16 evenly spaced walks.
         // Score binary candidates before selecting the next segment's parents.
         private Parent? Feedback(int route, int[][] seeds, int den, sbyte[] output, Stats[] stats, int[] index,
-            List<Parent> continuations)
+            List<Parent> continuations, int source, HashSet<string> observed, bool guide, out bool guided)
         {
+            guided = false;
             int p = Routes[route].P;
             var pool = Pools[route];
             var seen = seeds.Select(f => Key(Pack(f), p)).ToHashSet();
@@ -183,12 +199,14 @@ internal static unsafe partial class RankGpu
                 Sampled++;
             }
             if (fresh.Count == 0) return null;
+            Parent? target = ReduceSamples(route, fresh, source, observed, continuations);
             var low = fresh.OrderBy(x => x.Data.Length).ThenByDescending(x => x.Changed).First();
             var far = fresh.MaxBy(x => x.Changed)!;
             if (p != 2)
             {
-                Pools[route] = [.. new[] { low, far }.Distinct()];
-                return low;
+                guided = target != null;
+                Pools[route] = [.. new[] { target ?? low, low, far }.Distinct()];
+                return target ?? low;
             }
 
             // Compare a mix of low-rank and diverse samples. Only a zero
@@ -209,17 +227,17 @@ internal static unsafe partial class RankGpu
                 .OrderBy(x => x.Failures).ThenBy(x => x.Data.Length).First();
             low = candidates.MinBy(x => x.Data.Length)!;
             far = candidates.MaxBy(x => x.Changed)!;
-            Pools[route] = [.. new[] { best, winner, low, far }.Distinct()];
-            return winner;
+            Pools[route] = [.. new[] { best, winner, low, far, target ?? winner }.DistinctBy(x => x.Data)];
+            guided = target != null && guide;
+            return guided ? target : winner;
         }
 
-        private void ObserveParents(int source, List<Parent> parents)
+        private void ObserveParents(int source, List<Parent> parents, HashSet<string> observed)
         {
             if (parents.Count == 0) return;
-            static int[] Unpack(Parent x) => Expand(MemoryMarshal.Cast<byte, sbyte>(x.Data));
             var best = parents.OrderBy(x => x.Failures).ThenBy(x => x.Data.Length).First();
             int[] first = Unpack(best);
-            Graph.Observe(source, first, false);
+            if (observed.Add(Key(Pack(first), 2))) Graph.Observe(source, first, false);
             // Symmetric multiset difference counts additions and deletions
             // even when the two temporary ranks differ.
             int distance = 0;
@@ -231,7 +249,7 @@ internal static unsafe partial class RankGpu
                 int delta = 2 * Changed(first, other) + (other.Length - first.Length) / Width;
                 if (delta > distance) { distance = delta; far = other; }
             }
-            if (far != null) Graph.Observe(source, far, false);
+            if (far != null && observed.Add(Key(Pack(far), 2))) Graph.Observe(source, far, false);
         }
 
         public int[]? Step(int seed, int count, out int p)
@@ -260,7 +278,14 @@ internal static unsafe partial class RankGpu
             int source = -1;
             int[]? representative = null;
             int[][] seeds;
-            if (p == 2 && rank == 47 && visit % 3 != 0)
+            var offer = Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
+                rank == 48 && x.Factors.Length == 47 * Width));
+            if (offer != null)
+            {
+                seeds = [offer.Factors];
+                CompletionStarts++;
+            }
+            else if (p == 2 && rank == 47 && visit % 3 != 0)
             {
                 // Keep one origin across every segment. Feedback branches
                 // from this batch only, never from a historical pool winner.
@@ -281,8 +306,17 @@ internal static unsafe partial class RankGpu
             }
             else seeds = Fresh(p, rank, count, visit / 3, random);
             int n = seeds[0].Length / Width;
-            int limit = Math.Min(64, random.Next(3) == 0 ? n + 1 : Math.Max(n, 54));
-            if (representative != null) limit = Math.Min(54, limit);
+            int depth = source >= 0 ? Graph.SuggestedDepth(source)
+                : (visit % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
+            int segments = depth switch { 0 => 4, 1 => 8, _ => 16 };
+            int steps = segments * 1024;
+            int descent = depth switch { 0 => steps / 3, 1 => steps / 2, _ => steps * 3 / 4 };
+            int limit = Math.Min(64, depth switch
+            {
+                0 => n + random.Next(1, 3),
+                1 => Math.Max(n + 2, 54),
+                _ => Math.Max(n + 4, random.Next(58, 65))
+            });
             var initial = new sbyte[seeds.Length * n * Width];
             for (int i = 0; i < seeds.Length; i++)
             {
@@ -295,11 +329,25 @@ internal static unsafe partial class RankGpu
             try
             {
                 List<Parent> continuations = [];
-                ulong[]? catalogue = p == 2 ? Catalogue(representative) : null;
-                ulong[]? knownReturn = null;
-                Parent? winner = null;
-                for (int segment = 0; segment < 4; segment++)
+                var observed = new HashSet<string>();
+                if (representative?.Length > 47 * Width)
                 {
+                    var parent = new Parent(MemoryMarshal.AsBytes(initial.AsSpan()).ToArray(), 0, null);
+                    ReduceSamples(route, [parent], source, observed, continuations);
+                }
+                ulong[]? catalogue = p == 2 ? Catalogue(representative) : null;
+                Parent? winner = null;
+                bool guided = false;
+                for (int segment = 0; segment < segments; segment++)
+                {
+                    int rows = (catalogue?.Length ?? 0) / 48;
+                    int required = count + 33 + (rows + 31) / 32;
+                    if (index.Length < required)
+                    {
+                        var grown = ArrayPool<int>.Shared.Rent(required);
+                        ArrayPool<int>.Shared.Return(index);
+                        index = grown;
+                    }
                     // Three quarters continue uninterrupted. The remaining
                     // quarter branch from the selected sum with independent RNGs.
                     int mode = segment == 0 ? 1 : winner == null ? 2 : 3;
@@ -312,14 +360,14 @@ internal static unsafe partial class RankGpu
                     {
                         int inputs = winner == null ? seeds.Length : 1;
                         uint rng = (uint)random.Next();
-                        int rc = catalogue == null
-                            ? DiscoverWalk(p, start, limit, 1024, mode, count, inputs, rng, x, y, z, out float ms, slots, null)
-                            : DiscoverBinary(start, limit, 1024, mode, count, inputs, rng, x, y, z, out ms, slots, known, catalogue.Length / 48);
+                        int rc = DiscoverPlan(p, start, limit, 1024, mode, count, inputs, rng, x, y, z, out float ms,
+                            slots, known, rows, segment * 1024, descent);
                         if (rc != 0) throw new InvalidOperationException($"GPU walk error {rc}");
                         KernelMs += ms;
                     }
                     Segments++;
                     if (mode == 3) Reinforced += (count + 3) / 4;
+                    if (mode == 3 && guided) Reduction.Reinforced += (count + 3) / 4;
                     int hits = 0;
                     for (int i = 0; i < count; i++)
                     {
@@ -342,27 +390,32 @@ internal static unsafe partial class RankGpu
                         int id = index[33 + i];
                         if ((uint)id >= count || stats[id].Hit != 1 || stats[id].Rank > 47)
                             throw new InvalidDataException("Walk hit index");
-                        Inspect(output.AsSpan((32 + i) * 64 * Width, stats[id].Rank * Width), p, den, source);
+                        Inspect(output.AsSpan((32 + i) * 64 * Width, stats[id].Rank * Width), p, den, source, observed: observed);
                         stats[id].Hit = 0;
                     }
                     if (catalogue != null)
                     {
-                        int match = index[count + 33];
-                        if (match >= 0)
+                        for (int row = 0; row < rows; row++)
                         {
-                            if (match >= catalogue.Length / 48) throw new InvalidDataException("Walk catalogue row");
-                            // Prefer the last row across all segments. It can
-                            // be a graph start not yet in the raw hit history.
-                            if (knownReturn == null || match == catalogue.Length / 48 - 1)
-                                knownReturn = catalogue.AsSpan(match * 48 + 1, 47).ToArray();
+                            if ((index[count + 33 + row / 32] & (1 << (row % 32))) == 0) continue;
+                            var terms = catalogue.AsSpan(row * 48 + 1, 47).ToArray();
+                            Inspect(Pack(RankBinary.Expand(terms)), p, den, source, sampledKnown: true, observed: observed);
                         }
-                        if (before != Hits.Count && segment < 3) catalogue = Catalogue(representative);
                     }
-                    winner = Feedback(route, seeds, den, output, stats, index, continuations);
+                    winner = null;
+                    int interval = segments / 4;
+                    if ((segment + 1) % interval == 0)
+                        winner = Feedback(route, seeds, den, output, stats, index, continuations, source, observed,
+                            ((segment + 1) / interval) % 2 != 0, out guided);
+                    if (catalogue != null && before != Hits.Count && segment + 1 < segments)
+                        catalogue = Catalogue(representative);
                 }
-                if (knownReturn != null)
-                    Inspect(Pack(RankBinary.Expand(knownReturn)), p, den, source, sampledKnown: true);
-                if (p == 2) ObserveParents(source, continuations);
+                if (p == 2) ObserveParents(source, continuations, observed);
+                if (offer != null) Offers.Remove(offer);
+                LastSteps = steps;
+                LastLimit = limit;
+                LastDescent = descent;
+                DepthBatches[depth]++;
                 Walks += count;
                 Visits[route]++;
                 Batches++;
