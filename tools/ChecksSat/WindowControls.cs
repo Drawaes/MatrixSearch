@@ -32,7 +32,7 @@ internal static class WindowControls
                 var editable = (bool[])patch.GetType().GetProperty("Editable")!.GetValue(patch)!;
                 for (int i = 0; i < editable.Length; i++) editable[i] = i % 48 == 33;
             }
-            int[]? y = (int[]?)solve.Invoke(null, [patch, 77, Stopwatch.StartNew(), 2000L]);
+            int[]? y = (int[]?)solve.Invoke(null, [patch, 77, Stopwatch.StartNew(), 2000L, null, 1]);
             if (mode == 2)
             {
                 if (y != null) throw new InvalidDataException("Accepted unchanged support");

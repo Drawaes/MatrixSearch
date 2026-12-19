@@ -45,6 +45,7 @@ internal static unsafe partial class RankGpu
         {
             InitialClasses, Imports, Selections, Observations, Transitions, NewEdges, Returns,
             Equivalents, Suppressed, NewEndpoints, Descents, FreshExits, FreshDescents, Replacements,
+            neighborhood=BridgeSummary(),
             archive = new { vertices=Archived.Sum(), edges=ArchivedEdges, Reentries, Recalled,
                 ranks=Archived.Select((count,rank)=>new{rank,count}).Where(x=>x.count>0), Trials, Yield },
             vertices = Nodes.Count, edges = Nodes.Sum(x => x.Next.Count),
@@ -152,6 +153,7 @@ internal static unsafe partial class RankGpu
             Observations++;
             int id=Resolve(factors,source,out bool added);
             Node child=Nodes[id];
+            resolved=child.Key;
             child.Arrivals++;
             child.LastUse=Observations;
             if (!added) Equivalents++;
@@ -172,7 +174,7 @@ internal static unsafe partial class RankGpu
                     {
                         FreshExits++;
                         if (child.Rank<parent.Rank) FreshDescents++;
-                        double gain=added && child.Rank<=47 ? 8 : child.Rank<parent.Rank ? (added?1:.1) : 0;
+                        double gain=added && child.Rank<=47 ? 8 : 0;
                         parent.Reward+=gain;
                         if(source==active)Yield[arm]+=gain;
                     }
@@ -201,7 +203,7 @@ internal static unsafe partial class RankGpu
             {
                 var n=Nodes[i];
                 if (n.Rank<47 || n.Rank>54 || reduced && n.Rank!=47) continue;
-                double score=n.Reward/(n.Starts+1)+Math.Sqrt(2*Math.Log(Selections+1)/(n.Starts+1))
+                double score=Math.Min(1,n.Reward/(n.Starts+1))+Math.Sqrt(2*Math.Log(Selections+1)/(n.Starts+1))
                     -.16*(n.Rank-47)-.1*Math.Log(1+n.Arrivals)+.15*random.NextDouble();
                 if (score>high) { high=score; choice=i; }
             }

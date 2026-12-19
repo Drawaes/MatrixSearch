@@ -5,14 +5,22 @@ internal sealed class BinaryRepair
 {
     // The graph owns basis equivalence. Suppress repeated term multisets within
     // this worker even if the scheduler presents the terms in a different order.
-    private readonly HashSet<string> sent = [];
+    private readonly HashSet<string> inspected = [];
+    private readonly HashSet<string> exhausted = [];
+    private readonly Dictionary<string, int> dryRequests = [];
     private readonly Queue<string> history = [];
 
     private void Remember(string key)
     {
-        if (!sent.Add(key)) return;
+        if (!inspected.Add(key)) return;
         history.Enqueue(key);
-        if (history.Count > 1024) sent.Remove(history.Dequeue());
+        if (history.Count > 1024)
+        {
+            var oldest = history.Dequeue();
+            inspected.Remove(oldest);
+            exhausted.Remove(oldest);
+            dryRequests.Remove(oldest);
+        }
     }
 
     private static string Key(int[] x)
@@ -29,69 +37,103 @@ internal sealed class BinaryRepair
         var errors = Enumerable.Range(0, residual.Length).Where(i => residual[i] != 0).ToArray();
         var initial = errors.Length == 0 ? BinaryLift.Analyze(x, target) : null;
         if (initial?.Lift is { } lifted) return VerifyLift(lifted);
-        Remember(Key(x));
-        List<(int[] Value, string Key, BinaryLift.Analysis Proof, bool Window)> candidates = [];
-        HashSet<string> tried = [];
+        var parent = Key(x);
+        Remember(parent);
+        // A pair exchange alone does not justify another full search of the
+        // same parent. Periodically retry the full budget with fresh masks.
+        int dry = dryRequests.GetValueOrDefault(parent);
+        if (initial != null && dry != 0)
+        {
+            rng = new Random(rng.Next() ^ dry);
+            if (dry % 8 != 0) budget = Math.Min(budget, Math.Max(250, budget / (dry == 1 ? 2 : 4)));
+        }
+        List<(int[] Value, BinaryLift.Analysis Proof, bool Window)> candidates = [];
         int[]? Inspect(int[] y, bool window)
         {
             var key = Key(y);
-            if (sent.Contains(key) || !tried.Add(key)) return null;
+            if (inspected.Contains(key)) return null;
             for (int i = 0; i < y.Length; i += 16)
                 if (!y.AsSpan(i, 16).Contains(1)) return null;
             if (Audit.Check("live", y, 2) != 0) throw new InvalidDataException("Invalid binary repair");
             var proof = BinaryLift.Analyze(y, target);
             if (proof.Lift is { } hit) return VerifyLift(hit);
-            candidates.Add((y, key, proof, window));
+            Remember(key);
+            candidates.Add((y, proof, window));
             return null;
         }
 
         // A rank-one sum of pair columns permits a coordinated exchange that
         // reaches across the entire scheme, beyond a local CP window.
-        if (initial != null)
+        if (initial != null && !exhausted.Contains(parent))
         {
+            bool complete = true;
             foreach (var y in Exchanges(x, rng))
             {
-                if (watch.ElapsedMilliseconds >= budget / 6 || candidates.Count >= 10) break;
+                if (watch.ElapsedMilliseconds >= budget / 8 || candidates.Count >= 10)
+                {
+                    complete = false;
+                    break;
+                }
                 if (Inspect(y, window: false) is { } hit) return hit;
             }
+            if (complete) exhausted.Add(parent);
         }
 
-        var current = x;
-        var proof = initial;
-        int round = 0;
-        int width = 12;
-        while (watch.ElapsedMilliseconds + 20 < budget)
+        // Independent windows have independent masks and solvers. Only the
+        // request thread updates the cache or publishes verified candidates.
+        int lanes = Environment.ProcessorCount >= 6 && budget >= 300 ? 2 : 1;
+        var generators = Enumerable.Range(0, lanes).Select(_ => new Random(rng.Next())).ToArray();
+        int[] widths = Enumerable.Repeat(12, lanes).ToArray();
+        var results = new (int[]? Value, bool Coupled)[lanes];
+        for (int round = 0; round < 256 && watch.ElapsedMilliseconds + 20 < budget; round++)
         {
-            bool coupled = round % 3 != 1;
-            // Spend most of the request on direct mod-4 constraints. Short
-            // projected solves can also supply exact parents for another round.
-            long deadline = Math.Min(budget, watch.ElapsedMilliseconds +
-                Math.Max(100, coupled ? budget / 2 : budget / 10));
-            int[] certificate = proof?.Certificate ?? [];
-            var (terms, mask) = Select(current, certificate, errors, rng, width);
-            var result = BinaryWindow.Solve(current, target, terms, mask, certificate,
-                coupled, rng.Next(), watch, deadline, out var status);
-            if (coupled) width = status == CpSolverStatus.Unknown ? 8 : Math.Min(12, width + 2);
-            if (result != null)
+            Parallel.For(0, lanes, lane =>
             {
+                bool alternate = candidates.Count != 0 && (round + lane) % 3 == 2;
+                var best = alternate ? candidates.MinBy(c => c.Proof.Failures) : default;
+                int[] current = alternate ? best.Value : x;
+                int[] certificate = (alternate ? best.Proof : initial)?.Certificate ?? [];
+                var random = generators[lane];
+                bool coupled = (round + lane) % 3 != 1;
+                long deadline = Math.Min(budget, watch.ElapsedMilliseconds +
+                    Math.Max(100, coupled ? budget / 2 : budget / 6));
+                var (terms, mask) = Select(current, certificate, errors, random, widths[lane]);
+                bool[]? fixedLow = null;
+                results[lane] = default;
+                if (certificate.Length != 0)
+                {
+                    // Grow only until some low bits survive elimination. The
+                    // second lane explores wider supports on the same budget.
+                    int expansions = lane == 0 && lanes > 1 ? 4 : 7;
+                    for (int pass = 0; !BinaryReduction.CanChange(current, terms, mask, out fixedLow); pass++)
+                    {
+                        if (pass >= expansions || watch.ElapsedMilliseconds + 20 >= deadline) return;
+                        foreach (int t in terms)
+                        {
+                            int u = certificate[random.Next(certificate.Length)];
+                            mask[t + (u >> 8)] = mask[t + 16 + (u >> 4 & 15)] = mask[t + 32 + (u & 15)] = true;
+                        }
+                    }
+                }
+                var y = BinaryWindow.Solve(current, target, terms, mask, certificate, coupled, random.Next(),
+                    watch, deadline, out var status, fixedLow: fixedLow);
+                results[lane] = (y, coupled);
+                if (coupled) widths[lane] = status == CpSolverStatus.Unknown ? 8 : Math.Min(12, widths[lane] + 2);
+            });
+            foreach (var (result, coupled) in results)
+            {
+                if (result == null) continue;
                 if (coupled) return VerifyLift(result);
                 if (Inspect(result, window: true) is { } hit) return hit;
             }
-            round++;
-            if (round % 3 == 2 && candidates.Count > 0)
-            {
-                var best = candidates.MinBy(c => c.Proof.Failures);
-                current = best.Value;
-                proof = best.Proof;
-            }
-            else (current, proof) = (x, initial);
         }
-        // Keep window discoveries ahead of the readily reproduced pair exchanges.
-        foreach (var entry in candidates.OrderByDescending(c => c.Window).ThenBy(c => c.Proof.Failures).Take(4))
-        {
-            Remember(entry.Key);
-            variants.Add(entry.Value);
-        }
+        // Retain discoveries from local models and the best global exchange
+        // per batch. The remaining exchanges have already had a full lift test.
+        variants.AddRange(candidates.Where(c => c.Window).OrderBy(c => c.Proof.Failures)
+            .Concat(candidates.Where(c => !c.Window).OrderBy(c => c.Proof.Failures).Take(1))
+            .Take(4).Select(c => c.Value));
+        if (initial != null && inspected.Contains(parent))
+            dryRequests[parent] = candidates.Any(c => c.Window) ? 0 : dry + 1;
         return x;
     }
 

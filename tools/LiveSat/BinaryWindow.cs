@@ -6,7 +6,8 @@ internal static class BinaryWindow
     // Only the low bits of the selected terms can change. Every coefficient
     // has a high bit, even outside the window and outside the low support.
     internal static int[]? Solve(int[] x, int[] target, int[] terms, bool[] mask, int[] certificate,
-        bool coupled, int seed, Stopwatch watch, long deadline, out CpSolverStatus status)
+        bool coupled, int seed, Stopwatch watch, long deadline, out CpSolverStatus status, int workers = 1,
+        bool[]? fixedLow = null)
     {
         status = CpSolverStatus.Unknown;
         var m = new CpModel();
@@ -24,10 +25,11 @@ internal static class BinaryWindow
                 List<ILiteral> active = [];
                 for (int i = leg; i < leg + 16; i++)
                 {
-                    if (!mask[i]) continue;
+                    if (!mask[i] || fixedLow != null && fixedLow[i] && x[i] == 0) continue;
                     var v = low[i] = m.NewBoolVar("");
                     active.Add(v);
-                    changes.Add(x[i] == 0 ? v : v.Not());
+                    if (fixedLow != null && fixedLow[i]) m.Add(v == 1);
+                    else changes.Add(x[i] == 0 ? v : v.Not());
                 }
                 m.AddBoolOr(active);
             }
@@ -120,7 +122,7 @@ internal static class BinaryWindow
         var solver = new CpSolver
         {
             StringParameters = FormattableString.Invariant(
-                $"num_search_workers:1 random_seed:{seed} max_time_in_seconds:{remaining / 1000.0}")
+                $"num_search_workers:{workers} random_seed:{seed} max_time_in_seconds:{remaining / 1000.0}")
         };
         status = solver.Solve(m);
         if (status == CpSolverStatus.ModelInvalid) throw new InvalidDataException(m.Validate());

@@ -6,19 +6,19 @@ internal static unsafe partial class RankGpu
     {
         private LiveModularOrbit? workspace;
         private Task<(int P,int[] X)>? modularJob;
-        private readonly Task<LiveBorder.Fit>?[] borderJobs=new Task<LiveBorder.Fit>?[2];
+        private readonly Task<(LiveBorder.Fit Fit,string? Certificate)>?[] borderJobs=new Task<(LiveBorder.Fit Fit,string? Certificate)>?[2];
         private readonly Task<string?>?[] recoverJobs=new Task<string?>?[2];
-        public LiveBorder.Fit?[] Border {get;set;}=new LiveBorder.Fit?[2];
-        public long[] BorderTrials {get;set;}=new long[2];
+        public LiveBorder.Fit?[] Border {get;set;}=new LiveBorder.Fit?[6];
+        public long[] BorderTrials {get;set;}=new long[6];
         public long[] ReconstructionTrials {get;set;}=new long[2];
         public Dictionary<string,int> Certificates {get;set;}=[];
         public ulong[][] Recovered {get;set;}=[[],[]];
 
+        public long[] DegreeVisits {get;set;}=new long[2];
+        public Dictionary<string,string> BorderProofs {get;set;}=[];
         private object ResearchSummary()=>new{
             BinaryVariants,ReconstructionTrials,Certificates,BorderTrials,
-            border=Border.Select(f=>f==null?null:new{
-                constant=Math.Sqrt(f.Constant)/8,linear=Math.Sqrt(f.Linear)/8,
-                relative=Math.Sqrt(f.Loss)/8,maxCoefficient=f.Coefficients.Max(Math.Abs)})
+            BorderProofs,border=Border.Select(f=>f==null?null:LiveBorder.Summary(f))
         };
 
         private void StartModular(int slot,int seed)
@@ -35,12 +35,18 @@ internal static unsafe partial class RankGpu
                 .DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
             if(leaders.Length==0)return;
             if(borderJobs[slot]==null && Visits[slot]%12==1){
+                int degree=1+(int)(DegreeVisits[slot]++%3);
+                int index=(degree-1)*2+slot;
                 var basis=leaders[seed%leaders.Length];
-                var prior=BorderTrials[slot]%7==0?null:Border[slot];
-                borderJobs[slot]=Task.Run(()=>LiveBorder.Search(basis.Factors,prior,seed));
+                var prior=BorderTrials[index]%7==0?null:Border[index];
+                borderJobs[slot]=Task.Run(()=>{
+                    var fit=LiveBorder.Search(basis.Factors,prior,seed,sweeps:degree==1?12:5,degree:degree);
+                    return (fit,ReferenceEquals(fit,prior)?null:LiveBorder.Certificate(fit));
+                });
             }
             if(recoverJobs[slot]!=null || Visits[slot]%4!=1)return;
             var streams=new[]{ComplexBest[slot],WideFits[slot]}.OfType<Stream>()
+                .Concat(GpuCapBest.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Stream>())
                 .Concat(leaders.Select(c=>new Stream(c.Factors,null,0,0)))
                 .Concat(Recent[slot].Take(1).Select(c=>new Stream(c.Factors,null,0,0)));
             foreach(var item in streams){
@@ -74,9 +80,22 @@ internal static unsafe partial class RankGpu
         {
             if(borderJobs[slot] is {} job && (finish || job.IsCompleted)){
                 borderJobs[slot]=null;
-                var result=job.GetAwaiter().GetResult();
-                BorderTrials[slot]++;
-                if(result.Loss<(Border[slot]?.Loss??double.MaxValue))Border[slot]=result;
+                var (result,certificate)=job.GetAwaiter().GetResult();
+                int index=(result.Degree-1)*2+slot;
+                BorderTrials[index]++;
+                if(result.Loss<(Border[index]?.Loss??double.MaxValue))Border[index]=result;
+                if(certificate!=null){
+                    string label=$"border-{47-slot}-{result.Degree}";
+                    string folder=Path.Combine(directory,"certificates","formal");
+                    Directory.CreateDirectory(folder);
+                    string path=Path.Combine(folder,label+".json");
+                    File.WriteAllText(path+".tmp",certificate);
+                    File.Move(path+".tmp",path,true);
+                    BorderProofs[label]=path;
+                    using var doc=JsonDocument.Parse(certificate);
+                    var exact=doc.RootElement.GetProperty("Extraction");
+                    if(exact.ValueKind==JsonValueKind.Object)Publish(exact.GetRawText());
+                }
             }
             if(recoverJobs[slot] is {} task && (finish || task.IsCompleted)){
                 recoverJobs[slot]=null;

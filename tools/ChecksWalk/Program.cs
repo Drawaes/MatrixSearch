@@ -7,10 +7,15 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
+        if (args.Contains("--bench"))
+        {
+            LiveWalk.Benchmark(args.Length > 1 ? int.Parse(args[1]) : 16384);
+            return;
+        }
         if (args.Contains("--legacy"))
         {
             Discovery(["--walks", "16", "--steps", "128", "--rounds", "1", "--batch", "8",
-                "--checkpoint", "tmp/TrialWalk/absent.json", "--out", "tmp/TrialWalk/legacy"]);
+                "--checkpoint", "tmp/R6Walk/absent.json", "--out", "tmp/R6Walk/legacy"]);
             return;
         }
         LiveWalk.Controls(args.Length == 0 ? 64 : int.Parse(args[0]), args.Length < 2 ? 12 : int.Parse(args[1]));
@@ -229,6 +234,14 @@ internal static unsafe partial class RankGpu
 
         public static void Controls(int count, int batches)
         {
+            var binaryCheck = new DependencySearch(2);
+            Require(Binary48.Value.Length == 24 && Binary48.Value.All(f =>
+                f.Length == 48 * Width && binaryCheck.Analyze(f, false).Relations.Count == 0), "binary seed bank");
+            Console.WriteLine($"rank48={Binary48.Value.Length} minChanged={Binary48.Value.Min(f => Binary.Value.Min(root => Changed(root, f)))}");
+            CircuitControl();
+            BridgeControl();
+            ShadowControl();
+            LongBatchControl();
             DependencyControl();
             foreach (int p in new[] { 0, 3, 5, 7 })
             {
@@ -257,7 +270,7 @@ internal static unsafe partial class RankGpu
                 while (result != null)
                 {
                     int? failures = prime == 2 ? RankBinary.Obstructions(result, 4, out _, out _) : null;
-                    string path = $"tmp/TrialWalk/return-{count}-{i}-{id++}.json";
+                    string path = $"tmp/R6Walk/return-{count}-{i}-{id++}.json";
                     File.WriteAllText(path, JsonSerializer.Serialize(new { p = prime, factors = result, failures }));
                     Console.WriteLine($"return={path} rank={result.Length / Width} p={prime} failures={failures}");
                     if (state.Pending.Count == 0) break;
@@ -265,7 +278,19 @@ internal static unsafe partial class RankGpu
                 }
                 state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
             }
-            Console.WriteLine(JsonSerializer.Serialize(new { state.Reduction, state.DepthBatches, state.ChartStarts, state.LaurentStarts, state.DistinctReturns }));
+            if (batches >= Schedule.Length)
+            {
+                Require(state.Binary48Starts > 0 && state.Binary49Starts > 0, "missing binary family");
+                Require(state.CompletedLanes.Sum() + state.TerminalLanes == count * state.LongBatches.Sum(), "lane totals");
+            }
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                state.Reduction, state.DepthBatches, state.LongBatches, state.CompletedLanes, state.TerminalLanes,
+                state.ChartStarts, state.LaurentStarts, state.DistinctReturns, state.Binary48Starts, state.Binary49Starts,
+                state.Square48Starts, state.CircuitTests, state.Circuits, state.CircuitDrops, state.DefectSent,
+                state.ShadowSamples, state.ShadowShears, state.ShadowSplits, state.ShadowResumes, state.ShadowDrops,
+                state.ShadowRecovered, state.ShadowRejected, state.ShadowMs, state.PeakSegmentMs
+            }));
             Console.WriteLine(JsonSerializer.Serialize(state.Graph.Summary()));
         }
     }

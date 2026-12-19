@@ -2,10 +2,10 @@
 
 Run from the repository root in PowerShell on Windows x64 with .NET 10.
 The checks use the local AlphaTensor submodule and archived CPU inputs.
-Both builds and all worker copies stay under `tmp/TrialSat`.
+Both builds and all worker copies stay under `tmp/R6Sat`.
 
 ```powershell
-$root = Join-Path $PWD 'tmp/TrialSat'
+$root = Join-Path $PWD 'tmp/R6Sat'
 function Build-SatControl([string]$project, [string]$name) {
     $obj = "$root/obj/$name/"
     dotnet build $project -c Release -m:1 --no-incremental `
@@ -39,7 +39,26 @@ the following commands with the same isolated build.
 & "$out/ChecksSat.exe" binary "$root/checkpoint.json" 3000
 & "$out/ChecksSat.exe" snapshot "$root/checkpoint.json" 8 3000
 & "$out/ChecksSat.exe" diversity "$root/checkpoint.json"
+& "$out/ChecksSat.exe" portfolio "$root/checkpoint.json" 1200 2
+& "$out/ChecksSat.exe" reduction "$root/checkpoint.json"
+& "$out/ChecksSat.exe" batch "$root/checkpoint.json" 3000
 ```
+
+`portfolio` compares 1, 2 and 4 native CP-SAT workers on the same selected
+terms, masks, seeds and deadlines. It rotates execution order across windows.
+The arguments set milliseconds per window and the number of seed repetitions.
+Each timed call includes model construction. The binary models here bypass
+the separate XOR reduction. The CSV records process CPU time, elapsed time,
+solver status and verified Hamming errors. Coupled binary windows use mod 4,
+and projected windows use mod 2.
+
+`reduction` checks XOR propagation against exhaustive alternatives for
+three products with two-coordinate legs. It measures how often binary
+checkpoint windows cannot change two products as masks expand.
+
+`batch` runs three persistent clients together on checkpoint parents with a
+shared starting barrier per round. It checks all returned tensors, including
+the binary variants. Run from the same frozen checkpoint for comparisons.
 
 `binary` replays rank-47 graph vertices, checks each obstruction certificate
 against the full Jacobian, and verifies returned graph variants independently.

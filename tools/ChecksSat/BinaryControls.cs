@@ -9,9 +9,12 @@ internal static class BinaryControls
             BindingFlags.NonPublic | BindingFlags.Static)!;
         int[]? Window(int[] x, int[] target, int[] offsets, bool[] mask, int[] certificate, bool coupled = true)
         {
-            object?[] args = [x, target, offsets, mask, certificate, coupled, 71, Stopwatch.StartNew(), 3000L, null];
+            bool[]? fixedLow = null;
+            if (certificate.Length != 0 && !BinaryReduction.CanChange(x, offsets, mask, out fixedLow))
+                throw new InvalidDataException("Eliminated planted support");
+            object?[] args = [x, target, offsets, mask, certificate, coupled, 71, Stopwatch.StartNew(), 3000L, null, 1, fixedLow];
             var result = (int[]?)solve.Invoke(null, args);
-            if (result == null && args[^1]?.ToString() != "Infeasible")
+            if (result == null && args[^3]?.ToString() != "Infeasible")
                 throw new InvalidDataException("No conclusive CP-SAT status");
             return result;
         }

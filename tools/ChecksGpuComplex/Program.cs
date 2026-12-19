@@ -2,6 +2,12 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
 
+if (args is ["--budgets", var file, var countArg])
+{
+    Budgets(file, int.Parse(countArg));
+    return;
+}
+
 if (args is ["--live", var path, var lanes, var iterations, ..])
 {
     Live(path, int.Parse(lanes), int.Parse(iterations), args.Length > 4 ? args[4] : "tier",
@@ -14,11 +20,16 @@ double[] source = doc.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()
 if (args is ["--smoke"])
 {
     var batch = LiveComplexExplore.Start(source[..^48], null, 386, 4, 768);
-    double gpu = LiveGpuComplex.Run(batch.Real, batch.Imaginary, 47, 1, 2, 6.4e-9);
+    var scores = new LiveGpuComplex.Metrics[1];
+    double gpu = new LiveGpuComplex.Batch(batch.Real, batch.Imaginary, 47, 1, 1e-9, [6.4e-9]).Run(2, scores);
+    var check = Measure(batch.Real,batch.Imaginary,0,batch.Real.Length,6.4e-9);
+    CheckScore(scores[0],check.Relative,check.Ratio);
     Console.WriteLine($"CUDA smoke {gpu:F3} ms");
     return;
 }
 var imag = new double[source.Length];
+ExpectInvalid(() => new LiveGpuComplex.Batch(source, imag, 48, 1, 1e-7, [double.NaN]));
+ExpectInvalid(() => new LiveGpuComplex.Batch(source, imag, 48, 1, 1e-7, []));
 ExpectInvalid(() => LiveGpuComplex.Run(source, imag, 48, 1, 0, 0));
 ExpectInvalid(() => LiveGpuComplex.Run(source, imag, 48, 2, 0, 1e-7));
 ExpectInvalid(() => LiveGpuComplex.Run(source, source, 48, 1, 0, 1e-7));
@@ -59,7 +70,8 @@ foreach (int rank in new[] { 1, 46, 47, 48 })
     im[^1] = -46;
     var a = (double[])re.Clone();
     var b = (double[])im.Clone();
-    double projection = LiveGpuComplex.Run(a, b, rank, count, 0, ridge);
+    var metrics = new LiveGpuComplex.Metrics[count];
+    double projection = new LiveGpuComplex.Batch(a, b, rank, count, ridge).Run(0, metrics);
     double maxCost = 0, maxDiff = 0;
     var costs = new double[count];
     for (int lane = 0; lane < count; lane++)
@@ -68,6 +80,7 @@ foreach (int rank in new[] { 1, 46, 47, 48 })
         var cpu = LiveQR.Refine(re[t..(t+n)], im[t..(t+n)], 0, ridge);
         var expected = Measure(cpu.Real, cpu.Imaginary, 0, n, ridge);
         var gpu = Measure(a, b, t, n, ridge);
+        CheckScore(metrics[lane], gpu.Relative, gpu.Ratio);
         costs[lane] = gpu.Cost;
         maxCost = Math.Max(maxCost, Math.Abs(expected.Cost - gpu.Cost));
         for (int j = 0; j < n; j++)
@@ -78,12 +91,13 @@ foreach (int rank in new[] { 1, 46, 47, 48 })
         if (!(Math.Abs(cpu.Relative - gpu.Relative) < 1e-10 && maxCost < 1e-9 && maxDiff < 1e-6))
             throw new Exception($"QR disagreement r{rank} lane={lane} expected={expected} actual={gpu} diff={maxDiff}");
     }
-    double optimization = LiveGpuComplex.Run(re, im, rank, count, 16, ridge);
+    double optimization = new LiveGpuComplex.Batch(re, im, rank, count, ridge).Run(16, metrics);
     int improved = 0;
     for (int lane = 0; lane < count; lane++)
     {
         int t = n * lane;
         var after = Measure(re, im, t, n, ridge);
+        CheckScore(metrics[lane], after.Relative, after.Ratio);
         if (!(after.Cost <= costs[lane] + 1e-10)) throw new Exception($"Objective regression r{rank} lane={lane}");
         if (after.Cost < costs[lane] - 1e-6) improved++;
         if (lane < 2 && im.AsSpan(t, n).ContainsAnyExcept(0d)) throw new Exception("Imaginary contamination");
@@ -118,11 +132,27 @@ static void CheckTiling()
     double[] Draw() => Enumerable.Range(0, n*lanes).Select(_ => random.NextDouble()-.5).ToArray();
     var re = Draw();
     var im = Draw();
-    double[] a = re[^n..], b = im[^n..];
-    LiveGpuComplex.Run(re, im, rank, lanes, 65, 1e-10);
-    LiveGpuComplex.Run(a, b, rank, 1, 64, 1e-10);
-    LiveGpuComplex.Run(a, b, rank, 1, 1, 1e-10);
-    if (!a.SequenceEqual(re[^n..]) || !b.SequenceEqual(im[^n..])) throw new Exception("Tile or step boundary");
+    double[] originalRe = [..re], originalIm = [..im];
+    var metrics = new LiveGpuComplex.Metrics[lanes];
+    var penalties = Enumerable.Range(0,lanes).Select(i => 1e-10 * (1 + (lanes-1-i)%17)).ToArray();
+    var batch = new LiveGpuComplex.Batch(re, im, rank, lanes, 1e-10, penalties);
+    ExpectInvalid(() => batch.Run(65, new LiveGpuComplex.Metrics[1]));
+    batch.Run(65, metrics);
+    for (int i = 0; i < lanes; i++)
+    {
+        var result = Measure(re, im, i*n, n, penalties[i]);
+        CheckScore(metrics[i], result.Relative, result.Ratio);
+    }
+    foreach (int lane in new[] { 0,187,188,190 })
+    {
+        int offset = lane*n;
+        var a = originalRe.AsSpan(offset,n).ToArray();
+        var b = originalIm.AsSpan(offset,n).ToArray();
+        LiveGpuComplex.Run(a, b, rank, 1, 64, penalties[lane]);
+        LiveGpuComplex.Run(a, b, rank, 1, 1, penalties[lane]);
+        if (!re.AsSpan(offset,n).SequenceEqual(a) || !im.AsSpan(offset,n).SequenceEqual(b))
+            throw new Exception($"Ridge, tile or step boundary at lane {lane}");
+    }
     Console.WriteLine("191 lanes x 65 steps agree with single-lane 64+1 replay.");
 }
 
@@ -180,6 +210,70 @@ static void ExpectInvalid(Action test)
     try { test(); }
     catch (ArgumentException) { return; }
     throw new Exception("Accepted invalid inputs");
+}
+
+static void CheckScore(LiveGpuComplex.Metrics score, double relative, double norm)
+{
+    if (!(Math.Abs(score.Relative-relative) <= 1e-10*Math.Max(1,relative) &&
+          Math.Abs(score.NormRatio-norm) <= 1e-12*Math.Max(1,norm)))
+        throw new Exception($"GPU score {score} differs from replay {relative}, {norm}");
+}
+
+static void Budgets(string path, int count)
+{
+    using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    using var state = JsonDocument.Parse(stream);
+    var leaders = state.RootElement.GetProperty("Live").GetProperty("Leaders");
+    int[] caps = [64,128,256,512,768,1024,1536,2048,3072,4096];
+    foreach (int rank in new[] { 47,46 })
+    foreach (string mode in new[] { "tier","mixed","real","wide" })
+    {
+        int[] indices = mode switch { "real" => [0,1,2,3], "tier" => [4], "wide" => [9], _ => [4,5,6,9,7,8] };
+        int[] limits = indices.Select(i => mode == "wide" ? 65536 : caps[i]).ToArray();
+        int n = 48*rank;
+        var rows = indices.Select(i => leaders[(47-rank)*caps.Length+i]).ToArray();
+        var parents = rows.Select(e => e.GetProperty("Factors").Deserialize<double[]>()!).ToArray();
+        var initial = rows.Select(e => Math.Sqrt(e.GetProperty("Loss").GetDouble())/8).ToArray();
+        var x = new double[n*count];
+        var y = new double[n*count];
+        var ridges = new double[count];
+        Parallel.For(0,count,new ParallelOptions { MaxDegreeOfParallelism=4 }, lane =>
+        {
+            int donor = lane%indices.Length, cap = limits[donor];
+            int variant = LiveGpuComplex.StartVariant(lane,indices.Length,mode == "tier");
+            var start = LiveComplexExplore.Start(parents[donor], null, 22400+rank+83*lane, variant, mode=="wide"?cap:cap*1.02);
+            start.Real.CopyTo(x,lane*n);
+            if (mode != "real") start.Imaginary.CopyTo(y,lane*n);
+            ridges[lane] = LiveGpuComplex.TierRidge(rank,cap,mode == "tier" ? 0 : lane/indices.Length);
+        });
+        Console.WriteLine($"r{rank} {mode} starts={count} caps={string.Join(',',limits)} parent={string.Join(',',initial.Select(z=>z.ToString("G9")))}");
+        foreach (int budget in new[] { 16,64,128 })
+        {
+            double[] a = [..x], b = [..y];
+            var scores = new LiveGpuComplex.Metrics[count];
+            var batch = new LiveGpuComplex.Batch(a,b,rank,count,ridges[0],ridges);
+            var timer = Stopwatch.StartNew();
+            double ms = batch.Run(budget,scores);
+            double wall = timer.Elapsed.TotalMilliseconds;
+            int[] eligible = new int[indices.Length], wins = new int[indices.Length];
+            double[] best = Enumerable.Repeat(double.PositiveInfinity,indices.Length).ToArray();
+            for (int lane = 0; lane < count; lane++)
+            {
+                int donor = lane%indices.Length;
+                var result = Measure(a,b,lane*n,n,ridges[lane]);
+                CheckScore(scores[lane],result.Relative,result.Ratio);
+                // Production selects over all lanes for each active cap.
+                // Count individual wins only at the original donor's cap.
+                for (int group=0;group<limits.Length;group++)
+                    if (result.Ratio<=limits[group]) best[group]=Math.Min(best[group],result.Relative);
+                if (result.Ratio > limits[donor]) continue;
+                eligible[donor]++;
+                if (result.Relative < initial[donor]) wins[donor]++;
+            }
+            int improved=Enumerable.Range(0,limits.Length).Count(group=>best[group]<initial[group]);
+            Console.WriteLine($"  steps={budget} CUDA={ms:F2} wall={wall:F2} ms eligible={string.Join(',',eligible)} wins={string.Join(',',wins)} capWins={improved} best={string.Join(',',best.Select(z=>z.ToString("G9")))}");
+        }
+    }
 }
 
 static (double Relative, double Ratio, double Cost) Measure(double[] re, double[] im, int offset, int n, double ridge)

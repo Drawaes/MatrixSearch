@@ -36,6 +36,7 @@ internal static unsafe partial class RankGpu
                 CREATE INDEX IF NOT EXISTS signature ON vertices(s);
                 CREATE TABLE IF NOT EXISTS edges(a INTEGER,b INTEGER,n INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID;
                 """))init.ExecuteNonQuery();
+            PreparePaths();
             Array.Clear(Archived);
             using(var cmd=Query("SELECT r,count(*) FROM vertices GROUP BY r"))
             using(var reader=cmd.ExecuteReader())

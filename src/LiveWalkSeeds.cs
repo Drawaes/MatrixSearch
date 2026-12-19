@@ -103,6 +103,70 @@ internal static unsafe partial class RankGpu
             return f;
         }
 
+        public long Binary48Starts { get; set; }
+        public long Binary49Starts { get; set; }
+        public List<Parent> Square48 { get; set; } = [];
+        public long Square48Starts { get; set; }
+
+        // Only pure Strassen-square batches are eligible. Their feedback
+        // branches are drawn exclusively from this same batch.
+        private void KeepSquareReturns(List<Parent> samples)
+        {
+            DependencySearch? check = null;
+            foreach (var sample in samples)
+            {
+                if (sample.Data.Length != 48 * Width) continue;
+                int[] f = Unpack(sample);
+                if (Square48.Any(parent => Changed(Unpack(parent), f) < 3)) continue;
+                check ??= new DependencySearch(2);
+                if (check.Analyze(f, false).Relations.Count != 0) continue;
+                Verify(f, 2, 1);
+                if (Square48.Count >= 16) Square48.RemoveAt(0);
+                Square48.Add(sample);
+            }
+        }
+
+        // The rational 48-product grid has poles at two. Build a separate
+        // binary bank by exchanging two terms of a 47-product identity and
+        // walking at constant rank. Keep only sums whose three pair matrices
+        // each have full column rank, with no single-step linear collapse.
+        private static readonly Lazy<int[][]> Binary48 = new(() =>
+        {
+            var rng = new Random(73429);
+            var builder = new LiveWalk();
+            var check = new DependencySearch(2);
+            var bank = new List<int[]>();
+            var keys = new HashSet<string>();
+            for (int trial = 0; trial < 512 && bank.Count < 24; trial++)
+            {
+                var root = Binary.Value[trial % Binary.Value.Length];
+                var f = builder.Exchange(root, 2, rng);
+                int[]? best = null;
+                int distance = 2;
+                for (int step = 0; step < 40; step++)
+                {
+                    var moves = RankBinary.Moves(f, 16);
+                    if (moves.Length == 0) break;
+                    var move = moves[rng.Next(moves.Length)];
+                    RankBinary.Flip(f, 16, move);
+                    if (!HasProducts(f))
+                    {
+                        RankBinary.Flip(f, 16, move);
+                        continue;
+                    }
+                    int changed = Changed(root, f);
+                    if (changed <= distance || check.Analyze(f, false).Relations.Count != 0) continue;
+                    distance = changed;
+                    best = (int[])f.Clone();
+                }
+                if (best == null || !keys.Add(Key(Pack(best), 2))) continue;
+                Verify(best, 2, 1);
+                bank.Add(best);
+            }
+            if (bank.Count == 0) throw new InvalidDataException("No independent binary rank-48 seeds");
+            return bank.ToArray();
+        });
+
         private static int[] Sandwich(int[] f, int p, int side, int a, int dst, int src)
         {
             int size = side * side;
@@ -156,6 +220,51 @@ internal static unsafe partial class RankGpu
                 return g;
             }
             throw new InvalidDataException("No admissible walk exchange");
+        }
+
+        public Queue<Hit> ToDefect { get; set; } = [];
+        public long DefectSent { get; set; }
+
+        // Equivalent per-product rescalings should not consume separate
+        // slots. Normalize the first two factors and absorb their weights
+        // in the third, preserving the complete ordered tensor.
+        private static int[] NormalizeProducts(int[] factors, int p)
+        {
+            var f = (int[])factors.Clone();
+            for (int t = 0; t < f.Length; t += Width)
+            for (int a = t; a < t + 32; a += 16)
+            {
+                int first = f.AsSpan(a, 16).IndexOfAnyExcept(0);
+                if (first < 0) throw new InvalidDataException("Empty product in walk bridge");
+                int x = f[a + first], inverse = Reciprocal(x, p);
+                for (int k = 0; k < 16; k++)
+                {
+                    f[a + k] = f[a + k] * inverse % p;
+                    f[t + 32 + k] = f[t + 32 + k] * x % p;
+                }
+            }
+            return f;
+        }
+
+        private void Bridge(int p, List<Parent> samples)
+        {
+            // Sample after replay, so multi-step reductions can also feed
+            // the defect solver. Reserve half the capacity for each field.
+            int sent = 0;
+            var existing = ToDefect.Concat(Offers).Where(x => x.P == p && x.Factors.Length == 48 * Width)
+                .Select(x => NormalizeProducts(x.Factors, p)).ToList();
+            foreach (var item in samples.Where(x => x.Data.Length == 48 * Width).OrderByDescending(x => x.Changed))
+            {
+                if (sent == 2 || ToDefect.Count >= 16 || ToDefect.Count(x => x.P == p) >= 8) break;
+                var f = NormalizeProducts(Unpack(item), p);
+                if (existing.Any(x => Changed(f, x) < 4)) continue;
+                Verify(f, p, 1);
+                if (!Remember("defect/" + Key(Pack(f), p), p, 1)) continue;
+                ToDefect.Enqueue(new Hit(p, 1, f));
+                existing.Add(f);
+                sent++;
+                DefectSent++;
+            }
         }
 
         public List<Hit> Offers { get; set; } = [];

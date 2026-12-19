@@ -19,13 +19,14 @@ internal static unsafe partial class RankGpu
 
     private sealed partial class LiveState
     {
-        private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex"];
+        private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex","scaled"];
+        public LiveScaled Scaled {get;set;}=new();
         public LiveAllocation Allocation {get;set;}=new();
         private static readonly int[] Caps=[..NormLimits,4096];
         public int? ScheduleRound {get;set;}
-        public double[] Device {get;set;}=new double[12];
-        public double[] Wall {get;set;}=new double[6];
-        public long[] Batches {get;set;}=new long[12];
+        public double[] Device {get;set;}=new double[14];
+        public double[] Wall {get;set;}=new double[7];
+        public long[] Batches {get;set;}=new long[14];
         public long[] Repairs {get;set;}=new long[3];
         public int[] RepairBest {get;set;}=[4097,4097,4097];
         public long RepairRequests {get;set;}
@@ -42,7 +43,7 @@ internal static unsafe partial class RankGpu
 
         private double Spent(int i)=>Device[2*i]+Device[2*i+1];
         private object ScheduleSummary()=>new{
-            ScheduleRound,adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
+            ScheduleRound,scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
             engines=Engines.Select((name,i)=>new{
                 name,targetPercent=Allocation.Targets[i],kernelMs=Spent(i),wallMs=Wall[i],
                 actualPercent=100*Spent(i)/Math.Max(1e-9,Device.Sum()),
@@ -54,17 +55,22 @@ internal static unsafe partial class RankGpu
         };
 
         private void InitializeSchedule(Candidate[][] population,int round){
+            if(Border.Length==2 && BorderTrials.Length==2){
+                Border=[..Border,null,null,null,null];
+                BorderTrials=[..BorderTrials,0,0,0,0];
+            }
             Walk.InitializeGraph();
             Walk.Graph.Open(directory);
             Walk.Graph.Import(directory);
-            if(Device.Length==10 && Batches.Length==10 && Wall.Length==5 && Allocation.Targets.Length==5){
-                Device=[..Device,0,0];
-                Batches=[..Batches,0,0];
-                Wall=[..Wall,0];
+            int n=Wall.Length;
+            if(n is <5 or >7 || Device.Length!=2*n || Batches.Length!=2*n || Allocation.Targets.Length!=n)
+                throw new InvalidDataException("Inconsistent live allocation dimensions");
+            if(n<7){
+                Device=[..Device,..new double[14-2*n]];
+                Batches=[..Batches,..new long[14-2*n]];
+                Wall=[..Wall,..new double[7-n]];
                 Allocation=new();
             }
-            if(Device.Length!=12 || Batches.Length!=12 || Wall.Length!=6 || Allocation.Targets.Length!=6)
-                throw new InvalidDataException("Inconsistent live allocation dimensions");
             if(Allocation.FirstRound==null){
                 Allocation.FirstRound=round;
                 if(RepairBest[2]!=0)RepairBest[2]=4097;
@@ -132,7 +138,7 @@ internal static unsafe partial class RankGpu
         }
 
         private Candidate[] Parents(int slot,Candidate[] population)=>
-            Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>().Concat(Recent[slot]).Concat(new[]{ExploreParents[slot]}.OfType<Candidate>())
+            Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>().Concat(Recent[slot]).Concat(new[]{ExploreParents[slot],Released[slot]}.OfType<Candidate>())
                 .Concat(population.Where(c=>NormRatio(c.Factors)<=4096).Take(4))
                 .DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
 
@@ -143,6 +149,14 @@ internal static unsafe partial class RankGpu
             int engine=Engine(verified);
             int index=2*engine+slot;
             Visits[slot]++;
+            if(verified==null){
+                long bridges=Walk.Graph.Connections;
+                Walk.Graph.Survey(round,false,Walk.Pending);
+                if(Walk.Graph.Connections>bridges){
+                    Allocation.Signal[0]+=1;
+                    Allocation.LifetimeReward[0]+=1;
+                }
+            }
             var hit=Collect(slot,round,fresh,false);
             if(hit!=null)return (hit,0);
             // Credit only results produced by this engine. Concurrent QR, gauge
@@ -161,13 +175,15 @@ internal static unsafe partial class RankGpu
                 case 0:{
                     double before=Walk.KernelMs;
                     var graph=Walk.Graph;
-                    long classes=graph.NewEndpoints,descents=graph.FreshDescents;
+                    long classes=graph.NewEndpoints;
                     if(Walk.Batches%4==1)FeedWalk(seed);
                     var x=Walk.Step(seed,16384,out int p);
                     ms=Walk.KernelMs-before;
                     WalkMs+=watch.Elapsed.TotalMilliseconds;
                     hit=Lift(x,p,48);
-                    reward=2*(graph.NewEndpoints-classes)+.02*(graph.FreshDescents-descents);
+                    reward=2*(graph.NewEndpoints-classes);
+                    if(x!=null && p!=2 && x.Length<=47*Width)reward+=3;
+                    while(Walk.ToDefect.TryDequeue(out var offer))Defect.FromWalk(offer.P,offer.Factors);
                     break;
                 }
                 case 1:{
@@ -190,19 +206,12 @@ internal static unsafe partial class RankGpu
                 case 2:
                     ms=Polish(slot,round,seed,parents,fresh);
                     break;
-                case 3:{
-                    string label=OrbitLabel(OrbitBatches[slot]++,rank);
-                    if(!templates.TryGetValue(label,out var t))templates[label]=t=LiveTemplate.Read(label,rank);
-                    double[] parent=OrbitLeaders.GetValueOrDefault(label)??t.Seed;
-                    var endpoint=t.Search(NormRatio(parent)<=4096?parent:t.Seed,seed);
-                    ms=endpoint.Ms;
-                    OrbitMs+=ms;
-                    if(NormRatio(endpoint.Best)<=4096){
-                        OrbitLeaders[label]=endpoint.Best;
-                        fresh.Add(Make(endpoint.Best,round,null,"projected "+label));
-                    }else NormRejects++;
+                case 3:
+                    ms=OrbitStep(slot,round,seed,fresh,out reward);
                     break;
-                }
+                case 6:
+                    (ms,hit,reward)=Scaled.Step(slot,Batches[index],seed);
+                    break;
                 case 5:
                     ms=GpuExplore(slot,round,seed,parents,fresh,out hit);
                     break;

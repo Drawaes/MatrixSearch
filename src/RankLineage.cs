@@ -1,7 +1,22 @@
 internal static unsafe partial class RankGpu
 {
     private sealed record Origin(string Id, string Operation, int Rank, int Round, int Lane, int Policy, string? Donor = null);
-    private sealed record Ancestry(Origin Root, Origin[] Recent, int Depth, int Arm, int ArmRank, int ArmRound);
+    private sealed record Ancestry(Origin Root, Origin[] Recent, int Depth, int Arm, int ArmRank, int ArmRound,int Engines=0);
+    private static int EngineBit(string name)=>name switch{
+        "live ALS seed"=>1<<4,
+        "regularized GPU L-BFGS"=>1<<2,
+        "GPU complex projection"=>1<<5,
+        _ when name.StartsWith("projected ",StringComparison.Ordinal)=>1<<3,
+        _=>0
+    };
+    private static int Provenance(Ancestry? trace)
+    {
+        if(trace==null)return 0;
+        if(trace.Engines!=0)return trace.Engines;
+        int mask=EngineBit(trace.Root.Operation);
+        foreach(var op in trace.Recent)mask|=EngineBit(op.Operation);
+        return mask;
+    }
     private sealed record Wave(Candidate Seed, int Round, double Gain, int Remaining = 3);
 
     private sealed partial class Progress
@@ -47,7 +62,8 @@ internal static unsafe partial class RankGpu
             ParentRound = parent?.Round ?? child.ParentRound,
             Trace = new(root, [.. tail.TakeLast(5), last], (prior?.Depth ?? (parent == null ? -1 : 0)) + 1,
                 arm != 0 ? arm : prior?.Arm ?? 0, arm != 0 ? child.Rank : prior?.ArmRank ?? 0,
-                arm != 0 ? child.Round : prior?.ArmRound ?? -1)
+                arm != 0 ? child.Round : prior?.ArmRound ?? -1,
+                Provenance(prior)|Provenance(donor?.Trace)|EngineBit(operation))
         };
     }
 

@@ -25,6 +25,19 @@ internal static unsafe partial class RankGpu
             public long Seeds { get; set; }
             public long Offers { get; set; }
             public long Recodes { get; set; }
+            public long JointTrials { get; set; }
+            public long Joint4 { get; set; }
+            public long Joint5 { get; set; }
+            public long Joint6 { get; set; }
+            public long JointGains { get; set; }
+            public long WalkSamples { get; set; }
+            public long WalkInvalid { get; set; }
+            public long WalkRepeats { get; set; }
+            public long WalkFull { get; set; }
+            public long WalkDeletions { get; set; }
+            public long WalkEscapes { get; set; }
+            public long WalkSeedDuplicates { get; set; }
+            public Queue<byte[]> RecentWalks { get; set; } = [];
             public long PairMoves { get; set; }
             public long SupportMoves { get; set; }
             public long Crossovers { get; set; }
@@ -86,6 +99,8 @@ internal static unsafe partial class RankGpu
             s.P, s.Rank, s.Steps, s.Proposals, Orientations = 3 * s.Proposals, s.GpuMs,
             s.Seeds, s.Offers, Pending = s.Pending.Count, Size = s.Archive.Length,
             s.Recodes, s.PairMoves, s.SupportMoves, s.Crossovers, s.Duplicates, s.Admitted, s.Checks, s.Exact,
+            s.JointTrials, s.Joint4, s.Joint5, s.Joint6, s.JointGains,
+            s.WalkSamples, s.WalkInvalid, s.WalkRepeats, s.WalkFull, s.WalkDeletions, s.WalkEscapes, s.WalkSeedDuplicates,
             s.BoxMoves, s.TripleBoxes, s.CrossoverBoxes, s.CircuitTrials, s.CircuitClosures, s.CircuitProjections,
             s.RewriteChildren, s.TrapBypasses, RankOneResiduals = s.Archive.Count(e => e.Trap),
             BestNontrivialErrors = s.Archive.Where(e => !e.Trap).Min(e => (int?)e.Errors),
@@ -409,6 +424,21 @@ internal static unsafe partial class RankGpu
         {
             var parent = Parent(s, parents, rng);
             int p = s.P;
+            // Keep the six whole-leg recodes. Spread joint solves across the
+            // workers, using the current parent only while its support is valid.
+            int offset = (lane - 8) & 511;
+            if (offset < 3 && parent.Support.Length > 0)
+            {
+                s.JointTrials++;
+                if (JointRecode(parent, f, p, 4 + offset, rng, out int errors))
+                {
+                    if (offset == 0) s.Joint4++;
+                    else if (offset == 1) s.Joint5++;
+                    else s.Joint6++;
+                    if (errors < parent.Errors) s.JointGains++;
+                    return;
+                }
+            }
             if (lane < 6)
             {
                 int axis = lane % 3;

@@ -240,6 +240,7 @@ internal static unsafe partial class RankGpu
             foreach (int p in new[] { 3, 5, 101 })
                 for (int axis = 0; axis < 3; axis++) Moves(p, axis);
             foreach (var s in d.Pools) d.RoundTrip(s);
+            JointControls(args.Contains("--bench") || args.Contains("--joint-bench"));
             Deletions();
             PipelineControls(d);
             if (args.Contains("--bench")) d.Measure();
@@ -274,7 +275,7 @@ internal static unsafe partial class RankGpu
                 }
                 s.Archive = original;
                 Console.WriteLine($"{count} F5/47 CPU medians of 13: prepare {prep.Order().ElementAt(6):F2} ms, " +
-                    $"select {selection.Order().ElementAt(6):F2} ms, input {count * 3 * 47 * Width / 1048576.0:F2} MiB");
+                    $"select {selection.Order().ElementAt(6):F2} ms, input {count * 47 * Width / 1048576.0:F2} MiB");
             }
         }
     }

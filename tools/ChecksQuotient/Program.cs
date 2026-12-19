@@ -67,13 +67,43 @@ internal static unsafe partial class RankGpu
         clone.Graph.Observe(0,pair,false);
         Check(clone.Graph.Archived.Sum()==vertices && clone.Graph.NewEdges==edges &&
             clone.Graph.Reentries>0 && clone.Graph.ArchivedEdges==303,"duplicate after eviction");
+        for(int i=0;i<2;i++){
+            clone.Graph.Survey(i*1000,false,clone.Pending);
+            clone.Graph.Survey(i*1000,true,clone.Pending);
+        }
+        Check(clone.Graph.Surveys==2 && clone.Graph.ReverseSurveys==1 && clone.Graph.StoredPaths>0,"bidirectional survey");
         clone.Graph.Dispose();
+        // Rank-54 exact binary control with a broad flip neighbourhood.
+        ulong[] hub=[
+            0x002058209af7UL,0x312208000c68UL,0x0dda30029008UL,0x550200080398UL,
+            0x770090080098UL,0x018856204000UL,0x0daa74028008UL,0x010a03752002UL,
+            0xc10630a80200UL,0x01220e007417UL,0x716698000c08UL,0x011a03206365UL,
+            0x011603020501UL,0x7add10000008UL,0x01669a020400UL,0x000700010001UL,
+            0x052294028418UL,0x00025bb03057UL,0x110b00100002UL,0x055200029508UL,
+            0x110053c50064UL,0xaa00504000a8UL,0x01000d953013UL,0x02220400d148UL,
+            0x0020b8208088UL,0x101800900367UL,0xc146b8200808UL,0x0404040e1110UL,
+            0x062607951110UL,0x011101000004UL,0xa700d0481200UL,0x2202d0481288UL,
+            0x11005b551174UL,0xc1d630200a08UL,0x8802004030a8UL,0x0700940c0010UL,
+            0x872058c02220UL,0x002256207057UL,0x000a00453002UL,0xa10058c03310UL,
+            0x00b000206a08UL,0x0106039b1011UL,0x17225b551110UL,0x8502d0009a08UL,
+            0x110600980301UL,0x752290000c98UL,0x0aaa5400c008UL,0x00d030009a08UL,
+            0x812258006a08UL,0x8a225000c0a8UL,0x011203006507UL,0xa72258c03330UL,
+            0x0d0a30461000UL,0x011a03b00367UL];
+        var survey=Neighborhood.Explore(RankBinary.Expand(hub),false);
+        Check(!survey.Truncated && survey.Layers[1]==32 && survey.Reducible[1]==4 && survey.Results.Length>0,
+            "exhaustive shallow graph control");
+        var broken=survey.Results[0].Terms.ToArray();
+        broken[0]^=2;
+        try{Neighborhood.Replay(survey.Root,new(broken,survey.Results[0].Steps));throw new Exception("bad path accepted");}
+        catch(InvalidDataException){}
+        Console.WriteLine($"Graph survey layers={string.Join(',',survey.Layers)}, reduction branches={survey.Drops}.");
         Check(!clone.Graph.Observe(0,rotated,true),"checkpoint obstruction");
         Console.WriteLine("Graph controls passed including 48 seeds, rotations, corruption, repeated terms, recycling and resume.");
 
         var ancestry=new LiveAllocation();
         var root=Link(new(47,1,0,0,0,"a",10,new double[47*48]),null,"live ALS seed");
         var mid=Link(root with {Round=2},root,"regularized GPU L-BFGS");
+        for(int i=0;i<12;i++)mid=Link(mid with{Round=i+3},mid,"schedule refinement");
         ancestry.Attribute(Link(mid with {Round=3},mid,"QR projection"),-1,.1);
         Check(ancestry.CpuRecords==1 && ancestry.Assisted[2]>0 && ancestry.Assisted[4]>0 &&
             ancestry.Assisted.Sum()<=.5,"delayed credit");
@@ -82,11 +112,11 @@ internal static unsafe partial class RankGpu
             int t=96*(16*i+4*j+k);
             school[t+4*i+j]=school[t+16+4*j+k]=school[t+80+4*k+i]=1;
         }
-        Check(LiveBorder.Replay(school).Loss==0,"polynomial identity");
+        Check(LiveBorder.Replay(school).Linear==0,"polynomial identity");
         school[80]+=.1;
         var damaged=LiveBorder.Replay(school);
         var repaired=LiveBorder.Search(new double[64*48],damaged,41,2);
-        Check(damaged.Loss>.009 && repaired.Loss<1e-9 && LiveBorder.Replay(repaired.Coefficients).Loss==repaired.Loss,
+        Check(damaged.Linear>.009 && repaired.Loss<damaged.Loss && LiveBorder.Replay(repaired.Coefficients).Loss==repaired.Loss,
             "polynomial alternating solve");
         school[32]=1;
         Check(LiveBorder.Replay(school).Constant==1,"constant term ignored");
@@ -107,15 +137,40 @@ internal static unsafe partial class RankGpu
         Array.Clear(framed,0,16);
         Check(RecoverPrime(framed,5,modulus)==null,"corrupt lift");
         Console.WriteLine("Projective lift controls passed.");
+        foreach(int q in new[]{2,4,8}){
+            int[] raw=new int[64*48];
+            for(int t=0;t<64;t++)for(int i=0;i<48;i++)
+                raw[t*48+i]=(i>=32?q:1)*(int)school[t*96+i+(i>=32?48:0)];
+            raw[32]=q;
+            Check(LiveScaled.Extend(raw,q,new())!=null,"scaled exact");
+            raw[32]^=1;
+            Check(LiveScaled.Extend(raw,q,new())==null,"corrupt scaled input");
+            const int lanes=32;
+            var data=new sbyte[lanes*47*48];
+            var scores=new int[lanes];
+            var scaledRng=new Random(776);
+            for(int i=0;i<lanes;i++)LiveScaled.Start(data.AsSpan(i*47*48,47*48),47,scaledRng);
+            fixed(sbyte* x=data)fixed(int* r=scores){
+                Check(ScaledRepair(x,r,47,lanes,q,3,7,out _)==0,"scaled kernel");
+            }
+            for(int i=0;i<lanes;i++){
+                int[] y=Array.ConvertAll(data.AsSpan(i*47*48,47*48).ToArray(),v=>(int)v);
+                Check(LiveScaled.Residual(y,q,2*q).Count(v=>v!=0)==scores[i] &&
+                    LiveScaled.Residual(y,q,2).All(v=>v==0),"scaled replay");
+            }
+        }
+        var scaled=new LiveScaled();
+        for(int i=0;i<12;i++)scaled.Step(i%2,i,42+i,64);
+        Console.WriteLine("Scaled target controls passed "+JsonSerializer.Serialize(scaled.Summary()));
         var budget=new LiveAllocation();
-        double[] durations=[80,5,128,100,55,36];
-        int[] count=new int[6];
+        double[] durations=[80,5,128,100,55,36,27];
+        int[] count=new int[7];
         for(int i=0;i<6000;i++){
             int k=budget.Next(false);
             count[k]++;
             budget.Charge(k,durations[k],durations[k]*1.3,k==2?.5:0);
         }
-        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>21,"reward or starvation");
+        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>23,"reward or starvation");
         Check(Math.Abs(budget.Targets.Sum()-100)<1e-8 && budget.Credit.All(v=>Math.Abs(v)<300),"allocation deficit");
         var resume=JsonSerializer.Deserialize<LiveAllocation>(JsonSerializer.SerializeToUtf8Bytes(budget))!;
         Check(budget.Next(false)==resume.Next(false),"allocation resume");

@@ -8,95 +8,190 @@ internal static unsafe partial class RankGpu
         public long[] GpuRejected {get;set;}=new long[2];
         public Stream?[] WideFits {get;set;}=new Stream?[2];
 
+        // Same rank-major indexing as Leaders. Older checkpoints start empty.
+        public Stream?[] GpuCapBest {get;set;}=new Stream?[2*Caps.Length];
+        public long[] GpuReplayed {get;set;}=new long[2];
+
         private const int ComplexCount=188;
-        private sealed record StartsBatch(double[] Re,double[] Im,Candidate?[] Donors,double Ridge,
-            int[] Seeds,int[] Caps,bool Real,bool Wide);
+        private sealed record StartsBatch(LiveGpuComplex.Batch Data,Candidate?[] Donors,
+            int[] Seeds,int[] Caps,bool Real,int Steps);
+        private sealed record GpuWinner(Stream Fit,Candidate? Parent,int Seed,int Cap,double Norm);
+        private sealed record GpuRecovery(Stream Fit,Candidate? Parent,int Cap,int[]? Proof);
         private readonly Task<StartsBatch>?[] prepared=new Task<StartsBatch>?[2];
+        private readonly Queue<Task<GpuRecovery[]>>[] gpuRecoveries=[new(),new()];
+        private readonly Queue<int[]>[] gpuProofs=[new(),new()];
 
         private Task<StartsBatch> Prepare(int slot,int seed,Candidate[] parents,long visit)
         {
             const int count=ComplexCount;
             int rank=47-slot,n=rank*Width;
-            var re=new double[count*n];
-            var im=new double[count*n];
-            var donors=new Candidate?[count];
-            var random=new Random(seed);
-            int[] seeds=Enumerable.Range(0,count).Select(i=>visit==0?22400+rank+83*i:random.Next()).ToArray();
-            var options=new ParallelOptions{MaxDegreeOfParallelism=6};
-
             bool real=visit%6==1,wide=visit%8==4,tier=!real && !wide && visit%3==0;
-            double ridge=wide?1e-10:real?1e-6:slot==0?6.4e-9:1.56e-8;
-            int[] caps=tier?[768]:real?[64,128,256,512]:[768,1024,1536,4096];
-            var leaders=Leaders.Skip(slot*Caps.Length).Take(Caps.Length).ToArray();
-            var stream=wide?WideFits[slot]??ComplexBest[slot]:ComplexBest[slot];
+            int[] caps=wide?[65536]:tier?[768]:real?[64,128,256,512]:[768,1024,1536,4096,2048,3072];
+            int steps=real || wide?16:!tier && visit%8==2?128:64;
+
+            // Snapshot references on the scheduler thread. Published factors
+            // are immutable, but collection can replace leaders during seeding.
+            int first=slot*Caps.Length;
+            var leaders=Leaders.AsSpan(first,Caps.Length).ToArray();
+            var streams=GpuCapBest.AsSpan(first,Caps.Length).ToArray();
+            var continuation=wide?WideFits[slot]??ComplexBest[slot]:ComplexBest[slot];
+            double continuationNorm=continuation==null?double.PositiveInfinity:CombinedNorm(continuation);
             return Task.Run(()=>{
-                Parallel.For(0,count,options,i=>{
-                    var rng=new Random(seeds[i]);
-                    int cap=wide?65536:caps[i%caps.Length];
-                    bool useStream=!tier && !real && i%3==0 && stream!=null;
-                    var parent=useStream?null:leaders[Array.IndexOf(Caps,wide?4096:cap)]
-                        ??parents.ElementAtOrDefault(i%Math.Max(1,parents.Length));
+                var re=new double[count*n];
+                var im=new double[count*n];
+                var donors=new Candidate?[count];
+                var ridges=new double[count];
+                var random=new Random(seed);
+                int[] seeds=Enumerable.Range(0,count).Select(i=>visit==0?22400+rank+83*i:random.Next()).ToArray();
+                Parallel.For(0,count,new ParallelOptions{MaxDegreeOfParallelism=6},i=>{
+                    int cap=caps[i%caps.Length],sample=i/caps.Length;
+                    int index=Array.IndexOf(Caps,wide?4096:cap);
+                    var stream=wide?continuation:streams[index]??(continuationNorm<=cap?continuation:null);
+                    // Rotate within each tier, so every cap gets continuations.
+                    bool useStream=!tier && sample%3==0 && stream!=null &&
+                        (!real || stream.Imaginary==null || !stream.Imaginary.AsSpan().ContainsAnyExcept(0d));
+                    var parent=useStream?null:leaders[index]??(parents.Length==0?null:parents[i%parents.Length]);
                     donors[i]=parent;
                     var source=useStream?stream!.Real:parent?.Factors;
                     if(source==null){
                         source=new double[n];
-                        Scatter(source,null,rng,.6);
+                        Scatter(source,null,new Random(seeds[i]),.6);
                     }
-                    int variant=tier || i%2==0?4:(i/2)%6;
+                    int variant=LiveGpuComplex.StartVariant(i,caps.Length,tier);
                     var start=LiveComplexExplore.Start(source,useStream?stream!.Imaginary:null,seeds[i],
-                        variant,tier?cap*1.02:cap);
+                        variant,wide?cap:cap*1.02);
                     start.Real.CopyTo(re,i*n);
                     if(!real)start.Imaginary.CopyTo(im,i*n);
+                    ridges[i]=LiveGpuComplex.TierRidge(rank,cap,tier?0:sample);
                 });
-                return new StartsBatch(re,im,donors,ridge,seeds,caps,real,wide);
+                // Validate the completed buffers here, before the GPU needs them.
+                var batch=new LiveGpuComplex.Batch(re,im,rank,count,ridges[0],ridges);
+                return new StartsBatch(batch,donors,seeds,caps,real,steps);
             });
         }
 
         private double GpuExplore(int slot,int round,int seed,Candidate[] parents,List<Candidate> fresh,out int[]? hit)
         {
-            const int count=ComplexCount,steps=16;
-            int rank=47-slot,n=rank*Width;
             long visit=Batches[10+slot];
-            var (re,im,donors,ridge,seeds,caps,real,wide)=(prepared[slot]??Prepare(slot,seed,parents,visit)).GetAwaiter().GetResult();
+            var pending=prepared[slot]??Prepare(slot,seed,parents,visit);
+            prepared[slot]=null;
+            var batch=pending.GetAwaiter().GetResult();
             prepared[slot]=Prepare(slot,seed^0x71aced,parents,visit+1);
-            var options=new ParallelOptions{MaxDegreeOfParallelism=8};
-            double ms=LiveGpuComplex.Run(re,im,rank,count,steps,ridge);
-            GpuFits[slot]+=count;
-            if(real)RealFits[slot]+=count;
-            hit=null;
-            var errors=new double[count];
-            Parallel.For(0,count,options,i=>errors[i]=LiveQR.Replay(re.AsSpan(i*n,n),im.AsSpan(i*n,n)));
-            int winner=-1;
-            Stream? best=null;
-            for(int i=0;i<count;i++){
-                double error=errors[i];
-                if(!double.IsFinite(error)){GpuRejected[slot]++;continue;}
-                if(best!=null && error>=best.Relative)continue;
-                Stream fit=new(re[(i*n)..((i+1)*n)],im[(i*n)..((i+1)*n)],ridge,error);
-                if(!(CombinedNorm(fit)<=(wide?65536:caps[i%caps.Length]))){GpuRejected[slot]++;continue;}
-                best=fit;
-                winner=i;
+            var scores=new LiveGpuComplex.Metrics[batch.Data.Count];
+            double ms=batch.Data.Run(batch.Steps,scores);
+            GpuFits[slot]+=scores.Length;
+            if(batch.Real)RealFits[slot]+=scores.Length;
+
+            // Copy only the winners. A slow CPU recovery never owns the full batch.
+            var winners=SelectGpuWinners(batch,scores,out int rejected);
+            GpuRejected[slot]+=rejected;
+            var jobs=gpuRecoveries[slot];
+            if(winners.Length!=0){
+                // Apply backpressure only if two previous batches are still outstanding.
+                if(jobs.Count>=2)AcceptGpu(slot,round,fresh,jobs.Dequeue().GetAwaiter().GetResult());
+                jobs.Enqueue(Task.Run(()=>RecoverGpu(winners)));
             }
-            if(best==null)return ms;
-            if(wide && best.Relative<(WideFits[slot]?.Relative??double.MaxValue))WideFits[slot]=best;
-            if(!(CombinedNorm(best)<=4096))return ms;
-            if(best.Relative<(GpuRelative[slot]??double.MaxValue))GpuRelative[slot]=best.Relative;
-            var adjusted=LiveComplexExplore.Recover(best.Real,best.Imaginary!,seeds[winner]);
-            if(adjusted.Proof!=null){
-                if(!Exact(adjusted.Proof))throw new InvalidDataException("Bad GPU gauge proof");
-                hit=adjusted.Proof;
-            }
-            if(!double.IsFinite(adjusted.Relative) || Math.Abs(adjusted.Relative-best.Relative)>1e-8*(1+best.Relative))
-                throw new InvalidDataException("Complex gauge replay mismatch");
-            Stream result=new(adjusted.Real,adjusted.Imaginary,ridge,adjusted.Relative);
-            if(result.Relative<(ComplexBest[slot]?.Relative??double.MaxValue) && CombinedNorm(result)<=4096)
-                ComplexBest[slot]=result;
-            var c=Make(result.Real,round,donors[winner],"GPU complex projection");
-            if(NormRatio(c.Factors)<=4096 && double.IsFinite(c.Loss)){
-                fresh.Add(c);
-                if(c.Loss<(ExploreParents[slot]?.Loss??double.MaxValue))ExploreParents[slot]=c;
-            }
+            hit=gpuProofs[slot].TryDequeue(out var proof)?proof:null;
             return ms;
+        }
+
+        private static GpuWinner[] SelectGpuWinners(StartsBatch batch,LiveGpuComplex.Metrics[] scores,out int rejected)
+        {
+            int[] best=new int[batch.Caps.Length];
+            Array.Fill(best,-1);
+            rejected=0;
+            for(int i=0;i<scores.Length;i++){
+                var score=scores[i];
+                if(!(score.Sse>=0 && double.IsFinite(score.Sse) &&
+                    score.NormRatio>=0 && double.IsFinite(score.NormRatio))){
+                    rejected++;
+                    continue;
+                }
+                // A start's nominal cap only controls its initialization and
+                // ridge. Classify its result by the measured combined norm.
+                bool eligible=false;
+                for(int group=0;group<best.Length;group++){
+                    if(score.NormRatio>batch.Caps[group])continue;
+                    eligible=true;
+                    if(best[group]<0 || score.Sse<scores[best[group]].Sse)best[group]=i;
+                }
+                if(!eligible)rejected++;
+            }
+            int n=batch.Data.Rank*Width;
+            return best.Where(i=>i>=0).Distinct().Select(i=>{
+                int offset=i*n;
+                var fit=new Stream(batch.Data.Real[offset..(offset+n)],batch.Data.Imaginary[offset..(offset+n)],
+                    batch.Data.RidgeAt(i),scores[i].Relative);
+                int cap=batch.Caps.Where((_,group)=>best[group]==i).Min();
+                return new GpuWinner(fit,batch.Donors[i],batch.Seeds[i],cap,scores[i].NormRatio);
+            }).ToArray();
+        }
+
+        private static GpuRecovery[] RecoverGpu(GpuWinner[] winners)
+        {
+            var results=new GpuRecovery[winners.Length];
+            Parallel.For(0,winners.Length,new ParallelOptions{MaxDegreeOfParallelism=3},i=>{
+                var item=winners[i];
+                var raw=item.Fit;
+                double relative=LiveQR.Replay(raw.Real,raw.Imaginary!);
+                double norm=CombinedNorm(raw);
+                if(!(Math.Abs(relative-raw.Relative)<=1e-10*Math.Max(1,relative) &&
+                    Math.Abs(norm-item.Norm)<=1e-12*Math.Max(1,norm)))
+                    throw new InvalidDataException("GPU complex lane disagrees with independent replay");
+
+                var adjusted=LiveComplexExplore.Recover(raw.Real,raw.Imaginary!,item.Seed);
+                if(adjusted.Proof is {} proof && (proof.Length!=raw.Real.Length || !Exact(proof)))
+                    throw new InvalidDataException("Bad GPU gauge proof");
+                if(!(Math.Abs(adjusted.Relative-relative)<=1e-10*Math.Max(1,relative)))
+                    throw new InvalidDataException("Complex gauge replay mismatch");
+                var fit=new Stream(adjusted.Real,adjusted.Imaginary,raw.Ridge,adjusted.Relative);
+                // A gauge change near a boundary can move the measured norm.
+                if(!(CombinedNorm(fit)<=item.Cap))fit=raw with { Relative=relative };
+                results[i]=new(fit,item.Parent,item.Cap,adjusted.Proof);
+            });
+            return results;
+        }
+
+        private void AcceptGpu(int slot,int round,List<Candidate> fresh,GpuRecovery[] results)
+        {
+            foreach(var item in results){
+                GpuReplayed[slot]++;
+                // Proofs are independent of the numerical leaderboard. Queue
+                // every verified certificate for the single-result caller.
+                if(item.Proof!=null)gpuProofs[slot].Enqueue(item.Proof);
+                var fit=item.Fit;
+                double norm=CombinedNorm(fit);
+                if(!(norm<=item.Cap)){GpuRejected[slot]++;continue;}
+                if(item.Cap==65536 && fit.Relative<(WideFits[slot]?.Relative??double.MaxValue))WideFits[slot]=fit;
+                if(norm<=4096){
+                    for(int i=0;i<Caps.Length;i++){
+                        int k=slot*Caps.Length+i;
+                        if(norm<=Caps[i] && fit.Relative<(GpuCapBest[k]?.Relative??double.MaxValue))GpuCapBest[k]=fit;
+                    }
+                    if(fit.Relative<(GpuRelative[slot]??double.MaxValue))GpuRelative[slot]=fit.Relative;
+                    if(fit.Relative<(ComplexBest[slot]?.Relative??double.MaxValue))ComplexBest[slot]=fit;
+                }
+                // A real projection has its own loss and norm, even for a wide fit.
+                if(!(NormRatio(fit.Real)<=4096))continue;
+                var candidate=Make(fit.Real,round,item.Parent,"GPU complex projection");
+                if(!double.IsFinite(candidate.Loss))throw new InvalidDataException("Invalid GPU projection");
+                fresh.Add(candidate);
+                if(candidate.Loss<(ExploreParents[slot]?.Loss??double.MaxValue))ExploreParents[slot]=candidate;
+                double projected=Math.Sqrt(candidate.Loss)/8;
+                if(projected<(ProjectedBest[slot]??double.MaxValue))ProjectedBest[slot]=projected;
+            }
+        }
+
+        internal int[]? CollectGpu(int slot,int round,List<Candidate> fresh,bool finish)
+        {
+            var jobs=gpuRecoveries[slot];
+            while(jobs.TryPeek(out var job) && (finish || job.IsCompleted))
+                AcceptGpu(slot,round,fresh,jobs.Dequeue().GetAwaiter().GetResult());
+            if(finish && prepared[slot] is {} unused){
+                prepared[slot]=null;
+                unused.GetAwaiter().GetResult();
+            }
+            return gpuProofs[slot].TryDequeue(out var proof)?proof:null;
         }
     }
 }

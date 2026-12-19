@@ -73,6 +73,7 @@ internal static unsafe partial class RankGpu
                     WaitMs = waitMs, PrefetchedMs = prefetchedMs, ForegroundMs = foregroundMs,
                     UploadBytes = uploadBytes, UploadMs = uploadMs, KernelMs = kernelMs, ScoreWallMs = scoreWallMs,
                     PinnedBatches = pinnedBatches, PageableBatches = pageableBatches,
+                    UnsupportedWalks = unsupportedWalks,
                     AsyncSelections = asyncSelections, FailedSelections = failedSelections,
                     SelectMs = selectMs, SelectWaitMs = selectWaitMs, OverlappedScores = overlappedScores,
                     SelectScoreOverlapMs = selectScoreOverlapMs,
@@ -330,6 +331,11 @@ internal static unsafe partial class RankGpu
             s.Seeds += delta.Seeds;
             s.Checks += delta.Checks;
             s.Recodes += delta.Recodes;
+            s.JointTrials += delta.JointTrials;
+            s.Joint4 += delta.Joint4;
+            s.Joint5 += delta.Joint5;
+            s.Joint6 += delta.Joint6;
+            s.JointGains += delta.JointGains;
             s.PairMoves += delta.PairMoves;
             s.SupportMoves += delta.SupportMoves;
             s.Crossovers += delta.Crossovers;

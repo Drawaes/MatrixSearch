@@ -74,26 +74,51 @@ internal static class LiveRepair
             residual = Residual(current, p);
             if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid basis change");
         }
-        int round = 0;
+        // Limit each client's share with three concurrent field clients.
+        int capacity = Math.Clamp(Environment.ProcessorCount / 3, 1, 4);
+        if (score > 1 && watch.ElapsedMilliseconds + 20 < budget / 2)
+        {
+            int lanes = Math.Min(capacity, 3);
+            var results = new (int[] Value, int[] Residual, int Score)[lanes];
+            var seeds = Enumerable.Range(0, lanes).Select(_ => rng.Next()).ToArray();
+            int done = 0;
+            Parallel.For(0, lanes, lane =>
+            {
+                var random = new Random(seeds[lane]);
+                var y = current;
+                var d = residual;
+                int count = score, axis = lane;
+                while (count > 1 && Volatile.Read(ref done) == 0 && watch.ElapsedMilliseconds + 15 < budget / 2)
+                {
+                    var cells = Enumerable.Range(0, d.Length).Where(u => d[u] != 0).ToArray();
+                    random.Shuffle(cells);
+                    int slice = axis * 16 + (cells[0] >> (8 - 4 * axis) & 15);
+                    var patch = Window(y, d, p, cells[0], cells, random.Next(8, 13), random, slice);
+                    axis = (axis + random.Next(1, 3)) % 3;
+                    long limit = Math.Min(budget / 2, watch.ElapsedMilliseconds + 300);
+                    var trial = Solve(patch, random.Next(), watch, limit, out _);
+                    if (trial == null) continue;
+                    var next = Residual(trial, p);
+                    int improved = next.Count(v => v != 0);
+                    if (improved >= count) throw new InvalidDataException("Invalid slice assignment");
+                    (y, d, count) = (trial, next, improved);
+                    if (count <= 1) Volatile.Write(ref done, 1);
+                }
+                results[lane] = (y, d, count);
+            });
+            (current, residual, score) = results.MinBy(r => r.Score);
+            if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid slice result");
+        }
         while (score > 1 && watch.ElapsedMilliseconds + 15 < budget)
         {
             var errors = Enumerable.Range(0, 4096).Where(u => residual[u] != 0).ToArray();
             rng.Shuffle(errors);
             int focus = errors[0];
             int size = rng.Next(8, 13);
-            // For noisy odd-field starts, spend up to a fifth of the budget on
-            // linear slices. Each varies one coordinate in all selected products.
-            int slice = -1;
-            if (watch.ElapsedMilliseconds < budget / 5)
-            {
-                int axis = rng.Next(3);
-                slice = axis * 16 + (focus >> (8 - axis * 4) & 15);
-            }
-            var patch = Window(current, residual, p, focus, errors, size, rng, slice);
-            // Charge model construction to this request. Reserve time for another
-            // support if the first window consumes its entire solver allowance.
-            long deadline = slice >= 0 ? budget / 5 : round++ == 0 ? budget * 3L / 5 : budget;
-            var candidate = Solve(patch, rng.Next(), watch, deadline);
+            var patch = Window(current, residual, p, focus, errors, size, rng, -1);
+            long remaining = budget - watch.ElapsedMilliseconds;
+            int workers = Math.Min(capacity, remaining >= 900 ? 4 : remaining >= 350 ? 2 : 1);
+            var candidate = Solve(patch, rng.Next(), watch, budget, out _, workers);
             if (candidate == null) continue;
             var next = Residual(candidate, p);
             int count = next.Count(d => d != 0);
@@ -126,7 +151,7 @@ internal static class LiveRepair
             // Alternate coordinated changes that can relocate the error with
             // full trilinear solves requiring all 4096 equations to hold.
             long deadline = Math.Min(budget, watch.ElapsedMilliseconds + Math.Max(50, budget / (move ? 7 : 3)));
-            var candidate = Solve(patch, rng.Next(), watch, deadline);
+            var candidate = Solve(patch, rng.Next(), watch, deadline, out _);
             if (candidate != null)
             {
                 int count = Audit.Check("live", candidate, p);
@@ -214,8 +239,9 @@ internal static class LiveRepair
         return new(new Template("window", p, target, start, mask, true), x, terms, slice, score, editable, focus);
     }
 
-    private static int[]? Solve(Patch patch, int seed, Stopwatch watch, long deadline)
+    private static int[]? Solve(Patch patch, int seed, Stopwatch watch, long deadline, out CpSolverStatus status, int workers = 1)
     {
+        status = CpSolverStatus.Unknown;
         Template window = patch.Model;
         int p = window.P, radius = p / 2, score = patch.Score;
         var model = new CpModel();
@@ -331,9 +357,9 @@ internal static class LiveRepair
         var solver = new CpSolver
         {
             StringParameters = FormattableString.Invariant(
-                $"num_search_workers:1 random_seed:{seed} max_time_in_seconds:{remaining / 1000.0}")
+                $"num_search_workers:{workers} random_seed:{seed} max_time_in_seconds:{remaining / 1000.0}")
         };
-        var status = solver.Solve(model);
+        status = solver.Solve(model);
         if (status == CpSolverStatus.ModelInvalid) throw new InvalidDataException(model.Validate());
         if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible)) return null;
         int[] result = (int[])patch.Parent.Clone();

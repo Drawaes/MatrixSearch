@@ -35,9 +35,9 @@ internal static unsafe partial class RankGpu
 
     // Compute the penalty by summing individual squared tensor entries. This
     // checks the GPU's factored norm calculation even when one leg is zero.
-    private static double Loss(ReadOnlySpan<double> x) => Reference(x,0,null).Sse;
+    private static double Loss(ReadOnlySpan<double> x,Span<double> residual=default) => Reference(x,0,null,residual).Sse;
 
-    private static (double Sse,double Objective,double Squares) Reference(ReadOnlySpan<double> x,double lambda,double[]? gradient){
+    private static (double Sse,double Objective,double Squares) Reference(ReadOnlySpan<double> x,double lambda,double[]? gradient,Span<double> residual=default){
         double sse=0,penalty=0;
         for(int i=0;i<16;i++)for(int j=0;j<16;j++)for(int k=0;k<16;k++){
             double error=i/4==k%4 && j/4==i%4 && k/4==j%4?-1:0;
@@ -47,6 +47,7 @@ internal static unsafe partial class RankGpu
                 penalty+=product*product;
             }
             sse+=error*error;
+            if(!residual.IsEmpty)residual[i*256+j*16+k]=-error;
             if(gradient==null)continue;
             for(int t=0;t<x.Length;t+=48){
                 int a=t+i,b=t+16+j,c=t+32+k;
@@ -198,7 +199,11 @@ internal static unsafe partial class RankGpu
             ReplayOrbits(checkpoint);
             return;
         }
-        if(args.Length!=0)throw new ArgumentException("Expected [--replay|--orbits <checkpoint.json>]");
+        if(args is ["--release",..var labels]){
+            CheckRelease(labels);
+            return;
+        }
+        if(args.Length!=0)throw new ArgumentException("Expected [--replay|--orbits <checkpoint.json>] or [--release [labels]]");
         var rng=new Random(235);
         double[] RandomBatch(int r,int count) => Enumerable.Range(0,r*48*count).Select(_=>rng.NextDouble()-.5).ToArray();
         var data=RandomBatch(47,4);

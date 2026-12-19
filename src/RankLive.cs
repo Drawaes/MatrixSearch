@@ -9,6 +9,7 @@ internal static unsafe partial class RankGpu
         public sealed record Stream(double[] Real,double[]? Imaginary,double Ridge,double Relative);
         public LiveDefect Defect {get;set;}=new();
         public LiveWalk Walk {get;set;}=new();
+        public Dictionary<string,Candidate> StreamParents {get;set;}=[];
         public Dictionary<string,Stream> Streams {get;set;}=[];
         public int FirstRound {get;set;}
         public bool Seeded {get;set;}
@@ -154,6 +155,17 @@ internal static unsafe partial class RankGpu
         }
 
         private int[]? Collect(int slot,int round,List<Candidate> candidates,bool finish){
+            int beforeGpu=candidates.Count;
+            var gpu=CollectGpu(slot,round,candidates,finish);
+            if(candidates.Count>beforeGpu){
+                // Completed projections belong to their original dispatch, even
+                // when a different engine happens to collect the replay.
+                double gain=Remember(slot,candidates.Skip(beforeGpu),5);
+                double reward=Math.Min(2,Math.Log(1+100*gain));
+                Allocation.Signal[5]+=reward;
+                Allocation.LifetimeReward[5]+=reward;
+            }
+            if(gpu!=null)return gpu;
             if(CollectResearch(slot,finish) is {} found)return found;
             if(CollectExploration(slot,round,candidates,finish) is {} exact)return exact;
             if(refine[slot] is {} q && (finish||q.IsCompleted)){
@@ -296,6 +308,7 @@ internal static unsafe partial class RankGpu
                         if(im!=null)im[j]=.02*(random.NextDouble()-.5);
                     }
                     current=new(real,im,ridge,0);
+                    StreamParents[key]=parent;
                     if(!(CombinedNorm(current)<=4096)){
                         for(int j=0;j<real.Length;j++)real[j]=.5*(random.NextDouble()-.5);
                     }
@@ -305,16 +318,17 @@ internal static unsafe partial class RankGpu
                 }
                 LaneAges[slot*5+lane]++;
                 var input=current!;
+                var origin=StreamParents.GetValueOrDefault(key);
                 refine[slot]=Task.Run(()=>{
                     var cache=sessions[slot];
                     try{
                         if(!cache.TryGetValue(key,out var session))
                             cache[key]=session=new LiveQR.Session(input.Real,input.Imaginary,input.Ridge);
                         var v=session.Advance(Steps);
-                        if(!complex)return new RefinementResult(key,new(v.Real,null,ridge,v.Relative),keep?null:parent,null);
+                        if(!complex)return new RefinementResult(key,new(v.Real,null,ridge,v.Relative),origin,null);
                         var adjusted=LiveComplex.Recover(v.Real,v.Imaginary);
                         return new RefinementResult(key,new(adjusted.Real,adjusted.Imaginary,ridge,adjusted.Relative),
-                            keep?null:parent,adjusted.Proof);
+                            origin,adjusted.Proof);
                     }catch{cache.Remove(key);throw;}
                 });
             }
@@ -334,6 +348,11 @@ internal static unsafe partial class RankGpu
 
         public List<int[]> Drain(Candidate[][] population,Progress[] history,int round){
             List<int[]> proofs=[];
+            Walk.Graph.Survey(round,true,Walk.Pending);
+            while(Walk.Pending.Count>0){
+                var factors=Walk.Step(0,1,out int field);
+                if(Lift(factors,field,48) is {} exact)proofs.Add(exact);
+            }
             for(int slot=0;slot<2;slot++){
                 List<Candidate> last=[];
                 while(Collect(slot,round,last,true) is {} proof)proofs.Add(proof);

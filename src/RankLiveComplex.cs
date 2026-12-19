@@ -18,7 +18,9 @@ internal static unsafe partial class RankGpu
 
         private object ComplexSummary()=>new{
             ExploreStarts,ExploreFinished,ExploreWins,ExploreRejected,ProjectedBest,FocusedStarts,
-            GpuFits,RealFits,GpuRelative,GpuRejected,
+            GpuFits,RealFits,GpuRelative,GpuRejected,GpuReplayed,
+            caps=GpuCapBest.Select((s,i)=>s==null?null:new{rank=47-i/Caps.Length,cap=Caps[i%Caps.Length],
+                s.Relative,norm=CombinedNorm(s)}),
             wide=WideFits.Select(s=>s==null?null:new{s.Relative,s.Ridge,norm=CombinedNorm(s)}),
             best=ComplexBest.Select(s=>s==null?null:new{s.Relative,s.Ridge,norm=CombinedNorm(s)})
         };

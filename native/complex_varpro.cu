@@ -186,7 +186,8 @@ __device__ void save(const Shared& s, const Z* w, Z* out, int r) {
 }
 
 __global__ void optimize(const double* re, const double* im, Z* out, Z* scratch,
-                         double* objectives, int r, int steps, double ridge) {
+                         double* objectives, int r, int steps, double ridge, const double* ridges) {
+    if (ridges) ridge = ridges[blockIdx.x];
     extern __shared__ Z storage[];
     Shared& s = *reinterpret_cast<Shared*>(storage);
     int n = 32*r, base = blockIdx.x*48*r;
@@ -279,11 +280,13 @@ __global__ void optimize(const double* re, const double* im, Z* out, Z* scratch,
 // reverse term order. Compare the regularized objective using all leg norms,
 // including for the input, whose individual scales are arbitrary.
 __global__ void replay(double* re, double* im, const Z* out, const double* objectives,
-                       int r, double ridge, int* status) {
+                       int r, double ridge, int* status, Z* metrics, const double* ridges) {
+    if (ridges) ridge = ridges[blockIdx.x];
     __shared__ Z x[MaxRank*48];
     int base = blockIdx.x*48*r;
     re += base; im += base; out += base;
     double costs[2];
+    Z scores[2];
     for (int pass=0; pass<2; pass++) {
         EACH(i,48*r) x[i] = pass ? out[i] : Z{re[i],im[i]};
         __syncthreads();
@@ -302,6 +305,7 @@ __global__ void replay(double* re, double* im, const Z* out, const double* objec
                 loss += sq(v[j]);
             }
         }
+        double penalty = 0, norm = 0;
         EACH(t,r) {
             double u=0, v=0, w=0;
             for (int j=0; j<16; j++) {
@@ -309,9 +313,13 @@ __global__ void replay(double* re, double* im, const Z* out, const double* objec
                 v += sq(x[t*48+16+j]);
                 w += sq(x[t*48+32+j]);
             }
-            loss += ridge*u*v*w;
+            double product = u*v*w;
+            penalty += ridge*product;
+            norm += sqrt(product);
         }
-        costs[pass] = sum(loss);
+        scores[pass].x = sum(loss);
+        scores[pass].y = sum(norm)/8;
+        costs[pass] = scores[pass].x + sum(penalty);
     }
     double objective = objectives[blockIdx.x];
     if (!isfinite(costs[0]) || !isfinite(costs[1]) || !isfinite(objective) ||
@@ -319,7 +327,11 @@ __global__ void replay(double* re, double* im, const Z* out, const double* objec
         if (!threadIdx.x) atomicExch(status,1);
         return;
     }
-    if (costs[1] <= costs[0]) {
+    // Store the unpenalized SSE and combined norm ratio of the factors that
+    // actually leave this tile, including when the input wins the comparison.
+    bool accept = costs[1] <= costs[0];
+    if (metrics && !threadIdx.x) metrics[blockIdx.x] = scores[accept ? 1 : 0];
+    if (accept) {
         EACH(i,48*r) { re[i] = x[i].x; im[i] = x[i].y; }
     }
 }
@@ -335,8 +347,8 @@ struct Workspace {
 }
 
 #define CHECK(call) do { cudaError_t rc = (call); if (rc != cudaSuccess) return int(rc); } while (0)
-extern "C" __declspec(dllexport) int complex_varpro(double* re, double* im, int rank, int count,
-                                                    int steps, double ridge, float* ms) {
+static int run(double* re, double* im, int rank, int count, int steps, double ridge,
+               float* ms, double* metrics, const double* ridges) {
     if (!re || !im || re==im || !ms || rank<1 || rank>MaxRank || count<1 || steps<0 ||
         !(ridge>0 && std::isfinite(ridge))) return int(cudaErrorInvalidValue);
     static std::mutex lock;
@@ -353,7 +365,8 @@ extern "C" __declspec(dllexport) int complex_varpro(double* re, double* im, int 
     if (!ws.end) CHECK(cudaEventCreate(&ws.end));
     int lanes = count<Tile ? count : Tile;
     size_t size = size_t(rank)*48*count;
-    size_t need = 2*size + size_t(lanes)*(Scratch+1) + 1;
+    size_t tail = (size_t(lanes)+count)*sizeof(double) + sizeof(int);
+    size_t need = 2*size + size_t(lanes)*Scratch + count + (tail+sizeof(Z)-1)/sizeof(Z);
     if (need>ws.capacity) {
         if (ws.buffer) CHECK(cudaFree(ws.buffer));
         ws.buffer = nullptr;
@@ -365,8 +378,10 @@ extern "C" __declspec(dllexport) int complex_varpro(double* re, double* im, int 
     double* a = reinterpret_cast<double*>(out+size);
     double* b = a+size;
     Z* scratch = out+2*size;
-    double* costs = reinterpret_cast<double*>(scratch+size_t(lanes)*Scratch);
-    int* status = reinterpret_cast<int*>(costs+lanes);
+    Z* scores = scratch+size_t(lanes)*Scratch;
+    double* costs = reinterpret_cast<double*>(scores+count);
+    double* penalties = costs+lanes;
+    int* status = reinterpret_cast<int*>(penalties+count);
     cudaStream_t stream = ws.stream;
     // Complete any queued host transfer before returning through an error
     // path and releasing the caller's pinned arrays.
@@ -376,19 +391,22 @@ extern "C" __declspec(dllexport) int complex_varpro(double* re, double* im, int 
     } pending{stream};
     CHECK(cudaMemcpyAsync(a,re,size*sizeof(double),cudaMemcpyHostToDevice,stream));
     CHECK(cudaMemcpyAsync(b,im,size*sizeof(double),cudaMemcpyHostToDevice,stream));
+    if (ridges) CHECK(cudaMemcpyAsync(penalties,ridges,count*sizeof(double),cudaMemcpyHostToDevice,stream));
     CHECK(cudaMemsetAsync(status,0,sizeof(int),stream));
     CHECK(cudaEventRecord(ws.begin,stream));
     for (int start=0; start<count; start+=lanes) {
         int batch = (count-start)<lanes ? count-start : lanes;
         size_t off = size_t(start)*rank*48;
+        const double* lambda = ridges ? penalties+start : nullptr;
         // Restart L-BFGS from replayed factors between bounded launches so
         // a large step budget cannot turn into a single long display kernel.
         int remaining = steps;
         do {
             int iterations = remaining < StepTile ? remaining : StepTile;
-            optimize<<<batch,Threads,sizeof(Shared),stream>>>(a+off,b+off,out+off,scratch,costs,rank,iterations,ridge);
+            optimize<<<batch,Threads,sizeof(Shared),stream>>>(a+off,b+off,out+off,scratch,costs,rank,iterations,ridge,lambda);
             CHECK(cudaGetLastError());
-            replay<<<batch,Threads,0,stream>>>(a+off,b+off,out+off,costs,rank,ridge,status);
+            Z* report = metrics && iterations==remaining ? scores+start : nullptr;
+            replay<<<batch,Threads,0,stream>>>(a+off,b+off,out+off,costs,rank,ridge,status,report,lambda);
             CHECK(cudaGetLastError());
             remaining -= iterations;
         } while (remaining>0);
@@ -399,9 +417,24 @@ extern "C" __declspec(dllexport) int complex_varpro(double* re, double* im, int 
     CHECK(cudaStreamSynchronize(stream));
     CHECK(cudaEventElapsedTime(ms,ws.begin,ws.end));
     if (failed) return -1;
+    if (metrics) CHECK(cudaMemcpyAsync(metrics,scores,count*sizeof(Z),cudaMemcpyDeviceToHost,stream));
     CHECK(cudaMemcpyAsync(re,a,size*sizeof(double),cudaMemcpyDeviceToHost,stream));
     CHECK(cudaMemcpyAsync(im,b,size*sizeof(double),cudaMemcpyDeviceToHost,stream));
     CHECK(cudaStreamSynchronize(stream));
     pending.stream = nullptr;
     return 0;
+}
+
+extern "C" __declspec(dllexport) int complex_varpro(double* re, double* im, int rank, int count,
+                                                    int steps, double ridge, float* ms) {
+    return run(re,im,rank,count,steps,ridge,ms,nullptr,nullptr);
+}
+
+extern "C" __declspec(dllexport) int complex_varpro_stats(double* re, double* im, int rank, int count,
+                                                         int steps, double ridge, float* ms, double* metrics,
+                                                         const double* ridges) {
+    if (!metrics) return int(cudaErrorInvalidValue);
+    if (ridges) for (int i=0; i<count; i++)
+        if (!(ridges[i]>0 && std::isfinite(ridges[i]))) return int(cudaErrorInvalidValue);
+    return run(re,im,rank,count,steps,ridge,ms,metrics,ridges);
 }

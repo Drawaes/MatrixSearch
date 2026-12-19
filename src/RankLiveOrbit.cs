@@ -9,7 +9,7 @@ internal static unsafe partial class RankGpu
     private static partial int ProjectedMatched(double* data,double* stats,int rank,int count,int steps,
         int history,out float ms,int dim,int* offsets,int* index,double* weights,double fraction);
 
-    private sealed record LiveTemplate(int Rank,int Dim,double[] Seed,int[] Offsets,int[] Index,double[] Weights)
+    private sealed partial record LiveTemplate(int Rank,int Dim,double[] Seed,int[] Offsets,int[] Index,double[] Weights)
     {
         public static LiveTemplate Read(string label,int rank){
             using var input=File.OpenRead($"tools/Discovery/GpuCatalog/templates/{label}.br");
@@ -27,14 +27,24 @@ internal static unsafe partial class RankGpu
             t.Check(t.Seed);
             return t;
         }
-        private void Check(double[] f){
-            double[] y=new double[Dim];
+        private void Project(ReadOnlySpan<double> f,Span<double> result){
+            Span<double> y=stackalloc double[Dim];
+            y.Clear();
             for(int i=0;i<Dim;i++)for(int k=Offsets[i];k<Offsets[i+1];k++)y[i]+=f[Index[k]]*Weights[k];
             for(int i=0;i<f.Length;i++){
                 double z=0;
                 for(int k=Offsets[Dim+i];k<Offsets[Dim+i+1];k++)z+=y[Index[k]]*Weights[k];
-                if(!double.IsFinite(z)||Math.Abs(z-f[i])>1e-7*(1+Math.Abs(z)))throw new InvalidDataException("Orbit projection drift");
+                result[i]=z;
             }
+        }
+        private static bool InSpan(double value,double projected)=>
+            double.IsFinite(value)&&double.IsFinite(projected)&&Math.Abs(value-projected)<=1e-7*(1+Math.Abs(projected));
+
+        private void Check(double[] f){
+            Span<double> projected=stackalloc double[f.Length];
+            Project(f,projected);
+            for(int i=0;i<f.Length;i++)
+                if(!InSpan(f[i],projected[i]))throw new InvalidDataException("Orbit projection drift");
         }
         private static void ValidateLoss(double expected,double reported){
             if(!double.IsFinite(expected)||!double.IsFinite(reported)||Math.Abs(expected-reported)>1e-8*(1+expected))
@@ -46,8 +56,6 @@ internal static unsafe partial class RankGpu
             if(parent.Length!=n)throw new InvalidDataException("Orbit parent size");
             using var batch=MemoryPool<double>.Shared.Rent(n*count);
             var data=batch.Memory.Span[..(n*count)];
-            var stats=new double[count*5];
-            Span<double> previous=stackalloc double[count];
             var rng=new Random(seed);
             var y=new double[Dim];
             parent.CopyTo(data);
@@ -61,6 +69,12 @@ internal static unsafe partial class RankGpu
                     data[n*lane+i]=value;
                 }
             }
+            return Optimize(parent,data,steps);
+        }
+        private (double[] Best,double Ms) Optimize(double[] parent,Span<double> data,int steps){
+            int n=Rank*48,count=data.Length/n;
+            var stats=new double[count*5];
+            Span<double> previous=stackalloc double[count];
             double best=Loss(parent),ms=0;
             double[] f=(double[])parent.Clone();
             // Each call matches the penalty to its starting iterate and restarts

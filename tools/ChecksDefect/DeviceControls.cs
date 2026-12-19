@@ -50,9 +50,17 @@ internal static unsafe partial class RankGpu
             nint previous = File.Exists(legacy) ? NativeLibrary.GetExport(NativeLibrary.Load(legacy), "discover") : 0;
             var times = new[] { new List<double>(), new List<double>(), new List<double>() };
             var kernels = new[] { new List<double>(), new List<double>(), new List<double>() };
+            using var file = JsonDocument.Parse(File.ReadAllText("src/RankOrbitSeeds.json"));
+            int[] raw = file.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!;
             foreach (var s in d.pools)
             {
                 d.Seed(SeedValues(s.P, s.Rank), s.P);
+                if (s.Rank == 47)
+                {
+                    int inv = Reciprocal(16 % s.P, s.P);
+                    d.FromWalk(s.P, raw.Select(v => Mod(v * inv, s.P)).ToArray());
+                    Require(s.WalkDeletions == 3 && s.WalkEscapes == 3, "GPU walk inputs");
+                }
                 d.Prepare(s, count, new Random(s.P + s.Rank));
                 int bytes = count * s.Rank * Width;
                 var pageable = d.foreground.Input[..bytes].ToArray();
@@ -62,6 +70,14 @@ internal static unsafe partial class RankGpu
                 Require(expected.SequenceEqual(actual), "legacy ABI changed");
                 d.ScoreDevice(s, count);
                 Require(expected.SequenceEqual(d.scores), "cyclic layout differs");
+                for (int i = 0; i < s.Pending.Count; i++)
+                {
+                    var e = s.Pending[i];
+                    int[] x = Expand(e.Factors);
+                    for (int a = 0; a < 3; a++)
+                        Require(expected[3 * i + a] == 32 * e.Errors + RankSpanProjection.Axis(x, s.P, a),
+                            "GPU pending seed score");
+                }
                 for (int i = 0; i < count; i += 509)
                 {
                     var f = Expand(pageable.AsSpan(i * s.Rank * Width, s.Rank * Width).ToArray());

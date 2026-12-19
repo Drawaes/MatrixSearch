@@ -8,7 +8,17 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <UseSharedCompilation>false</UseSharedCompilation>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(LiveChecks)' != 'true'">
     <Compile Include="*.cs;../../src/LiveGpuComplex*.cs;../../src/LiveQR.cs;../../src/LiveComplex*.cs;../../src/LiveComplex/*.cs;../../src/LiveGauge.cs;../../src/LiveGauge/*.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(LiveChecks)' == 'true'">
+    <StartupObject>RankGpu</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LiveChecks)' == 'true'">
+    <Compile Include="Live/*.cs;../../src/**/*.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+    <EmbeddedResource Include="../../src/Rank*.json;../../src/Rank*.csv;../../src/Rank*.br;../../src/Rank*.txt;../../src/Rank*.bin">
+      <LogicalName>%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 </Project>

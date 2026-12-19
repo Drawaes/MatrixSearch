@@ -7,6 +7,6 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/RankLiveOrbit.cs" />
+    <Compile Include="../../src/RankLiveOrbit.cs;../../src/LiveRelease*.cs;../../src/LiveGpuComplex.cs" />
   </ItemGroup>
 </Project>

@@ -40,6 +40,21 @@ if (args is ["--worker"])
 string sibling = Path.Combine(AppContext.BaseDirectory, "LiveSat/LiveSat.exe");
 Require(File.Exists(sibling), "Place the isolated worker at " + sibling);
 using var client = new LiveSatClient();
+if (args is ["reduction", string reductionPath])
+{
+    ReductionControls.Run(sibling, reductionPath);
+    return;
+}
+if (args is ["batch", string batchPath, string batchLimit])
+{
+    Portfolio.Batch(batchPath, int.Parse(batchLimit));
+    return;
+}
+if (args is ["portfolio", string portfolioPath, string limit, string repeats])
+{
+    Portfolio.Compare(sibling, portfolioPath, int.Parse(limit), int.Parse(repeats));
+    return;
+}
 if (args is ["parallel"])
 {
     var tasks = new[] { 2, 3, 5 }.Select(p => Task.Run(() =>
