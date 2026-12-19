@@ -3,12 +3,17 @@ using System.Numerics;
 using System.Text.Json;
 using Matrix = MathNet.Numerics.LinearAlgebra.Matrix<System.Numerics.Complex>;
 
+if (args is ["--tier", var folder, var steps, var trials, var penalty47, var penalty46])
+    return Explore.Benchmark(folder, int.Parse(steps), int.Parse(trials), double.Parse(penalty47), double.Parse(penalty46));
+bool baseline = args is ["--baseline"];
+
 const string Archive = "results/discovery-audit/Complex";
 var times = new List<double>();
 var counts = new Dictionary<string, (int Hits, int Count)>();
 double maxDrift = 0, maxReplay = 0, maxImag = 0;
 int failed = 0;
 double[] source = Source(), family = Family(17d / 19).Real;
+if (!baseline) Explore.Controls(source);
 _ = LiveComplex.Recover(source, new double[source.Length]);
 var legacy = JsonSerializer.Deserialize<Checkpoint>(JsonSerializer.Serialize(new { Real = source, Relative = 0d }))!;
 Check("legacy", legacy.Real, legacy.Imaginary, true);
@@ -96,7 +101,7 @@ Checkpoint Check(string name, double[] re, double[]? im, bool? expected, bool re
     bool large = name is "cond10000" or "cond100";
     var before = large ? ExactContract(r, i) : Contract(r, i);
     long start = Stopwatch.GetTimestamp();
-    var result = LiveComplex.Recover(re, im!);
+    var result = baseline ? LiveComplex.Recover(re, im!) : LiveComplexExplore.Recover(re, im!, 64729 + times.Count);
     times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
     if (!re.SequenceEqual(r) || !saved.SequenceEqual(i)) throw new Exception("Mutated input");
     var after = r.SequenceEqual(result.Real) && saved.SequenceEqual(result.Imaginary)

@@ -38,6 +38,21 @@ if (args is ["--worker"])
 string sibling = Path.Combine(AppContext.BaseDirectory, "LiveSat/LiveSat.exe");
 Require(File.Exists(sibling), "Place the isolated worker at " + sibling);
 using var client = new LiveSatClient();
+if (args is ["snapshot", string checkpoint, string count, string budget])
+{
+    Snapshot.Run(client, checkpoint, int.Parse(count), int.Parse(budget));
+    return;
+}
+if (args is ["windows"])
+{
+    WindowControls.Run(sibling);
+    return;
+}
+if (args is ["diversity", string file])
+{
+    Snapshot.Diversity(client, file);
+    return;
+}
 if (args is ["timeout"])
 {
     var timer = Stopwatch.StartNew();

@@ -6,8 +6,10 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <StartupObject>RankGpu</StartupObject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="*.cs" />
     <Compile Include="../../src/**/*.cs" />
     <EmbeddedResource Include="../../src/RankCutStarts.txt" LogicalName="RankCutStarts.txt" />
     <EmbeddedResource Include="../../src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" />

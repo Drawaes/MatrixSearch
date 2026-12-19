@@ -10,7 +10,7 @@ internal static unsafe partial class RankGpu
         if (args.Contains("--legacy"))
         {
             Discovery(["--walks", "16", "--steps", "128", "--rounds", "1", "--batch", "8",
-                "--checkpoint", "tmp/FixWalk/absent.json", "--out", "tmp/FixWalk/legacy"]);
+                "--checkpoint", "tmp/QWalk/absent.json", "--out", "tmp/QWalk/legacy"]);
             return;
         }
         LiveWalk.Controls(args.Length == 0 ? 64 : int.Parse(args[0]), args.Length < 2 ? 12 : int.Parse(args[1]));
@@ -143,6 +143,7 @@ internal static unsafe partial class RankGpu
             var index = new int[33 + count];
             var output = new sbyte[(count + 32) * 64 * Width];
             var state = new LiveWalk();
+            state.InitializeGraph();
             foreach (var input in new[] { start, f, Binary.Value[0] })
             {
                 int rank = input.Length / Width;
@@ -169,12 +170,61 @@ internal static unsafe partial class RankGpu
                 {
                     int id = index[33 + i];
                     Require(stats[id].Hit == 1 && stats[id].Rank == 47, "hit identity");
-                    state.Inspect(output.AsSpan((32 + i) * 64 * Width, 47 * Width), 2, 1);
+                    state.Inspect(output.AsSpan((32 + i) * 64 * Width, 47 * Width), 2, 1, -1);
                 }
                 Console.WriteLine($"rank={rank} compact={hits}/{count} known={stats.Sum(s => s.Known)}");
             }
+            Require(state.Hits.Contains($"2/1/{key}"), "missing raw binary key");
+            // Exercise the pre-quotient pending queue independently of
+            // whether the graph can prove obstruction of this transform.
+            state.Pending = new Queue<Hit>([new Hit(2, 1, f)]);
             state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
             Require(state.Step(0, count, out int p) is { } v && p == 2 && Key(Pack(v), p) == key, "queued hit");
+        }
+
+        private static void CatalogueControl()
+        {
+            const int count = 137;
+            int[] transformed = Sandwich(Binary.Value[0], 2, 4, 0, 1, 2);
+            var state = new LiveWalk();
+            var stats = new Stats[count];
+            var index = new int[34 + count];
+            var output = new sbyte[(count + 32) * 64 * Width];
+            int Run(int mode, int steps, int[] f, ulong[] catalogue)
+            {
+                fixed (sbyte* x = Pack(f), y = output)
+                fixed (Stats* z = stats)
+                fixed (int* slots = index)
+                fixed (ulong* known = catalogue)
+                    Require(DiscoverBinary(f.Length / Width, 54, steps, mode, count, 1, 317, x, y, z,
+                        out _, slots, known, catalogue.Length / 48) == 0, "catalogue launch");
+                return index[count + 33];
+            }
+            var extra = state.Catalogue(transformed);
+            Require(extra.Length == 49 * 48, "transformed graph start");
+            Require(Run(1, 1, transformed, extra) == -1 && index[0] == 0, "seed load counted as an edge");
+            Require(Run(1, 256, transformed, extra) == 48 && stats.Sum(s => s.Flips) > count,
+                "missing actual transformed return");
+            Require(Run(1, 1, transformed, DeviceKnown.Value) == -1 && index[0] == count, "unseen raw keys");
+            state.Hits.Add("2/1/" + Key(Pack(transformed), 2));
+            state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
+            int[] alternate = Array.ConvertAll(Square(new Random(1), true), x => x & 1);
+            Require(Run(2, 256, alternate, state.Catalogue(null)) == 48 && stats.All(s => s.Start == 47)
+                && stats.Sum(s => s.Flips) > count, "resume at a classified rank-47 return");
+            // Native compaction only. A truncated sum is not a tensor identity.
+            Require(Run(1, 1, transformed[..(46 * Width)], extra) == -1 && index[0] == count &&
+                stats.All(s => s.Rank == 46 && s.Hit == 1), "lower rank filtered");
+            Console.WriteLine($"catalogue rows=49 resumed={count} rank46_compacted={index[0]}");
+
+            // The two synthetic sums have the same support, with different
+            // multiplicities. Force a matching checksum on the wrong row.
+            var repeated = (int[])transformed.Clone();
+            Array.Copy(repeated, 0, repeated, 2 * Width, Width);
+            var other = (int[])repeated.Clone();
+            Array.Copy(other, Width, other, 2 * Width, Width);
+            ulong[] collision = state.Catalogue(repeated);
+            collision[^48] = state.Catalogue(other)[^48];
+            Require(Run(1, 1, other, collision) == -1 && index[0] == count, "multiplicity collision");
         }
 
         public static void Controls(int count, int batches)
@@ -188,6 +238,7 @@ internal static unsafe partial class RankGpu
             CancellationControl();
             LongControl();
             CompactControl();
+            CatalogueControl();
             ReinforcementControl(count);
             var state = JsonSerializer.Deserialize<LiveWalk>("""{"Batches":0,"KernelMs":7}""")!;
             for (int i = 0; i < batches; i++)
@@ -204,7 +255,7 @@ internal static unsafe partial class RankGpu
                 while (result != null)
                 {
                     int? failures = prime == 2 ? RankBinary.Obstructions(result, 4, out _, out _) : null;
-                    string path = $"tmp/FixWalk/return-{count}-{i}-{id++}.json";
+                    string path = $"tmp/QWalk/return-{count}-{i}-{id++}.json";
                     File.WriteAllText(path, JsonSerializer.Serialize(new { p = prime, factors = result, failures }));
                     Console.WriteLine($"return={path} rank={result.Length / Width} p={prime} failures={failures}");
                     if (state.Pending.Count == 0) break;
@@ -212,6 +263,7 @@ internal static unsafe partial class RankGpu
                 }
                 state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
             }
+            Console.WriteLine(JsonSerializer.Serialize(state.Graph.Summary()));
         }
     }
 }

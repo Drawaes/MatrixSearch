@@ -21,22 +21,34 @@ __device__ bool contains47(const Sum &s,uint64_t a,uint64_t b,int lane){
     return __all_sync(~0u,one && two);
 }
 
-// Each known row starts with a cheap checksum followed by 47 distinct
-// packed terms. A checksum match only selects candidates for exact comparison.
-__device__ bool known47(const Sum &s,const uint64_t *known,int lane){
+// Repeated terms require a multiplicity check. All 48 reference sums have
+// distinct terms, so they use the cheaper membership test.
+__device__ bool sameCounts47(const Sum &s,const uint64_t *row,int lane){
+    bool equal=true;
+    for(int k=lane;k<47;k+=32){
+        int balance=0;
+        for(int i=0;i<47;i++)balance+=int(term(s,i)==row[k])-int(row[i]==row[k]);
+        equal&=balance==0;
+    }
+    return __all_sync(~0u,equal);
+}
+
+// Return the exact catalogue row. A checksum match alone never suppresses a hit.
+__device__ int known47(const Sum &s,const uint64_t *known,int rows,int lane){
     uint64_t x=term(s,lane),y=lane<15?term(s,lane+32):0;
     unsigned hash=__reduce_add_sync(~0u,unsigned(x)+unsigned(x>>32)+unsigned(y)+unsigned(y>>32));
-    for(int base=0;base<48;base+=32){
+    for(int base=0;base<rows;base+=32){
         int id=base+lane;
-        unsigned mask=__ballot_sync(~0u,id<48 && known[id*48]==hash);
+        unsigned mask=__ballot_sync(~0u,id<rows && unsigned(known[id*48])==hash);
         while(mask){
-            auto row=known+48*(base+__ffs(mask)-1)+1;
+            int match=base+__ffs(mask)-1;
+            auto row=known+48*match+1;
             uint64_t a=row[lane],b=lane<15?row[lane+32]:0;
-            if(contains47(s,a,b,lane))return true;
+            if(row[-1]>>32?sameCounts47(s,row,lane):contains47(s,a,b,lane))return match;
             mask&=mask-1;
         }
     }
-    return false;
+    return -1;
 }
 
 struct WalkStats { int n,flips,plus,merges,rejected,minimum,known,hit,start; };
@@ -46,25 +58,29 @@ enum { Full, Start, Continue, Reinforce };
 // survive. Rebuild the projective index cooperatively on each launch.
 template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *stats,int rank,
     int limit,int steps,int pairs,int count,int seeds,unsigned random,int mode,
-    const uint64_t *known,int firstId,int baseStep){
+    const uint64_t *known,int rows,int *sample,int firstId,int baseStep){
     __shared__ Sum sums[4];
     int lane=threadIdx.x%32,id=firstId+blockIdx.x*4+threadIdx.x/32;
     if(id>=count)return;
     Sum &s=sums[threadIdx.x/32];
-    bool resume=baseStep>0 || (mode>=Continue && !stats[id].hit && !(mode==Reinforce && id%4==0));
+    // A newly classified binary return is in the refreshed catalogue.
+    // Continue that exact walk unless its slot was chosen for reinforcement.
+    bool resume=baseStep>0 || (mode>=Continue && !(mode==Reinforce && id%4==0) &&
+        (!stats[id].hit || (P==2 && sample && stats[id].n==47)));
     if(baseStep && stats[id].hit)return;
     int n=resume?stats[id].n:rank,stride=1+pairs;
     const Form *seed=input+(id%seeds)*rank*3;
     const Form *src=resume?output+id*192:seed;
     for(int i=lane;i<n*3;i+=32)put<P>(s,i%3,i/3,src[i]);
     WalkStats st{n,0,0,0,0,n,0,0,n};
+    int returned=-1;
     if(baseStep)st=stats[id];
     unsigned rng=random^(0x9e3779b9u*(id+1));
     if(!rng)rng=1;
     __syncwarp();
     if(mode!=Full && n<=47){
         st.hit=1;
-        if constexpr(P==2)if(n==47 && known47(s,known,lane))st.hit=0;
+        if constexpr(P==2)if(n==47 && known47(s,known,rows,lane)>=0)st.hit=0;
     }
     for(int step=baseStep;step<steps && step-baseStep<1024 && !st.hit && n>=2*stride;step++){
         int offset=next(rng)%n,axis=next(rng)%3,start=next(rng)%n;
@@ -147,14 +163,26 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
                     st.hit=!contains47(s,x,y,lane);
                 }
             }else{
-                if constexpr(P==2)if(n==47 && known47(s,known,lane)){st.known++;continue;}
+                if constexpr(P==2)if(n==47){
+                    int match=known47(s,known,rows,lane);
+                    if(match>=0){
+                        returned=max(returned,match);
+                        st.known++;
+                        continue;
+                    }
+                }
                 st.hit=1;
             }
         }
     }
     for(int i=lane;i<n*3;i+=32)output[id*192+i]=s.f[i%3][i/3];
     st.n=n;
-    if(!lane)stats[id]=st;
+    if(!lane){
+        // The final catalogue row may be a selected graph representative
+        // absent from the raw history. Report it whenever actually revisited.
+        if(sample && returned>=0)atomicMax(sample,returned);
+        stats[id]=st;
+    }
 }
 
 // One warp per bucket selects a low-rank restart and a spread sample.

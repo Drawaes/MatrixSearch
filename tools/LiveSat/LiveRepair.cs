@@ -62,6 +62,8 @@ internal static class LiveRepair
         int round = 0;
         while (true)
         {
+            if (p != 2 && score == 1 && watch.ElapsedMilliseconds + 15 < budget)
+                return Plateau(current, residual, p, rng, watch, budget);
             if (score == 0 && conflict == -1)
             {
                 if (p != 2) break;
@@ -102,9 +104,46 @@ internal static class LiveRepair
         return p == 2 ? original : current;
     }
 
-    private sealed record Patch(Template Model, int[] Parent, int[] Terms, int Slice, int Score);
+    private static int[] Plateau(int[] x, int[] residual, int p, Random rng, Stopwatch watch, int budget)
+    {
+        var neighbors = Deletion.Neighbors(x, residual, p, rng);
+        // Prefer sparse neighborhoods without always visiting the same deletion.
+        int[] best = neighbors.Take(4).MinBy(y => y.Count(v => v != 0)) ?? x;
+        int[] current = best;
+        int index = 0;
+        for (int round = 0; watch.ElapsedMilliseconds + 20 < budget; round++)
+        {
+            int[] d = Residual(current, p);
+            int focus = Array.FindIndex(d, v => v != 0);
+            if (focus < 0 || d.Count(v => v != 0) != 1) throw new InvalidDataException("Invalid deletion");
+            bool move = round % 2 == 0;
+            var patch = Window(current, d, p, focus, [focus], rng.Next(8, 13), rng, -1, move);
+            // Alternate coordinated changes that can relocate the error with
+            // full trilinear solves requiring all 4096 equations to hold.
+            long deadline = Math.Min(budget, watch.ElapsedMilliseconds + Math.Max(50, budget / (move ? 7 : 3)));
+            var candidate = Solve(patch, rng.Next(), watch, deadline);
+            if (candidate != null)
+            {
+                int count = Audit.Check("live", candidate, p);
+                if (count == 0) return candidate;
+                if (count != 1 || !move || Residual(candidate, p)[focus] != 0)
+                    throw new InvalidDataException("Invalid plateau move");
+                current = best = candidate;
+            }
+            else if (!move)
+            {
+                current = round % 6 == 1 || neighbors.Count == 0 ? x : neighbors[index++ % neighbors.Count];
+            }
+        }
+        if (Audit.Check("live", best, p) != 1) throw new InvalidDataException("Invalid plateau result");
+        return best;
+    }
 
-    private static Patch Window(int[] x, int[] residual, int p, int focus, int[] errors, int size, Random rng, int slice)
+    private sealed record Patch(Template Model, int[] Parent, int[] Terms, int Slice, int Score,
+        bool[]? Editable, int Focus);
+
+    private static Patch Window(int[] x, int[] residual, int p, int focus, int[] errors, int size, Random rng,
+        int slice, bool move = false)
     {
         int[] order = Enumerable.Range(0, 47).Select(t => t * 48).ToArray();
         rng.Shuffle(order);
@@ -117,6 +156,7 @@ internal static class LiveRepair
         terms = terms.Concat(order.Except(terms).Take(2)).ToArray();
         int[] start = terms.SelectMany(t => x[t..(t + 48)]).ToArray();
         bool[] mask = Array.ConvertAll(start, v => v != 0);
+        bool[]? editable = move ? new bool[start.Length] : null;
         void Open(int t, int u)
         {
             mask[t + (u >> 8)] = mask[t + 16 + (u >> 4 & 15)] = mask[t + 32 + (u & 15)] = true;
@@ -130,6 +170,23 @@ internal static class LiveRepair
                 continue;
             }
             Open(48 * i, focus);
+            if (editable != null)
+            {
+                // Couple neighboring products by opening a common support in
+                // each leg, including both insertions and possible erasures.
+                for (int leg = 0; leg < 3; leg++)
+                {
+                    int offset = 48 * i + leg * 16;
+                    int partner = 48 * ((i ^ 1) % size) + leg * 16;
+                    editable[offset + (focus >> (8 - 4 * leg) & 15)] = true;
+                    int coordinate = rng.Next(16);
+                    for (int k = 0; k < 16 && start[partner + coordinate] == 0; k++)
+                        coordinate = (coordinate + 1) % 16;
+                    mask[offset + coordinate] = editable[offset + coordinate] = true;
+                    mask[partner + coordinate] = editable[partner + coordinate] = true;
+                }
+                continue;
+            }
             foreach (int u in errors.Skip(1).Take(16))
                 if (Match(terms[i], u) >= 2) Open(48 * i, u);
             for (int leg = 0; leg < 3; leg++)
@@ -149,7 +206,7 @@ internal static class LiveRepair
                 target[u] += x[t + (u >> 8)] * x[t + 16 + (u >> 4 & 15)] * x[t + 32 + (u & 15)];
             target[u] %= p;
         }
-        return new(new Template("window", p, target, start, mask, true), x, terms, slice, score);
+        return new(new Template("window", p, target, start, mask, true), x, terms, slice, score, editable, focus);
     }
 
     private static int[]? Solve(Patch patch, int seed, Stopwatch watch, long deadline)
@@ -159,6 +216,9 @@ internal static class LiveRepair
         var model = new CpModel();
         var vars = new IntVar[window.Start.Length];
         List<ILiteral> changes = [];
+        var changed = patch.Terms.Select(_ => new List<ILiteral>()).ToArray();
+        var editable = patch.Editable;
+        int Signed(int v) => v > radius ? v - p : v;
         foreach (int[] leg in window.Legs)
         {
             if (leg.Length == 0) return null;
@@ -172,11 +232,18 @@ internal static class LiveRepair
                 continue;
             }
             List<ILiteral> active = [];
+            bool fixedNonzero = false;
             foreach (int i in leg)
             {
+                int value = window.Start[i];
+                if (editable != null && !editable[i])
+                {
+                    vars[i] = model.NewConstant(Signed(value));
+                    fixedNonzero |= value != 0;
+                    continue;
+                }
                 var present = model.NewBoolVar("");
                 active.Add(present);
-                int value = window.Start[i];
                 if (p == 2)
                 {
                     vars[i] = present;
@@ -187,12 +254,24 @@ internal static class LiveRepair
                     var v = vars[i] = model.NewIntVar(-radius, radius, "");
                     model.Add(v != 0).OnlyEnforceIf(present);
                     model.Add(v == 0).OnlyEnforceIf(present.Not());
-                    model.AddHint(v, value > radius ? value - p : value);
+                    model.AddHint(v, Signed(value));
+                    if (editable != null) changed[i / 48].Add(value == 0 ? present : present.Not());
                 }
             }
-            if (patch.Slice < 0 || !OtherNonzero(window.Start, leg[0])) model.AddBoolOr(active);
+            if (!fixedNonzero && (patch.Slice < 0 || !OtherNonzero(window.Start, leg[0]))) model.AddBoolOr(active);
         }
         if (p == 2 && score == 0) model.AddBoolOr(changes);
+        if (editable != null)
+        {
+            List<BoolVar> touched = [];
+            foreach (var edits in changed)
+            {
+                var touch = model.NewBoolVar("");
+                model.AddBoolOr(edits).OnlyEnforceIf(touch);
+                touched.Add(touch);
+            }
+            model.Add(LinearExpr.Sum(touched) >= 2);
+        }
 
         var rows = window.Cells();
         List<BoolVar> misses = [];
@@ -225,16 +304,35 @@ internal static class LiveRepair
 
             int max = radius * radius * radius;
             List<LinearExpr> products = [];
+            int constant = 0;
             foreach (var (a, b, c) in row)
             {
+                if (editable != null)
+                {
+                    int free = (editable[a] ? 1 : 0) + (editable[b] ? 1 : 0) + (editable[c] ? 1 : 0);
+                    if (free == 0)
+                    {
+                        constant += Signed(window.Start[a]) * Signed(window.Start[b]) * Signed(window.Start[c]);
+                        continue;
+                    }
+                    if (free == 1)
+                    {
+                        int i = editable[a] ? a : editable[b] ? b : c;
+                        int j = i == a ? b : a, k = i == c ? b : c;
+                        products.Add(Signed(window.Start[j]) * Signed(window.Start[k]) * vars[i]);
+                        continue;
+                    }
+                }
                 var product = model.NewIntVar(-max, max, "");
                 model.AddMultiplicationEquality(product, [vars[a], vars[b], vars[c]]);
                 products.Add(product);
             }
-            int bound = (row.Count * max + p - 1) / p;
+            rhs = ((rhs - constant) % p + p) % p;
+            if (products.Count == 0 && rhs == 0) continue;
+            int bound = (products.Count * max + p - 1) / p;
             var q = model.NewIntVar(-bound, bound, "");
             var equation = model.Add(LinearExpr.Sum(products) == rhs + p * q);
-            if (score > 1)
+            if (score > 1 || editable != null && u != patch.Focus)
             {
                 var miss = model.NewBoolVar("");
                 equation.OnlyEnforceIf(miss.Not());
@@ -244,7 +342,7 @@ internal static class LiveRepair
         if (misses.Count != 0)
         {
             var errors = LinearExpr.Sum(misses);
-            model.Add(errors <= score - fixedErrors - 1);
+            model.Add(errors <= (editable != null ? 1 : score - fixedErrors - 1));
             model.Minimize(errors);
         }
 

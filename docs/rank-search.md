@@ -26,32 +26,50 @@ Copy-Item -LiteralPath results/deployment-20261219 -Destination $dest -Recurse
 
 ### Scheduling and recovery
 
-The [live scheduler](../src/RankLiveScheduler.cs) picks the engine with the least accumulated CUDA event time divided by its target share. Within each engine it schedules rank 47 and rank 46 in a 60:40 ratio. Walk batches use an independent rotation of starting ranks and coefficient domains. Their rank slot accounts for time and concurrent CPU work. The scheduler measures kernel time separately from wall time, host processing and checkpoint I/O. A long batch can temporarily move a share away from its target.
+The [live scheduler](../src/RankLiveScheduler.cs) gives the next batch to the engine with the largest deficit in CUDA milliseconds. The [allocation policy](../src/LiveAllocation.cs) integrates each target while it applies. A change of target affects future work. The scheduler aims for 60% rank 47 and 40% rank 46 within each engine. Walk batches rotate their own starting ranks and coefficient domains. Their rank slot accounts for time and concurrent CPU work.
 
-| Engine | CUDA target | Work per batch |
-| --- | ---: | --- |
-| Walk | 36% | 16,384 lanes, up to four 1,024-step segments |
-| Defect | 18% | 8,192 proposals, each scored in three orientations |
-| Regularized L-BFGS | 29% | 256 lanes, two 64-step stages |
-| Projected L-BFGS | 5% | 256 lanes, two 64-step stages on one symmetry layout |
-| ALS seeds | 12% | 512 fingerprinted starts, 96 sweeps |
+| Engine | Initial share | Minimum share | Work per batch |
+| --- | ---: | ---: | --- |
+| Walk | 36% | 20% | 16,384 lanes, up to four 1,024-step segments |
+| Defect | 18% | 10% | 8,192 proposals, each scored in three orientations |
+| Regularized L-BFGS | 29% | 17% | 256 lanes, two 64-step stages |
+| Projected L-BFGS | 5% | 3% | 256 lanes, two 64-step stages on one symmetry layout |
+| ALS seeds | 12% | 7% | 512 fingerprinted starts, 96 sweeps |
 
-The live path bypasses the fixed-core and exploratory loops at ranks 47 and 46. After an exact rank-47 result the worker directs the remaining engines to rank 46 and suspends the walk and rank-47 SAT routes. The other weights then apply in proportion to their sum. After a rank of 46 or less the promoted portfolio handles smaller ranks. The independent exact verifier must accept each rational formula.
+Every 8,000 ms of CUDA work the scheduler recalculates target shares. It rewards new reduced classes, first transitions to unblocked vertices, reductions in nontrivial finite-field error, record improvements under the same norm limit, lift attempts past the obstruction check and exact solutions. It divides each engine's reward by the larger of its measured kernel time and elapsed engine time, caps the rate and smooths it across windows. Asynchronous CPU completions update the leaders independently. Minimum shares apply to targets over time. Individual batches can temporarily move measured shares below those values.
 
-The [walk kernel](../native/discovery_walk.cuh) compares projective factor keys, samples nonzero finite-field scalars and preserves the corresponding product weights. Signed and dyadic moves must fit the coefficient grid. A binary walk can revisit the 48 known obstructed sums and continue searching. The host receives compacted hits and samples, verifies full tensors and scores sampled binary parents for mod-4 obstructions between segments. A selected parent can seed a quarter of the next segment. Different product multisets may still be equivalent under changes of basis.
+The live path bypasses the fixed-core and exploratory loops at ranks 47 and 46. A verified rank of 47 directs the remaining engines to rank 46 and suspends walks and rank-47 SAT repair. After a rank of 46 or less the promoted portfolio handles smaller ranks. The independent exact verifier must accept each rational result.
 
-The [defect search](../src/LiveDefect.cs) keeps separate archives at both ranks over F₃, F₅ and F₁₀₁. It mixes local edits with Segre box and circuit rewrites and favors parents outside rank-one residual traps. A [modular orbit search](../src/LiveModularOrbit.cs) feeds the two larger fields. It rotates Split, Skew, Cycle, SkewS3 and SplitS3. A persistent [CP-SAT worker](../tools/LiveSat/LiveRepair.cs) repairs rank-47 windows of 8–12 products over F₃, F₅ and F₂ with a three-second request budget. Binary windows use lift conflicts and must pass a mod-4 check. The worker alternates archived binary seeds with recent obstructed walk returns when available. A successful mod-4 witness starts the next lifting step directly. A timeout or an infeasible local window cannot exclude the whole rank.
+### Binary quotient graph
 
-The continuous search keeps leaders under ten limits on the sum of product norms divided by the target norm. The limits range from 64 to 4,096. The GPU objective adds a positive penalty on the sum of squared product norms. The two stages use different penalties and a history of 12 L-BFGS pairs. The CPU replays shortlisted residuals without the penalty. Real and complex QR variable projection run concurrently with positive ridge parameters and periodic restarts. [Complex gauge recovery](../src/LiveComplex.cs) replays both coefficient arrays. The real projection receives its own score. Checkpoints retain the factors and ridge. The process recreates optimizer workspaces on resume. Near-fit escalation requires a norm ratio at most 4,096 and a new best bounded loss in live mode.
+The [quotient graph](../src/LiveQuotient.cs) stores exact binary sums as vertices. The [equivalence check](../src/LiveEquivalence.cs) compares them up to product permutation, invertible changes of basis in the three four-dimensional spaces, cyclic permutations and trace reversal with transposition. Rank and subspace signatures filter comparisons. A merge requires an explicit match of every transformed product, including multiplicities. A bounded comparison can leave equivalent vertices separate. The graph gives a sampled view of the search space.
+
+The 48 reference formulas occupy five classes, each obstructed modulo 4. A binary basis change lifts to an invertible basis change modulo 4, so the obstruction holds throughout a confirmed class. The worker checks archived binary returns when initializing the graph. It suppresses equivalent obstructed endpoints and keeps lower-rank hits eligible for lifting.
+
+Two out of every three visits to the binary rank-47 route start from a selected graph representative. The other visits supply fresh starts. A directed edge records a sampled walk from a known origin to a verified sum. A walk can use several moves. Mixed-origin batches can contribute vertices without creating edges. The scheduler favors underexplored vertices and vertices with new exits, especially paths to lower rank. Checkpoints keep the reduced formulas and up to 256 intermediate vertices of ranks 48–54. Recycling a vertex removes its incident edges. Counts of observed transitions include past observations.
+
+The [CUDA walk](../native/discovery_walk.cuh) uses projective matching and nonzero finite-field scalars. It checks exact binary product multisets against a device catalogue so a return to a known sum can continue walking. The host evaluates sampled binary parents for mod-4 obstructions between segments. A selected parent can seed a quarter of the next segment. Signed and dyadic moves must fit the coefficient grid.
+
+### Defect, repair and complex search
+
+The [defect worker](../src/LiveDefect.cs) scores local edits, Segre box moves and circuit rewrites over F₃, F₅ and F₁₀₁. Each rank and field has its own archive. The [pipeline](../src/LiveDefectPipeline.cs) prepares proposals for a predicted pool while CUDA scores the current batch. The worker checks the prediction after timing the kernel. It discards mismatches and commits only scored, validated proposals. Pending seeds added during preparation survive for a later batch. Checkpoints omit speculative buffers.
+
+The [modular orbit search](../src/LiveModularOrbit.cs) rotates Split, Skew, Cycle, SkewS3 and SplitS3 over F₅ and F₁₀₁. A persistent [CP-SAT worker](../tools/LiveSat/LiveRepair.cs) repairs rank-47 windows of 8–12 products over F₃, F₅ and F₂ with a three-second request budget. For a single residual entry in odd characteristic, it can complete the 48-term formula, [delete a different product](../tools/LiveSat/Deletion.cs), change basis and coordinate edits across the resulting window. Distinct ties can return to the archive. Binary repair samples obstructed classes and must supply a valid mod-4 lift before advancing. Local infeasibility and timeouts give no lower bound on rank.
+
+Continuous search tracks ten limits from 64 to 4,096 on the sum of product norms divided by the target norm. The GPU objective penalizes squared product norms. Each L-BFGS stage uses 12 history pairs and the CPU replays shortlisted unpenalized residuals. Near-fit escalation requires a norm ratio at most 4,096 and a new best bounded loss in live mode.
+
+Real and complex QR variable projection use positive ridge parameters and periodic restarts. Each rank also runs [six complex start variants](../src/LiveComplexExplore.cs) involving perturbations, basis changes, ridge continuation and cyclic leg permutations. Starts cycle through several norm limits with extra sampling at 768. The worker scores complex fits separately from real projections. Promising real projections enter further refinement. Checkpoints retain the best complex factors and ridge. Optimizer workspaces restart with the process.
 
 ### Status and verification
 
 Read `campaign.json` for the supervisor, `status.json` for progress and `checkpoint.json` for restart state. The live worker requests a checkpoint after its first round, at intervals of at least 45 seconds, on promotion and at orderly shutdown. Check `savedRounds` before relying on a restart point. The worker retains the previous checkpoint and start index. Keep these files together with the records and source formula.
 
-- `live.scheduler.ScheduleRound` marks the start of the engine counters. Each entry under `engines` reports kernel milliseconds, the percentage of summed CUDA time, elapsed engine milliseconds and batch counts in rank order 47, 46. The worker measures elapsed engine time around the engine call. CPU tasks can overlap it. GPU utilization and these percentages measure different things.
-- `live.scheduler.leaders` reports relative error and measured norm ratio per cap. `bestNumerical` includes historical unrestricted fits. `live.streams` gives QR residuals and ridge values. `live.scheduler.ComplexGauges` counts complex recoveries attempted.
-- `live.defects` reports nontrivial residuals, trap bypasses and rewrites. `live.modularOrbits` gives each action and prime. `live.scheduler.sat` counts completed requests and best errors by prime. A null binary score means no accepted mod-4 repair.
-- `live.walk.Known` counts visits and can exceed the lane count. `Novel` counts distinct returned multisets outside the initial binary list. `live.scheduler.Mod4Obstructed` counts rejected binary endpoints since scheduling began. Inspect `field-*.json` for modular witnesses. Only a verifier-approved formula and `verifiedRank` establish a rational improvement.
+- `live.scheduler.adaptive.FirstRound` marks the start of the adaptive counters. Compare `targetPercent`, `actualPercent`, `kernelMs`, `wallMs`, `rate` and `tierRecords` under `live.scheduler.adaptive.engines`. Kernel shares and GPU utilization measure different things. The outer scheduler counters include earlier live work.
+- `live.scheduler.pipeline` reports prepared batches consumed, batches ready on arrival, discarded predictions, wait time and failures in the current process. The ready fraction is `ReadyHits / Consumed` when the denominator is positive.
+- `live.scheduler.leaders` reports relative error and norm per cap. `normCandidates` also requires the coefficient scale test. `bestNumerical` includes historical unrestricted fits. `live.complex` separates complex residuals from real projections. The 12 variant counters list six starts for rank 47 followed by six for rank 46. One in 13 extra explorations uses a 1,536-step cyclic shear start at cap 768.
+- `live.defects` reports nontrivial residuals, trap bypasses and rewrites. `live.modularOrbits` gives each action and prime. `live.scheduler.sat` counts requests, trap selections and distinct equal-score returns. A null binary score means no accepted mod-4 repair.
+- `live.walk.Known` counts visits and can exceed the lane count. `Novel` counts raw product multisets outside the initial binary list. Use `live.walk.quotient` for class-level results. `NewEndpoints` counts newly registered reduced vertices after initialization. `Suppressed` counts sampled obstructed endpoints, including repeats. `Transitions` counts movements between vertices. `edges` counts currently stored directed edges including self-returns. `FreshExits` counts first exits to unblocked vertices in the retained graph.
+- `live.scheduler.Mod4Obstructed` counts failed binary lift checks. Inspect `field-*.json` for modular witnesses. Only a verifier-approved formula and `verifiedRank` establish a rational improvement.
 - `totalStarts` includes prior campaign starts and the live ALS seeds. Walks, projections, polishing lanes and SAT windows have separate counts. `NumericalFailures`, `SatFailures` and `LastFailure` report handled exceptions.
 
 For a stop, create an empty file named `stop` in the run directory. The worker finishes its current batch, drains outstanding work and writes a final checkpoint. To interrupt a running campaign and retain its deadline, remove the stop marker after the supervisor exits and invoke `rank-campaign --resume --keep-deadline --output DIR`. After a crash use `rank-campaign --recover --output DIR` without a new duration. The worker preserves a previous checkpoint and the SQLite start index. Store these together with the records and the source formula.
@@ -63,7 +81,7 @@ Run `build.cmd` first. From the repository root in PowerShell, use the same CUDA
 ```powershell
 $release = 'bin/Release/net10.0'
 New-Item -ItemType Directory -Force tmp/FixWalk | Out-Null
-foreach ($name in 'Complex','Polish','Orbits','Sat','Defect','Walk') {
+foreach ($name in 'Equivalence','Quotient','Complex','Polish','Orbits','Sat','Defect','Walk') {
     $project = "Checks$name"
     $out = "tmp/checks/$name"
     dotnet build "tools/$project/$project.csproj" -c Release -o $out -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
@@ -78,7 +96,7 @@ foreach ($name in 'Complex','Polish','Orbits','Sat','Defect','Walk') {
 }
 ```
 
-The walk control accepts a lane count and a batch count. For a production-size sample run `tmp/checks/Walk/ChecksWalk.exe 16384 12`. The defect control accepts `--bench` for host preparation and selection costs. To measure the integrated workload, run `rank-gpu --live --minutes 1` with an unused output directory and inspect `status.json`. Give the process additional time to drain CPU tasks and finish its final checkpoint.
+Run `tmp/checks/Sat/ChecksSat.exe windows` for planted coordinated repairs and `tmp/checks/Equivalence/ChecksEquivalence.exe --stress` for additional dense and symmetric cases. The [SAT controls](../tools/ChecksSat/README.md) also support a frozen checkpoint. The walk control accepts a lane count and a batch count. For a production-size sample run `tmp/checks/Walk/ChecksWalk.exe 16384 12`. The defect control accepts `--bench` for host preparation and selection costs. To measure the integrated workload, run `rank-gpu --live --minutes 1` with an unused output directory and inspect `status.json`. Give the process additional time to drain CPU tasks and finish its final checkpoint.
 
 ## Commands
 

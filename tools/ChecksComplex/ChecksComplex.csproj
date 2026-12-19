@@ -6,8 +6,10 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseSharedCompilation>false</UseSharedCompilation>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="*.cs;../../src/LiveComplexExplore.cs" />
     <Compile Include="../../src/LiveComplex.cs;../../src/LiveComplex/*.cs;../../src/LiveGauge.cs;../../src/LiveGauge/*.cs;../../src/LiveQR.cs" />
     <PackageReference Include="MathNet.Numerics" Version="5.0.0" />
   </ItemGroup>

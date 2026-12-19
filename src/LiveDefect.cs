@@ -55,7 +55,7 @@ internal static unsafe partial class RankGpu
             [new(3, 47), new(3, 46), new(5, 47), new(5, 46), new(101, 47), new(101, 46)];
 
         [System.Text.Json.Serialization.JsonIgnore]
-        public double KernelMs => Pools.Sum(s => s.GpuMs);
+        public double KernelMs { get { lock (gate) return Pools.Sum(s => s.GpuMs); } }
 
         public LiveDefect() { }
 
@@ -66,7 +66,12 @@ internal static unsafe partial class RankGpu
             return Pools.Single(s => s.P == p && s.Rank == rank);
         }
 
-        public object Summary() => Pools.Select(s => new
+        public object Summary()
+        {
+            lock (gate) return PoolSummary();
+        }
+
+        private object PoolSummary() => Pools.Select(s => new
         {
             s.P, s.Rank, s.Steps, s.Proposals, Orientations = 3 * s.Proposals, s.GpuMs,
             s.Seeds, s.Offers, Pending = s.Pending.Count, Size = s.Archive.Length,
@@ -83,18 +88,29 @@ internal static unsafe partial class RankGpu
 
         public int[]? BestTernary()
         {
-            var s = Pool(3, 47);
-            var best = s.Archive.Concat(s.Pending).MinBy(e => e.Errors);
-            return best == null ? null : Expand(best.Factors);
+            lock (gate)
+            {
+                var s = Pool(3, 47);
+                var best = s.Archive.Concat(s.Pending).MinBy(e => e.Errors);
+                return best == null ? null : Expand(best.Factors);
+            }
         }
 
         public void Offer(int[] x)
         {
-            Seed(x, 3);
-            Pool(3, x.Length / Width).Offers++;
+            lock (gate)
+            {
+                AddSeed(x, 3);
+                Pool(3, x.Length / Width).Offers++;
+            }
         }
 
         public void Seed(int[] x, int p)
+        {
+            lock (gate) AddSeed(x, p);
+        }
+
+        private void AddSeed(int[] x, int p)
         {
             if (x.Length % Width != 0) throw new ArgumentException("Incomplete product", nameof(x));
             var s = Pool(p, x.Length / Width);
@@ -181,17 +197,22 @@ internal static unsafe partial class RankGpu
         }
 
         // The first rotation is also the proposal store. Only survivors need a copy.
-        private byte[] input = [];
-        private int[] scores = [];
-        private int[] hashes = [];
-        private Span<byte> Factors(int i, int size) => input.AsSpan(3 * i * size, size);
+        private sealed class ProposalBuffer
+        {
+            internal byte[] Input = [];
+            internal int[] Hashes = [];
+        }
 
-        private int Prepare(Population s, int count, Random rng)
+        private ProposalBuffer foreground = new();
+        private ProposalBuffer background = new();
+        private int[] scores = [];
+        private Span<byte> Factors(int i, int size) => foreground.Input.AsSpan(3 * i * size, size);
+
+        private static int Prepare(Population s, int count, Random rng, ProposalBuffer buffer, Batch? job)
         {
             int size = s.Rank * Width;
             int pending = Math.Min(count, s.Pending.Count);
-            if (input.Length < 3 * count * size) input = GC.AllocateUninitializedArray<byte>(3 * count * 47 * Width);
-            if (scores.Length < 3 * count) scores = new int[3 * count];
+            if (buffer.Input.Length < 3 * count * size) buffer.Input = GC.AllocateUninitializedArray<byte>(3 * count * 47 * Width);
             var parents = s.Archive.Where(e => !e.Trap).ToArray();
             var rewrites = new List<Entry>();
             if (count > pending)
@@ -200,9 +221,9 @@ internal static unsafe partial class RankGpu
                     ? s.Archive[0] : Parent(s, parents, rng);
                 Rewrites(s, source, rng, rewrites, Math.Min(32, count - pending));
             }
-            if (hashes.Length < count) hashes = new int[count];
+            if (buffer.Hashes.Length < count) buffer.Hashes = new int[count];
             if (count < 2048)
-                Generate(s, parents, rewrites, pending, 0, count, rng);
+                Generate(s, parents, rewrites, pending, 0, count, rng, buffer, job);
             else
             {
                 // Fixed ranges and independent RNGs keep proposals deterministic.
@@ -214,36 +235,27 @@ internal static unsafe partial class RankGpu
                 {
                     var bank = local[w] = new(s.P, s.Rank) { Archive = s.Archive, Pending = s.Pending };
                     Generate(bank, parents, rewrites, pending, count * w / workers, count * (w + 1) / workers,
-                        new Random(unchecked(seed + 1640531527 * w)));
+                        new Random(unchecked(seed + 1640531527 * w)), buffer, job);
                 });
-                foreach (var bank in local)
-                {
-                    s.Checks += bank.Checks;
-                    s.Recodes += bank.Recodes;
-                    s.PairMoves += bank.PairMoves;
-                    s.SupportMoves += bank.SupportMoves;
-                    s.Crossovers += bank.Crossovers;
-                    s.CrossoverBoxes += bank.CrossoverBoxes;
-                    s.RewriteChildren += bank.RewriteChildren;
-                    s.TrapBypasses += bank.TrapBypasses;
-                }
+                foreach (var bank in local) Credit(s, bank);
             }
             return pending;
         }
 
-        private void Generate(Population s, Entry[] parents, List<Entry> rewrites, int pending,
-            int begin, int end, Random rng)
+        private static void Generate(Population s, Entry[] parents, List<Entry> rewrites, int pending,
+            int begin, int end, Random rng, ProposalBuffer buffer, Batch? job)
         {
             int size = s.Rank * Width;
             for (int i = begin; i < end; i++)
             {
+                if ((i & 63) == 0 && job is { Discarded: true }) return;
                 int lane = i - pending - rewrites.Count;
-                var dst = input.AsSpan(3 * i * size, 3 * size);
+                var dst = buffer.Input.AsSpan(3 * i * size, 3 * size);
                 if (i < pending) s.Pending[i].Factors.CopyTo(dst);
                 else if (lane < 0) rewrites[i - pending].Factors.CopyTo(dst);
                 else Evolve(s, parents, rewrites, dst[..size], lane, rng);
 
-                hashes[i] = FactorComparer.Hash(dst[..size]);
+                buffer.Hashes[i] = FactorComparer.Hash(dst[..size]);
                 // ABC, BCA and CAB use the native kernel's existing strided layout.
                 var legs = MemoryMarshal.Cast<byte, Vector128<byte>>(dst);
                 int n = size / 16;
@@ -254,30 +266,6 @@ internal static unsafe partial class RankGpu
                     legs[n + j + 2] = legs[2 * n + j + 1] = legs[j];
                 }
             }
-        }
-
-        public int[]? Step(int p, int rank, int seed, int count)
-        {
-            var s = Pool(p, rank);
-            if (count is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(count));
-            if (s.Archive.Length == 0 && s.Pending.Count == 0)
-                Seed(Array.ConvertAll(CutSeeds()[0].Terms[..(rank * Width)], v => v == 2 ? -1 : v), p);
-            var rng = new Random(seed);
-            int pending = Prepare(s, count, rng);
-            float ms;
-            fixed (byte* x = input)
-            fixed (int* z = scores)
-            {
-                int rc = Discover(p, rank, rank, 0, 0, 3 * count, 1, 0, (sbyte*)x, null, z, out ms);
-                if (rc != 0) throw new InvalidOperationException($"Discovery GPU error {rc}");
-            }
-            var hit = Select(s, count, rng);
-            s.Pending.RemoveRange(0, pending);
-            s.Steps++;
-            s.Proposals += count;
-            s.GpuMs += ms;
-            if (hit != null) s.Exact++;
-            return hit;
         }
 
         private static int[] Complete(Entry e, int p, Random rng)
@@ -308,7 +296,7 @@ internal static unsafe partial class RankGpu
             public Population Bank = null!;
             public ReadOnlySpan<byte> Get(int i) => i < 0 ? Bank.Archive[~i].Factors : owner.Factors(i, Bank.Rank * Width);
             public bool Equals(int x, int y) => Get(x).SequenceEqual(Get(y));
-            public int GetHashCode(int id) => id < 0 ? Hash(Get(id)) : owner.hashes[id];
+            public int GetHashCode(int id) => id < 0 ? Hash(Get(id)) : owner.foreground.Hashes[id];
             internal static int Hash(ReadOnlySpan<byte> bytes)
             {
                 var hash = Vector256<uint>.Zero;

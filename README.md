@@ -14,9 +14,9 @@ The primary goal is to multiply two arbitrary 4×4 matrices using **47 or fewer 
 
 The [discovery benchmarks](results/discovery-audit/Report.md) cover exact GPU walks, finite-field projection, numerical optimization, symmetry, solver and learned-search tests. The [reproduction guide](tools/Discovery/README.md) lists their controls and limits.
 
-The [live portfolio](docs/rank-search.md#live-portfolio) focuses on ranks 47 and 46. The worker targets 54% of CUDA event time for projective walks and finite-field search, 34% for regularized numerical and symmetry optimization, and 12% for ALS seeds. CPU tasks run real and complex variable projection, modular symmetry search and CP-SAT repair. Use `live.scheduler.leaders` in `status.json` to compare fits at the same norm limit. Unrestricted historical fits can involve large cancelling terms.
+The [live portfolio](docs/rank-search.md#live-portfolio) focuses on ranks 47 and 46. The worker starts with 54% of CUDA event time for projective walks and finite-field search, 34% for regularized numerical and symmetry optimization, and 12% for ALS seeds. It adjusts the shares every eight seconds of CUDA work. CPU tasks run real and complex variable projection, modular symmetry search and CP-SAT repair. Use `live.scheduler.adaptive` for current shares and `live.scheduler.leaders` to compare fits at the same norm limit.
 
-The [binary exchange family](results/discovery-audit/Report.md#binary-exchange-family) contains 47 alternate decompositions of the binary target. All fail the first lifting condition with their current reductions. The search checks additional binary returns for a lift modulo 4 and feeds obstructed returns into repair windows. A binary identity alone leaves the rational question open.
+The [quotient graph](docs/rank-search.md#binary-quotient-graph) groups binary formulas related by changes of basis, trace symmetries and product permutations. The original formula and [47 binary exchanges](results/discovery-audit/Report.md#binary-exchange-family) form five classes under these operations. All five fail the first lifting condition. The worker searches for paths to other classes and sends obstructed representatives to repair windows. A binary identity alone leaves the rational question open.
 
 The [deployment checkpoint](results/deployment-20261219/status.json) contains 35,312,447 completed rounds. Its best numerical relative errors are 0.124636% at rank 47 and 0.235189% at rank 46. The sums of product norms are approximately 113,789 and 98,301 times the target norm. [Verification tests](results/deployment-20261219/release-verified.log) cover exact arithmetic, CPU and CUDA agreement, corruption detection and checkpoint recovery. The [run directory guide](docs/rank-search.md#live-portfolio) explains how to continue from the saved state.
 
@@ -56,7 +56,7 @@ $app = 'bin/Release/net10.0/MatrixSearch.dll'
 dotnet $app rank-gpu-test
 ```
 
-The test checks CPU and CUDA scores, recovers a damaged 48-product control, rejects corrupted coefficients and exercises archive recovery and checkpoint migration. It writes test results under `results/rank-gpu-test/`. The [live route tests](docs/rank-search.md#live-route-tests) cover the six production search components separately.
+The test checks CPU and CUDA scores, recovers a damaged 48-product control, rejects corrupted coefficients and exercises archive recovery and checkpoint migration. It writes test results under `results/rank-gpu-test/`. The [live route tests](docs/rank-search.md#live-route-tests) cover the production search components, equivalence checks, graph recovery and adaptive scheduling.
 
 ## Run the GPU search
 

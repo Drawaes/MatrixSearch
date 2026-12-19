@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -24,6 +25,54 @@ internal static unsafe partial class RankGpu
             if (keys.Count != 48) throw new InvalidDataException("Repeated binary exchange");
             return keys;
         });
+
+        // A row consists of a checksum, a repeated-term flag and all 47
+        // products. CUDA verifies the complete multiset on a checksum match.
+        private static void PackRow(Span<ulong> row, ReadOnlySpan<ulong> terms)
+        {
+            uint hash = 0;
+            foreach (ulong term in terms) hash = unchecked(hash + (uint)term + (uint)(term >> 32));
+            row[0] = hash;
+            for (int i = 1; i < terms.Length; i++)
+                if (terms[..i].Contains(terms[i])) { row[0] |= 1UL << 32; break; }
+            terms.CopyTo(row[1..]);
+        }
+
+        private static readonly Lazy<ulong[]> DeviceKnown = new(() =>
+        {
+            var rows = new ulong[48 * 48];
+            for (int i = 0; i < 48; i++) PackRow(rows.AsSpan(i * 48, 48), RankBinary.Pack(Binary.Value[i]));
+            return rows;
+        });
+
+        // Hits survives checkpoints independently of the graph. Only exact
+        // binary rank-47 keys belong in this filter, never a lower rank or
+        // an equivalence signature. Rebuild after a new raw return.
+        private ulong[] Catalogue(int[]? representative)
+        {
+            const string prefix = "2/1/";
+            const int encodedLength = (47 * sizeof(ulong) + 2) / 3 * 4;
+            string? selected = representative?.Length == 47 * Width ? Key(Pack(representative), 2) : null;
+            if (selected != null && (Obstructed.Value.Contains(selected) || Hits.Contains(prefix + selected)))
+                selected = null;
+            var keys = Hits.Where(k => k.Length == prefix.Length + encodedLength &&
+                k.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            if (keys.Length == 0 && selected == null) return DeviceKnown.Value;
+            var rows = new ulong[48 * (48 + keys.Length + (selected == null ? 0 : 1))];
+            DeviceKnown.Value.CopyTo(rows, 0);
+            int offset = 48 * 48;
+            Span<ulong> terms = stackalloc ulong[47];
+            foreach (string key in keys)
+            {
+                if (!Convert.TryFromBase64Chars(key.AsSpan(prefix.Length), MemoryMarshal.AsBytes(terms), out int bytes) ||
+                    bytes != 47 * sizeof(ulong))
+                    throw new InvalidDataException("Invalid binary return key");
+                PackRow(rows.AsSpan(offset, 48), terms);
+                offset += 48;
+            }
+            if (selected != null) PackRow(rows.AsSpan(offset), RankBinary.Pack(representative!));
+            return rows;
+        }
 
         private static readonly Lazy<int[][][]> Seven = new(() =>
             JsonSerializer.Deserialize<Scheme[]>(File.ReadAllBytes("results/rank-seven.json"))!

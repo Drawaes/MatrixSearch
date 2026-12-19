@@ -93,7 +93,7 @@ struct Workspace{
 static thread_local std::map<int,Workspace> workspaces;
 
 static int runWalk(int p,int rank,int limit,int steps,int paired,int count,int seeds,unsigned random,
-        void *input,void *out,int *stats,float *ms,int mode,int *index,const uint64_t *known){
+        void *input,void *out,int *stats,float *ms,int mode,int *index,const uint64_t *known,int catalogue=0){
     if(count<1||count>65536||seeds<1||rank<2||limit<rank||limit>64||steps<1||
        (paired!=0 && (paired!=1 || rank%2))||!input||!out||!stats||!ms)return -1;
     int device;
@@ -105,14 +105,20 @@ static int runWalk(int p,int rank,int limit,int steps,int paired,int count,int s
     CHECK(w.state.reserve(size_t(count)*192));
     CHECK(w.stats.reserve(count));
     CHECK(cudaMemcpy(w.input.ptr,input,forms*sizeof(Form),cudaMemcpyHostToDevice));
+    int *sample=nullptr;
+    int rows=catalogue?catalogue:48;
     if(mode!=Full){
         CHECK(w.packed.reserve(size_t(count+32)*192));
-        CHECK(w.index.reserve(count+33));
+        CHECK(w.index.reserve(count+34));
         CHECK(cudaMemset(w.index.ptr,0,sizeof(int)));
-        if(p==2 && mode==Start){
+        if(catalogue){
+            sample=w.index.ptr+count+33;
+            CHECK(cudaMemset(sample,0xff,sizeof(int)));
+        }
+        if(p==2 && (mode==Start || catalogue)){
             if(!known)return -1;
-            CHECK(w.known.reserve(48*48));
-            CHECK(cudaMemcpy(w.known.ptr,known,48*48*sizeof(uint64_t),cudaMemcpyHostToDevice));
+            CHECK(w.known.reserve(rows*48));
+            CHECK(cudaMemcpy(w.known.ptr,known,rows*48*sizeof(uint64_t),cudaMemcpyHostToDevice));
         }
     }
     int rc=w.start();if(rc)return rc;
@@ -120,7 +126,7 @@ static int runWalk(int p,int rank,int limit,int steps,int paired,int count,int s
     for(int64_t base=0;base<steps;base+=1024)
     for(int offset=0;offset<count;offset+=16384){
         int end=offset+16384<count?offset+16384:count;
-        #define WALK(P) case P: walk<P><<<(end-offset+3)/4,128>>>(w.input.ptr,w.state.ptr,w.stats.ptr,rank,limit,steps,paired,end,seeds,random+unsigned(base),mode,w.known.ptr,offset,int(base));break
+        #define WALK(P) case P: walk<P><<<(end-offset+3)/4,128>>>(w.input.ptr,w.state.ptr,w.stats.ptr,rank,limit,steps,paired,end,seeds,random+unsigned(base),mode,w.known.ptr,rows,sample,offset,int(base));break
         switch(p){WALK(-1);WALK(0);WALK(2);WALK(3);WALK(5);WALK(7);default:return -2;}
         #undef WALK
         CHECK(cudaGetLastError());
@@ -135,7 +141,7 @@ static int runWalk(int p,int rank,int limit,int steps,int paired,int count,int s
         CHECK(cudaMemcpy2D(stats,5*sizeof(int),w.stats.ptr,sizeof(WalkStats),5*sizeof(int),count,cudaMemcpyDeviceToHost));
     }else{
         CHECK(cudaMemcpy(stats,w.stats.ptr,count*sizeof(WalkStats),cudaMemcpyDeviceToHost));
-        CHECK(cudaMemcpy(index,w.index.ptr,(count+33)*sizeof(int),cudaMemcpyDeviceToHost));
+        CHECK(cudaMemcpy(index,w.index.ptr,(count+33+(catalogue!=0))*sizeof(int),cudaMemcpyDeviceToHost));
         if(index[0]<0 || index[0]>count)return -5;
         CHECK(cudaMemcpy(out,w.packed.ptr,size_t(index[0]+32)*192*sizeof(Form),cudaMemcpyDeviceToHost));
         w.count=count;w.p=p;
@@ -151,6 +157,15 @@ extern "C" __declspec(dllexport) int discover_walk(int p,int rank,int limit,int 
         int *index,const uint64_t *known){
     if(mode<Start || mode>Reinforce || !index || steps>1024)return -1;
     return runWalk(p,rank,limit,steps,0,count,seeds,random,input,out,stats,ms,mode,index,known);
+}
+
+// Binary quotient walks refresh the exact 47-term catalogue each segment.
+// index[count+33] identifies one actual return, or -1 when none occurred.
+extern "C" __declspec(dllexport) int discover_walk_binary(int rank,int limit,int steps,int mode,
+        int count,int seeds,unsigned random,void *input,void *out,int *stats,float *ms,
+        int *index,const uint64_t *known,int rows){
+    if(mode<Start || mode>Reinforce || !index || steps>1024 || rows<48 || rows>INT_MAX/48)return -1;
+    return runWalk(2,rank,limit,steps,0,count,seeds,random,input,out,stats,ms,mode,index,known,rows);
 }
 
 extern "C" __declspec(dllexport) int discover(int p,int rank,int limit,int steps,int paired,

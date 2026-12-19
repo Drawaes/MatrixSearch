@@ -58,7 +58,7 @@ internal static unsafe partial class RankGpu
 
         public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         public object Summary()=>new{
-            scheduler=ScheduleSummary(),modularOrbits=Modular.Summary(),FirstRound,Imported,rankOrder=new[]{47,46},Visits,Elapsed,Polished,Improvements,PolishMs,
+            scheduler=ScheduleSummary(),complex=ComplexSummary(),modularOrbits=Modular.Summary(),FirstRound,Imported,rankOrder=new[]{47,46},Visits,Elapsed,Polished,Improvements,PolishMs,
             Iterations,Starts,ScheduleTrials,ScheduleGains,GaugeTrials,Projections,WalkMs,DefectMs,Lifts,ModularHits,
             SatRuns,SatGains,SatFailures,SatBest,NumericalFailures,LastFailure,Records,OrbitBatches,OrbitMs,CatalogImports,
             orbitRelative=OrbitLeaders.ToDictionary(k=>k.Key,k=>Math.Sqrt(Loss(k.Value))/8),
@@ -141,7 +141,7 @@ internal static unsafe partial class RankGpu
             Program.Save(Path.Combine(directory,$"field-{p}-{ModularHits}.json"),new{p,x});
             if(p==2 && !RankBinary.Liftable(x,4,out _,out _)){
                 Mod4Obstructed++;
-                if(x.Length==47*Width)BinaryParents=BinaryParents.TakeLast(31).Append(x).ToArray();
+                Walk.Graph.Reject(x);
                 return null;
             }
             Lifts++;
@@ -151,6 +151,7 @@ internal static unsafe partial class RankGpu
         }
 
         private int[]? Collect(int slot,int round,List<Candidate> candidates,bool finish){
+            if(CollectExploration(slot,round,candidates,finish) is {} exact)return exact;
             if(refine[slot] is {} q && (finish||q.IsCompleted)){
                 refine[slot]=null;
                 try{
@@ -199,6 +200,7 @@ internal static unsafe partial class RankGpu
                 if(result.P==3)SatBest=Math.Min(result.Errors,SatBest??4097);
                 if(!result.Changed)return null;
                 if(result.Errors<result.Original)SatGains++;
+                else if(result.Errors==result.Original)RepairTies[index]++;
                 if(result.Errors==0)return Lift(result.Values,result.P==2?4:result.P,48);
                 if(result.P!=2 && HasProducts(result.Values))Defect.Seed(result.Values,result.P);
             }
@@ -206,23 +208,23 @@ internal static unsafe partial class RankGpu
         }
 
         private static readonly int[] Primes=[3,5,2];
-        private static readonly Lazy<int[][]> BinarySeeds=new(()=>{
-            using var doc=JsonDocument.Parse(File.ReadAllBytes(AuditRoot+"/Segre/binary.json"));
-            return doc.RootElement.GetProperty("seeds").Deserialize<int[][]>()!;
-        });
+        public long[] RepairTies {get;set;}=new long[3];
+        public long[] TrapRepairs {get;set;}=new long[3];
 
         private void RepairWindow(int seed){
             int prime=Primes[RepairRequests++%Primes.Length];
             int[] x;
             if(prime==2){
-                var seeds=BinaryParents.Length!=0 && RepairRequests%2==0?BinaryParents:BinarySeeds.Value;
-                x=seeds[seed%seeds.Length];
+                x=Walk.Graph.RepairParent(seed);
             }else{
                 var pool=Defect.Pools.Single(s=>s.P==prime&&s.Rank==47);
                 var all=pool.Archive.Concat(pool.Pending).OrderBy(e=>e.Errors).ToArray();
                 if(all.Length==0)return;
                 var diverse=all.Where(e=>!e.Trap).Take(12).ToArray();
-                var entry=RepairRequests%4==0||diverse.Length==0?all[0]:diverse[seed%diverse.Length];
+                var traps=all.Where(e=>e.Trap).Take(6).ToArray();
+                var entry=traps.Length>0 && RepairRequests%2==0?traps[seed%traps.Length]:
+                    diverse.Length==0?all[0]:diverse[seed%diverse.Length];
+                if(entry.Trap)TrapRepairs[Array.IndexOf(Primes,prime)]++;
                 x=Array.ConvertAll(entry.Factors,b=>(int)b);
             }
             sat=Task.Run(()=>{
@@ -253,6 +255,7 @@ internal static unsafe partial class RankGpu
         private void Launch(int slot,int seed,Candidate[] parents,bool allowSat){
             if(allowSat && sat==null)RepairWindow(seed);
             if(parents.Length==0)return;
+            StartExploration(slot,seed^0x29be71d,parents);
             int rank=47-slot;
             if(refine[slot]==null){
                 int lane=(int)(Starts[slot]++%5);
@@ -296,7 +299,11 @@ internal static unsafe partial class RankGpu
                 });
             }
             if(recovery[slot]==null){
-                Candidate item=parents[(seed/13)%parents.Length];
+                Candidate item=(ScheduleTrials[slot]%5) switch{
+                    0 when ExploreParents[slot] is {} projected=>projected,
+                    1 when Leaders[slot*Caps.Length+Array.IndexOf(Caps,768)] is {} bounded=>bounded,
+                    _=>parents[(seed/13)%parents.Length]
+                };
                 recovery[slot]=Task.Run(()=>{
                     var refined=LiveSchedule.Refine((double[])item.Factors.Clone(),seed);
                     var exact=LiveGauge.Recover(Loss(refined)<item.Loss && NormRatio(refined)<=4096?refined:item.Factors);

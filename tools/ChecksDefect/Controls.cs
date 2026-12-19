@@ -93,6 +93,12 @@ internal static unsafe partial class RankGpu
             }
         }
 
+        private int Prepare(Population s, int count, Random rng)
+        {
+            if (scores.Length < 3 * count) scores = new int[3 * count];
+            return Prepare(s, count, rng, foreground, null);
+        }
+
         private void ScoreCpu(Population s, int count, bool rotations)
         {
             int size = s.Rank * Width;
@@ -106,7 +112,7 @@ internal static unsafe partial class RankGpu
                     int d = RankSpanProjection.Axis(f, s.P, a);
                     scores[3 * i + a] = errors * 32 + d;
                     if (!rotations) continue;
-                    var rotated = Expand(input.AsSpan((3 * i + a) * size, size).ToArray());
+                    var rotated = Expand(foreground.Input.AsSpan((3 * i + a) * size, size).ToArray());
                     for (int t = 0; t < size; t += Width)
                         for (int j = 0; j < Width; j++)
                             Require(rotated[t + j] == f[t + (j + 16 * a) % Width], "rotation");
@@ -181,9 +187,9 @@ internal static unsafe partial class RankGpu
                 s.Pending.RemoveRange(0, pending);
                 Require(s.Archive.Any(e => !e.Trap) && s.Archive.Any(e => e.Trap), "archive diversity");
                 d.Prepare(s, 2048, new Random(42));
-                var first = d.input.ToArray();
+                var first = d.foreground.Input.ToArray();
                 d.Prepare(s, 2048, new Random(42));
-                Require(d.input.SequenceEqual(first) && s.TrapBypasses > 0, "parallel generation");
+                Require(d.foreground.Input.SequenceEqual(first) && s.TrapBypasses > 0, "parallel generation");
                 Console.WriteLine($"F{p} all 48 reference deletions migrated, retained " +
                     $"{s.Archive.Count(e => !e.Trap)} alternatives");
             }
@@ -237,9 +243,11 @@ internal static unsafe partial class RankGpu
                 for (int axis = 0; axis < 3; axis++) Moves(p, axis);
             foreach (var s in d.Pools) d.RoundTrip(s);
             Deletions();
+            PipelineControls(d);
             if (args.Contains("--bench")) d.Measure();
             d.Checkpoint();
             Console.WriteLine("CPU controls passed");
+            if (args.Contains("--gpu-ab")) DeviceComparison();
         }
 
         private void Measure()
