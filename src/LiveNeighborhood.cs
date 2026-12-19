@@ -10,7 +10,10 @@ internal static unsafe partial class RankGpu
         internal sealed record Move(int Axis,int I,int J,ulong Mask=0,ushort Split=0);
         internal sealed record Path(ulong[] Terms,Move[] Steps);
         internal sealed record Survey(ulong[] Root,bool Reverse,int Depth,int[] Layers,int[] Reducible,
-            long Drops,bool Truncated,Path[] Results);
+            long Drops,bool Truncated,Path[] Results)
+        {
+            internal int DetourFlips {get;init;}
+        }
         private const ulong Leg=65535;
         private const int Limit=20000;
         private static ulong Part(ulong x,int axis)=>(x>>(16*axis))&Leg;
@@ -111,7 +114,67 @@ internal static unsafe partial class RankGpu
         internal static Survey Explore(int[] factors,bool reverse,int depth=3)
             =>Search(factors,reverse,depth,null,0);
 
-        internal static Survey Search(int[] factors,bool reverse,int depth,ulong[]? target,int seed,int budget=Limit)
+        // Sorted multiset difference, including repeated products. A long
+        // sequence of flips on just the split pair is still a local edit.
+        internal static int Changed(ulong[] root,ulong[] terms)
+        {
+            int i=0,j=0,common=0;
+            while(i<root.Length && j<terms.Length){
+                if(root[i]<terms[j])i++;
+                else if(root[i]>terms[j])j++;
+                else{i++;j++;common++;}
+            }
+            return root.Length-common;
+        }
+
+        // Splitting A into A+D and D creates a flip against a second
+        // product D E F. If a sum A+D, B+E or C+F is already present,
+        // a third product can enter without another split.
+        private static IEnumerable<Move> InteractingSplits(ulong[] root,ulong[]? target,int seed)
+        {
+            HashSet<ulong>[] legs=[[],[],[]],goal=[[],[],[]];
+            for(int a=0;a<3;a++){
+                foreach(ulong term in root)legs[a].Add(Part(term,a));
+                if(target!=null)foreach(ulong term in target){
+                    ulong leg=Part(term,a);
+                    goal[a].Add(leg);
+                    // Allow a one-bit mismatch in the independently
+                    // oriented target when prioritizing an interaction.
+                    for(int bit=0;bit<16;bit++)goal[a].Add(leg^(1UL<<bit));
+                }
+            }
+            List<Move> chains=[],matches=[],other=[];
+            for(int i=0;i<root.Length;i++)for(int j=0;j<root.Length;j++){
+                ulong diff=root[i]^root[j];
+                if(!Whole(diff))continue;
+                bool chain=false,match=false;
+                for(int a=0;a<3;a++){
+                    chain|=legs[a].Contains(Part(diff,a));
+                    match|=goal[a].Contains(Part(diff,a));
+                }
+                var list=chain?chains:match?matches:other;
+                for(int a=0;a<3;a++)list.Add(new(a,i,-1,Split:(ushort)Part(root[j],a)));
+            }
+            Random random=new(seed);
+            random.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(chains));
+            random.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(matches));
+            random.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(other));
+            int c=0,m=0,o=0;
+            while(c<chains.Count || m<matches.Count || o<other.Count){
+                for(int k=0;k<5 && c<chains.Count;k++)yield return chains[c++];
+                if(m<matches.Count)yield return matches[m++];
+                if(o<other.Count)yield return other[o++];
+            }
+        }
+
+        private static IEnumerable<Move> BasisSplits(ulong[] root)
+        {
+            for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)
+                for(int h=0;h<16;h++)yield return new(a,t,-1,Split:(ushort)(1<<h));
+        }
+
+        internal static Survey Search(int[] factors,bool reverse,int depth,ulong[]? target,int seed,int budget=Limit,
+            bool detours=false,IEnumerable<ulong[]>? predecessors=null)
         {
             if(factors.Length%48!=0 || factors.Length>54*48 || factors.AsSpan().ContainsAnyExcept(0,1))
                 throw new InvalidDataException("Invalid neighbourhood seed");
@@ -120,30 +183,17 @@ internal static unsafe partial class RankGpu
             if(!Exact(root))throw new InvalidDataException("Invalid neighbourhood seed");
             int[] layers=new int[depth+1],reducible=new int[depth+1];
             HashSet<ulong[]> seen=new(new Multiset()){root},ends=new(new Multiset());
+            if(predecessors!=null)seen.UnionWith(predecessors);
             Queue<Path> queue=new();
             List<Path> results=[];
             long drops=0;
+            int detourFlips=0;
             bool truncated=false;
             if(reverse){
-                // Include legs from the opposite endpoint. A split along
-                // such a leg creates an immediate match in that coordinate.
-                List<Move> splits=[];
-                for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)
-                    for(int h=0;h<16;h++)splits.Add(new(a,t,-1,Split:(ushort)(1<<h)));
-                int basis=splits.Count;
-                if(target!=null)
-                    for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)foreach(ulong term in target)
-                        splits.Add(new(a,t,-1,Split:(ushort)Part(term,a)));
-                // Matching a third term at the source opens flips that
-                // involve more than the two halves of the split.
-                if(depth>=4 && seed!=0)
-                    for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)foreach(ulong term in root)
-                        splits.Add(new(a,t,-1,Split:(ushort)Part(term,a)));
-                if(seed!=0)new Random(seed).Shuffle(
-                    System.Runtime.InteropServices.CollectionsMarshal.AsSpan(splits)[(depth==3?basis:0)..]);
-                // Narrow the starting layer on deeper passes so a broad
-                // shallow frontier does not consume the entire state budget.
-                int width=seed==0?int.MaxValue:depth switch{3=>3200,4=>1024,5=>512,6=>256,_=>192};
+                // Keep the exhaustive basis control separate from live
+                // expansion. The live frontier spends its budget on flips.
+                var splits=seed==0?BasisSplits(root):InteractingSplits(root,target,seed);
+                int width=seed==0?int.MaxValue:depth switch{<=6=>96,<=8=>64,_=>32};
                 foreach(var split in splits){
                     if(Part(root[split.I],split.Axis)==split.Split)continue;
                     var x=Apply(root,split);
@@ -151,14 +201,26 @@ internal static unsafe partial class RankGpu
                     queue.Enqueue(new(x,[split]));
                     if(queue.Count==width){truncated=true;break;}
                 }
-            }else queue.Enqueue(new(root,[]));
+            }else{
+                queue.Enqueue(new(root,[]));
+                // A second split belongs to the forward proof only. Its
+                // temporary rank-49 states never become archive vertices.
+                if(detours && root.Length==48){
+                    foreach(var split in InteractingSplits(root,null,seed)){
+                        var x=Apply(root,split);
+                        if(seen.Add(x))queue.Enqueue(new(x,[split]));
+                        if(queue.Count>=7)break;
+                    }
+                }
+            }
 
             while(queue.TryDequeue(out var p)){
                 var x=p.Terms;
                 int d=p.Steps.Length;
                 if(d<=depth)layers[d]++;
                 int branches=int.MaxValue;
-                if(!reverse && x.Length>47 && Reductions(x) is {} moves){
+                bool opening=detours && d==1 && p.Steps[0].Split!=0;
+                if(!reverse && !opening && x.Length>47 && Reductions(x) is {} moves){
                     if(d<=depth)reducible[d]++;
                     foreach(var move in moves){
                         var z=Apply(x,move);
@@ -181,16 +243,18 @@ internal static unsafe partial class RankGpu
                     int i=(h+offset)%x.Length;
                     for(int j=0;j<x.Length;j++)if(i!=j)
                     for(int a=0;a<3;a++)if(Part(x[i],a)==Part(x[j],a)){
+                        if(opening && (a!=p.Steps[0].Axis || Part(x[i],a)!=p.Steps[0].Split))continue;
                         Move op=new(a,i,j);
                         var z=Apply(x,op);
                         // Zero legs remove terms. The reverse search only
                         // uses reversible, fixed-rank flips after a split.
-                        if(reverse && z.Length!=x.Length)continue;
+                        if((reverse || opening) && z.Length!=x.Length)continue;
                         if(z.Length==x.Length && branches==0){
                             if(!seen.Contains(z))truncated=true;
                             continue;
                         }
                         if(!seen.Add(z))continue;
+                        if(opening)detourFlips++;
                         if(z.Length<x.Length){
                             drops++;
                             Path child=new(z,[..p.Steps,op]);
@@ -209,10 +273,11 @@ internal static unsafe partial class RankGpu
             // Every enqueued reverse state has a witness, including the
             // unexpanded frontier at the search limit.
             if(reverse)foreach(var p in queue){layers[p.Steps.Length]++;results.Add(p);}
-            var ordered=reverse?results.ToArray():results.OrderBy(p=>p.Terms.Length).ThenBy(p=>p.Steps.Length)
+            var ordered=reverse?results.ToArray():detours?results.Where(p=>p.Terms.Length<=47).ToArray():
+                results.OrderBy(p=>p.Terms.Length).ThenBy(p=>p.Steps.Length)
                 .ThenBy(p=>p.Terms[0]^p.Terms[^1]).Take(Math.Max(128,results.Count(p=>p.Terms.Length<=47))).ToArray();
             foreach(var p in ordered)Replay(root,p);
-            return new(root,reverse,depth,layers,reducible,drops,truncated,ordered);
+            return new(root,reverse,depth,layers,reducible,drops,truncated,ordered){DetourFlips=detourFlips};
         }
 
         internal static void Replay(ulong[] root,Path path)

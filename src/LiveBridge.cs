@@ -18,7 +18,8 @@ internal static unsafe partial class RankGpu
         public int PolicyVersion {get;set;}
 
         private sealed record Candidate(LiveEquivalence Descriptor,byte[] Packed,long Key,byte[] Back);
-        private sealed record Prepared(long Origin,Neighborhood.Survey Visit,Candidate[] Index,long Watermark,int Returns=0);
+        private sealed record Prepared(long Origin,Neighborhood.Survey Visit,Candidate[] Index,long Watermark,
+            int Returns=0,int Virtual=0);
         private sealed record SurveyBatch(Prepared[] Pages,double WorkerMs);
         private enum Direction { Forward, Reverse, Alternative }
         public sealed class SurveyRate
@@ -28,17 +29,21 @@ internal static unsafe partial class RankGpu
             public long Last {get;set;}
             public double Gain {get;set;}
             public double Seconds {get;set;}
+            public double HomeFraction {get;set;}
+            public int DryBatches {get;set;}
             public double Rate=>Gain/Math.Max(.001,Seconds);
         }
         public SurveyRate[] SurveyRates {get;set;}=[new(),new(),new()];
         public long SourceReturns {get;set;}
+        public long VirtualReverse {get;set;}
+        public long DetourFlips {get;set;}
         private Direction direction;
         private Task<SurveyBatch>? job;
         private SurveyBatch? readySurvey;
         private int page,cursor,orientation,goalOrientation;
         private double batchGain,batchMs;
         private long origin,target,scan,reversePass;
-        private long nextSurvey;
+        private long nextSurvey,nextReverse;
         private long resolved;
         private long legacyConnections,legacyPaths,witnessedPaths;
 
@@ -111,6 +116,11 @@ internal static unsafe partial class RankGpu
                 Array.Clear(Yield);
                 PolicyVersion=2;
             }
+            if(PolicyVersion<3){
+                // Historic gain includes credit for every trivial split.
+                foreach(var stats in SurveyRates)stats.Gain=stats.Seconds=0;
+                PolicyVersion=3;
+            }
         }
 
         // Each move starts with axis (bit 2 = split, bit 3 = mask), I
@@ -162,33 +172,50 @@ internal static unsafe partial class RankGpu
             long watermark=(long)latest.ExecuteScalar()!;
             using var lookup=Command(reader,"SELECT id,f FROM vertices WHERE s=$p0 AND id<=$p1","",watermark);
             using var known=Command(reader,"SELECT 1 FROM witnesses WHERE a=$p0 AND b=$p1 AND reverse=1",source,0L);
+            using var meeting=Command(reader,"""
+                SELECT 1 FROM witnesses WHERE b=$p1 AND reverse=1 AND a<>$p0
+                UNION ALL SELECT 1 FROM witnesses w JOIN vertices v ON v.id=w.b
+                    WHERE w.a=$p1 AND w.reverse=0 AND w.b<>$p0 AND v.r=47 LIMIT 1
+                """,source,0L);
             Dictionary<string,List<LiveEquivalence>> classes=[];
             List<Neighborhood.Path> unique=[];
             List<Candidate> candidates=[];
             int[] scratch=new int[start.Length+Width];
+            int virtualCount=0;
             foreach(var path in visit.Results){
+                bool structural=path.Steps.Length>=4 && Neighborhood.Changed(visit.Root,path.Terms)>=3;
+                if(!structural)virtualCount++;
                 for(int t=0;t<path.Terms.Length;t++)
                     for(int j=0;j<Width;j++)scratch[t*Width+j]=(int)(path.Terms[t]>>j)&1;
                 var eq=new LiveEquivalence(scratch);
                 if(!classes.TryGetValue(eq.Signature,out var bucket))classes.Add(eq.Signature,bucket=[]);
                 if(bucket.Any(prior=>prior.Equivalent(eq)))continue;
-                bucket.Add(eq);
                 var bytes=MemoryMarshal.AsBytes(path.Terms.AsSpan()).ToArray();
                 long key=Lookup(lookup,bytes,eq);
                 if(key!=0){
                     known.Parameters[1].Value=key;
-                    if(known.ExecuteScalar()!=null)continue;
+                    if(known.ExecuteScalar()!=null){bucket.Add(eq);continue;}
                 }
+                // Keep the full prefix in every descendant proof. A
+                // shallow prefix merits its own row only at a real join.
+                if(!structural){
+                    if(key==0)continue;
+                    meeting.Parameters[1].Value=key;
+                    if(meeting.ExecuteScalar()==null)continue;
+                    virtualCount--;
+                }
+                bucket.Add(eq);
                 byte[] back=EncodeSteps(Neighborhood.Inverse(visit.Root,path));
                 candidates.Add(new(eq,bytes,key,back));
                 unique.Add(path);
             }
-            return new(source,visit with{Results=unique.ToArray()},candidates.ToArray(),watermark);
+            return new(source,visit with{Results=unique.ToArray()},candidates.ToArray(),watermark,Virtual:virtualCount);
         }
 
-        private static Prepared Forward(long key,int[] factors,int depth,int seed,LiveEquivalence? source,bool alternative=false)
+        private static Prepared Forward(long key,int[] factors,int depth,int seed,LiveEquivalence? source,
+            bool alternative=false,List<ulong[]>? predecessors=null)
         {
-            var visit=Neighborhood.Search(factors,false,depth,null,seed,alternative?1024:12000);
+            var visit=Neighborhood.Search(factors,false,depth,null,seed,alternative?512:12000,alternative,predecessors);
             if(source==null)return new(key,visit,[],0);
             // A split almost always has a cheap way home. Suppress only
             // certified matches to this root's own endpoint. A distinct
@@ -221,23 +248,49 @@ internal static unsafe partial class RankGpu
                 while(rows.Read())result.Add((rows.GetInt64(0),rows.GetInt64(1)));
                 return result;
             }
-            var oldest=Read("SELECT id,source FROM descent_queue INDEXED BY descent_fifo WHERE done=0 ORDER BY id LIMIT 64");
-            var deep=Read("SELECT id,source FROM descent_queue INDEXED BY descent_deep WHERE done=0 ORDER BY span DESC,id DESC LIMIT 64");
+            var oldest=Read("""
+                SELECT id,source FROM descent_queue INDEXED BY structural_fifo
+                WHERE span>=14 AND done BETWEEN 0 AND 8 ORDER BY id LIMIT 32
+                """);
+            var deep=Read("""
+                SELECT id,source FROM descent_queue INDEXED BY structural_deep
+                WHERE span>=14 AND done BETWEEN 0 AND 8 ORDER BY span DESC,id DESC LIMIT 32
+                """);
             var inputs=oldest.Zip(deep).SelectMany(pair=>new[]{pair.First,pair.Second}).Distinct();
-            using var cmd=Command(reader,"SELECT f FROM vertices WHERE id=$p0",0L);
-            int[] Factors(long id)
-            {
-                cmd.Parameters[0].Value=id;
-                return Decode((byte[])cmd.ExecuteScalar()!);
-            }
+            using var cmd=Command(reader,"""
+                SELECT s.root,w.steps,w.back FROM witnesses w JOIN scans s ON s.id=w.scan
+                WHERE w.a=$p0 AND w.b=$p1 AND w.reverse=1 AND s.origin=w.a
+                """,0L,0L);
             Dictionary<long,LiveEquivalence> sources=[];
             List<Prepared> pages=[];
             long start=Stopwatch.GetTimestamp();
             foreach(var (key,source) in inputs){
-                // Legacy paths nominate roots but cannot prove a return.
-                LiveEquivalence? eq=null;
-                if(source!=0 && !sources.TryGetValue(source,out eq))sources.Add(source,eq=new(Factors(source)));
-                pages.Add(Forward(key,Factors(key),depth,(int)(key&int.MaxValue),eq,true));
+                // Work in the witness basis, which can differ from the
+                // archived representative. Block the exact incoming chain
+                // so the search cannot just walk the same flips backwards.
+                cmd.Parameters[0].Value=source;
+                cmd.Parameters[1].Value=key;
+                using var row=cmd.ExecuteReader();
+                if(!row.Read())throw new InvalidDataException("Missing reverse proof");
+                var root=MemoryMarshal.Cast<byte,ulong>((byte[])row[0]).ToArray();
+                var steps=DecodeSteps((byte[])row[1]);
+                var back=DecodeSteps((byte[])row[2]);
+                row.Close();
+                var terms=root;
+                List<ulong[]> prior=[];
+                foreach(var move in steps){
+                    if(terms!=root)prior.Add(terms);
+                    terms=Neighborhood.Apply(terms,move);
+                }
+                Neighborhood.Replay(terms,new(root,back));
+                if(Neighborhood.Changed(root,terms)<3){
+                    // Older proofs can be long but only rearrange two
+                    // products. Record that this root was skipped.
+                    pages.Add(new(key,new(terms,false,0,[0],[0],0,false,[]),[],0,Virtual:1));
+                }else{
+                    if(!sources.TryGetValue(source,out var eq))sources.Add(source,eq=new(RankBinary.Expand(root)));
+                    pages.Add(Forward(key,RankBinary.Expand(terms),depth,(int)(key&int.MaxValue),eq,true,prior));
+                }
                 if(pages.Count>=2 && Stopwatch.GetElapsedTime(start).TotalMilliseconds>=80)break;
             }
             return pages.ToArray();
@@ -258,20 +311,19 @@ internal static unsafe partial class RankGpu
             var stats=SurveyRates[(int)kind];
             long age=SurveyRates.Sum(s=>s.Batches)-stats.Last;
             if(stats.Batches==0)return double.PositiveInfinity;
-            if(age>=5)return 1e12+age;
-            // Generating thousands of split classes is much cheaper than
-            // exploring them. Reserve service when the queue grows.
-            if(backlog && kind==Direction.Alternative && age>=1)return 1e10+age;
-            return stats.Rate+.01*age;
+            double repeats=stats.HomeFraction;
+            if(age>=5+(int)(5*repeats))return 1e12+age;
+            if(backlog && kind==Direction.Alternative && age>=1+(int)(5*repeats))return 1e10+age;
+            return (stats.Rate+.01*age)/(1+8*repeats+stats.DryBatches);
         }
 
-        private void ScheduleSurvey()
+        private void ScheduleSurvey(long round)
         {
             string file=db!.DataSource;
             origin=scan=target=orientation=goalOrientation=0;
             bool backlog=Scalar("""
-                SELECT EXISTS(SELECT 1 FROM descent_queue INDEXED BY descent_fifo
-                    WHERE done=0 LIMIT 1 OFFSET 511)
+                SELECT EXISTS(SELECT 1 FROM descent_queue INDEXED BY structural_fifo
+                    WHERE span>=14 AND done BETWEEN 0 AND 8 LIMIT 1 OFFSET 511)
                 """)!=0;
             foreach(var kind in Enum.GetValues<Direction>().OrderByDescending(k=>Priority(k,backlog))){
                 long turn=SurveyRates[(int)kind].Batches;
@@ -289,11 +341,10 @@ internal static unsafe partial class RankGpu
                     int depth=4+(int)(turn%4);
                     Launch(kind,()=>[Forward(key,start,depth,(int)(key&int.MaxValue),null)]);
                 }else if(kind==Direction.Alternative){
-                    if(Scalar("SELECT EXISTS(SELECT 1 FROM descent_queue INDEXED BY descent_fifo WHERE done=0)")==0)
-                        continue;
-                    int depth=5+(int)(turn%4);
+                    if(Scalar("SELECT EXISTS(SELECT 1 FROM structural_descents)")==0)continue;
+                    int depth=9+(int)(turn%4);
                     Launch(kind,()=>AlternativeDescents(file,depth));
-                }else if(!ScheduleReverse(file))continue;
+                }else if(round<nextReverse || !ScheduleReverse(file))continue;
                 return;
             }
         }
@@ -308,7 +359,7 @@ internal static unsafe partial class RankGpu
             long cycle=reversePass/n;
             int left=(int)(reversePass%n);
             int right=n==1?left:(left+1+(int)((cycle%6+cycle/6)%(n-1)))%n;
-            int depth=3+(int)(cycle%6);
+            int depth=6+(int)(cycle%6);
             int pass=orientation=(int)(reversePass%int.MaxValue);
             int seed=1+(int)(reversePass%(int.MaxValue-1));
             long source=origin=endpoints[left].Key;
@@ -431,21 +482,32 @@ internal static unsafe partial class RankGpu
                 using var mark=Query("UPDATE descent_queue SET done=$p1 WHERE id=$p0",0L,0);
                 foreach(var item in batch.Pages){
                     mark.Parameters[0].Value=item.Origin;
-                    mark.Parameters[1].Value=item.Visit.Depth;
+                    mark.Parameters[1].Value=item.Virtual>0?-1:item.Visit.Depth;
                     mark.ExecuteNonQuery();
                 }
                 transaction.Commit();
             }
             foreach(var item in batch.Pages){
+                VirtualReverse+=item.Virtual;
+                if(direction==Direction.Alternative && item.Virtual>0)continue;
                 Surveys++;
                 if(item.Visit.Reverse){ReverseSurveys++;reversePass++;}
                 if(item.Visit.Truncated)Limited++;
                 Enumerated+=item.Visit.Layers.Sum();
                 Reductions+=item.Visit.Drops;
                 SourceReturns+=item.Returns;
+                DetourFlips+=item.Visit.DetourFlips;
             }
             var stats=SurveyRates[(int)direction];
+            if(direction==Direction.Alternative && batch.Pages.Length>0){
+                int repeats=batch.Pages.Count(p=>p.Returns>0 && p.Visit.Results.Length==0);
+                stats.HomeFraction=.75*stats.HomeFraction+.25*repeats/batch.Pages.Length;
+            }
             stats.Batches++;
+            stats.DryBatches=batchGain>0?0:Math.Min(8,stats.DryBatches+1);
+            // A finite collection of interacting splits can saturate.
+            // Back off that direction alone while other queues progress.
+            if(direction==Direction.Reverse)nextReverse=round+(4L<<stats.DryBatches);
             stats.Roots+=batch.Pages.Length;
             stats.Last=SurveyRates.Sum(s=>s.Batches);
             stats.Gain=.8*stats.Gain+batchGain;
@@ -481,15 +543,15 @@ internal static unsafe partial class RankGpu
                 if(page==batch.Pages.Length)CompleteBatch(batch,round);
             }
             if(!finish && job==null && readySurvey==null && round>=nextSurvey){
-                nextSurvey=round+128;
-                ScheduleSurvey();
+                nextSurvey=round+16;
+                ScheduleSurvey(round);
             }
         }
 
         private object BridgeSummary()=>new{Surveys,ReverseSurveys,Limited,Enumerated,Reductions,StoredPaths,
             Meetings,Connections,LegacyConnections=legacyConnections,LegacyPaths=legacyPaths,
             WitnessedPaths=witnessedPaths,Origin=origin,Target=target,Orientation=orientation,
-            GoalOrientation=goalOrientation,SourceReturns,Direction=direction.ToString(),
+            GoalOrientation=goalOrientation,SourceReturns,VirtualReverse,DetourFlips,Direction=direction.ToString(),
             Forward=SurveyRates[0],Reverse=SurveyRates[1],Alternative=SurveyRates[2],
             CircuitStatus=CircuitSummary()};
     }

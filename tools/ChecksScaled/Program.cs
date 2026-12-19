@@ -219,7 +219,11 @@ internal static unsafe partial class RankGpu
             CheckDigits(q);
             CheckRedistribution(q);
             CheckObstructions(q);
+            CheckSimultaneous(q);
         }
+        CheckScaledSchedule();
+        CheckFullLower(46);
+        CheckFullLower(47);
         CheckPrecision();
         CheckJoint(46);
         CheckJoint(47);

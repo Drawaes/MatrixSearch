@@ -180,13 +180,19 @@ internal static unsafe partial class RankGpu
         internal static (int[]? Proof,double Reward) Collect(Lane lane,int rank,int q,Batch batch,int seed)
         {
             int n=rank*48;
+            long records=lane.Breakthroughs,frontier=lane.FrontierRecords;
+            if(lane.ProgressVisits>0)lane.ProgressVisits--;
+            // Restore the baseline of a pre-frontier checkpoint without
+            // issuing a reward for a result already in its depth pool.
+            if(lane.FrontierBest==4097)
+                foreach(var entry in lane.Depths)
+                    if(entry.Modulus==q)lane.FrontierBest=Math.Min(lane.FrontierBest,entry.Errors);
             lane.Turns++;
             lane.Trials+=batch.Plan.Length;
             lane.Deletions+=batch.Cuts;
             lane.Templates+=batch.Templates;
             lane.Reused+=batch.Reused;
             for(int i=1;i<6;i+=2)lane.PrecisionStarts+=(i+1)*batch.Cuts/6-i*batch.Cuts/6;
-            double reward=0;
             for(int i=0;i<batch.Scores.Length;i++){
                 int score=batch.Scores[i];
                 if(score==4097)continue;
@@ -205,14 +211,15 @@ internal static unsafe partial class RankGpu
                     if(values.Length==0)throw new InvalidDataException("Empty scaled sum");
                 }
                 if(cut){
+                    RecordFrontier(lane,m,q,score);
                     if(full)Retain(lane,new(MemoryMarshal.AsBytes(row).ToArray(),score,support,m){Precision=precision});
                     if(score<lane.DeletionBest){
-                        if(lane.DeletionBest!=4097){lane.Improvements++;reward+=.25;}
+                        if(lane.DeletionBest!=4097)lane.Improvements++;
                         lane.DeletionBest=score;
                     }
                 }
                 else if(score<lane.Best){
-                    if(lane.Best!=4097){lane.Improvements++;reward+=.25;}
+                    if(lane.Best!=4097)lane.Improvements++;
                     lane.Best=score;
                     if(full)lane.Parent=values;
                 }
@@ -222,14 +229,12 @@ internal static unsafe partial class RankGpu
             // Jacobian on a retained near miss as well.
             if(lane.Pending.Count==0 && lane.Deleted.Count>0 && lane.Turns%8==0){
                 long turn=lane.Turns/8-1;
-                var pool=turn%2==1 && lane.Depths.Count>0?lane.Depths:lane.Deleted;
-                var parent=pool[(int)(turn/2%pool.Count)];
+                var parent=SelectParent(lane,turn);
                 if(parent.Modulus<2*q)
                     Enqueue(lane,Array.ConvertAll(parent.Data,b=>(int)(sbyte)b),parent.Modulus,q);
             }
-            long before=lane.Digits;
             var proof=Advance(lane,q,seed);
-            return (proof,reward+(lane.Digits>before?.25:0));
+            return (proof,2.0*(lane.Breakthroughs-records)+.25*(lane.FrontierRecords-frontier));
         }
     }
 }

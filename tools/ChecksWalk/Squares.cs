@@ -23,6 +23,8 @@ internal static unsafe partial class RankGpu
                     // Check the third-factor equality in expanded coordinates
                     // independently of the packed selector.
                     int[] f = Array.ConvertAll(Square(new Random(start.Seed), start.Uniform), x => x & 1);
+                    if (start.Warm != null || start.Before is { Length: > 0 })
+                        f = RankBinary.Expand(ReplaySupportPath(start with { Moves = [], After = null }));
                     foreach (var move in start.Moves)
                     {
                         int n = f.Length;
@@ -39,6 +41,13 @@ internal static unsafe partial class RankGpu
                         Require(g.AsSpan(u + a, 16).SequenceEqual(g.AsSpan(move.Witness * Width + a, 16)),
                             "lost external flip");
                         f = g;
+                    }
+                    foreach (var step in start.After ?? [])
+                    {
+                        var t = RankBinary.Pack(f);
+                        Require(ExactSupports.One(t, step.Axis, step.Mask), "nonunit support");
+                        f = RankBinary.Expand(ApplySupport(t, step));
+                        Verify(f, 2, 1);
                     }
                     Require(f.SequenceEqual(seeds[i]), "expanded alignment replay");
                 }
@@ -85,13 +94,25 @@ internal static unsafe partial class RankGpu
                 "admission counters");
 
             var batch = new LiveWalk { Batches = Array.IndexOf(Schedule, 3), Binary49Starts = 1 };
-            batch.Batch(713, 32);
+            batch.Batch(713, 2);
             batch = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(batch))!;
             var path = batch.Transitions.First(x => x.Kind == "sample");
             Require(path is { Version: 2, Square.Moves.Length: 2, Delayed: true, Limit: 54, Offset: 0 } &&
                 batch.Reinforced == 0 && batch.Sources[path.Origin!].DelayedSteps > 0, "missing launch ancestry");
             Require(Replay(path).Length == batch.LastSteps, "segmented square replay");
-            File.WriteAllText("tmp/R8Walk/double.json", JsonSerializer.Serialize(path));
+            File.WriteAllText("tmp/R9Walk/double.json", JsonSerializer.Serialize(path));
+            var entry = batch.Transitions.First(x => x.Square?.After is { Length: > 0 } ||
+                x.Square?.Before is { Length: > 0 });
+            var square = entry.Square!;
+            var corrupt = (square.After is { Length: > 0 } ? square.After : square.Before!).ToArray();
+            corrupt[0] = corrupt[0] with { Mask = 0 };
+            try
+            {
+                Replay(entry with { Square = square.After is { Length: > 0 }
+                    ? square with { After = corrupt } : square with { Before = corrupt } });
+                throw new Exception("accepted invalid support ancestry");
+            }
+            catch (InvalidDataException) { }
             var damaged = path.Square!.Moves.ToArray();
             damaged[0] = damaged[0] with { Witness = damaged[0].I };
             try

@@ -236,6 +236,11 @@ internal static unsafe partial class RankGpu
 
         internal static void Controls(string[] args)
         {
+            if (args is ["--window-bench", var file])
+            {
+                WindowBenchmark(file);
+                return;
+            }
             if (args is ["--exploration-bench", var checkpoint])
             {
                 ExplorationBenchmark(checkpoint);
@@ -253,6 +258,7 @@ internal static unsafe partial class RankGpu
             JointControls(args.Contains("--bench") || args.Contains("--joint-bench"));
             TransitionControls();
             ExplorationControls();
+            WindowControls();
             Deletions();
             PipelineControls(d);
             if (args.Contains("--bench")) d.Measure();

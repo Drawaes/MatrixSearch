@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 
 internal static unsafe partial class RankGpu
@@ -14,9 +16,13 @@ internal static unsafe partial class RankGpu
         private const int Axis = 3 * Lines;
         private const int Side = 2 * Axis;
         private const int Pair = 1 + 2 * Side;
+        public const int Size = 3 * Pair;
 
-        public static string Profile(ulong[] sortedTerms)
+        public static string Profile(ulong[] sortedTerms) => Describe(sortedTerms, stackalloc byte[Size]);
+
+        public static string Describe(ulong[] sortedTerms, Span<byte> data)
         {
+            if (data.Length != Size) throw new ArgumentException("Wrong profile size", nameof(data));
             ArgumentNullException.ThrowIfNull(sortedTerms);
             int count = sortedTerms.Length;
             if (count is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(sortedTerms));
@@ -36,7 +42,6 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            Span<byte> data = stackalloc byte[3 * Pair];
             for (int a = 0; a < 3; a++)
             {
                 int b = (a + 1) % 3;
@@ -59,6 +64,52 @@ internal static unsafe partial class RankGpu
                 SHA256.HashData(bytes, digest);
                 Convert.TryToHexString(digest, key[4..], out _);
             });
+        }
+
+        // Compare dimensions before hashing. Minimize over permutations of
+        // the three pair spaces, both factor orders and both transpositions.
+        // Give each full dimension the weight of one contraction axis.
+        public static double Distance(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
+        {
+            Span<int> costs = stackalloc int[9];
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                {
+                    var x = left.Slice(i * Pair, Pair);
+                    var y = right.Slice(j * Pair, Pair);
+                    costs[3 * i + j] = Axis * Math.Abs(x[0] - y[0]) + Match(x[1..], y[1..], Side);
+                }
+            int best = int.MaxValue;
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    if (i != j) best = Math.Min(best, costs[i] + costs[3 + j] + costs[6 + (3 - i - j)]);
+            return best / (15.0 * Axis);
+        }
+
+        private static int Match(ReadOnlySpan<byte> x, ReadOnlySpan<byte> y, int block)
+        {
+            if (block == 0)
+            {
+                int sum = 0, i = 0;
+                // Each endpoint comparison visits 144 pairs of axis lists.
+                // SAD sums each group of eight byte differences into a lane.
+                if (Avx2.IsSupported)
+                {
+                    var partials = Vector256<ulong>.Zero;
+                    for (; i + 32 <= Axis; i += 32)
+                    {
+                        var a = Vector256.LoadUnsafe(in x[i]);
+                        var b = Vector256.LoadUnsafe(in y[i]);
+                        partials += Avx2.SumAbsoluteDifferences(a, b).AsUInt64();
+                    }
+                    sum = (int)Vector256.Sum(partials);
+                }
+                for (; i < Axis; i++) sum += Math.Abs(x[i] - y[i]);
+                return sum;
+            }
+            int next = block == Side ? Axis : 0;
+            return Math.Min(Match(x[..block], y[..block], next) + Match(x[block..], y[block..], next),
+                            Match(x[..block], y[block..], next) + Match(x[block..], y[..block], next));
         }
 
         private static void Order(Span<byte> blocks, int size)

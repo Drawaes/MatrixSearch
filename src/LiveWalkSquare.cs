@@ -3,7 +3,8 @@ internal static unsafe partial class RankGpu
     private sealed partial class LiveWalk
     {
         public sealed record Alignment(int I, int J, int Axis, int Second, int Witness);
-        public sealed record SquareStart(int Seed, bool Uniform, Alignment[] Moves);
+        public sealed record SquareStart(int Seed, bool Uniform, Alignment[] Moves,
+            SupportStep[]? Before = null, SupportStep[]? After = null, Alignment[]? Warm = null);
         private readonly record struct SquarePlan(int Exchanges, int Ceiling, bool Delay)
         {
             // Cross both depths and both policies with each ceiling over
@@ -95,12 +96,36 @@ internal static unsafe partial class RankGpu
         private static ulong[] SquareRoot(int seed, bool uniform) =>
             RankBinary.Pack(Array.ConvertAll(Square(new Random(seed), uniform), x => x & 1));
 
+        private static ulong[] ReplaySupportPath(SquareStart start)
+        {
+            var terms = SquareRoot(start.Seed, start.Uniform);
+            foreach (var split in start.Warm ?? []) terms = ApplyAlignment(terms, split);
+            foreach (var step in start.Before ?? []) terms = ApplySupport(terms, step);
+            if (start.Moves.Length != 0 && terms.Length != 49) throw new InvalidDataException("Invalid prelaunch rank");
+            foreach (var move in start.Moves) terms = ApplyAlignment(terms, move);
+            foreach (var step in start.After ?? []) terms = ApplySupport(terms, step);
+            return terms;
+        }
+
         private static int[] ReplaySquare(SquareStart start)
         {
-            if (start.Moves.Length is < 1 or > 2) throw new InvalidDataException("Invalid Strassen exchange count");
-            var terms = SquareRoot(start.Seed, start.Uniform);
-            foreach (var move in start.Moves) terms = ApplyAlignment(terms, move);
+            if (start.Moves.Length is < 1 or > 2 || start.Warm?.Length > 2)
+                throw new InvalidDataException("Invalid Strassen exchange count");
+            var terms = ReplaySupportPath(start);
+            if (terms.Length != 49 + start.Moves.Length) throw new InvalidDataException("Invalid Strassen launch rank");
             return RankBinary.Expand(terms);
+        }
+
+        private static SquareStart AlignSquare(SquareStart root, ulong[] terms, Random random, int depth, out ulong[] raised)
+        {
+            var moves = new Alignment[depth];
+            for (int j = 0; j < depth; j++)
+            {
+                moves[j] = ChooseAlignment(terms, random, j == 0 ? null : moves[0]);
+                terms = ApplyAlignment(terms, moves[j]);
+            }
+            raised = terms;
+            return root with { Moves = moves };
         }
 
         private int[][] PrepareSquares(int count, Random random, SquarePlan plan, out SquareStart[] starts)
@@ -112,16 +137,20 @@ internal static unsafe partial class RankGpu
             {
                 int seed = random.Next();
                 var terms = SquareRoot(seed, i == 0);
-                var moves = new Alignment[plan.Exchanges];
-                for (int j = 0; j < moves.Length; j++)
+                var root = new SquareStart(seed, i == 0, []);
+                // Bound CPU enumeration independently of GPU lane count.
+                if (i < 2)
                 {
-                    moves[j] = ChooseAlignment(terms, random, j == 0 ? null : moves[0]);
-                    terms = ApplyAlignment(terms, moves[j]);
+                    starts[i] = PrepareSupportStart(root, terms, random, plan.Exchanges);
+                    inputs[i] = ReplaySquare(starts[i]);
                 }
-                starts[i] = new(seed, i == 0, moves);
-                inputs[i] = RankBinary.Expand(terms);
-                Aligned += moves.Length;
-                Exchanges += moves.Length;
+                else
+                {
+                    starts[i] = AlignSquare(root, terms, random, plan.Exchanges, out var raised);
+                    inputs[i] = RankBinary.Expand(raised);
+                }
+                Aligned += plan.Exchanges;
+                Exchanges += plan.Exchanges;
             }
             return inputs;
         }

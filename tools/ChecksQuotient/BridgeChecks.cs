@@ -21,7 +21,8 @@ internal static unsafe partial class RankGpu
             Require(raw.Results.Length>128 && raw.Results.Length==raw.Layers.Sum(),"lost reverse states");
             ulong[] split=Neighborhood.Apply(raw.Root,raw.Results.First(x=>x.Steps.Length==2).Steps[0]);
             var probe=Forward(17,RankBinary.Expand(split),5,17,eq,true);
-            Require(probe.Visit.Reducible[0]==1 && probe.Visit.Layers[1]>0 && probe.Returns>0,
+            Require(probe.Visit.Reducible[0]==1 && probe.Visit.Layers[1]>0 && probe.Returns>0 &&
+                probe.Visit.DetourFlips>0,
                 "no flip beyond immediate inverse reduction");
             var keep=Forward(17,RankBinary.Expand(split),5,17,new(other),true);
             Require(keep.Visit.Results.Any(p=>eq.Equivalent(new(RankBinary.Expand(p.Terms)))),
@@ -30,7 +31,7 @@ internal static unsafe partial class RankGpu
             Require(!original.SequenceEqual(changed) && RankBinary.Exact(changed,4) &&
                 eq.Equivalent(new(changed)),"basis action");
             Console.WriteLine($"basis depth 3 layers={string.Join(',',raw.Layers)}");
-            var folder=Directory.CreateDirectory(Path.Combine("tmp","R8Sat",Guid.NewGuid().ToString("N"))).FullName;
+            var folder=Directory.CreateDirectory(Path.Combine("tmp","R9Sat",Guid.NewGuid().ToString("N"))).FullName;
             var graph=new LiveQuotient();
             graph.Initialize([original,other]);
             graph.Open(folder);
@@ -45,7 +46,7 @@ internal static unsafe partial class RankGpu
             Require(graph.Connections==0 && graph.legacyConnections==1 && graph.legacyPaths==1,"legacy reachability");
             Queue<LiveWalk.Hit> pending=new();
             List<double> ticks=[];
-            for(int depth=3;depth<=8;depth++){
+            for(int depth=6;depth<=11;depth++){
                 for(int side=0;side<2;side++){
                     long round=graph.reversePass*100000;
                     long start=Stopwatch.GetTimestamp();
@@ -54,9 +55,9 @@ internal static unsafe partial class RankGpu
                     var batch=graph.job!.GetAwaiter().GetResult().Pages.Single();
                     double work=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                     Require(graph.origin!=graph.target && graph.target!=0 && graph.orientation!=graph.goalOrientation &&
-                        batch.Visit.Depth==depth &&
-                        batch.Visit.Layers[depth]>0,$"depth={depth} origin={graph.origin} target={graph.target} actual={batch.Visit.Depth} layers={string.Join(',',batch.Visit.Layers)} endpoints={graph.Nodes.Count(n=>n.Rank==47)}");
-                    if(depth==3 && side==0){
+                        batch.Visit.Depth==depth && batch.Visit.Layers.Skip(4).Sum()>0,
+                        $"depth={depth} origin={graph.origin} target={graph.target} actual={batch.Visit.Depth} layers={string.Join(',',batch.Visit.Layers)} endpoints={graph.Nodes.Count(n=>n.Rank==47)}");
+                    if(depth==6 && side==0){
                         // Simulate an independent insertion after the worker's snapshot.
                         graph.Observe(-1,RankBinary.Expand(batch.Visit.Results[0].Terms),false);
                     }
@@ -66,13 +67,14 @@ internal static unsafe partial class RankGpu
                         ticks.Add(Stopwatch.GetElapsedTime(mark).TotalMilliseconds);
                     }while(graph.readySurvey!=null);
                     long added=graph.witnessedPaths-previous;
-                    if(depth==3 && side==0)Require(added>128 && graph.Archived[48]==added,"distinct reverse retention");
+                    if(depth==6 && side==0)Require(added>0 && graph.Archived[48]==added,"distinct reverse retention");
                     Console.WriteLine($"depth={depth} {graph.origin}->{graph.target} layers={string.Join(',',batch.Visit.Layers)} candidates={batch.Index.Length} new={added} worker={work:F1} ms total={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
                 }
             }
             ticks.Sort();
             Console.WriteLine($"ticks={ticks.Count} p50={ticks[ticks.Count/2]:F3} p95={ticks[95*ticks.Count/100]:F3} max={ticks[^1]:F3} ms");
             long replayed=0;
+            int[] lengths=new int[12];
             using(var cmd=graph.Query("""
                 SELECT s.root,w.steps,w.back,v.f FROM witnesses w JOIN scans s ON w.scan=s.id
                 JOIN vertices v ON w.b=v.id WHERE w.reverse=1
@@ -81,14 +83,20 @@ internal static unsafe partial class RankGpu
                 while(reader.Read()){
                     var root=MemoryMarshal.Cast<byte,ulong>((byte[])reader[0]).ToArray();
                     var x=root;
-                    foreach(var move in DecodeSteps((byte[])reader[1]))x=Neighborhood.Apply(x,move);
+                    var steps=DecodeSteps((byte[])reader[1]);
+                    foreach(var move in steps)x=Neighborhood.Apply(x,move);
+                    lengths[steps.Length]++;
+                    Require(steps.Length>=4 && Neighborhood.Changed(root,x)>=3,"shallow state archived");
                     Neighborhood.Replay(x,new(root,DecodeSteps((byte[])reader[2])));
                     if(!MemoryMarshal.AsBytes(x.AsSpan()).SequenceEqual((byte[])reader[3]))
                         Require(new LiveEquivalence(Decode((byte[])reader[3])).Equivalent(new(RankBinary.Expand(x))),"wrong witness class");
                     if(replayed++%256==0)Require(RankBinary.Exact(RankBinary.Expand(x),4),"independent tensor replay");
                 }
             }
-            Require(replayed==graph.witnessedPaths && graph.Nodes.Count<=3,"archive/checkpoint separation");
+            Require(replayed>0 && graph.VirtualReverse>0 && replayed==graph.witnessedPaths && graph.Nodes.Count<=3,
+                "archive/checkpoint separation");
+            Require(lengths.Skip(6).Sum()>0,"no deep proofs");
+            Console.WriteLine($"stored depths={string.Join(',',lengths)} virtual={graph.VirtualReverse}");
             Require(graph.Scalar("SELECT count(*) FROM descent_queue")==graph.Archived[48],"live descent ingestion");
             // Emulate an archive created before the alternative queue existed.
             using(var old=graph.Query("DROP TRIGGER queue_descent; DROP TABLE descent_queue;"))old.ExecuteNonQuery();
@@ -101,19 +109,19 @@ internal static unsafe partial class RankGpu
             Require(resumed.witnessedPaths==replayed && resumed.reversePass==12 &&
                 resumed.Scalar("SELECT count(*) FROM descent_queue WHERE done=0")==resumed.Archived[48],"restart/backfill");
             Console.WriteLine($"replayed={replayed} vertices={resumed.Archived.Sum()} routes={resumed.Connections} checkpoint={final.Length} DB={new FileInfo(Path.Combine(folder,"quotient.sqlite")).Length}");
-            var duplicate=PrepareSurvey(resumed.db!.DataSource,1,original,other,3,0,1);
+            var duplicate=PrepareSurvey(resumed.db!.DataSource,1,original,other,6,0,1);
             Require(duplicate.Index.Length==0,"repeat queued previously witnessed classes");
 
-            long oldest=resumed.Scalar("SELECT min(id) FROM descent_queue WHERE done=0");
+            long oldest=resumed.Scalar("SELECT min(id) FROM structural_descents");
             resumed.Survey(2000000,false,pending);
             var alternative=resumed.job!.GetAwaiter().GetResult();
             Require(resumed.direction==Direction.Alternative && alternative.Pages.First().Origin==oldest,"oldest root starved");
             resumed.Survey(2000000,true,pending);
-            Require(resumed.SourceReturns>0 &&
-                resumed.Scalar("SELECT count(*) FROM descent_queue WHERE done>0")==alternative.Pages.Length &&
+            Require(resumed.DetourFlips>0 &&
+                resumed.Scalar("SELECT count(*) FROM descent_queue WHERE done>=9")==alternative.Pages.Length &&
                 resumed.Scalar("SELECT count(*) FROM witnesses f JOIN descent_queue d ON f.a=d.id WHERE f.reverse=0 AND f.b=d.source")==0,
                 "source returns escaped");
-            Console.WriteLine($"alternative roots={alternative.Pages.Length} returns={resumed.SourceReturns} worker={alternative.WorkerMs:F1} ms");
+            Console.WriteLine($"alternative roots={alternative.Pages.Length} returns={resumed.SourceReturns} detour flips={resumed.DetourFlips} worker={alternative.WorkerMs:F1} ms");
 
             // A separate archive has no reverse witness to suppress the
             // direct merge. Keep the regular forward replay control.
@@ -182,6 +190,29 @@ internal static unsafe partial class RankGpu
             archive.PrepareDescents();
             Require(archive.Scalar("SELECT count(*) FROM descent_queue WHERE done=0")==59000,"completed roots requeued");
             Console.WriteLine($"synthetic backfill 59000 rows={elapsed:F1} ms");
+            // Simulate the previous queue policy. The large shallow tail
+            // must not participate in either scheduling or indexed seeks.
+            using(var shallow=archive.Query("""
+                DROP INDEX structural_fifo;
+                DROP INDEX structural_deep;
+                DROP VIEW structural_descents;
+                UPDATE descent_queue SET done=7 WHERE span>=14;
+                WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<100000)
+                INSERT INTO descent_queue SELECT 100000+x,1,5,0 FROM ids;
+                """))shallow.ExecuteNonQuery();
+            long oldCount=archive.Scalar("SELECT count(*) FROM descent_queue");
+            long proofCount=archive.Scalar("SELECT count(*) FROM witnesses");
+            begin=Stopwatch.GetTimestamp();
+            archive.PrepareDescents();
+            double indexMs=Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
+            long eligible=archive.Scalar("SELECT count(*) FROM structural_descents");
+            Require(oldCount==archive.Scalar("SELECT count(*) FROM descent_queue") &&
+                proofCount==archive.Scalar("SELECT count(*) FROM witnesses") && eligible==36875 &&
+                archive.Scalar("SELECT count(*) FROM structural_descents WHERE span<14")==0,
+                "shallow backlog migration");
+            using(var mark=archive.Query("UPDATE descent_queue SET done=9 WHERE span>=14"))mark.ExecuteNonQuery();
+            Require(archive.Scalar("SELECT EXISTS(SELECT 1 FROM structural_descents)")==0,"stale work still active");
+            Console.WriteLine($"indexed {eligible}/{oldCount} rows in {indexMs:F1} ms");
 
             // Give reverse a large advantage and check both the gain per
             // second preference and the deadline for the lower-rate arms.
@@ -191,6 +222,11 @@ internal static unsafe partial class RankGpu
             archive.SurveyRates[1].Gain=5;
             Require(archive.Priority(Direction.Reverse,false)>archive.Priority(Direction.Forward,false),
                 "gain not normalized by time");
+            archive.SurveyRates[2].Gain=1;
+            double hot=archive.Priority(Direction.Alternative,true);
+            archive.SurveyRates[2].HomeFraction=1;
+            Require(archive.Priority(Direction.Alternative,true)<hot,"source repeats not penalized");
+            archive.SurveyRates[2].HomeFraction=0;
             for(int i=0;i<60;i++){
                 var selected=Enum.GetValues<Direction>().MaxBy(k=>archive.Priority(k,true));
                 var stat=archive.SurveyRates[(int)selected];

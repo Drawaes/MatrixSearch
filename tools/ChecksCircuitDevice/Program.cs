@@ -10,6 +10,22 @@ internal static unsafe partial class RankGpu
 
     private static void Main(string[] args)
     {
+        if (args is ["--cpu-fallback"])
+        {
+            ulong[][] roots = [Fixture().Terms];
+            var actual = LiveCircuitDevice.Enumerate(roots);
+            VerifySets(roots, CpuSets(roots), actual);
+            if (LiveCircuitDevice.Fallbacks != 3 || actual.Ms != 0)
+                throw new Exception("Run this check without the enumeration DLL.");
+            Console.WriteLine("CPU-only fallback passed for all three axes.");
+            return;
+        }
+        if (args is ["--exact", var db])
+        {
+            BenchmarkEnumeration(db);
+            return;
+        }
+        EnumerationChecks();
         if (args is ["--benchmark"])
         {
             Benchmark();

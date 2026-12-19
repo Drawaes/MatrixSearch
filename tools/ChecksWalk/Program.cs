@@ -7,6 +7,11 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
+        if (args is ["--supports"])
+        {
+            LiveWalk.SupportControl();
+            return;
+        }
         if (args is ["--replay", var path])
         {
             LiveWalk.ExportReplay(path);
@@ -30,7 +35,7 @@ internal static unsafe partial class RankGpu
         if (args.Contains("--legacy"))
         {
             Discovery(["--walks", "16", "--steps", "128", "--rounds", "1", "--batch", "8",
-                "--checkpoint", "tmp/R8Walk/absent.json", "--out", "tmp/R8Walk/legacy"]);
+                "--checkpoint", "tmp/R9Walk/absent.json", "--out", "tmp/R9Walk/legacy"]);
             return;
         }
         LiveWalk.Controls(args.Length == 0 ? 64 : int.Parse(args[0]), args.Length < 2 ? 12 : int.Parse(args[1]));
@@ -253,6 +258,7 @@ internal static unsafe partial class RankGpu
             Require(Binary48.Value.Length == 24 && Binary48.Value.All(f =>
                 f.Length == 48 * Width && binaryCheck.Analyze(f, false).Relations.Count == 0), "binary seed bank");
             Console.WriteLine($"rank48={Binary48.Value.Length} minChanged={Binary48.Value.Min(f => Binary.Value.Min(root => Changed(root, f)))}");
+            SupportControl();
             SquareControl();
             CaptureControl();
             CircuitControl();
@@ -287,7 +293,7 @@ internal static unsafe partial class RankGpu
                 while (result != null)
                 {
                     int? failures = prime == 2 ? RankBinary.Obstructions(result, 4, out _, out _) : null;
-                    string path = $"tmp/R8Walk/return-{count}-{i}-{id++}.json";
+                    string path = $"tmp/R9Walk/return-{count}-{i}-{id++}.json";
                     File.WriteAllText(path, JsonSerializer.Serialize(new { p = prime, factors = result, failures }));
                     Console.WriteLine($"return={path} rank={result.Length / Width} p={prime} failures={failures}");
                     if (state.Pending.Count == 0) break;
@@ -296,8 +302,12 @@ internal static unsafe partial class RankGpu
                 state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
                 foreach (var path in state.Transitions.Concat(state.Endpoints).Where(x => x.Batch == i))
                 {
+                    if (i % Schedule.Length == DiverseSlot)
+                        Require(path is { Origin: "BinaryDiverse", Source: >= 0, Route: 0, P: 2 } &&
+                            (path.GraphOrigin ?? path.Input).SequenceEqual(state.Graph.Nodes[path.Source].Factors),
+                            "diverse batch source mismatch");
                     var moves = Replay(path);
-                    File.WriteAllText($"tmp/R8Walk/trace-{i}-{path.Kind}-{path.Lane}.json", JsonSerializer.Serialize(path));
+                    File.WriteAllText($"tmp/R9Walk/trace-{i}-{path.Kind}-{path.Lane}.json", JsonSerializer.Serialize(path));
                     Console.WriteLine($"replayed {path.Kind} lane={path.Lane} offset={path.Offset} steps={moves.Length} band={path.Band}");
                 }
             }
@@ -306,19 +316,21 @@ internal static unsafe partial class RankGpu
                 Require(state.Sources.Values.Sum(x => x.Walks) == state.Walks &&
                     state.Sources.Values.All(x => x.MinimumRanks.Values.Sum() == x.Walks &&
                     x.SnapshotSlots == x.VerifiedSnapshots + x.DuplicateSnapshots), "source accounting");
+                Require(state.Sources["BinaryDiverse"].Walks == count * ((batches + 1) / Schedule.Length),
+                    "missing diverse graph batch");
                 Require(state.Binary48Starts > 0 && state.Binary49Starts > 0, "missing binary family");
                 Require(state.CompletedLanes.Sum() + state.TerminalLanes == count * state.LongBatches.Sum(), "lane totals");
             }
             Console.WriteLine(JsonSerializer.Serialize(new
             {
-                state.Reduction, state.DepthBatches, state.LongBatches, state.CompletedLanes, state.TerminalLanes,
+                state.SupportSearch, state.Reduction, state.DepthBatches, state.LongBatches, state.CompletedLanes, state.TerminalLanes,
                 state.ChartStarts, state.LaurentStarts, state.DistinctReturns, state.Binary48Starts, state.Binary49Starts,
                 state.Square48Starts, state.CircuitTests, state.Circuits, state.CircuitDrops, state.DefectSent, state.EarlyVerified, state.EarlyDefect, state.BasisMoves, state.SquareCaptures, state.SquareAccepted,
                 state.BandBatches, state.BandBlocked, state.BandResident, state.BandBudget, state.Recorded,
                 state.ShadowSamples, state.ShadowShears, state.ShadowSplits, state.ShadowResumes, state.ShadowDrops,
                 state.ShadowRecovered, state.ShadowRejected, state.ShadowMs, state.PeakSegmentMs
             }));
-            File.WriteAllText("tmp/R8Walk/sources.json", JsonSerializer.Serialize(state.Sources));
+            File.WriteAllText("tmp/R9Walk/sources.json", JsonSerializer.Serialize(state.Sources));
             Console.WriteLine(JsonSerializer.Serialize(state.Graph.Summary()));
         }
     }

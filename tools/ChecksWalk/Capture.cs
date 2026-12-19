@@ -140,7 +140,7 @@ internal static unsafe partial class RankGpu
             using var json = JsonDocument.Parse(File.ReadAllBytes(path));
             var item = json.RootElement.Deserialize<GpuTransition>()!;
             uint[] moves = Replay(item);
-            string output = "tmp/R8Walk/moves.json";
+            string output = "tmp/R9Walk/moves.json";
             File.WriteAllText(output, JsonSerializer.Serialize(new { item, moves }));
             Console.WriteLine($"replayed {moves.Length} steps to {output}");
         }

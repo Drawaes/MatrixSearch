@@ -76,7 +76,10 @@ internal static unsafe partial class RankGpu
         w=lane.Failed.Single();
         RequireScaled(w.Rows.SequenceEqual(new[]{0,1}) && LiveScaled.VerifyObstruction(w,q),"joint witness");
         RequireScaled(!LiveScaled.VerifyObstruction(w with {Rows=[0]},q),"left-null corruption");
-        var y=LiveScaled.ChangeDigit(w,q,new(92))!;
+        // The tiny fixture has no products for the other targets. A
+        // correction of this first pair alone cannot clear the full set.
+        RequireScaled(w.Additional.Length>0 && LiveScaled.ChangeDigit(w,q,new(92))==null,"partial repair accepted");
+        var y=LiveScaled.ChangeDigit(w with {Additional=[]},q,new(92))!;
         RequireScaled(y!=null && x.Zip(y).Count(p=>p.First!=p.Second)==2 &&
             LiveScaled.Residual(y,q,4).All(v=>v==0),"joint null direction");
         var r=LiveScaled.Residual(y!,q,8);

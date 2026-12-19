@@ -9,7 +9,8 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;../../src/LiveCircuitDevice.cs;../../src/LiveCircuitSupports.cs" />
+    <Compile Include="Program.cs;Enumeration.cs;../../src/LiveCircuitDevice.cs;../../src/LiveCircuitSupports.cs;../../src/ExactSupports.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <EmbeddedResource Include="../../proofs/binary-circuit-3-4.json" LogicalName="witness.json" />
   </ItemGroup>
 </Project>

@@ -35,6 +35,17 @@ internal static unsafe partial class RankGpu
             public long GuidedRepairs {get;set;}
             public long Retries {get;set;}
             public long RetryWins {get;set;}
+            public long MultiFailures {get;set;}
+            public long MultiCleared {get;set;}
+            public long MultiLifts {get;set;}
+            public long CompleteRepairs {get;set;}
+            public long TwoDigitBlocks {get;set;}
+            public long FrontierAttempts {get;set;}
+            public long Breakthroughs {get;set;}
+            public long RetryBreakthroughs {get;set;}
+            public int ProgressVisits {get;set;}
+            public int FrontierBest {get;set;}=4097;
+            public long FrontierRecords {get;set;}
             public long Reused {get;set;}
             public long Admissions {get;set;}
             public long Coordinated {get;set;}
@@ -52,7 +63,10 @@ internal static unsafe partial class RankGpu
             pending=l.Pending.Count,l.Reused,l.Admissions,l.Coordinated,l.DigitRepairs,l.Obstructions,
             l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts,
             l.DepthAdmissions,l.PrecisionStarts,l.Redistributed,l.Guided,l.GuidedRepairs,l.Retries,l.RetryWins,
-            witnesses=l.Failed.Select(w=>new{w.Modulus,rows=w.Rows.Length}),
+            l.MultiFailures,l.MultiCleared,l.MultiLifts,l.CompleteRepairs,l.TwoDigitBlocks,l.FrontierAttempts,l.Breakthroughs,
+            l.RetryBreakthroughs,l.ProgressVisits,l.FrontierRecords,
+            frontierBest=l.FrontierBest==4097?(int?)null:l.FrontierBest,
+            witnesses=l.Failed.Select(w=>new{w.Modulus,rows=w.Rows.Length,certificates=1+w.Additional.Length}),
             depths=l.Depths.GroupBy(e=>e.Modulus).Select(g=>new{modulus=g.Key,count=g.Count(),
                 fail4=g.First().Precision>>26,fail8=i%3==0?(long?)null:(g.First().Precision>>13)&8191,
                 fail2q=g.First().Errors})});
@@ -169,7 +183,7 @@ internal static unsafe partial class RankGpu
         {
             if((uint)slot>1 || visit<0 || seed<0 || count is <1 or >4096)
                 throw new ArgumentOutOfRangeException();
-            int idx=(int)(visit%3),q=2<<idx,rank=47-slot;
+            int idx=SelectIndex(slot,visit),q=2<<idx,rank=47-slot;
             Lane lane=Lanes[slot*3+idx];
             var batch=Prepare(lane,rank,idx,count,seed);
             float ms;

@@ -10,7 +10,8 @@ internal static unsafe partial class RankGpu
             [(2,47), (3,48), (0,48), (2,49), (5,48), (3,49), (7,48), (0,49), (5,49), (7,49)];
         // Keep the ten checkpoint slots. Route 3 also draws fresh binary
         // rank-48 starts, independent of the graph and its retained parents.
-        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 1, 7, 4, 3, 8, 6, 9];
+        private const int DiverseSlot = 14;
+        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 1, 7, 4, 3, 8, 0, 9];
 
         public sealed record Parent(byte[] Data, int Changed, int? Failures);
         public sealed record Hit(int P, int Denominator, int[] Factors);
@@ -62,7 +63,7 @@ internal static unsafe partial class RankGpu
             CircuitTests, Circuits, CircuitDrops, MaxCircuit, LongBatches, CompletedLanes, TerminalLanes, PeakSegmentMs,
             ShadowSamples, ShadowShears, ShadowSplits, ShadowDrops, ShadowRecovered, ShadowRejected, ShadowHits,
             ShadowResumes, ShadowPending = ShadowParents.Count, ShadowMs,
-            Binary48Starts, Binary49Starts, Square48Starts, Independent48 = Square48.Count,
+            SupportSearch, Binary48Starts, Binary49Starts, Square48Starts, Independent48 = Square48.Count,
             DefectSent, DefectPending = ToDefect.Count, EarlyVerified, EarlyDefect, BasisMoves, SquareCaptures, SquareAccepted,
             BandBatches, BandBlocked, BandResident, BandBudget, Recorded,
             ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource,
@@ -317,7 +318,9 @@ internal static unsafe partial class RankGpu
             var (p, rank) = Routes[route];
             int den = p == 0 && rank == 48 ? 16 : 1;
             var random = new Random(seed);
-            long visit = Visits[route];
+            bool diverse = Batches % Schedule.Length == DiverseSlot;
+            // Keep the regular graph/exploration rotation independent of the extra slot.
+            long visit = Visits[route] - (route == 0 ? Sources.GetValueOrDefault("BinaryDiverse")?.Batches ?? 0 : 0);
             var pool = Pools[route];
             if (p == 2) InitializeGraph();
             int source = -1;
@@ -326,7 +329,7 @@ internal static unsafe partial class RankGpu
             SquareStart[]? starts = null;
             SquarePlan plan = default;
             string origin;
-            var offer = Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
+            var offer = diverse ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
                 rank == 48 && x.Factors.Length == 47 * Width));
             if (offer != null)
             {
@@ -338,13 +341,13 @@ internal static unsafe partial class RankGpu
                     seeds = [offer.Factors, .. Fresh(p, rank, count - 1, visit * 2, random)];
                 CompletionStarts++;
             }
-            else if (p == 2 && rank == 47 && visit % 3 != 0)
+            else if (p == 2 && rank == 47 && (diverse || visit % 3 != 0))
             {
                 // Keep one origin across every segment. Feedback branches
                 // from this batch only, never from a historical pool winner.
-                origin = "BinaryGraph";
-                (source, representative) = Graph.Select(seed);
-                if (representative.Length is < 47 * Width or > 54 * Width)
+                origin = diverse ? "BinaryDiverse" : "BinaryGraph";
+                (source, representative) = diverse ? Graph.DiverseStart(seed) : Graph.Select(seed);
+                if (source < 0 || representative.Length is < 47 * Width or > 54 * Width)
                     throw new InvalidDataException("Invalid graph start rank");
                 seeds = [representative];
             }
@@ -555,14 +558,26 @@ internal static unsafe partial class RankGpu
                     {
                         // Retain one full-length continuation, preferring a
                         // lane that did not take any reinforcement branches.
+                        // Square lanes never branch. Prefer a chain witness
+                        // when compaction has retained an eligible lane.
+                        int selected = -1;
                         for (int slot = 0; slot < 32; slot++)
                         {
-                            int id = index[slot + 1];
-                            if (id < 0 || p == 2 && count > 1 && id % 4 == 0) continue;
-                            var sample = output.AsSpan(slot * 64 * Width, stats[id].Rank * Width);
+                            int lane = index[slot + 1];
+                            if (lane < 0 || !square && p == 2 && count > 1 && lane % 4 == 0) continue;
+                            if (selected == -1) selected = slot;
+                            if (starts == null) break;
+                            var root = starts[lane % starts.Length];
+                            if (root.Before is not { Length: > 0 } && root.After is not { Length: > 0 }) continue;
+                            selected = slot;
+                            break;
+                        }
+                        if (selected >= 0)
+                        {
+                            int id = index[selected + 1];
+                            var sample = output.AsSpan(selected * 64 * Width, stats[id].Rank * Width);
                             Verify(Expand(sample), p, den);
                             journal.Save("sample", id, 1024, MemoryMarshal.AsBytes(sample).ToArray());
-                            break;
                         }
                     }
                     winner = null;

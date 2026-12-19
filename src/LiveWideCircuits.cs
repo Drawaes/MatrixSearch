@@ -1,18 +1,19 @@
 using System.Diagnostics;
-using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveQuotient
     {
-        private sealed record PreparedCircuit(long Id,ulong[] Root,int Seed,ulong[][] Masks,string Profile);
-        private sealed record Exit(PairCircuit.Move Move,PairCircuit.Route Leave);
-        private sealed record Evaluated(PreparedCircuit Input,List<Exit> Exits,Dictionary<string,ulong[]> Candidates,
-            int Tested,int Extended,int Joins,int WithSupport,int WithoutLocal);
-        private Task<PreparedCircuit>? preparing;
-        private Task<Evaluated>? reducing;
+        private const int ExactBatch=32, WriteLimit=4;
+        private Task<Expansion[]>? reducing;
+        private Expansion[]? exactReady;
+        private int consumed;
+        public double CacheMs {get;set;}
+        public double ExactDeviceMs {get;set;}
         private long nextWide;
+        // Preserve the sampled-search counters across old checkpoints.
         public long SupportTests {get;set;}
         public long JoinedTests {get;set;}
         public long RankOneSupports {get;set;}
@@ -23,134 +24,131 @@ internal static unsafe partial class RankGpu
         public long Escapes {get;set;}
         public long WideExits {get;set;}
         public double CircuitMs {get;set;}
+        public long ExactBatches {get;set;}
+        public long ExactSupportsFound {get;set;}
+        public long TriplePivots {get;set;}
+        public long ChainAttempts {get;set;}
+        public long ChangedSpaces {get;set;}
+        public long ChainExits {get;set;}
+        public long ChainOnly {get;set;}
+        public int LongestChain {get;set;}
+        public long DeviceFallbacks {get;set;}
+        public double ExpansionMs {get;set;}
 
         private object WideSummary()=>new{
             WideRoots,wideSize,SupportTests,JoinedTests,RankOneSupports,WidePivots,ExtendedPivots,
-            JoinedPivots,NoLocalRoots,Escapes,WideExits,CircuitMs,spanKinds,NewSpanProfiles,WalkSpanProfiles,SpanStarts
+            JoinedPivots,NoLocalRoots,Escapes,WideExits,CircuitMs,spanKinds,NewSpanProfiles,WalkSpanProfiles,SpanStarts,
+            exactCount,pending=Math.Max(0,wideSize-exactCount),ExactBatches,ExactSupportsFound,TriplePivots,
+            ChainAttempts,ChangedSpaces,ChainExits,ChainOnly,LongestChain,DeviceFallbacks,ExpansionMs,CacheMs,ExactDeviceMs,
+            diversity=DiversitySummary()
         };
 
-        private static PreparedCircuit PrepareCircuit(long id,ulong[] root,int seed)
+        private void Consume(Expansion result,Queue<LiveWalk.Hit> pending)
         {
-            PairCircuit.Check(root);
-            var masks=new ulong[3][];
-            for(int a=0;a<3;a++)
-                masks[a]=CircuitSupports.Generate(root,a,unchecked(seed+104729*a));
-            return new(id,root,seed,masks,LiveSpan.Profile(root));
-        }
-
-        // Every accepted support gets a fresh CPU factorization in Apply.
-        // Try different supports before spending more work on a single one.
-        private static Evaluated Evaluate(PreparedCircuit input,ulong[][] hits)
-        {
-            var root=input.Root;
-            bool isolated=!PairCircuit.Descents(root).Any();
-            List<(int Axis,ulong Mask)> choices=[];
-            for(int a=0;a<3;a++)foreach(var mask in hits[a])choices.Add((a,mask));
-            var random=new Random(input.Seed);
-            random.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(choices));
-            var active=choices.OrderBy(t=>BitOperations.PopCount(t.Mask)>=47).Take(32).ToArray();
-            List<Exit> exits=[];
-            Dictionary<string,ulong[]> candidates=[];
-            HashSet<string> endpoints=[];
-            int tested=0,extended=0,joined=0;
-            // Prioritize varied moves and bound duplicate-pivot work per parent.
-            int perMask=Math.Max(2,96/Math.Max(1,active.Length));
-            foreach(var (a,mask) in active){
-                int start=random.Next(48),taken=0;
-                for(int step=0;step<48 && taken<perMask;step++){
-                    int i=(start+step)%48;
-                    if((mask&(1UL<<i))==0)continue;
-                    ulong rest=mask^(1UL<<i);
-                    bool unique=true;
-                    for(ulong m=rest;m!=0;m&=m-1){
-                        int j=BitOperations.TrailingZeroCount(m);
-                        if(((root[i]^root[j])>>(16*a)&65535)==0){unique=false;break;}
-                    }
-                    if(!unique)continue;
-                    var move=new PairCircuit.Move("exchange",a,i,Mask:mask);
-                    ulong[] middle=PairCircuit.Apply(root,move);
-                    int width=BitOperations.PopCount(mask);
-                    tested++;
-                    taken++;
-                    if(width<=46)extended++;
-                    if(width<=44)joined++;
-                    if(taken==1 && candidates.Count<3){
-                        var profile=LiveSpan.Profile(middle);
-                        if(profile!=input.Profile)candidates.TryAdd(profile,middle);
-                    }
-                    foreach(var path in PairCircuit.Descents(middle)){
-                        var key=Convert.ToBase64String(System.Runtime.InteropServices.MemoryMarshal.AsBytes(path.End.AsSpan()));
-                        if(!endpoints.Add(key))continue;
-                        PairCircuit.Check(path.End);
-                        exits.Add(new(move,path));
-                    }
-                }
-            }
-            return new(input,exits,candidates,tested,extended,joined,choices.Count,isolated?1:0);
-        }
-
-        private void Consume(Evaluated result,Queue<LiveWalk.Hit> pending)
-        {
-            var input=result.Input;
-            using var tx=db!.BeginTransaction();
+            var input=result.Root;
             SampleWalkSpan();
-            TrackSpan(input.Profile,input.Id);
-            foreach(var (key,terms) in result.Candidates)
+            TrackSpan(result.Profile,input.Id);
+            foreach(var (key,terms) in result.Starts)
                 if(TrackSpan(key,0,terms))NewSpanProfiles++;
-            // Cold roots may have no short inverse descent. Record a verified
-            // forward exit even then. Never infer a return edge to the root.
-            HashSet<long> destinations=[];
+            HashSet<long> direct=[],all=[];
+            HashSet<(long,int)> routes=[];
             foreach(var hit in result.Exits){
                 long to=ClassOf(hit.Leave.End,pending);
-                if(!destinations.Add(to))continue;
-                var op=hit.Move;
-                using var save=Query("INSERT OR IGNORE INTO wide_exits VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
+                int n=hit.Path.Length;
+                if(!routes.Add((to,n)))continue;
+                all.Add(to);
+                var steps=hit.Path.Concat(hit.Leave.Steps).ToArray();
+                // Replay every stored witness from the archived parent. The
+                // final representative may differ by an allowed basis change.
+                var state=input.Terms;
+                foreach(var move in steps)state=PairCircuit.Apply(state,move);
+                if(!state.SequenceEqual(hit.Leave.End))throw new InvalidDataException("Exact path replay");
+                using var save=Query("INSERT INTO exact_paths VALUES($p0,$p1,$p2,$p3)",
+                    input.Id,to,n,JsonSerializer.Serialize(steps));
+                save.ExecuteNonQuery();
+                if(n>1){
+                    ChainExits++;
+                    continue;
+                }
+                direct.Add(to);
+                var op=hit.Path[0];
+                using var legacy=Query("INSERT OR IGNORE INTO wide_exits VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
                     input.Id,to,op.Axis,(long)op.Mask,op.I,JsonSerializer.Serialize(hit.Leave.Steps));
-                WideExits+=save.ExecuteNonQuery();
+                WideExits+=legacy.ExecuteNonQuery();
             }
-            using var done=Query("UPDATE wide_queue SET visits=visits+1 WHERE id=$p0",input.Id);
-            done.ExecuteNonQuery();
-            tx.Commit();
+            using var cache=Query("INSERT INTO exact_roots VALUES($p0,$p1,$p2,$p3)",
+                input.Id,result.Packed.Length,all.Count,MemoryMarshal.AsBytes(result.Packed.AsSpan()).ToArray());
+            cache.ExecuteNonQuery();
+            using var done=Query("UPDATE wide_queue SET visits=visits+1,complete=1 WHERE id=$p0 AND complete=0",input.Id);
+            if(done.ExecuteNonQuery()!=1)throw new InvalidDataException("Duplicate exact parent");
             WideRoots++;
-            WidePivots+=result.Tested;
+            WidePivots+=result.Pivots;
             ExtendedPivots+=result.Extended;
-            JoinedPivots+=result.Joins;
-            RankOneSupports+=result.WithSupport;
-            NoLocalRoots+=result.WithoutLocal;
-            if(result.WithoutLocal!=0 && destinations.Count>0)Escapes++;
+            TriplePivots+=result.Triple;
+            RankOneSupports+=result.Packed.Length;
+            ExactSupportsFound+=result.Packed.Length;
+            ChainAttempts+=result.Chains;
+            ChangedSpaces+=result.Changed;
+            LongestChain=Math.Max(LongestChain,result.Longest);
+            ChainOnly+=all.Count-direct.Count;
+            if(result.Isolated){
+                NoLocalRoots++;
+                if(all.Count>0)Escapes++;
+            }
         }
 
-        // The CPU prepares subset joins and verifies descents on private
-        // arrays. Only this dispatch thread accesses the GPU or graph writer.
+        private long launched;
+        private void Complete(Queue<LiveWalk.Hit> pending,bool finish)
+        {
+            if(reducing!=null){
+                exactReady=reducing.GetAwaiter().GetResult();
+                reducing=null;
+                ExpansionMs+=Stopwatch.GetElapsedTime(launched).TotalMilliseconds;
+                consumed=0;
+            }
+            if(exactReady==null)return;
+            // Bound synchronous classification and SQLite work. The GPU
+            // uses a larger batch so that most warps have work to do.
+            long start=Stopwatch.GetTimestamp();
+            int end=finish?exactReady.Length:Math.Min(consumed+WriteLimit,exactReady.Length);
+            using var tx=db!.BeginTransaction();
+            for(int j=consumed;j<end;j++)Consume(exactReady[j],pending);
+            tx.Commit();
+            exactCount+=end-consumed;
+            consumed=end;
+            if(end==exactReady.Length){
+                exactReady=null;
+                ExactBatches++;
+            }
+            CacheMs+=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        // Enumeration runs on the dispatch thread. Bound the asynchronous
+        // CPU work and keep the sole SQLite writer on that same thread.
         public (double Ms,double Wall,double Reward) WideTick(long round,bool finish,Queue<LiveWalk.Hit> pending)
         {
-            if(db==null || (!finish && round<nextWide && preparing==null && reducing==null))return default;
+            if(db==null || (!finish && (round<nextWide && reducing==null && exactReady==null || reducing is { IsCompleted:false })))
+                return default;
             long start=Stopwatch.GetTimestamp(),prior=NewEndpoints,diverse=NewSpanProfiles;
             double ms=0;
-            if(reducing!=null && (finish || reducing.IsCompleted)){
-                Consume(reducing.GetAwaiter().GetResult(),pending);
-                reducing=null;
-            }
-            if(reducing==null && preparing!=null && (finish || preparing.IsCompleted)){
-                var input=preparing.GetAwaiter().GetResult();
-                preparing=null;
-                var hits=new ulong[3][];
-                for(int a=0;a<3;a++){
-                    var output=LiveCircuitDevice.Search(input.Root,a,input.Masks[a]);
-                    hits[a]=output.Masks;
-                    ms+=output.Ms;
-                    SupportTests+=input.Masks[a].Length;
-                    JoinedTests+=input.Masks[a].Length-CircuitSupports.Dense.Length;
-                }
-                CircuitMs+=ms;
-                if(finish)Consume(Evaluate(input,hits),pending);
-                else reducing=Task.Run(()=>Evaluate(input,hits));
-            }
-            if(!finish && preparing==null && reducing==null && round>=nextWide){
-                nextWide=round+8;
-                if(NextWide() is {} next){
-                    int seed=unchecked((int)next.Id*1640531527+next.Visits*15485863);
-                    preparing=Task.Run(()=>PrepareCircuit(next.Id,next.Terms,seed));
+            Complete(pending,finish);
+            if(!finish && exactReady==null && round>=nextWide){
+                nextWide=round+48;
+                var batch=NextWide(ExactBatch);
+                if(batch.Length>0){
+                    long fallbacks=LiveCircuitDevice.Fallbacks;
+                    var output=LiveCircuitDevice.Enumerate(batch.Select(r=>r.Terms).ToArray());
+                    ms=output.Ms;
+                    CircuitMs+=ms;
+                    ExactDeviceMs+=ms;
+                    DeviceFallbacks+=LiveCircuitDevice.Fallbacks-fallbacks;
+                    launched=Stopwatch.GetTimestamp();
+                    reducing=Task.Run(()=>{
+                        var results=new Expansion[batch.Length];
+                        Parallel.For(0,batch.Length,new ParallelOptions{MaxDegreeOfParallelism=3},
+                            i=>results[i]=Explore(batch[i],output.Masks,3*i));
+                        return results;
+                    });
                 }
             }
             return (ms,Stopwatch.GetElapsedTime(start).TotalMilliseconds,

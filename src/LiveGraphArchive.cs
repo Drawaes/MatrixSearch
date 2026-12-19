@@ -79,6 +79,18 @@ internal static unsafe partial class RankGpu
                     """);
                 init.ExecuteNonQuery();
             }
+            // Reverse proofs contain one split and fixed-rank flips, so
+            // span = 2 + 3 * moves. Older passes searched depths 5..8.
+            // Revisit only the deep rows under the expanded move rules.
+            // Leave shallow rows and all proof bytes untouched.
+            using(var indexes=Query("""
+                CREATE INDEX IF NOT EXISTS structural_fifo ON descent_queue(id)
+                    WHERE span>=14 AND done BETWEEN 0 AND 8;
+                CREATE INDEX IF NOT EXISTS structural_deep ON descent_queue(span DESC,id DESC)
+                    WHERE span>=14 AND done BETWEEN 0 AND 8;
+                CREATE VIEW IF NOT EXISTS structural_descents AS
+                    SELECT id,source,span FROM descent_queue WHERE span>=14 AND done BETWEEN 0 AND 8;
+                """))indexes.ExecuteNonQuery();
             transaction.Commit();
         }
 

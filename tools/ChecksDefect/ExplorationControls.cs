@@ -19,6 +19,7 @@ internal static unsafe partial class RankGpu
                     if (value == prime - (x & 255)) reversed++;
                 }
                 if (pick.Route == Route.Solve) Require(fixedCount >= pick.Equations, "unmet constraints");
+                if (pick.Route == Route.Window) Require(fixedCount == 2, "window did not clear both errors");
                 if (pick.Route == Route.Reverse) Require(reversed >= pick.Equations, "unmet complementary constraints");
                 if (pick.Route is Route.Cross or Route.Mix)
                     Require(fixedCount == pick.Equations, "cancellation count");

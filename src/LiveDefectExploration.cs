@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
         public sealed record Scout(Entry State, int Depth, long Born);
         public sealed record Complement(Entry Left, Entry Right, long Born, bool Mixed);
 
-        private enum Route { Climb, Solve, Reverse, Mix, Cross }
+        private enum Route { Climb, Solve, Reverse, Mix, Cross, Window }
 
         // Each generation worker owns distinct slots. Selection observes the
         // scores only after factor deduplication and constructs new arrays.
@@ -26,12 +26,22 @@ internal static unsafe partial class RankGpu
             private readonly Dictionary<Structure, int> occupancy = [];
             private readonly Complement[] pairs;
             private readonly Choice?[] choices;
+            private readonly Entry[] twoErrors;
+            private readonly int windowStart;
+            private readonly bool[] windows, bridges;
 
             private Exploration(Population s, int start, int count)
             {
                 prime = s.P;
                 this.start = start;
-                choices = new Choice?[PairLimit + 3 * ((Math.Max(0, count - start) + Group - 1) / Group) + 2];
+                twoErrors = prime is 3 or 5 && s.Rank == 47
+                    ? s.Archive.Where(e => e.Errors == 2 && !e.Trap).ToArray() : [];
+                int available = Math.Max(0, count - start);
+                windowStart = PairLimit + 3 * ((available + Group - 1) / Group) + 2;
+                int slots = twoErrors.Length == 0 ? 0 : (available + 1023) / 1024;
+                choices = new Choice?[windowStart + slots];
+                windows = new bool[slots];
+                bridges = new bool[slots];
                 int best = s.Archive.FirstOrDefault(e => !e.Trap)?.Errors ?? 1;
                 ceiling = Math.Min(SupportLimit, best + 16);
                 var parents = new List<Scout>();
@@ -67,7 +77,8 @@ internal static unsafe partial class RankGpu
                 if (local < 0) return -1;
                 if (local < PairLimit) return local;
                 local -= PairLimit;
-                if (local is 3 or 4) return choices.Length - 5 + local;
+                if (local is 3 or 4) return windowStart - 5 + local;
+                if (windows.Length != 0 && local % 1024 == 5) return windowStart + local / 1024;
                 int lane = local % Group;
                 return lane < 3 ? PairLimit + 3 * (local / Group) + lane : -1;
             }
@@ -76,6 +87,15 @@ internal static unsafe partial class RankGpu
             {
                 int slot = Slot(i);
                 if (slot < 0) return false;
+                if (slot >= windowStart)
+                {
+                    int k = slot - windowStart;
+                    var parent = twoErrors[rng.Next(twoErrors.Length)];
+                    windows[k] = true;
+                    if (!RepairWindow(parent, prime, dst, rng, out var residual, out bridges[k])) return false;
+                    choices[slot] = new(Route.Window, parent, 0, residual, 2);
+                    return true;
+                }
                 if (slot < PairLimit)
                 {
                     if (slot >= pairs.Length || pairs[slot].Mixed) return false;
@@ -87,9 +107,9 @@ internal static unsafe partial class RankGpu
                 }
                 if (sources.Length == 0) return false;
                 int first = rng.Next(sources.Length);
-                if (slot >= choices.Length - 2)
+                if (slot >= windowStart - 2)
                 {
-                    for (int k = choices.Length - 1 - slot; k < pairs.Length; k += 2)
+                    for (int k = windowStart - 1 - slot; k < pairs.Length; k += 2)
                     {
                         var pair = pairs[k];
                         if (pair.Mixed) continue;
@@ -195,12 +215,28 @@ internal static unsafe partial class RankGpu
                 }
 
                 var candidates = new List<Choice>();
+                s.WindowTrials += windows.AsSpan().Count(true);
+                s.WindowBridges += bridges.AsSpan().Count(true);
+                Choice? sparse = null, projected = null;
                 int best = next.Where(e => !e.Trap).Min(e => (int?)e.Errors) ?? 4097;
                 Choice? improvement = null;
                 Span<int> ranks = stackalloc int[3];
                 foreach (var pick in choices)
                 {
                     if (pick?.Result is not { } v) continue;
+                    if (pick.Route == Route.Window)
+                    {
+                        s.WindowScored++;
+                        if (v.Errors == 0) s.WindowExact++;
+                        FlatteningRanks(pick.Support, prime, ranks);
+                        if (ranks is [1, 1, 1]) continue;
+                        if (sparse?.Result is not { } a || (v.Errors, v.Total).CompareTo((a.Errors, a.Total)) < 0)
+                            sparse = pick;
+                        if (projected?.Result is not { } b ||
+                            (v.Minimum, v.Total, v.Errors).CompareTo((b.Minimum, b.Total, b.Errors)) < 0)
+                            projected = pick;
+                        continue;
+                    }
                     if (pick.Route == Route.Solve) { s.MultiRepairs++; s.EquationsFixed += pick.Equations; }
                     if (pick.Route is Route.Mix or Route.Cross) { s.Recombined++; s.Canceled += pick.Equations; }
                     if (pick.Route == Route.Cross) s.CrossMixes++;
@@ -223,6 +259,20 @@ internal static unsafe partial class RankGpu
                     candidates.Add(pick);
                 }
                 if (improvement != null) { next.Add(Checked(improvement)); s.Admitted++; }
+                // Both original errors must be absent. Preserve independent
+                // Hamming and span winners even when the old two-error family
+                // dominates the global bins, without retaining a trap.
+                void KeepWindow(Choice pick)
+                {
+                    var child = Checked(pick);
+                    if (!child.Support.AsSpan().SequenceEqual(pick.Support) ||
+                        child.Support.Any(x => pick.Parent.Support.Any(y => x >> 8 == y >> 8)))
+                        throw new InvalidDataException("Window left an original error");
+                    if (!next.Contains(child)) { next.Add(child); s.Admitted++; }
+                    s.WindowKept++;
+                }
+                if (sparse != null) KeepWindow(sparse);
+                if (projected != null && projected != sparse) KeepWindow(projected);
 
                 // Greedy farthest-first admissions, with separate quotas for
                 // uphill scouts and compatible cancellation partners.

@@ -7,6 +7,7 @@ internal static unsafe partial class RankGpu
         public sealed record Node(int[] X,int Modulus)
         {
             public bool Retry {get;init;}
+            public int Certificates {get;init;}
         }
         private const int QueueLimit=16,MaxModulus=256;
 
@@ -89,7 +90,7 @@ internal static unsafe partial class RankGpu
         // has been reached, branches carry ordinary nonnegative residues.
         internal static void Enqueue(Lane lane,int[] x,int m,int q)=>Enqueue(lane,x,m,q,false);
 
-        private static void Enqueue(Lane lane,int[] x,int m,int q,bool retry)
+        private static void Enqueue(Lane lane,int[] x,int m,int q,bool retry,int certificates=0)
         {
             int mask=Math.Max(m,2*q)-1;
             int[] y=Array.ConvertAll(x,v=>v&mask);
@@ -98,11 +99,10 @@ internal static unsafe partial class RankGpu
             int pos=lane.Pending.FindIndex(b=>b.Modulus<m);
             if(pos<0)pos=lane.Pending.Count;
             if(pos==QueueLimit)return;
-            lane.Pending.Insert(pos,new(y,m){Retry=retry});
+            lane.Pending.Insert(pos,new(y,m){Retry=retry,Certificates=certificates});
             if(retry)lane.Retries++;
             if(lane.Pending.Count>QueueLimit)lane.Pending.RemoveAt(QueueLimit);
             if(m==2*q)lane.Liftable++;
-            lane.HighestModulus=Math.Max(lane.HighestModulus,m);
         }
 
         private static int[]? Extract(int[] x,int q,int m)
@@ -123,30 +123,42 @@ internal static unsafe partial class RankGpu
                 x.Length%48!=0 || x.Any(v=>(uint)v>=Math.Max(m,2*q)) || !HasProducts(x) ||
                 Residual(x,q,m).Any(v=>v!=0))
                 throw new InvalidDataException("Invalid scaled lift checkpoint");
+            RecordModulus(lane,m,q,false);
+            if(m>=q)lane.FrontierAttempts++;
             if(m>=2*q && Extract(x,q,m) is {} exact)return exact;
             if(m==MaxModulus)return null;
             // Extend negative representatives with a leading one before
             // computing the RHS, so free columns retain their small values.
             if(m>=2*q)x=Array.ConvertAll(x,v=>v>m/2?v+m:v);
             int[] residual=Residual(x,q,2*m);
-            var corrections=JointCorrections(x,residual,m,seed,out var conflict);
+            var corrections=JointCorrections(x,residual,m,seed,out var conflicts,out var lower,out bool complete,true);
             if(corrections==null){
                 lane.Obstructions++;
-                var failure=new Obstruction(m,Array.ConvertAll(x,v=>checked((byte)v)),
-                    conflict??throw new InvalidDataException("Missing scaled obstruction"));
+                if(conflicts.Count==0)throw new InvalidDataException("Missing scaled obstruction");
+                var failure=new Obstruction(m,Array.ConvertAll(x,v=>checked((byte)v)),conflicts[0]){
+                    Additional=conflicts.Skip(1).ToArray()
+                };
+                failure=Combine(failure,q,lane.Failed);
                 if(!VerifyObstruction(failure,q))throw new InvalidDataException("Scaled obstruction replay failed");
-                if(!lane.Failed.Any(w=>w.Modulus==m && w.Data.AsSpan().SequenceEqual(failure.Data))){
-                    if(lane.Failed.Count>=4)lane.Failed.RemoveAt(0);
-                    lane.Failed.Add(failure);
-                }
+                int count=1+failure.Additional.Length;
+                if(count>1)lane.MultiFailures++;
+                RememberFailure(lane,failure);
                 // Bound backtracking to one retry per failed branch at
                 // this modulus. A successful lift opens a new digit.
                 var rng=new Random(seed);
-                if(!node.Retry && ChangeDigit(failure,q,rng,lane.Failed) is {} retry)
-                    Enqueue(lane,Refine(retry,failure,q,rng),m,q,true);
+                bool requireEarlier=m>=8 && !complete;
+                if(requireEarlier)lane.TwoDigitBlocks++;
+                if(!node.Retry && ChangeDigit(failure,q,rng,lower:lower,complete:complete,requireEarlier:requireEarlier) is {} retry){
+                    var child=complete?retry:Refine(retry,failure,q,rng);
+                    if(requireEarlier && SamePrefix(child,x,m/2))child=retry;
+                    if(complete)lane.CompleteRepairs++;
+                    if(!Clears(child,q,failure))throw new InvalidDataException("Incomplete scaled repair");
+                    if(count>1)lane.MultiCleared++;
+                    Enqueue(lane,child,m,q,true,count);
+                }
                 return null;
             }
-            if(node.Retry)lane.RetryWins++;
+            bool counted=false;
             for(int bit=1;bit<=4;bit<<=1){
                 var y=x.ToArray();
                 for(int j=0;j<y.Length;j++)if((corrections[j]&bit)!=0)y[j]^=m;
@@ -159,8 +171,15 @@ internal static unsafe partial class RankGpu
                     var bytes=Array.ConvertAll(y,v=>unchecked((byte)(v>=q?v-2*q:v)));
                     Retain(lane,new(bytes,errors,support,next){Precision=precision});
                     lane.DeletionBest=Math.Min(lane.DeletionBest,errors);
+                    RecordFrontier(lane,next,q,errors);
                 }
                 else lane.Digits++;
+                if(node.Retry && !counted){
+                    lane.RetryWins++;
+                    if(node.Certificates>1)lane.MultiLifts++;
+                    counted=true;
+                }
+                RecordModulus(lane,next,q,node.Retry);
                 Enqueue(lane,y,next,q);
                 lane.Branches++;
             }

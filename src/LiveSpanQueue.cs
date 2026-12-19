@@ -6,6 +6,7 @@ internal static unsafe partial class RankGpu
     {
         private long wideHigh,wideSize,spanKinds;
         private bool wideReady;
+        private long exactCount;
         public long WideRoots {get;set;}
         public long SpanStarts {get;set;}
         public long NewSpanProfiles {get;set;}
@@ -42,6 +43,24 @@ internal static unsafe partial class RankGpu
                 CREATE INDEX IF NOT EXISTS span_novel ON span_bank(uses,observations,profile);
                 """);
             create.ExecuteNonQuery();
+            // Legacy visits sampled only a subset, so every old vertex
+            // starts eligible. Completion is atomic with the mask cache.
+            using(var tx=db!.BeginTransaction()){
+                if(Scalar("SELECT COUNT(*) FROM pragma_table_info('wide_queue') WHERE name='complete'")==0){
+                    using var column=Query("ALTER TABLE wide_queue ADD COLUMN complete INTEGER NOT NULL DEFAULT 0");
+                    column.ExecuteNonQuery();
+                }
+                using var setup=Query("""
+                    CREATE INDEX IF NOT EXISTS wide_pending ON wide_queue(depth DESC,id) WHERE complete=0;
+                    CREATE TABLE IF NOT EXISTS exact_roots(
+                        id INTEGER PRIMARY KEY,supports INTEGER,exits INTEGER,masks BLOB);
+                    CREATE TABLE IF NOT EXISTS exact_paths(
+                        a INTEGER,b INTEGER,n INTEGER,steps TEXT,PRIMARY KEY(a,b,n)) WITHOUT ROWID;
+                    """);
+                setup.ExecuteNonQuery();
+                tx.Commit();
+            }
+            exactCount=Scalar("SELECT count(*) FROM exact_roots");
             wideHigh=Scalar("SELECT coalesce(max(id),0) FROM wide_queue");
             wideSize=Scalar("SELECT count(*) FROM wide_queue");
             spanKinds=Scalar("SELECT count(*) FROM span_bank");
@@ -64,24 +83,37 @@ internal static unsafe partial class RankGpu
             wideHigh=Scalar("SELECT coalesce(max(id),0) FROM vertices");
         }
 
-        private (long Id,ulong[] Terms,int Visits)? NextWide()
+        private sealed record ExactRoot(long Id,ulong[] Terms);
+        private ExactRoot[] NextWide(int size)
         {
             InitializeWide();
-            if(WideRoots%32==0)AddToQueue();
-            // Mix deep reverse states with early archive arrivals. Visits
-            // take precedence, so new states get a turn before repetitions.
-            using var get=Query(WideRoots%4!=0?"""
-                SELECT q.id,v.f,q.visits FROM wide_queue q JOIN vertices v ON q.id=v.id
-                ORDER BY q.visits,q.depth DESC,q.id LIMIT 1
-                """:"""
-                SELECT q.id,v.f,q.visits FROM wide_queue q JOIN vertices v ON q.id=v.id
-                ORDER BY q.visits,q.id LIMIT 1
-                """);
-            using var reader=get.ExecuteReader();
-            if(!reader.Read())return null;
-            var words=MemoryMarshal.Cast<byte,ulong>((byte[])reader[1]).ToArray();
-            Array.Sort(words);
-            return (reader.GetInt64(0),words,reader.GetInt32(2));
+            AddToQueue();
+            List<ExactRoot> batch=[];
+            // Reserve room for deep reverse paths and for independent
+            // arrivals without a split witness, even during a split flood.
+            void Read(string condition,int limit)
+            {
+                if(limit<=0)return;
+                using var get=Query($"""
+                    SELECT q.id,v.f FROM wide_queue q INDEXED BY wide_pending
+                    JOIN vertices v ON q.id=v.id
+                    WHERE q.complete=0 AND {condition}
+                    ORDER BY q.depth DESC,q.id LIMIT $p0
+                    """,limit);
+                using var reader=get.ExecuteReader();
+                while(reader.Read()){
+                    long id=reader.GetInt64(0);
+                    if(batch.Any(x=>x.Id==id))continue;
+                    var words=MemoryMarshal.Cast<byte,ulong>((byte[])reader[1]).ToArray();
+                    Array.Sort(words);
+                    batch.Add(new(id,words));
+                }
+            }
+            Read("q.depth>=2",size/2);
+            Read("q.depth=0",size/4);
+            Read("q.depth=1",size-batch.Count);
+            if(batch.Count<size)Read("1",size);
+            return batch.ToArray();
         }
 
         private int SpanStart()

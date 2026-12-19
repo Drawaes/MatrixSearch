@@ -356,6 +356,11 @@ internal static unsafe partial class RankGpu
             s.Recombined += delta.Recombined;
             s.CrossMixes += delta.CrossMixes;
             s.Canceled += delta.Canceled;
+            s.WindowTrials += delta.WindowTrials;
+            s.WindowBridges += delta.WindowBridges;
+            s.WindowScored += delta.WindowScored;
+            s.WindowKept += delta.WindowKept;
+            s.WindowExact += delta.WindowExact;
             s.PairMoves += delta.PairMoves;
             s.SupportMoves += delta.SupportMoves;
             s.Crossovers += delta.Crossovers;
