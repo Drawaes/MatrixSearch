@@ -24,21 +24,61 @@ Copy-Item -LiteralPath results/deployment-20261219 -Destination $dest -Recurse
 & bin/Release/net10.0/MatrixSearch.exe rank-campaign --live --resume --days 1 --output $dest
 ```
 
-### Selection and recovery
+### Scheduling and recovery
 
-The [worker](../src/RankLive.cs) targets 60% of measured batch time at rank 47 and 40% at rank 46. It measures time through the live processing step. Concurrent CPU work and checkpoint I/O can overlap. It retains old populations, start fingerprints and legacy time ledgers on conversion. It skips fixed-core allocations and ranks 34–45 while seeking the first improvement. Verified rank 47 directs the search to rank 46. A verified rank of 46 or less returns control to the promoted lower-rank portfolio. The independent exact verifier must accept any rational result.
+The [live scheduler](../src/RankLiveScheduler.cs) picks the engine with the least accumulated CUDA event time divided by its target share. Within each engine it schedules rank 47 and rank 46 in a 60:40 ratio. Walk batches use an independent rotation of starting ranks and coefficient domains. Their rank slot accounts for time and concurrent CPU work. The scheduler measures kernel time separately from wall time, host processing and checkpoint I/O. A long batch can temporarily move a share away from its target.
 
-The initial real factors come from the verified numerical replays of the long QR runs. These are approximations. The working population also retains earlier numerical and norm-limited leaders. A real and a complex QR stream run independently at each rank alongside two ridge penalties and a fresh route. The checkpoint stores the factors, imaginary components, objective and ridge. Optimizer memory restarts when the process restarts. GPU L-BFGS polishes up to 64 inputs per rank batch. Projected L-BFGS uses five orbit layouts with fresh starts and perturbations. The strongest layout candidate enters unrestricted search. Each rank also has a background schedule and gauge worker. It routes close fits to damped LM or continuation and other starts to the tested schedules. Gauge recovery uses frame detection, continued fractions, lattice attempts and modular completion.
+| Engine | CUDA target | Work per batch |
+| --- | ---: | --- |
+| Walk | 36% | 16,384 lanes, up to four 1,024-step segments |
+| Defect | 18% | 8,192 proposals, each scored in three orientations |
+| Regularized L-BFGS | 29% | 256 lanes, two 64-step stages |
+| Projected L-BFGS | 5% | 256 lanes, two 64-step stages on one symmetry layout |
+| ALS seeds | 12% | 512 fingerprinted starts, 96 sweeps |
 
-The discrete worker scores all three free-leg choices for 1,024 proposals per projection step at F₃, F₅ or F₁₀₁. It preserves Hamming, defect and support diversity. The SAT process works on the rank-47 ternary archive, alternating a leader with other masks. Its independently rescored candidates feed the same archive. Exact GPU walks use 4,096 lanes per batch with changing seeds, finite fields, signed integer and dyadic grids, sandwich transforms and restart feedback. The walk filters the 48 known binary reductions that fail lifting. After the first 12 live visits, a projection or walk step is eligible when its measured cumulative time is below 18% or 6% of measured live batch time respectively. Each can run once per visit. These are throttles, with no guaranteed share.
+The live path bypasses the fixed-core and exploratory loops at ranks 47 and 46. After an exact rank-47 result the worker directs the remaining engines to rank 46 and suspends the walk and rank-47 SAT routes. The other weights then apply in proportion to their sum. After a rank of 46 or less the promoted portfolio handles smaller ranks. The independent exact verifier must accept each rational formula.
+
+The [walk kernel](../native/discovery_walk.cuh) compares projective factor keys, samples nonzero finite-field scalars and preserves the corresponding product weights. Signed and dyadic moves must fit the coefficient grid. A binary walk can revisit the 48 known obstructed sums and continue searching. The host receives compacted hits and samples, verifies full tensors and scores sampled binary parents for mod-4 obstructions between segments. A selected parent can seed a quarter of the next segment. Different product multisets may still be equivalent under changes of basis.
+
+The [defect search](../src/LiveDefect.cs) keeps separate archives at both ranks over F₃, F₅ and F₁₀₁. It mixes local edits with Segre box and circuit rewrites and favors parents outside rank-one residual traps. A [modular orbit search](../src/LiveModularOrbit.cs) feeds the two larger fields. It rotates Split, Skew, Cycle, SkewS3 and SplitS3. A persistent [CP-SAT worker](../tools/LiveSat/LiveRepair.cs) repairs rank-47 windows of 8–12 products over F₃, F₅ and F₂ with a three-second request budget. Binary windows use lift conflicts and must pass a mod-4 check. The worker alternates archived binary seeds with recent obstructed walk returns when available. A successful mod-4 witness starts the next lifting step directly. A timeout or an infeasible local window cannot exclude the whole rank.
+
+The continuous search keeps leaders under ten limits on the sum of product norms divided by the target norm. The limits range from 64 to 4,096. The GPU objective adds a positive penalty on the sum of squared product norms. The two stages use different penalties and a history of 12 L-BFGS pairs. The CPU replays shortlisted residuals without the penalty. Real and complex QR variable projection run concurrently with positive ridge parameters and periodic restarts. [Complex gauge recovery](../src/LiveComplex.cs) replays both coefficient arrays. The real projection receives its own score. Checkpoints retain the factors and ridge. The process recreates optimizer workspaces on resume. Near-fit escalation requires a norm ratio at most 4,096 and a new best bounded loss in live mode.
 
 ### Status and verification
 
-Read `campaign.json` for the supervisor, `status.json` for worker progress and `checkpoint.json` for restart state. The `live` object gives arrays in rank order 47, 46. `FirstRound` records first activation. `Visits` and `Elapsed` count live batches and milliseconds. `Polished` counts GPU candidates. `Iterations` counts allocated QR iterations and `streams` records their current objective. `ScheduleGains` counts improvements over a supplied start. `Records` compares live candidates with the live reference loss. Use `bestNumerical`, `boundedCandidates` and `normCandidates` to interpret residuals and cancellation. A term norm far above the norm of the target is a reason to check for divergence.
+Read `campaign.json` for the supervisor, `status.json` for progress and `checkpoint.json` for restart state. The live worker requests a checkpoint after its first round, at intervals of at least 45 seconds, on promotion and at orderly shutdown. Check `savedRounds` before relying on a restart point. The worker retains the previous checkpoint and start index. Keep these files together with the records and source formula.
 
-`live.defects` summarizes the six discrete archives. `SatBest` is an error count over F₃. `live.walk` reports steps, returned multisets and lift filters. `NumericalFailures`, `SatFailures` and `LastFailure` report handled exceptions. The cumulative `totalStarts` includes earlier campaign work and excludes separate walk and projection counts. Only `verifiedRank` with a corresponding verifier-approved identity counts as a rational improvement.
+- `live.scheduler.ScheduleRound` marks the start of the engine counters. Each entry under `engines` reports kernel milliseconds, the percentage of summed CUDA time, elapsed engine milliseconds and batch counts in rank order 47, 46. The worker measures elapsed engine time around the engine call. CPU tasks can overlap it. GPU utilization and these percentages measure different things.
+- `live.scheduler.leaders` reports relative error and measured norm ratio per cap. `bestNumerical` includes historical unrestricted fits. `live.streams` gives QR residuals and ridge values. `live.scheduler.ComplexGauges` counts complex recoveries attempted.
+- `live.defects` reports nontrivial residuals, trap bypasses and rewrites. `live.modularOrbits` gives each action and prime. `live.scheduler.sat` counts completed requests and best errors by prime. A null binary score means no accepted mod-4 repair.
+- `live.walk.Known` counts visits and can exceed the lane count. `Novel` counts distinct returned multisets outside the initial binary list. `live.scheduler.Mod4Obstructed` counts rejected binary endpoints since scheduling began. Inspect `field-*.json` for modular witnesses. Only a verifier-approved formula and `verifiedRank` establish a rational improvement.
+- `totalStarts` includes prior campaign starts and the live ALS seeds. Walks, projections, polishing lanes and SAT windows have separate counts. `NumericalFailures`, `SatFailures` and `LastFailure` report handled exceptions.
 
 For a stop, create an empty file named `stop` in the run directory. The worker finishes its current batch, drains outstanding work and writes a final checkpoint. To interrupt a running campaign and retain its deadline, remove the stop marker after the supervisor exits and invoke `rank-campaign --resume --keep-deadline --output DIR`. After a crash use `rank-campaign --recover --output DIR` without a new duration. The worker preserves a previous checkpoint and the SQLite start index. Store these together with the records and the source formula.
+
+### Live route tests
+
+Run `build.cmd` first. From the repository root in PowerShell, use the same CUDA library and SAT executable as the production worker. The tests use the pinned submodules and discovery inputs. The SAT tests create and terminate isolated worker processes.
+
+```powershell
+$release = 'bin/Release/net10.0'
+New-Item -ItemType Directory -Force tmp/FixWalk | Out-Null
+foreach ($name in 'Complex','Polish','Orbits','Sat','Defect','Walk') {
+    $project = "Checks$name"
+    $out = "tmp/checks/$name"
+    dotnet build "tools/$project/$project.csproj" -c Release -o $out -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+    if ($LASTEXITCODE) { throw "$name build failed" }
+    Copy-Item "$release/matrix_discovery.dll" $out -Force
+    if ($name -eq 'Sat') {
+        New-Item -ItemType Directory -Force "$out/LiveSat" | Out-Null
+        Copy-Item 'tools/LiveSat/bin/Release/net10.0/win-x64/*' "$out/LiveSat" -Force
+    }
+    & "$out/$project.exe"
+    if ($LASTEXITCODE) { throw "$name checks failed" }
+}
+```
+
+The walk control accepts a lane count and a batch count. For a production-size sample run `tmp/checks/Walk/ChecksWalk.exe 16384 12`. The defect control accepts `--bench` for host preparation and selection costs. To measure the integrated workload, run `rank-gpu --live --minutes 1` with an unused output directory and inspect `status.json`. Give the process additional time to drain CPU tasks and finish its final checkpoint.
 
 ## Commands
 

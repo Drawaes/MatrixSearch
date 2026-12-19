@@ -6,6 +6,8 @@ The [production portfolio](../../docs/rank-search.md#live-portfolio) uses the be
 
 ## CPU projects
 
+For the production CUDA and CPU controls, follow the [live route tests](../../docs/rank-search.md#live-route-tests). The standalone benchmark commands use their own batch sizes and search budgets.
+
 From the project root use .NET 10. Each project has its own command line and tests.
 
 - [Inverse pairs and equivariant Gram systems](Symmetry/README.md)

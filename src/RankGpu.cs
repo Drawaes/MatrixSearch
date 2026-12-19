@@ -537,6 +537,43 @@ internal static unsafe partial class RankGpu
                 (deadline == null || DateTime.UtcNow < deadline) && !Volatile.Read(ref cancelled) && !File.Exists(stop))
             {
                 int? previousRank = verifiedRank;
+                if (live != null && verifiedRank is null or 47)
+                {
+                    trial?.End(directory);
+                    int slot = live.NextSlot(verifiedRank);
+                    int rank = settings.Ranks[slot];
+                    double start = timer.Elapsed.TotalMilliseconds;
+                    List<Candidate> additions = [];
+                    var result = live.Round(slot, completed, settings, history[slot], population[slot], additions, verifiedRank);
+                    if (additions.Count > 0)
+                    {
+                        population[slot] = SelectPopulation(population[slot].Concat(additions), history[slot]);
+                        records?.CaptureRank(rank, completed, population[slot], history[slot]);
+                    }
+                    archive?.Commit();
+                    budget.Record(slot, verifiedRank == 47 ? [0,100,0,0,0,0] : [60,40,0,0,0,0], result.DeviceMs);
+                    if (result.Proof is {} proof)
+                    {
+                        int solvedRank = proof.Length / Width;
+                        if (solvedRank >= (verifiedRank ?? 48) || !Exact(proof))
+                            throw new InvalidDataException("Invalid live promotion");
+                        SaveSolution(directory, new(solvedRank,completed,-1,0,0,"live",0,
+                            Array.ConvertAll(proof,x=>x/(double)Scale)), proof);
+                        verifiedRank = solvedRank;
+                        source = Promote(proof, completed, population, history, true);
+                        Console.WriteLine($"Verified rank {solvedRank} at round {completed}");
+                    }
+                    completed++;
+                    live.Elapsed[slot] += timer.Elapsed.TotalMilliseconds - start;
+                    writer.Save(Snapshot(), final: previousRank != verifiedRank);
+                    if (timer.Elapsed.TotalSeconds >= nextReport || previousRank != verifiedRank)
+                    {
+                        Status("running");
+                        Console.WriteLine($"Round {completed}, live visits {string.Join('/',live.Visits)}, walks {live.Walk.Walks}");
+                        nextReport = timer.Elapsed.TotalSeconds + 5;
+                    }
+                    continue;
+                }
                 if (settings.Explore) audits.Tick(history, settings.Ranks, verifiedRank ?? 48);
                 bool focused = trial is { EndedUtc: null } && DateTime.UtcNow < trial.UntilUtc && verifiedRank == null;
                 if (!focused) trial?.End(directory);
@@ -600,10 +637,6 @@ internal static unsafe partial class RankGpu
                 }
                 if (settings.Portfolio && verifiedRank is int solved)
                     (track, prioritySlot, weights) = PromotedPlan(solved, history, budget, pending, prioritySlot);
-                if(live!=null && verifiedRank is null or 47){
-                    prioritySlot=track=live.NextSlot(verifiedRank);
-                    weights=verifiedRank==47?[0,100,0,0,0,0]:[60,40,0,0,0,0];
-                }
                 int[] sizes = settings.Portfolio ? Enumerable.Repeat(settings.Walks, order.Length).ToArray() : Allocate(settings.Walks, history);
                 int[] active = prioritySlot >= 0 ? [prioritySlot] : settings.Portfolio ? [settings.Explore ? budget.AdaptiveSlot(track, history, pending) : budget.Slot(track, pending)] : order;
                 foreach (int slot in active)
@@ -697,13 +730,6 @@ internal static unsafe partial class RankGpu
                         if(discovery!=null)
                             origin=new(discovery.Length/Width,completed,-1,0,0,"symmetric modular lift",0,
                                 Array.ConvertAll(discovery,x=>x/(double)Scale));
-                    }
-                    if(live!=null && rank is 46 or 47 && discovery==null && verifiedRank is null or 47){
-                        discovery=live.Tick(rank,completed,settings.Seed,elites,candidates,verifiedRank);
-                        if(discovery!=null)origin=new(discovery.Length/Width,completed,-1,0,0,"live",0,
-                            Array.ConvertAll(discovery,x=>x/(double)Scale));
-                        milliseconds=timer.Elapsed.TotalMilliseconds-coreStarted;
-                        live.Elapsed[slot]+=milliseconds;
                     }
                     if (settings.Portfolio) budget.Record(track, weights, milliseconds);
                     if(coreActive && history[0].Core is {} plan)
@@ -806,7 +832,7 @@ internal static unsafe partial class RankGpu
             Console.WriteLine($"Rank search {phase} after {completed} complete rounds. Exact solution: {verifiedRank.HasValue}");
         }
         catch (Exception exception) { Status("failed", exception.Message); throw; }
-        finally { Console.CancelKeyPress -= handler; }
+        finally { Console.CancelKeyPress -= handler; live?.Dispose(); }
     }
 
     internal static void Test(string[] args)

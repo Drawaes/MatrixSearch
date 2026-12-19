@@ -1,0 +1,154 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+
+static void Require(bool ok, string message)
+{
+    if (!ok) throw new InvalidDataException(message);
+}
+
+static int Pid(LiveSatClient client) =>
+    ((Process?)typeof(LiveSatClient).GetField("child", BindingFlags.Instance | BindingFlags.NonPublic)!
+        .GetValue(client))?.Id ?? -1;
+
+static int[] Ternary() => File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c => c - '0').ToArray();
+
+static int[] Sparse(int p)
+{
+    var x = new int[2256];
+    for (int t = 0; t < 47; t++)
+    {
+        int i = t / 16, j = t / 4 % 4, k = t % 4;
+        x[t * 48 + i * 4 + j] = p - 1;
+        x[t * 48 + 16 + j * 4 + k] = x[t * 48 + 32 + k * 4 + i] = 1;
+    }
+    return x;
+}
+
+// In the timeout control an isolated copy of this app is the worker.
+if (args is ["--worker"])
+{
+    using var input = new BinaryReader(Console.OpenStandardInput());
+    input.ReadInt32();
+    if (input.ReadInt32() == 0) Thread.Sleep(10000);
+    else Console.OpenStandardOutput().Write(Enumerable.Repeat((byte)3, 2256).ToArray());
+    return;
+}
+
+string sibling = Path.Combine(AppContext.BaseDirectory, "LiveSat/LiveSat.exe");
+Require(File.Exists(sibling), "Place the isolated worker at " + sibling);
+using var client = new LiveSatClient();
+if (args is ["timeout"])
+{
+    var timer = Stopwatch.StartNew();
+    var pending = Task.Run(() => client.Repair(Ternary(), 3, 0, 100));
+    Require(SpinWait.SpinUntil(() => Pid(client) > 0, 1000), "Missing timeout worker");
+    using var child = Process.GetProcessById(Pid(client));
+    try
+    {
+        pending.GetAwaiter().GetResult();
+        throw new Exception("Missing timeout");
+    }
+    catch (TimeoutException)
+    {
+        Require(timer.ElapsedMilliseconds < 4000 && Pid(client) == -1 && child.HasExited, "Timeout cleanup");
+        Console.WriteLine($"Timeout and cleanup in {timer.ElapsedMilliseconds} ms");
+    }
+    try
+    {
+        client.Repair(new int[2256], 2, 1, 100);
+        throw new Exception("Accepted an invalid lift");
+    }
+    catch (IOException e) when (e.Message.Contains("invalid repair"))
+    {
+        Console.WriteLine("Rejected invalid mod-4 witness after restart");
+    }
+    return;
+}
+if (args is ["parent"])
+{
+    client.Repair(Ternary(), 3, 1, 5);
+    Console.WriteLine(Pid(client));
+    client.Repair(Ternary(), 3, 2, 30000);
+    return;
+}
+
+// A nontrivial positive lift with free variables, overlapping products and
+// high bits outside the binary support. Check all cells independently.
+static int[] Tensor(int[] x)
+{
+    int[] sum = new int[4096];
+    for (int t = 0; t < x.Length; t += 48)
+    for (int a = 0; a < 16; a++)
+    for (int b = 0; b < 16; b++)
+    for (int c = 0; c < 16; c++)
+        sum[(a * 16 + b) * 16 + c] += x[t + a] * x[t + 16 + b] * x[t + 32 + c];
+    return Array.ConvertAll(sum, v => v % 4);
+}
+var rng = new Random(213);
+int[] witness = Enumerable.Range(0, 48 * 7).Select(_ => rng.Next(4)).ToArray();
+int[] target = Tensor(witness);
+var lift = BinaryLift.Solve(Array.ConvertAll(witness, v => v & 1), target, out _);
+Require(lift != null && Tensor(lift).SequenceEqual(target) && lift.Zip(witness).All(v => (v.First ^ v.Second) % 2 == 0),
+    "Positive lift");
+int[] binary = RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47);
+Require(RankBinary.Exact(binary, 4) && !RankBinary.Liftable(binary, 4, out _, out _), "Negative fixture");
+int[] product = new int[4096];
+for (int i = 0; i < 4; i++)
+for (int j = 0; j < 4; j++)
+for (int k = 0; k < 4; k++) product[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
+Require(BinaryLift.Solve(binary, product, out int conflict) == null && conflict >= 0, "Missed obstruction");
+Console.WriteLine("Positive and obstructed lift controls passed");
+
+int Check(int[] x, int p, int seed, int budget)
+{
+    int[] copy = (int[])x.Clone();
+    var timer = Stopwatch.StartNew();
+    int[] y = client.Repair(x, p, seed, budget);
+    int before = Audit.Check("live", x, p), after = Audit.Check("live", y, p);
+    Console.WriteLine($"F{p} pid={Pid(client)} errors={before}->{after} budget={budget} ms elapsed={timer.ElapsedMilliseconds} ms");
+    Require(x.SequenceEqual(copy) && y.Length == 2256 && y.All(v => v >= 0 && v < (p == 2 ? 4 : p)), "Domain");
+    if (p == 2) Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Unverified lift");
+    else Require(after <= before, "Regression");
+    return before - after;
+}
+
+Check(binary, 2, 17, 1200);
+int pid = Pid(client);
+binary[0] ^= 1;
+Check(binary, 2, 18, 600);
+using var segre = JsonDocument.Parse(File.ReadAllText("results/discovery-audit/Segre/binary.json"));
+int[] exchange = segre.RootElement.GetProperty("seeds")[0].Deserialize<int[]>()!;
+Require(RankBinary.Exact(exchange, 4) && !RankBinary.Liftable(exchange, 4, out _, out _), "Segre fixture");
+Check(exchange, 2, 19, 3000);
+foreach (int p in new[] { 3, 5 }) Require(Check(Sparse(p), p, 42, 1500) > 0, "No planted repair");
+Require(Check(Ternary(), 3, 73, 2200) > 0, "Missing basis repair");
+using var data = JsonDocument.Parse(File.ReadAllText("results/discovery-audit/Gpu/confirm/search-5-47-False.json"));
+Check(data.RootElement.GetProperty("parents")[0].Deserialize<int[]>()!, 5, 76, 2200);
+Require(pid == Pid(client), "Child was not reused");
+using (var child = Process.GetProcessById(pid))
+{
+    child.Kill();
+    Require(child.WaitForExit(2000), "Failed to simulate worker crash");
+}
+Check(Ternary(), 3, 74, 20);
+Require(pid != Pid(client), "Worker did not restart");
+using (var child = Process.GetProcessById(Pid(client)))
+{
+    var active = Task.Run(() => client.Repair(Ternary(), 3, 75, 30000));
+    Thread.Sleep(200);
+    client.Dispose();
+    try { active.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
+    catch (IOException) { }
+    Require(child.WaitForExit(2000), "Dispose left child running");
+}
+using (var parent = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "parent")
+       { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
+{
+    int id = int.Parse(parent.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).Result!);
+    using var child = Process.GetProcessById(id);
+    Thread.Sleep(200);
+    parent.Kill();
+    Require(parent.WaitForExit(2000) && child.WaitForExit(2000), "Orphaned worker");
+}
+Console.WriteLine("Reuse, restart, concurrent disposal and abrupt parent exit passed");

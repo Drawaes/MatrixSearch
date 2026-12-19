@@ -1,16 +1,20 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+
 internal static unsafe partial class RankGpu
 {
-    private sealed class LiveDefect
+    private sealed partial class LiveDefect
     {
         // Only archive and pending entries survive a step. Factors are canonical residues.
         // Support packs a tensor address and its nonzero target-minus-current residue.
         public sealed record Entry(byte[] Factors, int Errors, int[] Defects, int[] Support, int[] ResidualRanks)
         {
+            internal bool Trap => Errors == 1 || ResidualRanks is [1, 1, 1];
             internal int Minimum => Math.Min(Defects[0], Math.Min(Defects[1], Defects[2]));
             internal int Total => Defects[0] + Defects[1] + Defects[2];
         }
 
-        public sealed class Population(int p, int rank)
+        public sealed class Population(int p, int rank) : System.Text.Json.Serialization.IJsonOnDeserialized
         {
             public int P { get; init; } = p;
             public int Rank { get; init; } = rank;
@@ -24,15 +28,34 @@ internal static unsafe partial class RankGpu
             public long PairMoves { get; set; }
             public long SupportMoves { get; set; }
             public long Crossovers { get; set; }
+            public long BoxMoves { get; set; }
+            public long CrossoverBoxes { get; set; }
+            public long TripleBoxes { get; set; }
+            public long CircuitTrials { get; set; }
+            public long CircuitClosures { get; set; }
+            public long CircuitProjections { get; set; }
+            public long RewriteChildren { get; set; }
+            public long TrapBypasses { get; set; }
             public long Duplicates { get; set; }
             public long Admitted { get; set; }
             public long Checks { get; set; }
             public long Exact { get; set; }
             public double GpuMs { get; set; }
+
+            void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+            {
+                // Older pending seeds have support but no flattening ranks.
+                for (int i = 0; i < Pending.Count; i++)
+                    if (Pending[i].ResidualRanks.Length == 0)
+                        Pending[i] = Inspect(Pending[i].Factors, Pending[i].Errors, [], P);
+            }
         }
 
         public Population[] Pools { get; set; } =
             [new(3, 47), new(3, 46), new(5, 47), new(5, 46), new(101, 47), new(101, 46)];
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public double KernelMs => Pools.Sum(s => s.GpuMs);
 
         public LiveDefect() { }
 
@@ -48,6 +71,9 @@ internal static unsafe partial class RankGpu
             s.P, s.Rank, s.Steps, s.Proposals, Orientations = 3 * s.Proposals, s.GpuMs,
             s.Seeds, s.Offers, Pending = s.Pending.Count, Size = s.Archive.Length,
             s.Recodes, s.PairMoves, s.SupportMoves, s.Crossovers, s.Duplicates, s.Admitted, s.Checks, s.Exact,
+            s.BoxMoves, s.TripleBoxes, s.CrossoverBoxes, s.CircuitTrials, s.CircuitClosures, s.CircuitProjections,
+            s.RewriteChildren, s.TrapBypasses, RankOneResiduals = s.Archive.Count(e => e.Trap),
+            BestNontrivialErrors = s.Archive.Where(e => !e.Trap).Min(e => (int?)e.Errors),
             BestErrors = s.Archive.FirstOrDefault()?.Errors,
             BestDefects = s.Archive.FirstOrDefault()?.Defects,
             ResidualRanks = s.Archive.FirstOrDefault()?.ResidualRanks,
@@ -76,8 +102,7 @@ internal static unsafe partial class RankGpu
             if (!HasProducts(values)) throw new ArgumentException("Zero factor", nameof(x));
             byte[] f = Pack(values);
             if (s.Pending.Concat(s.Archive).Any(e => e.Factors.AsSpan().SequenceEqual(f))) return;
-            int[] support = Sparse(FieldResidual(values, p));
-            s.Pending.Add(new(f, support.Length, [], support, []));
+            s.Pending.Add(Inspect(f, null, [], p));
             s.Seeds++;
         }
 
@@ -93,67 +118,152 @@ internal static unsafe partial class RankGpu
             return support;
         }
 
-        // Recompute Hamming errors on admission and record all three flattening ranks.
-        private static Entry Inspect(Entry e, int p)
+        // At most 47 products of residues <= 100. Reduce once after accumulation.
+        private static Entry Inspect(byte[] f, int? errors, int[] defects, int p)
         {
-            int[] x = Expand(e.Factors);
-            int[] residual = FieldResidual(x, p);
-            int[] support = Sparse(residual);
-            if (!HasProducts(x) || support.Length != e.Errors)
-                throw new InvalidDataException("Discovery Hamming or product mismatch");
-            int[] ranks = new int[3];
-            for (int a = 0; a < 3; a++)
+            int[] residual = Formulas.Target(4);
+            for (int t = 0; t < f.Length; t += Width)
             {
-                var basis = new ModularRows(256, p);
+                for (int a = t; a < t + Width; a += 16)
+                    if (!f.AsSpan(a, 16).ContainsAnyExcept((byte)0))
+                        throw new InvalidDataException("Zero product on admission");
                 for (int i = 0; i < 16; i++)
                 {
-                    int[] row = new int[256];
-                    for (int j = 0; j < 256; j++) row[j] = residual[Index47(a, i, j)];
-                    basis.Add(row);
+                    if (f[t + i] == 0) continue;
+                    for (int j = 0; j < 16; j++)
+                    {
+                        int ab = f[t + i] * f[t + 16 + j];
+                        if (ab == 0) continue;
+                        for (int k = 0; k < 16; k++)
+                            residual[256 * i + 16 * j + k] -= ab * f[t + 32 + k];
+                    }
                 }
-                ranks[a] = basis.Count;
-                // Projecting the residual modulo the pair span can only lower its rank.
-                if (e.Defects[a] > ranks[a]) throw new InvalidDataException("Defect exceeds residual rank");
             }
-            return e with { Factors = (byte[])e.Factors.Clone(), Support = support, ResidualRanks = ranks };
+            for (int i = 0; i < residual.Length; i++) residual[i] = Mod(residual[i], p);
+            int[] support = Sparse(residual);
+            if (errors.HasValue && support.Length != errors) throw new InvalidDataException("Discovery Hamming mismatch");
+
+            int[] ranks = new int[3];
+            Span<int> rows = stackalloc int[4096];
+            Span<int> pivots = stackalloc int[256];
+            for (int a = 0; a < 3; a++)
+            {
+                rows.Clear();
+                pivots.Fill(-1);
+                foreach (int item in support)
+                {
+                    int id = item >> 8;
+                    int rotated = a == 0 ? id : a == 1 ? (id << 4 & 4095) | id >> 8 : (id << 8 & 4095) | id >> 4;
+                    rows[rotated] = item & 255;
+                }
+                for (int i = 0; i < 4096; i += 256)
+                {
+                    for (int j = 0; j < 256; j++)
+                    {
+                        int v = rows[i + j];
+                        if (v == 0) continue;
+                        int b = pivots[j];
+                        if (b < 0)
+                        {
+                            int inv = Reciprocal(v, p);
+                            for (int k = j + 1; k < 256; k++) rows[i + k] = rows[i + k] * inv % p;
+                            pivots[j] = i;
+                            ranks[a]++;
+                            break;
+                        }
+                        for (int k = j + 1; k < 256; k++)
+                            rows[i + k] = (rows[i + k] + (p - v) * rows[b + k]) % p;
+                    }
+                }
+                if (defects.Length != 0 && defects[a] > ranks[a]) throw new InvalidDataException("Defect exceeds residual rank");
+            }
+            return new(f, support.Length, defects, support, ranks);
         }
 
-        // Candidate buffers are shared by the six populations and excluded from JSON.
-        private readonly byte[][][] buffers = [[], []];
+        // The first rotation is also the proposal store. Only survivors need a copy.
         private byte[] input = [];
         private int[] scores = [];
+        private int[] hashes = [];
+        private Span<byte> Factors(int i, int size) => input.AsSpan(3 * i * size, size);
+
+        private int Prepare(Population s, int count, Random rng)
+        {
+            int size = s.Rank * Width;
+            int pending = Math.Min(count, s.Pending.Count);
+            if (input.Length < 3 * count * size) input = GC.AllocateUninitializedArray<byte>(3 * count * 47 * Width);
+            if (scores.Length < 3 * count) scores = new int[3 * count];
+            var parents = s.Archive.Where(e => !e.Trap).ToArray();
+            var rewrites = new List<Entry>();
+            if (count > pending)
+            {
+                Entry source = s.Archive.Length > 0 && s.Steps % 4 == 0
+                    ? s.Archive[0] : Parent(s, parents, rng);
+                Rewrites(s, source, rng, rewrites, Math.Min(32, count - pending));
+            }
+            if (hashes.Length < count) hashes = new int[count];
+            if (count < 2048)
+                Generate(s, parents, rewrites, pending, 0, count, rng);
+            else
+            {
+                // Fixed ranges and independent RNGs keep proposals deterministic.
+                // Workers share immutable parents and own their move counters.
+                const int workers = 4;
+                int seed = rng.Next();
+                var local = new Population[workers];
+                Parallel.For(0, workers, w =>
+                {
+                    var bank = local[w] = new(s.P, s.Rank) { Archive = s.Archive, Pending = s.Pending };
+                    Generate(bank, parents, rewrites, pending, count * w / workers, count * (w + 1) / workers,
+                        new Random(unchecked(seed + 1640531527 * w)));
+                });
+                foreach (var bank in local)
+                {
+                    s.Checks += bank.Checks;
+                    s.Recodes += bank.Recodes;
+                    s.PairMoves += bank.PairMoves;
+                    s.SupportMoves += bank.SupportMoves;
+                    s.Crossovers += bank.Crossovers;
+                    s.CrossoverBoxes += bank.CrossoverBoxes;
+                    s.RewriteChildren += bank.RewriteChildren;
+                    s.TrapBypasses += bank.TrapBypasses;
+                }
+            }
+            return pending;
+        }
+
+        private void Generate(Population s, Entry[] parents, List<Entry> rewrites, int pending,
+            int begin, int end, Random rng)
+        {
+            int size = s.Rank * Width;
+            for (int i = begin; i < end; i++)
+            {
+                int lane = i - pending - rewrites.Count;
+                var dst = input.AsSpan(3 * i * size, 3 * size);
+                if (i < pending) s.Pending[i].Factors.CopyTo(dst);
+                else if (lane < 0) rewrites[i - pending].Factors.CopyTo(dst);
+                else Evolve(s, parents, rewrites, dst[..size], lane, rng);
+
+                hashes[i] = FactorComparer.Hash(dst[..size]);
+                // ABC, BCA and CAB use the native kernel's existing strided layout.
+                var legs = MemoryMarshal.Cast<byte, Vector128<byte>>(dst);
+                int n = size / 16;
+                for (int j = 0; j < n; j += 3)
+                {
+                    legs[n + j] = legs[2 * n + j + 2] = legs[j + 1];
+                    legs[n + j + 1] = legs[2 * n + j] = legs[j + 2];
+                    legs[n + j + 2] = legs[2 * n + j + 1] = legs[j];
+                }
+            }
+        }
 
         public int[]? Step(int p, int rank, int seed, int count)
         {
             var s = Pool(p, rank);
             if (count is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(count));
-            int size = rank * Width;
             if (s.Archive.Length == 0 && s.Pending.Count == 0)
-                Seed(Array.ConvertAll(CutSeeds()[0].Terms[..size], v => v == 2 ? -1 : v), p);
+                Seed(Array.ConvertAll(CutSeeds()[0].Terms[..(rank * Width)], v => v == 2 ? -1 : v), p);
             var rng = new Random(seed);
-            int pending = Math.Min(count, s.Pending.Count);
-            ref byte[][] proposals = ref buffers[rank - 46];
-            if (proposals.Length < count) Array.Resize(ref proposals, count);
-            if (input.Length < 3 * count * size) input = new byte[3 * count * 47 * Width];
-            if (scores.Length < 3 * count) scores = new int[3 * count];
-
-            for (int i = 0; i < count; i++)
-            {
-                // Each rotation places one of A,B,C first for the free-leg kernel.
-                byte[] f = proposals[i] ??= new byte[size];
-                if (i < pending) s.Pending[i].Factors.CopyTo(f, 0);
-                else Evolve(s, f, i - pending, rng);
-                Span<byte> dst = input.AsSpan(3 * i * size, 3 * size);
-                f.CopyTo(dst);
-                for (int t = 0; t < size; t += Width)
-                {
-                    f.AsSpan(t + 16, 32).CopyTo(dst[(size + t)..]);
-                    f.AsSpan(t, 16).CopyTo(dst[(size + t + 32)..]);
-                    f.AsSpan(t + 32, 16).CopyTo(dst[(2 * size + t)..]);
-                    f.AsSpan(t, 32).CopyTo(dst[(2 * size + t + 16)..]);
-                }
-            }
-
+            int pending = Prepare(s, count, rng);
             float ms;
             fixed (byte* x = input)
             fixed (int* z = scores)
@@ -161,26 +271,7 @@ internal static unsafe partial class RankGpu
                 int rc = Discover(p, rank, rank, 0, 0, 3 * count, 1, 0, (sbyte*)x, null, z, out ms);
                 if (rc != 0) throw new InvalidOperationException($"Discovery GPU error {rc}");
             }
-
-            var pool = new List<Entry>(count + s.Archive.Length);
-            pool.AddRange(s.Archive);
-            int[]? hit = null;
-            for (int i = 0; i < count; i++)
-            {
-                int errors = scores[3 * i] >> 5;
-                var d = new int[3];
-                for (int a = 0; a < 3; a++)
-                {
-                    int score = scores[3 * i + a];
-                    d[a] = score & 31;
-                    if ((uint)errors > 4096 || score >> 5 != errors || d[a] > Math.Min(16, errors))
-                        throw new InvalidDataException("Inconsistent discovery scores");
-                }
-                var e = new Entry(proposals[i], errors, d, [], []);
-                if (e.Minimum == 0 && hit == null) hit = Complete(e, p, rng);
-                pool.Add(e);
-            }
-            s.Archive = Select(s, pool, rng);
+            var hit = Select(s, count, rng);
             s.Pending.RemoveRange(0, pending);
             s.Steps++;
             s.Proposals += count;
@@ -204,68 +295,139 @@ internal static unsafe partial class RankGpu
             return x;
         }
 
-        private sealed class FactorComparer : IEqualityComparer<byte[]>
+        private readonly record struct Score(int Id, int Errors, int A, int B, int C, int Tie)
         {
-            public bool Equals(byte[]? x, byte[]? y) => x.AsSpan().SequenceEqual(y);
-            public int GetHashCode(byte[] x)
+            internal int Minimum => Math.Min(A, Math.Min(B, C));
+            internal int Total => A + B + C;
+        }
+
+        // Compare the full factor bytes on a hash collision. Negative ids address
+        // the immutable archive, nonnegative ids address the current input.
+        private sealed class FactorComparer(LiveDefect owner) : IEqualityComparer<int>
+        {
+            public Population Bank = null!;
+            public ReadOnlySpan<byte> Get(int i) => i < 0 ? Bank.Archive[~i].Factors : owner.Factors(i, Bank.Rank * Width);
+            public bool Equals(int x, int y) => Get(x).SequenceEqual(Get(y));
+            public int GetHashCode(int id) => id < 0 ? Hash(Get(id)) : owner.hashes[id];
+            internal static int Hash(ReadOnlySpan<byte> bytes)
             {
-                var hash = new HashCode();
-                hash.AddBytes(x);
-                return hash.ToHashCode();
+                var hash = Vector256<uint>.Zero;
+                var multiplier = Vector256.Create(16777619u);
+                foreach (var block in MemoryMarshal.Cast<byte, Vector256<uint>>(bytes))
+                    hash = (hash ^ block) * multiplier;
+                if (bytes.Length % 32 != 0)
+                    hash ^= MemoryMarshal.Read<Vector256<uint>>(bytes[^32..]);
+                return hash.GetHashCode();
             }
         }
 
-        private static Entry[] Select(Population s, List<Entry> pool, Random rng)
-        {
-            // Keep both Pareto fronts, including their endpoints. Within equal scores
-            // vary the survivors so neutral changes can accumulate across batches.
-            var unique = pool.DistinctBy(e => e.Factors, new FactorComparer()).ToArray();
-            s.Duplicates += pool.Count - unique.Length;
-            rng.Shuffle(unique);
-            var keep = new HashSet<Entry>();
-            void Front(Func<Entry, int> defect)
-            {
-                int errors = int.MaxValue;
-                foreach (var e in unique.OrderBy(defect).ThenBy(e => e.Errors))
-                    if (e.Errors < errors)
-                    {
-                        errors = e.Errors;
-                        keep.Add(e);
-                    }
-            }
-            Front(e => e.Minimum);
-            Front(e => e.Total);
-            keep.UnionWith(unique.OrderBy(e => e.Errors).ThenBy(e => e.Total).Take(8));
-            for (int a = 0; a < 3; a++)
-                keep.UnionWith(unique.OrderBy(e => e.Defects[a]).ThenBy(e => e.Errors).Take(4));
-            // Keep a few new intermediates even if their scores are dominated.
-            keep.UnionWith(unique.Where(e => e.ResidualRanks.Length == 0).Take(4));
+        private FactorComparer? comparer;
+        private HashSet<int>? seen;
 
-            var next = keep.OrderBy(e => e.Errors).ThenBy(e => e.Total).ToArray();
-            for (int i = 0; i < next.Length; i++)
+        private static void Insert(Span<Score> top, Score next, int axis)
+        {
+            static int Key(Score v, int axis) => axis switch
             {
-                if (next[i].ResidualRanks.Length != 0) continue;
-                next[i] = Inspect(next[i], s.P);
-                s.Checks++;
-                s.Admitted++;
+                0 => v.A * 4097 + v.Errors,
+                1 => v.B * 4097 + v.Errors,
+                2 => v.C * 4097 + v.Errors,
+                3 => v.Errors * 49 + v.Total,
+                _ => v.Tie
+            };
+            int key = Key(next, axis);
+            for (int j = top.Length - 1; j >= 0; j--)
+            {
+                var old = top[j];
+                if (old.Errors >= 0 && (Key(old, axis) < key || Key(old, axis) == key && old.Tie <= next.Tie)) break;
+                if (j + 1 < top.Length) top[j + 1] = old;
+                top[j] = next;
             }
-            return next;
         }
 
-        private static Entry Parent(Population s, Random rng)
+        private int[]? Select(Population s, int count, Random rng)
         {
-            if (s.Archive.Length == 0 || s.Pending.Count > 0 && rng.Next(4) == 0)
-                return s.Pending[rng.Next(s.Pending.Count)];
-            return s.Archive[rng.Next(4) == 0 ? 0 : rng.Next(s.Archive.Length)];
+            comparer ??= new(this);
+            seen ??= new(comparer);
+            seen.Clear();
+            comparer.Bank = s;
+            seen.EnsureCapacity(count + s.Archive.Length);
+            // One winner per possible defect suffices to reconstruct both fronts.
+            const int sum = 17, hamming = sum + 49, legs = hamming + 8, fresh = legs + 12, diverse = fresh + 6;
+            Span<Score> bins = stackalloc Score[diverse + 4];
+            bins.Fill(new(0, -1, 0, 0, 0, 0));
+            int[]? hit = null;
+            for (int i = -s.Archive.Length; i < count; i++)
+            {
+                Score v;
+                if (i < 0)
+                {
+                    var e = s.Archive[~i];
+                    v = new(i, e.Errors, e.Defects[0], e.Defects[1], e.Defects[2], rng.Next());
+                }
+                else
+                {
+                    int a = scores[3 * i], b = scores[3 * i + 1], c = scores[3 * i + 2];
+                    int errors = a >> 5;
+                    v = new(i, errors, a & 31, b & 31, c & 31, rng.Next());
+                    if ((uint)errors > 4096 || b >> 5 != errors || c >> 5 != errors ||
+                        Math.Max(v.A, Math.Max(v.B, v.C)) > Math.Min(16, errors))
+                        throw new InvalidDataException("Inconsistent discovery scores");
+                    if (v.Minimum == 0 && hit == null)
+                        hit = Complete(new(comparer.Get(i).ToArray(), errors, [v.A, v.B, v.C], [], []), s.P, rng);
+                }
+                if (!seen.Add(i)) { s.Duplicates++; continue; }
+                Insert(bins.Slice(v.Minimum, 1), v, 3);
+                Insert(bins.Slice(sum + v.Total, 1), v, 3);
+                Insert(bins.Slice(hamming, 8), v, 3);
+                for (int axis = 0; axis < 3; axis++) Insert(bins.Slice(legs + 4 * axis, 4), v, axis);
+                if (i >= 0) Insert(bins.Slice(fresh, 6), v, 4);
+                // A projected defect above one certifies a nontrivial residual.
+                if (v.A > 1 || v.B > 1 || v.C > 1) Insert(bins[diverse..], v, 3);
+            }
+
+            var next = new List<Entry>();
+            var kept = new HashSet<int>();
+            int best = int.MaxValue;
+            for (int j = 0; j < bins.Length; j++)
+            {
+                if (j == sum) best = int.MaxValue;
+                var v = bins[j];
+                if (v.Errors < 0) continue;
+                if (j < hamming)
+                {
+                    if (v.Errors >= best) continue;
+                    best = v.Errors;
+                }
+                if (!kept.Add(v.Id)) continue;
+                if (v.Id < 0) next.Add(s.Archive[~v.Id]);
+                else
+                {
+                    next.Add(Inspect(comparer.Get(v.Id).ToArray(), v.Errors, [v.A, v.B, v.C], s.P));
+                    s.Admitted++;
+                    s.Checks++;
+                }
+            }
+            var alternate = s.Archive.FirstOrDefault(e => !e.Trap);
+            if (alternate != null && !next.Any(e => !e.Trap && e.Errors <= alternate.Errors))
+                next.Add(alternate);
+            s.Archive = next.OrderBy(e => e.Errors).ThenBy(e => e.Total).ToArray();
+            return hit;
         }
 
-        private static void Evolve(Population s, byte[] f, int lane, Random rng)
+        private static Entry Parent(Population s, Entry[] parents, Random rng)
         {
-            var parent = Parent(s, rng);
+            var pick = s.Archive.Length == 0 || s.Pending.Count > 0 && rng.Next(4) == 0
+                ? s.Pending[rng.Next(s.Pending.Count)]
+                : s.Archive[rng.Next(4) == 0 ? 0 : rng.Next(s.Archive.Length)];
+            if (!pick.Trap || parents.Length == 0 || rng.Next(16) == 0) return pick;
+            s.TrapBypasses++;
+            return parents[rng.Next(4) == 0 ? 0 : rng.Next(parents.Length)];
+        }
+
+        private static void Evolve(Population s, Entry[] parents, List<Entry> rewrites, Span<byte> f, int lane, Random rng)
+        {
+            var parent = Parent(s, parents, rng);
             int p = s.P;
-            parent.Factors.CopyTo(f, 0);
-            // Recode a small number of whole legs with randomized pivot rows.
-            // CPU elimination also checks the archived GPU defect for that leg.
             if (lane < 6)
             {
                 int axis = lane % 3;
@@ -282,49 +444,69 @@ internal static unsafe partial class RankGpu
                 if (HasProducts(x))
                 {
                     for (int i = 0; i < x.Length; i++) f[i] = (byte)x[i];
-                    if (!f.AsSpan().SequenceEqual(parent.Factors)) return;
+                    if (!f.SequenceEqual(parent.Factors)) return;
                 }
-                parent.Factors.CopyTo(f, 0);
             }
+            else if (rewrites.Count > 0 && lane % 4 == 0)
+            {
+                parent = rewrites[rng.Next(rewrites.Count)];
+                s.RewriteChildren++;
+            }
+            parent.Factors.CopyTo(f);
             if (lane % 5 == 0 && parent.Support.Length != 0 &&
                 Pair(f, parent.Support[rng.Next(parent.Support.Length)], p, rng))
             {
                 s.PairMoves++;
                 return;
             }
+
             int leg = 16 * rng.Next(3), a = Width * rng.Next(s.Rank) + leg;
             int b = (a + Width * rng.Next(1, s.Rank)) % f.Length;
+            // Even a parent without a box can acquire one by copying a leg.
+            // Only the crossover changes the tensor. Count these separately
+            // from exact exchanges on the original parent.
+            if (lane % 16 == 7 && !f.Slice(a, 16).SequenceEqual(f.Slice(b, 16)))
+            {
+                f.Slice(a, 16).CopyTo(f.Slice(b, 16));
+                if (Shear(f, a - leg, b - leg, leg / 16, 1, p, rng.Next(1, p)))
+                {
+                    s.Crossovers++;
+                    s.CrossoverBoxes++;
+                    return;
+                }
+                parent.Factors.CopyTo(f);
+            }
             int delta = rng.Next(2) == 0 ? 1 : p - 1;
             switch (rng.Next(7))
             {
                 case 0:
                 case 1:
-                    var donor = Parent(s, rng);
+                    var donor = Parent(s, parents, rng);
                     int width = rng.Next(2) == 0 ? Width : 16;
                     if (width == Width) { a -= leg; b -= leg; }
                     int source = rng.Next(2) == 0 ? a : b;
-                    if (!donor.Factors.AsSpan(source, width).SequenceEqual(f.AsSpan(a, width)))
+                    if (!donor.Factors.AsSpan(source, width).SequenceEqual(f.Slice(a, width)))
                     {
-                        donor.Factors.AsSpan(source, width).CopyTo(f.AsSpan(a));
+                        donor.Factors.AsSpan(source, width).CopyTo(f.Slice(a));
                         s.Crossovers++;
                         return;
                     }
                     break;
                 case 2:
                     for (int i = 0; i < 16; i++) f[a + i] = (byte)((f[a + i] + delta * f[b + i]) % p);
-                    if (f.AsSpan(a, 16).ContainsAnyExcept((byte)0)) return;
-                    parent.Factors.AsSpan(a, 16).CopyTo(f.AsSpan(a));
+                    if (f.Slice(a, 16).ContainsAnyExcept((byte)0)) return;
+                    parent.Factors.AsSpan(a, 16).CopyTo(f.Slice(a));
                     break;
                 case 3:
                     int pos = a + rng.Next(16);
                     byte old = f[pos];
                     f[pos] = (byte)((old + delta) % p);
-                    if (f.AsSpan(a, 16).ContainsAnyExcept((byte)0)) return;
+                    if (f.Slice(a, 16).ContainsAnyExcept((byte)0)) return;
                     f[pos] = old;
                     break;
             }
             // Insert, delete or move support, including in one-sparse factors.
-            Span<byte> row = f.AsSpan(a, 16);
+            Span<byte> row = f.Slice(a, 16);
             int index = rng.Next(16);
             if (row[index] == 0) row[index] = (byte)delta;
             else
@@ -339,7 +521,7 @@ internal static unsafe partial class RankGpu
 
         // Change two products on one slice so their combined update repairs a
         // sampled bad coordinate. For invisible pivots use a bilinear cross term.
-        private static bool Pair(byte[] f, int packed, int p, Random rng)
+        private static bool Pair(Span<byte> f, int packed, int p, Random rng)
         {
             int pivot = packed >> 8, error = packed & 255, rank = f.Length / Width;
             int first = rng.Next(3);

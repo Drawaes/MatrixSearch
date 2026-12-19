@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
 
+if (args is ["--worker"]) return LiveRepair.Serve();
+
 if (args.Length != 4 || !int.TryParse(args[2], out int seed) ||
     !int.TryParse(args[3], out int milliseconds) || milliseconds <= 0)
 {
@@ -41,7 +43,8 @@ static int[] Search(int[] best, Random rng, int budget)
     {
         // Keep the first pass close to the supplied mask on the larger cut starts.
         if (score <= 2 || rounds > 0)
-            (best, score) = ChangeBasis(tensor, best, score, rng, allowTie: rounds > 0);
+            (best, score) = Basis.Change(best, score, rng, 3, y => tensor.Verify(y, checkDomain: false),
+                allowTie: rounds > 0, signed: true);
 
         if (Remaining() <= 20) break;
         int width = score switch
@@ -118,39 +121,47 @@ static Template Patch(int[] target, int[] x, Random rng, int width)
 
 // For cyclically adjacent legs X,Y, replace X by X S^-1 and Y by S Y.
 // This preserves tr(ABC) and can concentrate a sparse residual in fewer cells.
-static (int[], int) ChangeBasis(Template tensor, int[] x, int score, Random rng, bool allowTie)
+internal static class Basis
 {
-    int[] best = x;
-    int ties = 0;
-    int support = x.Count(v => v != 0);
-    var trial = new int[x.Length];
-    for (int leg = 0; leg < 3; ++leg)
-    for (int i = 0; i < 4; ++i)
-    for (int j = 0; j < 4; ++j)
-    for (int sign = -1; sign <= 1; sign += 2)
+    public static (int[], int) Change(int[] x, int score, Random rng, int p, Func<int[], int> errors,
+        bool allowTie = false, bool signed = false)
     {
-        if (i == j) continue;
-        x.CopyTo(trial, 0);
-        for (int t = 0; t < x.Length; t += 48)
-        for (int k = 0; k < 4; ++k)
+        int[] best = x;
+        int ties = 0;
+        int support = x.Count(v => v != 0);
+        var trial = new int[x.Length];
+        for (int leg = 0; leg < 3; ++leg)
+        for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+        for (int sign = -p / 2; sign <= p / 2; sign++)
         {
-            int row = t + leg * 16 + k;
-            int col = t + (leg + 2) % 3 * 16 + k * 4;
-            trial[row + 4 * i] = Reduce(x[row + 4 * i] + sign * x[row + 4 * j]);
-            trial[col + j] = Reduce(x[col + j] - sign * x[col + i]);
+            if (i == j || sign == 0) continue;
+            x.CopyTo(trial, 0);
+            for (int t = 0; t < x.Length; t += 48)
+            for (int k = 0; k < 4; ++k)
+            {
+                int row = t + leg * 16 + k;
+                int col = t + (leg + 2) % 3 * 16 + k * 4;
+                trial[row + 4 * i] = Reduce(x[row + 4 * i] + sign * x[row + 4 * j]);
+                trial[col + j] = Reduce(x[col + j] - sign * x[col + i]);
+            }
+            int next = errors(trial);
+            if (next > score) continue;
+            // Keep tied perturbations sparse for subsequent masked solves.
+            if (next == score)
+            {
+                if (!allowTie || trial.Count(v => v != 0) > support || rng.Next(++ties) != 0) continue;
+            }
+            else ties = 1;
+            score = next;
+            best = (int[])trial.Clone();
         }
-        int next = tensor.Verify(trial, checkDomain: false);
-        if (next > score) continue;
-        // Keep tied perturbations sparse for subsequent masked solves.
-        if (next == score)
-        {
-            if (!allowTie || trial.Count(v => v != 0) > support || rng.Next(++ties) != 0) continue;
-        }
-        else ties = 1;
-        score = next;
-        best = (int[])trial.Clone();
-    }
-    return (best, score);
+        return (best, score);
 
-    static int Reduce(int v) => v switch { 2 => -1, -2 => 1, _ => v };
+        int Reduce(int v)
+        {
+            int r = (v % p + p) % p;
+            return signed && r > p / 2 ? r - p : r;
+        }
+    }
 }

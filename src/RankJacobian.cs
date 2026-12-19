@@ -488,13 +488,15 @@ internal static unsafe partial class RankGpu
             else
                 ProjectLeg(best, progress.Jacobian, round, results);
         }
-        int passes = best.Loss <= Near ? 8 : 3;
+        bool escalate = best.Loss <= Near && NormRatio(best.Factors) <= 4096;
+        int passes = escalate ? 8 : 3;
         for (int pass = 0; pass < passes; pass++)
         {
-            Parallel.ForEach(jobs.Where(j => j.Active), Prepare);
-            Job[] active = jobs.Where(j => j.Active).ToArray();
+            Job[] eligible = jobs.Where(j => j.Active && (!escalate || NormRatio(j.Current.Factors)<=4096)).ToArray();
+            Parallel.ForEach(eligible, Prepare);
+            Job[] active = eligible.Where(j => j.Active).ToArray();
             if (active.Length == 0) break;
-            milliseconds += SolveJobs(active, best.Loss <= Near ? 96 : 48);
+            milliseconds += SolveJobs(active, escalate ? 96 : 48);
             progress.JacobianBatches++;
             Parallel.ForEach(active, job =>
             {

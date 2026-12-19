@@ -121,13 +121,15 @@ internal static unsafe partial class RankGpu
         return y;
     }
 
-    private static int[]? LiftField(int[] residues, int p, out int power, ConstraintPool? pool = null)
+    private static int[]? LiftField(int[] residues, int p, out int power, ConstraintPool? pool = null, bool fromMod4 = false)
     {
         power = 0;
-        if (!HasProducts(residues) || FieldResidual(residues, p).Any(error => error != 0)) return null;
+        if (fromMod4 && p != 2) throw new ArgumentException("Expected a binary lift");
+        int initial = fromMod4 ? 4 : p;
+        if (!HasProducts(residues) || FieldResidual(residues, initial).Any(error => error != 0)) return null;
         // Try the zero-free-variable path first. Then revisit early choices before deep ones.
         Queue<(int[] X, int M, int Depth)> pending = new();
-        pending.Enqueue((residues, p, 1));
+        pending.Enqueue((residues, initial, fromMod4 ? 2 : 1));
         int left = 48;
         (int[] X,int M,int Depth)? deep=null;
         while (pending.TryDequeue(out var branch) && left > 0)

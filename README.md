@@ -14,7 +14,9 @@ The primary goal is to multiply two arbitrary 4×4 matrices using **47 or fewer 
 
 The [discovery benchmarks](results/discovery-audit/Report.md) cover exact GPU walks, finite-field projection, numerical optimization, symmetry, solver and learned-search tests. The [reproduction guide](tools/Discovery/README.md) lists their controls and limits.
 
-The [live portfolio](docs/rank-search.md#live-portfolio) runs the selected methods in the production worker. It focuses on ranks 47 and 46 and retains separate numerical, bounded and finite-field candidates. The [binary exchange family](results/discovery-audit/Report.md#binary-exchange-family) contains 47 alternate decompositions of the binary target. All fail the first lifting condition with their current reductions.
+The [live portfolio](docs/rank-search.md#live-portfolio) focuses on ranks 47 and 46. The worker targets 54% of CUDA event time for projective walks and finite-field search, 34% for regularized numerical and symmetry optimization, and 12% for ALS seeds. CPU tasks run real and complex variable projection, modular symmetry search and CP-SAT repair. Use `live.scheduler.leaders` in `status.json` to compare fits at the same norm limit. Unrestricted historical fits can involve large cancelling terms.
+
+The [binary exchange family](results/discovery-audit/Report.md#binary-exchange-family) contains 47 alternate decompositions of the binary target. All fail the first lifting condition with their current reductions. The search checks additional binary returns for a lift modulo 4 and feeds obstructed returns into repair windows. A binary identity alone leaves the rational question open.
 
 The [deployment checkpoint](results/deployment-20261219/status.json) contains 35,312,447 completed rounds. Its best numerical relative errors are 0.124636% at rank 47 and 0.235189% at rank 46. The sums of product norms are approximately 113,789 and 98,301 times the target norm. [Verification tests](results/deployment-20261219/release-verified.log) cover exact arithmetic, CPU and CUDA agreement, corruption detection and checkpoint recovery. The [run directory guide](docs/rank-search.md#live-portfolio) explains how to continue from the saved state.
 
@@ -54,7 +56,7 @@ $app = 'bin/Release/net10.0/MatrixSearch.dll'
 dotnet $app rank-gpu-test
 ```
 
-The test checks CPU and CUDA scores, recovers a damaged 48-product control, rejects corrupted coefficients and exercises archive recovery and checkpoint migration. It writes test results under `results/rank-gpu-test/`.
+The test checks CPU and CUDA scores, recovers a damaged 48-product control, rejects corrupted coefficients and exercises archive recovery and checkpoint migration. It writes test results under `results/rank-gpu-test/`. The [live route tests](docs/rank-search.md#live-route-tests) cover the six production search components separately.
 
 ## Run the GPU search
 
@@ -65,7 +67,7 @@ $app = 'bin/Release/net10.0/MatrixSearch.exe'
 & $app rank-campaign --live --days 1 --output results/live-new
 ```
 
-For continuation from a stopped or completed exploratory portfolio, add `--resume` and use the directory containing `checkpoint.json` and its matching `starts.sqlite`. Keep a copy of the directory if you need an immutable baseline. Use `--recover` to respect an interrupted campaign's existing deadline. The [live status fields](docs/rank-search.md#live-portfolio) distinguish discrete work from numerical starts. Directories matching `results/live-*/` are working data outside the committed research snapshot.
+To give a stopped or completed exploratory portfolio a new duration, add `--resume` and use the directory containing `checkpoint.json` and its matching `starts.sqlite`. To preserve the deadline after an orderly stop, remove the stop marker and specify `--resume --keep-deadline` without a duration. After a crash use `--recover`. The [live status fields](docs/rank-search.md#status-and-verification) distinguish discrete work from numerical starts. Directories matching `results/live-*/` are working data outside the committed research snapshot.
 
 Use a new or empty output directory. These commands start a short run and then continue it for one additional round. Use `--minutes 15` in place of `--rounds 1` for a timed run.
 
@@ -79,6 +81,7 @@ The default `rank-gpu` portfolio targets 47 down to 34 products. It uses seed `2
 
 | Option | Behavior |
 |---|---|
+| `--live` | Runs the [live scheduler](docs/rank-search.md#scheduling-and-recovery) with its own batch sizes. Requires the exploratory portfolio. Use a separate directory for `--core` or dedicated symmetry trials. |
 | `--core` | Adds the [15-product residual search](docs/rank-search.md#fifteen-product-core-search) and related full-formula experiments to the exploratory portfolio. One route fixes 32 products and tries to replace the remaining 16 with 15. |
 | `--rank 47` or `--rank 45-47` | Selects specific targets instead of the portfolio. Omit `--core`. The solver also accepts 48 as a control. |
 | `--explore off` | Disables the exploratory strategies for a comparison run. Omit `--core` because it requires exploration. |

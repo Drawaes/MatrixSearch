@@ -30,6 +30,8 @@ internal static unsafe partial class RankGpu
         public long Meta { get; set; }
         public long Sampled { get; set; }
         public long Scored { get; set; }
+        public long Segments { get; set; }
+        public long Reinforced { get; set; }
         public long Known { get; set; }
         public long Repeats { get; set; }
         public int Minimum { get; set; } = 65;
@@ -38,7 +40,7 @@ internal static unsafe partial class RankGpu
         public object Summary() => new
         {
             Batches, Walks, Flips, Splits, Merges, Rejected, KernelMs, Sandwiches, Exchanges, Aligned,
-            Meta, Sampled, Scored, Minimum, Known, Repeats, Novel = Hits.Count, Pending = Pending.Count,
+            Meta, Sampled, Scored, Segments, Reinforced, Minimum, Known, Repeats, Novel = Hits.Count, Pending = Pending.Count,
             Routes = Routes.Select((route, i) => new
             {
                 route.P, route.Rank, Visits = Visits[i],
@@ -132,48 +134,82 @@ internal static unsafe partial class RankGpu
             return true;
         }
 
-        private void Feedback(int route, int[][] seeds, int den, int count, sbyte[] output, int[] stats, Random random)
+        [LibraryImport("matrix_discovery", EntryPoint = "discover_walk")]
+        private static partial int DiscoverWalk(int p, int rank, int limit, int steps, int mode, int count,
+            int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Stats
+        {
+            public int Rank, Flips, Splits, Merges, Rejected, Minimum, Known, Hit, Start;
+        }
+
+        private static readonly Lazy<ulong[]> DeviceKnown = new(PackKnown);
+
+        private static ulong[] PackKnown()
+        {
+            var rows = new ulong[48 * 48];
+            for (int i = 0; i < 48; i++)
+            {
+                var terms = RankBinary.Pack(Binary.Value[i]);
+                if (terms.Distinct().Count() != 47) throw new InvalidDataException("Duplicate binary term");
+                uint hash = 0;
+                foreach (ulong term in terms) hash = unchecked(hash + (uint)term + (uint)(term >> 32));
+                rows[i * 48] = hash;
+                terms.CopyTo(rows, i * 48 + 1);
+            }
+            return rows;
+        }
+
+        // Sample the lowest ranks in 16 buckets plus 16 evenly spaced walks.
+        // Score binary candidates before selecting the next segment's parents.
+        private Parent? Feedback(int route, int[][] seeds, int den, sbyte[] output, Stats[] stats, int[] index)
         {
             int p = Routes[route].P;
             var pool = Pools[route];
             var seen = seeds.Select(f => Key(Pack(f), p)).ToHashSet();
             foreach (var parent in pool) seen.Add(Key(MemoryMarshal.Cast<byte, sbyte>(parent.Data), p));
             var fresh = new List<Parent>();
-            // Sample low ranks and a spread across the batch, even when
-            // short binary returns dominate the low end of the histogram.
-            var eligible = Enumerable.Range(0, count).Where(i => stats[5 * i] > 47).ToArray();
-            random.Shuffle(eligible);
-            foreach (int i in eligible.OrderBy(i => stats[5 * i]).Take(12).Concat(eligible.Take(12)).Distinct())
+            for (int slot = 0; slot < 32; slot++)
             {
-                var data = output.AsSpan(i * 64 * Width, stats[i * 5] * Width);
+                int id = index[slot + 1];
+                if (id < 0) continue;
+                var data = output.AsSpan(slot * 64 * Width, stats[id].Rank * Width);
                 string key = Key(data, p);
                 if (!seen.Add(key) || !Remember(key, p, den)) continue;
                 int[] f = Expand(data);
                 Verify(f, p, den);
-                fresh.Add(new Parent(MemoryMarshal.AsBytes(data).ToArray(), Changed(seeds[i % seeds.Length], f), null));
+                fresh.Add(new Parent(MemoryMarshal.AsBytes(data).ToArray(), Changed(seeds[id % seeds.Length], f), null));
                 Sampled++;
             }
-            if (fresh.Count == 0) return;
-            // The mod-4 score depends on the row order and temporary rank.
-            // Keep a low-rank and a diverse restart independently of it.
+            if (fresh.Count == 0) return null;
             var low = fresh.OrderBy(x => x.Data.Length).ThenByDescending(x => x.Changed).First();
             var far = fresh.MaxBy(x => x.Changed)!;
-            var next = new List<Parent> { low, far };
-            if (p == 2)
+            if (p != 2)
             {
-                var scored = new List<Parent>();
-                foreach (var parent in next.Distinct())
-                {
-                    int[] f = Expand(MemoryMarshal.Cast<byte, sbyte>(parent.Data));
-                    int failures = RankBinary.Obstructions(f, 4, out _, out _);
-                    scored.Add(parent with { Failures = failures });
-                    Scored++;
-                }
-                var best = scored.Concat(pool.Where(x => x.Failures.HasValue))
-                    .OrderBy(x => x.Failures).ThenBy(x => x.Data.Length).First();
-                next = [best, .. scored];
+                Pools[route] = [.. new[] { low, far }.Distinct()];
+                return low;
             }
-            Pools[route] = next.Distinct().ToList();
+
+            // Compare a mix of low-rank and diverse samples. Only a zero
+            // obstruction count is independent of the elimination order.
+            var candidates = fresh.OrderBy(x => x.Data.Length).Take(4)
+                .Concat(fresh.OrderByDescending(x => x.Changed)).Distinct().Take(8).ToArray();
+            Parallel.For(0, candidates.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
+            {
+                var parent = candidates[i];
+                int[] f = Expand(MemoryMarshal.Cast<byte, sbyte>(parent.Data));
+                int failures = RankBinary.Obstructions(f, 4, out _, out _);
+                candidates[i] = parent with { Failures = failures };
+            });
+            Scored += candidates.Length;
+            var winner = candidates.OrderBy(x => x.Failures).ThenBy(x => x.Data.Length).First();
+            var best = pool.Where(x => x.Failures.HasValue).Append(winner)
+                .OrderBy(x => x.Failures).ThenBy(x => x.Data.Length).First();
+            low = candidates.MinBy(x => x.Data.Length)!;
+            far = candidates.MaxBy(x => x.Changed)!;
+            Pools[route] = [.. new[] { best, winner, low, far }.Distinct()];
+            return winner;
         }
 
         public int[]? Step(int seed, int count, out int p)
@@ -211,44 +247,74 @@ internal static unsafe partial class RankGpu
             }
             else seeds = Fresh(p, rank, count, visit / 3, random);
             int n = seeds[0].Length / Width;
-            int limit = Math.Max(n, random.Next(3) == 0 ? n + 1 : 54);
-            limit = Math.Min(limit, 64);
-            int steps = limit <= 50 ? 96 : 192;
-            var input = new sbyte[seeds.Length * n * Width];
+            int limit = Math.Min(64, random.Next(3) == 0 ? n + 1 : Math.Max(n, 54));
+            var initial = new sbyte[seeds.Length * n * Width];
             for (int i = 0; i < seeds.Length; i++)
             {
                 Verify(seeds[i], p, den);
-                Pack(seeds[i]).CopyTo(input, i * n * Width);
+                Pack(seeds[i]).CopyTo(initial, i * n * Width);
             }
-            var output = ArrayPool<sbyte>.Shared.Rent(count * 64 * Width);
-            var stats = new int[count * 5];
+            var output = ArrayPool<sbyte>.Shared.Rent((count + 32) * 64 * Width);
+            var stats = ArrayPool<Stats>.Shared.Rent(count);
+            var index = ArrayPool<int>.Shared.Rent(count + 33);
             try
             {
-                fixed (sbyte* x = input, y = output)
-                fixed (int* z = stats)
+                Parent? winner = null;
+                for (int segment = 0; segment < 4; segment++)
                 {
-                    int rc = Discover(p, n, limit, steps, 0, count, seeds.Length, (uint)random.Next(), x, y, z, out float ms);
-                    if (rc != 0) throw new InvalidOperationException($"GPU walk error {rc}");
-                    KernelMs += ms;
+                    // Three quarters continue uninterrupted. The remaining
+                    // quarter branch from the selected sum with independent RNGs.
+                    int mode = segment == 0 ? 1 : winner == null ? 2 : 3;
+                    int start = winner == null ? n : winner.Data.Length / Width;
+                    ReadOnlySpan<sbyte> input = winner == null ? initial : MemoryMarshal.Cast<byte, sbyte>(winner.Data);
+                    fixed (sbyte* x = input, y = output)
+                    fixed (Stats* z = stats)
+                    fixed (int* slots = index)
+                    fixed (ulong* known = p == 2 ? DeviceKnown.Value : null)
+                    {
+                        int rc = DiscoverWalk(p, start, limit, 1024, mode, count, winner == null ? seeds.Length : 1,
+                            (uint)random.Next(), x, y, z, out float ms, slots, known);
+                        if (rc != 0) throw new InvalidOperationException($"GPU walk error {rc}");
+                        KernelMs += ms;
+                    }
+                    Segments++;
+                    if (mode == 3) Reinforced += (count + 3) / 4;
+                    int hits = 0;
+                    for (int i = 0; i < count; i++)
+                    {
+                        ref readonly var s = ref stats[i];
+                        if (s.Rank < 2 || s.Rank > limit || s.Rank != s.Start + s.Splits - s.Merges ||
+                            s.Minimum > s.Rank || (s.Rank <= 47 && s.Hit == 0 && (p != 2 || s.Rank != 47)))
+                            throw new InvalidDataException("Walk rank accounting");
+                        Flips += s.Flips;
+                        Splits += s.Splits;
+                        Merges += s.Merges;
+                        Rejected += s.Rejected;
+                        Minimum = Math.Min(Minimum, s.Minimum);
+                        Known += s.Known;
+                        hits += s.Hit;
+                    }
+                    if (index[0] != hits || hits > count) throw new InvalidDataException("Walk hit count");
+                    for (int i = 0; i < hits; i++)
+                    {
+                        int id = index[33 + i];
+                        if ((uint)id >= count || stats[id].Hit != 1 || stats[id].Rank > 47)
+                            throw new InvalidDataException("Walk hit index");
+                        Inspect(output.AsSpan((32 + i) * 64 * Width, stats[id].Rank * Width), p, den);
+                        stats[id].Hit = 0;
+                    }
+                    winner = Feedback(route, seeds, den, output, stats, index);
                 }
-                for (int i = 0; i < count; i++)
-                {
-                    int j = 5 * i, k = stats[j];
-                    if (k < 2 || k > limit || k != n + stats[j + 2] - stats[j + 3])
-                        throw new InvalidDataException("Walk rank accounting");
-                    Flips += stats[j + 1];
-                    Splits += stats[j + 2];
-                    Merges += stats[j + 3];
-                    Rejected += stats[j + 4];
-                    Minimum = Math.Min(Minimum, k);
-                    if (k <= 47) Inspect(output.AsSpan(i * 64 * Width, k * Width), p, den);
-                }
-                Feedback(route, seeds, den, count, output, stats, random);
                 Walks += count;
                 Visits[route]++;
                 Batches++;
             }
-            finally { ArrayPool<sbyte>.Shared.Return(output); }
+            finally
+            {
+                ArrayPool<sbyte>.Shared.Return(output);
+                ArrayPool<Stats>.Shared.Return(stats);
+                ArrayPool<int>.Shared.Return(index);
+            }
         }
     }
 }

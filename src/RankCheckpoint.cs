@@ -40,7 +40,8 @@ internal static unsafe partial class RankGpu
         {
             if (pending.IsCompleted || final) pending.GetAwaiter().GetResult();
             if (!final && (!pending.IsCompleted ||
-                state.Seconds-lastTime<5 && (state.History?[0].Core!=null || state.Rounds-queued<8)))return;
+                (state.Live!=null ? lastTime>0 && state.Seconds-lastTime<45 :
+                state.Seconds-lastTime<5 && (state.History?[0].Core!=null || state.Rounds-queued<8))))return;
             // The CPU audit can finish after the last GPU round was queued.
             // A final snapshot must include its cursor and newly proven sizes.
             pending.GetAwaiter().GetResult();

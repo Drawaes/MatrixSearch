@@ -81,6 +81,7 @@ internal static unsafe partial class RankGpu
 
     private static int[]? Escalate(double[] factors, Progress progress)
     {
+        if (!(NormRatio(factors) <= 4096)) return null;
         progress.Escalations++;
         double[] normalized = new double[factors.Length];
         for (int start = 0; start < factors.Length; start += 16)
