@@ -32,6 +32,8 @@ internal static unsafe partial class RankGpu
             private bool attempted;
             internal int[] Hashes = [];
             internal int[] Scores = [];
+            internal Trial[] Trials = [];
+            internal TransitionPlan? Plan;
             internal readonly FactorComparer Comparer;
             internal readonly HashSet<int> Seen;
 
@@ -51,6 +53,7 @@ internal static unsafe partial class RankGpu
                 managed = GC.AllocateUninitializedArray<byte>(bytes);
                 Hashes = new int[count];
                 Scores = new int[3 * count];
+                Trials = new Trial[count];
                 capacity = bytes;
                 pages = null;
                 attempted = false;

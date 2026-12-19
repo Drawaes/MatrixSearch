@@ -2,8 +2,8 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    // A vertex represents a class of exact binary sums. An edge records a
-    // verified endpoint reached from a single known source, possibly many moves away.
+    // A vertex represents a class of exact binary sums. Next and edges
+    // record observations. Only replayed moves enter the witness index.
     private sealed partial class LiveQuotient
     {
         public sealed class Node

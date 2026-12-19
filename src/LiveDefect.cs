@@ -30,6 +30,13 @@ internal static unsafe partial class RankGpu
             public long Joint5 { get; set; }
             public long Joint6 { get; set; }
             public long JointGains { get; set; }
+            public Transition[] Transitions { get; set; } = [];
+            public long Directed { get; set; }
+            public long Replayed { get; set; }
+            public long Novel { get; set; }
+            public long TransitionGains { get; set; }
+            public long TransitionEscapes { get; set; }
+            public long TransitionBests { get; set; }
             public long WalkSamples { get; set; }
             public long WalkInvalid { get; set; }
             public long WalkRepeats { get; set; }
@@ -57,9 +64,12 @@ internal static unsafe partial class RankGpu
 
             void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
             {
-                // Older pending seeds have support but no flattening ranks.
+                // Older checkpoints can lack the ranks used by classification.
+                for (int i = 0; i < Archive.Length; i++)
+                    if (Archive[i].ResidualRanks is not { Length: 3 })
+                        Archive[i] = Inspect(Archive[i].Factors, Archive[i].Errors, Archive[i].Defects, P);
                 for (int i = 0; i < Pending.Count; i++)
-                    if (Pending[i].ResidualRanks.Length == 0)
+                    if (Pending[i].ResidualRanks is not { Length: 3 })
                         Pending[i] = Inspect(Pending[i].Factors, Pending[i].Errors, [], P);
             }
         }
@@ -100,6 +110,8 @@ internal static unsafe partial class RankGpu
             s.Seeds, s.Offers, Pending = s.Pending.Count, Size = s.Archive.Length,
             s.Recodes, s.PairMoves, s.SupportMoves, s.Crossovers, s.Duplicates, s.Admitted, s.Checks, s.Exact,
             s.JointTrials, s.Joint4, s.Joint5, s.Joint6, s.JointGains,
+            s.Directed, s.Replayed, s.Novel, s.TransitionGains, s.TransitionEscapes, s.TransitionBests,
+            Learning = TransitionSummary(s),
             s.WalkSamples, s.WalkInvalid, s.WalkRepeats, s.WalkFull, s.WalkDeletions, s.WalkEscapes, s.WalkSeedDuplicates,
             s.BoxMoves, s.TripleBoxes, s.CrossoverBoxes, s.CircuitTrials, s.CircuitClosures, s.CircuitProjections,
             s.RewriteChildren, s.TrapBypasses, RankOneResiduals = s.Archive.Count(e => e.Trap),
@@ -185,40 +197,57 @@ internal static unsafe partial class RankGpu
             if (errors.HasValue && support.Length != errors) throw new InvalidDataException("Discovery Hamming mismatch");
 
             int[] ranks = new int[3];
+            FlatteningRanks(support, p, ranks);
+            for (int a = 0; a < defects.Length; a++)
+                if (defects[a] > ranks[a]) throw new InvalidDataException("Defect exceeds residual rank");
+            return new(f, support.Length, defects, support, ranks);
+        }
+
+        // Sparse trials have few occupied columns. Removing empty columns
+        // preserves the ranks and avoids scanning three full flattenings.
+        private static void FlatteningRanks(ReadOnlySpan<int> support, int p, Span<int> ranks)
+        {
+            ranks.Clear();
+            if (support.IsEmpty) return;
+            int stride = Math.Min(256, support.Length);
             Span<int> rows = stackalloc int[4096];
             Span<int> pivots = stackalloc int[256];
+            Span<int> columns = stackalloc int[256];
+            int[] inverse = Inverses[p == 3 ? 0 : p == 5 ? 1 : 2];
             for (int a = 0; a < 3; a++)
             {
-                rows.Clear();
+                rows[..(16 * stride)].Clear();
                 pivots.Fill(-1);
+                columns.Fill(-1);
+                int width = 0;
                 foreach (int item in support)
                 {
                     int id = item >> 8;
                     int rotated = a == 0 ? id : a == 1 ? (id << 4 & 4095) | id >> 8 : (id << 8 & 4095) | id >> 4;
-                    rows[rotated] = item & 255;
+                    ref int column = ref columns[rotated & 255];
+                    if (column < 0) column = width++;
+                    rows[(rotated >> 8) * stride + column] = item & 255;
                 }
-                for (int i = 0; i < 4096; i += 256)
+                for (int i = 0; i < 16 * stride; i += stride)
                 {
-                    for (int j = 0; j < 256; j++)
+                    for (int j = 0; j < width; j++)
                     {
                         int v = rows[i + j];
                         if (v == 0) continue;
                         int b = pivots[j];
                         if (b < 0)
                         {
-                            int inv = Reciprocal(v, p);
-                            for (int k = j + 1; k < 256; k++) rows[i + k] = rows[i + k] * inv % p;
+                            int inv = inverse[v];
+                            for (int k = j + 1; k < width; k++) rows[i + k] = rows[i + k] * inv % p;
                             pivots[j] = i;
                             ranks[a]++;
                             break;
                         }
-                        for (int k = j + 1; k < 256; k++)
+                        for (int k = j + 1; k < width; k++)
                             rows[i + k] = (rows[i + k] + (p - v) * rows[b + k]) % p;
                     }
                 }
-                if (defects.Length != 0 && defects[a] > ranks[a]) throw new InvalidDataException("Defect exceeds residual rank");
             }
-            return new(f, support.Length, defects, support, ranks);
         }
 
         private ProposalBuffer foreground = new();
@@ -229,6 +258,7 @@ internal static unsafe partial class RankGpu
         {
             int pending = Math.Min(count, s.Pending.Count);
             buffer.EnsureCapacity(count);
+            buffer.Plan = TransitionPlan.Create(s);
             var parents = s.Archive.Where(e => !e.Trap).ToArray();
             var rewrites = new List<Entry>();
             if (count > pending)
@@ -267,9 +297,12 @@ internal static unsafe partial class RankGpu
                 if ((i & 63) == 0 && job is { Discarded: true }) return;
                 int lane = i - pending - rewrites.Count;
                 var dst = input.Slice(i * size, size);
+                buffer.Trials[i] = default;
                 if (i < pending) s.Pending[i].Factors.CopyTo(dst);
                 else if (lane < 0) rewrites[i - pending].Factors.CopyTo(dst);
-                else Evolve(s, parents, rewrites, dst, lane, rng);
+                else if ((lane & 127) != 13 || buffer.Plan is not { } plan ||
+                    !Direct(plan, s, dst, rng, out buffer.Trials[i]))
+                    Evolve(s, parents, rewrites, dst, lane, rng);
 
                 buffer.Hashes[i] = FactorComparer.Hash(dst);
             }
@@ -349,7 +382,8 @@ internal static unsafe partial class RankGpu
             seen.EnsureCapacity(count + s.Archive.Length);
             // One winner per possible defect suffices to reconstruct both fronts.
             const int sum = 17, hamming = sum + 49, legs = hamming + 8, fresh = legs + 12, diverse = fresh + 6;
-            Span<Score> bins = stackalloc Score[diverse + 4];
+            const int directed = diverse + 4;
+            Span<Score> bins = stackalloc Score[directed + 2];
             bins.Fill(new(0, -1, 0, 0, 0, 0));
             int[]? hit = null;
             for (int i = -s.Archive.Length; i < count; i++)
@@ -378,7 +412,9 @@ internal static unsafe partial class RankGpu
                 for (int axis = 0; axis < 3; axis++) Insert(bins.Slice(legs + 4 * axis, 4), v, axis);
                 if (i >= 0) Insert(bins.Slice(fresh, 6), v, 4);
                 // A projected defect above one certifies a nontrivial residual.
-                if (v.A > 1 || v.B > 1 || v.C > 1) Insert(bins[diverse..], v, 3);
+                if (v.A > 1 || v.B > 1 || v.C > 1) Insert(bins.Slice(diverse, 4), v, 3);
+                if (i >= 0 && buffer.Trials[i].Size != 0)
+                    Learn(buffer.Plan!, s, buffer.Trials[i], v, bins[directed..]);
             }
 
             var next = new List<Entry>();
@@ -398,7 +434,11 @@ internal static unsafe partial class RankGpu
                 if (v.Id < 0) next.Add(s.Archive[~v.Id]);
                 else
                 {
-                    next.Add(Inspect(comparer.Get(v.Id).ToArray(), v.Errors, [v.A, v.B, v.C], s.P));
+                    var child = Inspect(comparer.Get(v.Id).ToArray(), v.Errors, [v.A, v.B, v.C], s.P);
+                    var trial = buffer.Trials[v.Id];
+                    if (trial.Size != 0 && trial.Edge.To != Classify(child))
+                        throw new InvalidDataException("Residual transition mismatch");
+                    next.Add(child);
                     s.Admitted++;
                     s.Checks++;
                 }
@@ -406,6 +446,7 @@ internal static unsafe partial class RankGpu
             var alternate = s.Archive.FirstOrDefault(e => !e.Trap);
             if (alternate != null && !next.Any(e => !e.Trap && e.Errors <= alternate.Errors))
                 next.Add(alternate);
+            if (buffer.Plan is { } plan) s.Transitions = plan.Finish(s.Steps);
             s.Archive = next.OrderBy(e => e.Errors).ThenBy(e => e.Total).ToArray();
             return hit;
         }

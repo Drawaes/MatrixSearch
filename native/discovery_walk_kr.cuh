@@ -4,7 +4,7 @@
 // coefficient of the combination producing it. Keep normalized pivots in
 // this walk's unused gather slot until the kernel finishes.
 template<int P> __device__ __noinline__ int circuit(Sum &s,int n,int lane,int freeAxis,
-        int start,bool grouped,unsigned char *scratch,unsigned *metrics){
+        int start,bool grouped,unsigned char *scratch,int &size){
     constexpr int width=10,row=256+32;
     static_assert(width*row<=192*sizeof(Form));
     int a=(freeAxis+1)%3,b=(freeAxis+2)%3;
@@ -60,11 +60,7 @@ template<int P> __device__ __noinline__ int circuit(Sum &s,int n,int lane,int fr
             unsigned holes=__ballot_sync(~0u,weight && zero(updated));
             if(weight && !zero(updated))put<P>(s,freeAxis,slot,updated);
             int removed=__popc(holes);
-            if(!lane){
-                atomicAdd(metrics+1+freeAxis,1u);
-                atomicAdd(metrics+4,unsigned(removed));
-                atomicMax(metrics+5,unsigned(__popc(support)));
-            }
+            size=__popc(support);
             // Delete in descending index order, including any additional
             // products that cancelled in the free leg.
             while(holes){

@@ -1,5 +1,9 @@
 internal static unsafe partial class RankGpu
 {
+    private sealed record ReleaseDecision(ulong FreeMask,int Orbits,int FreeOrbits,int AddedOrbits,
+        double BlockedNorm,double? CapturedShare,string? Label=null);
+    private sealed record ReleasePlan(bool[] Free,double Sse,double[] Direction,ReleaseDecision Decision);
+
     private sealed partial record LiveTemplate
     {
         // Each catalog basis column comes from one representative and its
@@ -42,42 +46,106 @@ internal static unsafe partial class RankGpu
             return score;
         }
 
-        private bool[] SelectRelease(double[] parent,int stage,out double sse){
+        // Loss returns target minus model. J^T residual is therefore the
+        // descent direction for half the tensor SSE. QQ^T removes exactly the
+        // part that projected L-BFGS can already follow.
+        private double[] BlockedGradient(double[] parent,double[] residual){
+            var gradient=new double[parent.Length];
+            Adjoint(parent,residual,gradient);
+            var allowed=new double[parent.Length];
+            Project(gradient,allowed);
+            for(int i=0;i<gradient.Length;i++)gradient[i]-=allowed[i];
+            return gradient;
+        }
+
+        // Estimate roundoff in J^T residual from the Jacobian Frobenius norm
+        // and the scale of the tensor sum, including cancelling products.
+        private static double NoiseFloor(double[] parent){
+            double tensor=8,jacobian=0;
+            Span<double> leg=stackalloc double[3];
+            for(int t=0;t<parent.Length;t+=48){
+                for(int l=0;l<3;l++){
+                    double square=0;
+                    foreach(double x in parent.AsSpan(t+16*l,16))square+=x*x;
+                    leg[l]=square;
+                }
+                tensor+=Math.Sqrt(leg[0]*leg[1]*leg[2]);
+                jacobian+=16*(leg[0]*leg[1]+leg[0]*leg[2]+leg[1]*leg[2]);
+            }
+            return 3e-14*tensor*Math.Sqrt(jacobian);
+        }
+
+        private ReleasePlan SelectRelease(double[] parent,int stage,ulong previous){
             if(stage is <1 or >3)throw new ArgumentOutOfRangeException(nameof(stage));
             if(parent.Length!=48*Rank)throw new ArgumentException("Orbit parent size",nameof(parent));
+            if((previous>>Rank)!=0)throw new InvalidDataException("Invalid release mask");
             var residual=new double[4096];
-            sse=Loss(parent,residual);
+            double sse=Loss(parent,residual);
             if(!double.IsFinite(sse))throw new InvalidDataException("Non-finite release parent");
             var projected=new double[parent.Length];
             Project(parent,projected);
+            var blocked=BlockedGradient(parent,residual);
             var groups=ProductOrbits();
-            int count=groups.Length;
-            // Release 1/8, 1/3 and 2/3 of the orbits, rounding up. Keep at
-            // least one constrained block until the scheduler's full polish.
-            int target=stage switch{1=>(count+7)/8,2=>(count+2)/3,_=>(2*count+2)/3};
-            target=Math.Min(target,count-1);
             var released=new bool[Rank];
             var candidates=new List<(int[] Terms,double Score)>();
+            double energy=0;
             foreach(var terms in groups){
-                // Recover previously broken constraints from the actual factors.
-                // This survives checkpoint serialization and changes of seed.
+                // Old checkpoints carry only the factors. A saved mask also
+                // preserves released products that happen to remain symmetric.
                 bool broken=false;
                 double score=0;
                 foreach(int t in terms){
-                    for(int i=48*t;i<48*(t+1);i++)
+                    if((previous&(1UL<<t))!=0)broken=true;
+                    for(int i=48*t;i<48*(t+1);i++){
                         if(!InSpan(parent[i],projected[i]))broken=true;
-                    if(broken)break;
-                    score+=Sensitivity(parent.AsSpan(t*48,48),residual);
+                        score+=blocked[i]*blocked[i];
+                    }
                 }
                 if(broken){
                     foreach(int t in terms)released[t]=true;
-                    target--;
-                }else candidates.Add((terms,score/terms.Length));
+                }else{
+                    candidates.Add((terms,score));
+                    energy+=score;
+                }
             }
-            if(target<0)throw new InvalidDataException("Parent exceeds orbit release stage");
-            foreach(var group in candidates.OrderByDescending(g=>g.Score).Take(target))
-                foreach(int t in group.Terms)released[t]=true;
-            return released;
+            if(!double.IsFinite(energy))throw new InvalidDataException("Non-finite release gradient");
+            double norm=Math.Sqrt(energy);
+            bool curvature=norm<=NoiseFloor(parent);
+            if(curvature){
+                // An invariant residual at a symmetric point can have exactly
+                // zero transverse gradient. Use the mixed second derivatives.
+                for(int j=0;j<candidates.Count;j++){
+                    int[] terms=candidates[j].Terms;
+                    double score=0;
+                    foreach(int t in terms)score+=Sensitivity(parent.AsSpan(t*48,48),residual);
+                    candidates[j]=(terms,score/terms.Length);
+                }
+            }
+            // A block contributes its full squared transverse gradient when
+            // released. Take the above-average contributors, with one winner
+            // for ties. Reserve an orbit for each later stage and one for polish.
+            int remaining=candidates.Count;
+            int limit=remaining-(4-stage);
+            if(limit<1)throw new InvalidDataException("Too few constrained orbits for release stage");
+            double mean=remaining==0?0:candidates.Sum(c=>c.Score)/remaining;
+            int take=Math.Min(limit,Math.Max(1,candidates.Count(c=>c.Score>mean)));
+            // With no reliable first-order signal, probe at most a pair of
+            // interacting orbits before measuring the new gradient.
+            if(curvature)take=Math.Min(take,2);
+            var direction=new double[parent.Length];
+            double captured=0;
+            foreach(var (terms,score) in candidates.OrderByDescending(c=>c.Score).Take(take)){
+                captured+=score;
+                foreach(int t in terms){
+                    released[t]=true;
+                    if(!curvature)Array.Copy(blocked,48*t,direction,48*t,48);
+                }
+            }
+            ulong mask=0;
+            for(int t=0;t<Rank;t++)if(released[t])mask|=1UL<<t;
+            var decision=new ReleaseDecision(mask,groups.Length,groups.Length-remaining+take,take,
+                norm,curvature?null:captured/energy);
+            return new ReleasePlan(released,sse,direction,decision);
         }
 
         // Replace the selected orbit blocks by identity columns. The remaining

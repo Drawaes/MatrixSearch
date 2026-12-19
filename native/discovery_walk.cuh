@@ -62,7 +62,54 @@ struct WalkPlan {
     WalkCursor *cursor;
     Form *scratch;
     unsigned *metrics;
+    int *events;
+    Form *early;
+    unsigned *trace;
+    int tag; // One plus the original walk ID during single-walk replay.
 };
+
+// Expand a saved binary term exactly, including the product ordering
+// needed by later random choices and by replay.
+__device__ __noinline__ void restoreTerm(Sum &s,int i,uint64_t word){
+    for(int a=0;a<3;a++){
+        unsigned key=unsigned(word>>(16*a))&65535;
+        Form f{};
+        #pragma unroll
+        for(int h=0;h<16;h++)((unsigned char*)&f)[h]=(key>>h)&1;
+        s.key[a][i]=key;s.f[a][i]=f;
+    }
+}
+
+// One winner per bucket in each time window. Keep the capture separate
+// from the live sum and the packed output used for terminal hits.
+__device__ __noinline__ void take48(const Sum &s,WalkPlan plan,int lane,int id,int step){
+    int slot=(id%16)+(step<32?0:16);
+    int won=0;
+    if(!lane)won=atomicCAS(plan.events+2+slot,0,((step+1)<<16)|id)==0;
+    if(__shfl_sync(~0u,won,0)){
+        for(int h=lane;h<144;h+=32)plan.early[slot*144+h]=s.f[h%3][h/3];
+        __syncwarp();
+    }
+}
+
+// On isolated odd-field starts, change the basis of one contracted
+// index. The inverse column operation cancels the row operation exactly.
+template<int P> __device__ __noinline__ unsigned basisMove(Sum &s,int lane,unsigned &rng){
+    int axis=next(rng)%3,other=(axis+2)%3;
+    int dst=next(rng)%4,src=(dst+1+next(rng)%3)%4,t=scalar<P>(rng);
+    __syncwarp();
+    for(int k=lane;k<48;k+=32){
+        Form a=s.f[axis][k],b=s.f[other][k];
+        for(int h=0;h<4;h++){
+            int i=4*dst+h,j=h*4+src;
+            ((signed char*)&a)[i]=(coord(a,i)+t*coord(a,4*src+h))%P;
+            ((signed char*)&b)[j]=(coord(b,j)+(P-t)*coord(b,h*4+dst))%P;
+        }
+        put<P>(s,axis,k,a);put<P>(s,other,k,b);
+    }
+    __syncwarp();
+    return 7u|(dst<<3)|(src<<9)|(axis<<15)|((t+1)<<17);
+}
 
 // After a complete negative scan a shear can only introduce a merge at
 // one of its two modified terms. Rescan all pairs after a rank change.
@@ -89,7 +136,7 @@ __device__ bool reduction(const Sum &s,int n,int lane,int first,int second,int &
 
 // A warp owns one walk. Preserve RNG and scan state on long walks.
 // Rebuild the projective index cooperatively on each launch.
-template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *stats,int rank,
+template<int P,bool Band=false> __global__ void walk(const Form *input,Form *output,WalkStats *stats,int rank,
     int limit,int steps,int pairs,int count,int seeds,unsigned random,int mode,
     const uint64_t *known,int rows,int *sample,int firstId,int baseStep,WalkPlan plan={}){
     __shared__ Sum sums[4];
@@ -115,7 +162,8 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
     WalkStats st{n,0,0,0,0,n,0,0,n};
     int returned=-1;
     if(baseStep)st=stats[id];
-    unsigned rng=random^(0x9e3779b9u*(id+1));
+    int logical=plan.tag?plan.tag-1:id;
+    unsigned rng=random^(0x9e3779b9u*(logical+1));
     if(!rng)rng=1;
     __syncwarp();
     if(mode!=Full && n<=47){
@@ -129,27 +177,59 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
         auto cursor=plan.cursor[id];
         rng=cursor.rng;changed=cursor.changed;other=cursor.other;
     }
+    int windows=0,elapsed=0;
+    [[maybe_unused]] int blocked=0,resident=0;
     for(int step=baseStep;step<steps && step-baseStep<1024 && !st.hit && n>=2*stride;step++){
-        int collapsed=0;
+        elapsed=step+1;
+        int global=plan.offset+step;
+        [[maybe_unused]] bool probe=plan.scratch && ((global+logical)&511)==0 && n>=3;
+        [[maybe_unused]] int before=n;
+        [[maybe_unused]] uint64_t left=0,right=0;
+        if constexpr(Band){
+            resident+=n>=48 && n<=51;
+            // A pair can delete at most two terms. A circuit can delete
+            // more. Snapshot only when a return to 47 is possible.
+            if(n<=49 || probe){
+                left=term(s,lane);
+                if(lane+32<n)right=term(s,lane+32);
+                __syncwarp();
+            }
+        }
+        int collapsed=0,freeAxis=0,weight=0;
+        unsigned move=0;
         if constexpr(P>=2){
-            int global=plan.offset+step;
-            if(plan.scratch && ((global+id)&511)==0 && n>=3){
+            if(probe){
                 int pass=global>>9;
                 if(!lane)atomicAdd(plan.metrics,1u);
-                int axis=(id+pass+int(global==0?random%3:0))%3;
-                collapsed=circuit<P>(s,n,lane,axis,(id/3+pass*13)%n,pass&1,
-                    reinterpret_cast<unsigned char*>(plan.scratch+id*192),plan.metrics);
+                freeAxis=(logical+pass+int(global==0?random%3:0))%3;
+                int start=(logical/3+pass*13)%n;
+                collapsed=circuit<P>(s,n,lane,freeAxis,start,pass&1,
+                    reinterpret_cast<unsigned char*>(plan.scratch+id*192),weight);
+                move=4u|(start<<3)|((pass&1)<<9)|(freeAxis<<15)|(collapsed<<23);
+            }
+        }
+        // A quarter of the lanes take one exact basis move on an
+        // early 48-product state. Others keep the ordinary flip path.
+        bool rebase=false;
+        if constexpr(P==3 || P==5){
+            rebase=plan.events && !collapsed && n==48 && (logical&3)==0 && (global&1023)==0;
+            if(rebase){
+                move=basisMove<P>(s,lane,rng);
+                if(!lane)atomicAdd(plan.events,1);
+                changed=-1;
             }
         }
         if(collapsed){
             n-=collapsed;st.merges+=collapsed;changed=-1;
-        }else{
+        }else if(!rebase){
             int offset=next(rng)%n,axis=next(rng)%3,start=next(rng)%n;
             int i=offset+lane,j=-1,a=-1;
             if(i>=n)i%=n;
             // Allow repeated excursions from 47 even late in a descent.
             bool descend=(plan.descent?plan.offset+step>=plan.descent:step>=steps/2) && n>47;
-            bool split=!descend && n+stride<=limit && next(rng)%(n==47?2:11)==0;
+            bool reopen=Band && (n==47 || changed==-3) && n<limit;
+            if constexpr(Band)descend=!reopen && (n==51 || (n>=49 && (global&31)<8));
+            bool split=reopen || (!descend && n+stride<=limit && next(rng)%(n==47?2:11)==0);
             // A bounded integer merge can overflow. Give a rejected pair a
             // chance to change before retrying the full scan.
             bool eager=plan.descent && descend && changed!=-2;
@@ -199,6 +279,8 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
             if(lane<stride)drop=change<P>(s,i^lane,j^lane,a,n+lane,split,t,q);
             drop=__shfl_sync(~0u,drop,0);
             if(drop<0){st.rejected++;changed=reduce?-2:-1;continue;}
+            if(plan.trace)move=(split?2u:drop?3u:1u)|(i<<3)|(j<<9)|(a<<15)|
+                ((t+1)<<17)|((q+1)<<20)|(drop<<23);
             changed=eager && !drop && !split?i:-1;
             other=j;
             if(split){n+=stride;st.plus+=stride;}
@@ -217,6 +299,35 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
             }
         }
         __syncwarp();
+        [[maybe_unused]] int match=-1;
+        if constexpr(P==2)if(mode!=Full && n==47)match=known47(s,known,rows,lane);
+        if constexpr(Band){
+            if(match>=0 && before>47){
+                // The proposal is an exact previously classified return.
+                // Undo it before publishing any edge or reduction counters.
+                restoreTerm(s,lane,left);
+                if(lane+32<before)restoreTerm(s,lane+32,right);
+                __syncwarp();
+                st.merges-=before-n;
+                if(!collapsed)st.flips--;
+                n=before;changed=-3;blocked++;
+                if(plan.trace && !lane)plan.trace[step]=move+2;
+                continue;
+            }
+        }
+        if(collapsed && !lane){
+            atomicAdd(plan.metrics+1+freeAxis,1u);
+            atomicAdd(plan.metrics+4,unsigned(collapsed));
+            atomicMax(plan.metrics+5,unsigned(weight));
+        }
+        if(plan.trace && !lane)plan.trace[step]=move;
+        if(plan.early && n==48){
+            int bit=step<32?1:2;
+            if(!(windows&bit)){
+                take48(s,plan,lane,id,step);
+                windows|=bit;
+            }
+        }
         st.minimum=min(st.minimum,n);
         if(n<=47){
             if(mode==Full){
@@ -233,10 +344,13 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
                 }
             }else{
                 if constexpr(P==2)if(n==47){
-                    int match=known47(s,known,rows,lane);
                     if(match>=0){
                         if(plan.returns){
-                            if(!lane && returned!=match)atomicOr(plan.returns+match/32,1u<<(match%32));
+                            if(!lane && returned!=match){
+                                unsigned bit=1u<<(match%32);
+                                unsigned old=atomicOr(plan.returns+match/32,bit);
+                                if(plan.events && !(old&bit))plan.events[34+match]=((step+1)<<16)|id;
+                            }
                             returned=match;
                         }else returned=max(returned,match);
                         st.known++;
@@ -254,6 +368,11 @@ template<int P> __global__ void walk(const Form *input,Form *output,WalkStats *s
         // The final catalogue row may be a selected graph representative
         // absent from the raw history. Report it whenever actually revisited.
         if(sample && returned>=0)atomicMax(sample,returned);
+        if(plan.events && st.hit)plan.events[34+rows+id]=elapsed;
+        if constexpr(Band){
+            if(blocked)atomicAdd(plan.events,blocked);
+            atomicAdd(plan.events+1,resident);
+        }
         if(plan.cursor)plan.cursor[id]={rng,changed,other};
         stats[id]=st;
     }

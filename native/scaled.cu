@@ -1,22 +1,46 @@
 #include <cuda_runtime.h>
 #include <mutex>
+#include <cstring>
 
 // One warp per output coordinate of a leg. The signed input sums to
-// zero modulo two. All corrections are even, including at higher digits.
+// zero modulo two. Every move preserves this invariant.
 namespace {
 __device__ int cost(int x,int mask) {
     int v=x&mask;
     return v ? 16+min(v,mask+1-v) : 0;
 }
 
-__global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,int offset) {
+// In a deleted row the other legs can have an even common factor.
+// A unit change is then legal. Equal pairs of binary outer products
+// also admit simultaneous unit changes on both active legs.
+__device__ unsigned parity(const signed char* x,int j,int l) {
+    return __ballot_sync(0xffffffff,x[j+(l&15)]&1);
+}
+
+template<bool population>
+__global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,int offset,
+                       const signed char* seeds,const int* plan,int cuts,unsigned seed) {
     __shared__ signed char f[64*48];
     __shared__ unsigned char e[4096];
     __shared__ int total;
     int n=rank*48,t=threadIdx.x,i=t/32,l=t%32,mask=2*q-1;
     auto x=batch+blockIdx.x*n;
     if(!t) total=0;
-    for(int j=t;j<n;j+=512) f[j]=x[j];
+    auto input=population?seeds+plan[blockIdx.x]*n:x;
+    for(int j=t;j<n;j+=512) f[j]=input[j];
+    if(population && blockIdx.x<cuts){
+        __syncthreads();
+        // Keep some children unchanged. Others perturb a small set of
+        // even digits before recomputing the entire residual.
+        if(!t){
+            unsigned state=(seed^((blockIdx.x+1)*2654435769u))|1u;
+            for(int k=blockIdx.x%8;k>0;k--){
+                state^=state<<13; state^=state>>17; state^=state<<5;
+                int j=state%n;
+                f[j]=((f[j]+((state>>16)&1?q:2)+q)&mask)-q;
+            }
+        }
+    }
     __syncthreads();
     for(int h=t;h<4096;h+=512){
         int a=h>>8,b=h/16%16,c=h%16;
@@ -32,36 +56,72 @@ __global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,
     for(int ax=0;ax<3;ax++){
         int term=48*((p+offset+blockIdx.x+pass)%rank),axis=(ax+pass+blockIdx.x)%3;
         int u=term+16*axis+i,v=term+16*((axis+1)%3),w=term+16*((axis+2)%3);
+        // A paired step tests the combined residual change, so it can
+        // cross a barrier where neither single step decreases the cost.
+        bool pair=population && blockIdx.x<cuts && ax==(p+pass)%3;
+        int gap=pair?1+int((seed+blockIdx.x*17u+p*13u+pass*7u)%(rank-1)):0;
+        int shift=48*((term/48+gap)%rank)-term;
+        int step=2,high=q,sign=((blockIdx.x+p+pass)&1)?1:-1;
+        if(population && blockIdx.x<cuts){
+            unsigned v1=parity(f,v,l),w1=parity(f,w,l);
+            if(pair){
+                unsigned v2=parity(f,v+shift,l),w2=parity(f,w+shift,l);
+                if((v1==v2 && w1==w2) || ((!v1 || !w1) && (!v2 || !w2))){
+                    step=1;
+                    high=q/2;
+                }
+            }else if(!v1 || !w1){
+                step=1;
+                // When the derivative is even, q*d vanishes. Shift
+                // the trial increment down to its highest useful digit.
+                int depth=(!v1)+(!w1);
+                if(!v1 && !__ballot_sync(0xffffffff,f[v+(l&15)]&2))depth++;
+                if(!w1 && !__ballot_sync(0xffffffff,f[w+(l&15)]&2))depth++;
+                high=max(1,q>>depth);
+            }
+        }
         int a=0,b=0,c=0;
         #pragma unroll
         for(int j=l;j<256;j+=32){
             int h=axis==0?256*i+j:axis==1?256*(j%16)+16*i+j/16:16*j+i;
             int d=f[v+j/16]*f[w+j%16],r=e[h],z=cost(r,mask);
-            a+=z-cost(r-2*d,mask);
-            b+=z-cost(r+2*d,mask);
-            c+=z-cost(r-q*d,mask);
+            if(pair)d+=sign*f[v+shift+j/16]*f[w+shift+j%16];
+            a+=z-cost(r-step*d,mask);
+            b+=z-cost(r+step*d,mask);
+            c+=z-cost(r-high*d,mask);
         }
         for(int s=16;s;s/=2){
             a+=__shfl_xor_sync(0xffffffff,a,s);
             b+=__shfl_xor_sync(0xffffffff,b,s);
             c+=__shfl_xor_sync(0xffffffff,c,s);
         }
-        int delta=max(max(a,b),c)<=0?0:(c>max(a,b)?q:(a>b?2:-2));
+        int delta=max(max(a,b),c)<=0?0:(c>max(a,b)?high:(a>b?step:-step));
         if(delta){
             if(!l)f[u]=((f[u]+delta+q)&mask)-q;
+            if(pair && !l)f[u+shift]=((f[u+shift]+sign*delta+q)&mask)-q;
             for(int j=l;j<256;j+=32){
                 int h=axis==0?256*i+j:axis==1?256*(j%16)+16*i+j/16:16*j+i;
-                e[h]=(e[h]-delta*f[v+j/16]*f[w+j%16])&mask;
+                int d=f[v+j/16]*f[w+j%16];
+                if(pair)d+=sign*f[v+shift+j/16]*f[w+shift+j%16];
+                e[h]=(e[h]-delta*d)&mask;
             }
         }
         __syncthreads();
     }
     int bad=0;
     for(int h=t;h<4096;h+=512) bad+=e[h]!=0;
+    if(population && t<3*rank){
+        int any=0;
+        for(int j=0;j<16;j++)any|=f[t*16+j];
+        if(!any)bad+=8192;
+    }
     atomicAdd(&total,bad);
     for(int j=t;j<n;j+=512)x[j]=f[j];
     __syncthreads();
-    if(!t)scores[blockIdx.x]=total;
+    if(!t){
+        int errors=total&8191;
+        scores[blockIdx.x]=errors && total!=errors?4097:errors;
+    }
 }
 }
 
@@ -81,12 +141,84 @@ extern "C" __declspec(dllexport) int scaled_repair(signed char* data,int* result
     size_t bytes=size_t(count)*r*48;
     CHECK(cudaMemcpy(buffer,data,bytes,cudaMemcpyHostToDevice));
     CHECK(cudaEventRecord(start));
-    repair<<<count,512>>>(buffer,scores,r,q,sweeps,seed%r);
+    repair<false><<<count,512>>>(buffer,scores,r,q,sweeps,seed%r,nullptr,nullptr,0,0);
     CHECK(cudaGetLastError());
     CHECK(cudaEventRecord(end));
     CHECK(cudaEventSynchronize(end));
     CHECK(cudaEventElapsedTime(ms,start,end));
     CHECK(cudaMemcpy(data,buffer,bytes,cudaMemcpyDeviceToHost));
     CHECK(cudaMemcpy(result,scores,count*sizeof(int),cudaMemcpyDeviceToHost));
+    return 0;
+}
+
+
+// Six deletion strata and two ordinary strata. One transfer returns the
+// winners. A zero triggers full readback so that no modular hit is lost.
+namespace {
+struct Winner { int index,score; signed char x[64*48]; };
+
+__global__ void gather(const signed char* batch,const int* scores,Winner* out,int n,int cuts,int count){
+    int i=blockIdx.x,t=threadIdx.x;
+    int from=i<6?i*cuts/6:cuts+(i-6)*(count-cuts)/2;
+    int to=i<6?(i+1)*cuts/6:cuts+(i-5)*(count-cuts)/2;
+    __shared__ int choice[128];
+    int key=4097*4096;
+    for(int j=from+t;j<to;j+=128)key=min(key,scores[j]*4096+j);
+    choice[t]=key;
+    __syncthreads();
+    for(int s=64;s;s/=2){
+        if(t<s)choice[t]=min(choice[t],choice[t+s]);
+        __syncthreads();
+    }
+    int index=choice[0]%4096;
+    if(!t){out[i].index=index;out[i].score=choice[0]/4096;}
+    for(int j=t;j<n;j+=128)out[i].x[j]=batch[index*n+j];
+}
+}
+
+extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* plan,int* result,
+    int rank,int count,int templates,int cuts,int q,int sweeps,int seed,float* ms){
+    if(!data||!plan||!result||!ms||rank<2||rank>64||count<1||count>4096||templates<1||templates>count||
+       cuts<0||cuts>count||(q!=2&&q!=4&&q!=8)||sweeps<0||sweeps>16||seed<0)return int(cudaErrorInvalidValue);
+    for(int i=0;i<count;i++)if(plan[i]<0||plan[i]>=templates)return int(cudaErrorInvalidValue);
+    static std::mutex gate;
+    std::lock_guard<std::mutex> lock(gate);
+    static signed char *buffer=nullptr,*input=nullptr;
+    static int *scores=nullptr,*indices=nullptr;
+    static Winner *selected=nullptr,*host=nullptr;
+    static cudaEvent_t start=nullptr,end=nullptr;
+    static cudaStream_t stream=nullptr;
+    if(!stream)CHECK(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
+    if(!buffer)CHECK(cudaMalloc(&buffer,4096*64*48));
+    if(!input)CHECK(cudaMalloc(&input,4096*64*48));
+    if(!indices)CHECK(cudaMalloc(&indices,4096*sizeof(int)));
+    if(!scores)CHECK(cudaMalloc(&scores,4096*sizeof(int)));
+    if(!selected)CHECK(cudaMalloc(&selected,8*sizeof(Winner)));
+    if(!host)CHECK(cudaMallocHost(&host,8*sizeof(Winner)));
+    if(!start)CHECK(cudaEventCreate(&start));
+    if(!end)CHECK(cudaEventCreate(&end));
+    int n=rank*48;
+    CHECK(cudaMemcpyAsync(input,data,templates*n,cudaMemcpyHostToDevice,stream));
+    CHECK(cudaMemcpyAsync(indices,plan,count*sizeof(int),cudaMemcpyHostToDevice,stream));
+    CHECK(cudaEventRecord(start,stream));
+    repair<true><<<count,512,0,stream>>>(buffer,scores,rank,q,sweeps,seed%rank,input,indices,cuts,seed);
+    CHECK(cudaGetLastError());
+    gather<<<8,128,0,stream>>>(buffer,scores,selected,n,cuts,count);
+    CHECK(cudaGetLastError());
+    CHECK(cudaEventRecord(end,stream));
+    CHECK(cudaMemcpyAsync(host,selected,8*sizeof(Winner),cudaMemcpyDeviceToHost,stream));
+    CHECK(cudaStreamSynchronize(stream));
+    CHECK(cudaEventElapsedTime(ms,start,end));
+    for(int j=0;j<count;j++)result[j]=4097;
+    for(int i=0;i<8;i++){
+        if(host[i].score==4097)continue;
+        if(!host[i].score){
+            CHECK(cudaMemcpy(data,buffer,count*n,cudaMemcpyDeviceToHost));
+            CHECK(cudaMemcpy(result,scores,count*sizeof(int),cudaMemcpyDeviceToHost));
+            return 0;
+        }
+        result[host[i].index]=host[i].score;
+        std::memcpy(data+host[i].index*n,host[i].x,n);
+    }
     return 0;
 }

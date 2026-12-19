@@ -7,6 +7,10 @@ internal static unsafe partial class RankGpu
     private static partial int PolishMatched(double* data,double* stats,int rank,int count,int steps,
         int history,out float ms,double fraction);
 
+    [LibraryImport("matrix_discovery",EntryPoint="polish_constrained")]
+    private static partial int PolishConstrained(double* data,double* stats,int rank,int count,int steps,
+        int history,out float ms,double* limits);
+
     private static readonly string[] OrbitLayouts=["SkewS3","Split","Cycle","Skew","SplitS3",
         "C5","C15","D5","A4","S4","Q8","D4","Z2^3"];
 
@@ -328,6 +332,8 @@ internal static unsafe partial class RankGpu
                 }
             }
             Polished[slot]+=count;
+            if(Batches[4+slot]%6==0)
+                ms+=PolishLowNorm(slot,round,seed,parents,fresh);
             PolishMs+=ms;
             return ms;
 

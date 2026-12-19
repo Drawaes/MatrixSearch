@@ -21,6 +21,7 @@ internal static unsafe partial class RankGpu
             int i=move.I,j=move.J,a=move.Axis,b=(a+1)%3,c=(a+2)%3;
             var y=(ulong[])terms.Clone();
             if(move.Split!=0){
+                if(move.Split==Part(y[i],a))throw new InvalidDataException("Degenerate split");
                 ulong mask=(ulong)move.Split<<(16*a);
                 Array.Resize(ref y,y.Length+1);
                 y[^1]=(y[i]&~(Leg<<(16*a)))|mask;
@@ -28,6 +29,14 @@ internal static unsafe partial class RankGpu
             }else if(move.Mask!=0){
                 ulong m=move.Mask;
                 if((m&(1UL<<i))==0)throw new InvalidDataException("Missing reduction pivot");
+                Span<ushort> rows=stackalloc ushort[16];
+                rows.Clear();
+                for(ulong bits=m;bits!=0;bits&=bits-1){
+                    ulong t=y[BitOperations.TrailingZeroCount(bits)];
+                    for(ulong u=Part(t,b);u!=0;u&=u-1)
+                        rows[BitOperations.TrailingZeroCount(u)]^=(ushort)Part(t,c);
+                }
+                if(rows.ContainsAnyExcept((ushort)0))throw new InvalidDataException("Invalid reduction relation");
                 ulong v=Part(y[i],a)<<(16*a);
                 for(;m!=0;m&=m-1)y[BitOperations.TrailingZeroCount(m)]^=v;
                 y=Array.FindAll(y,Whole);
@@ -81,7 +90,28 @@ internal static unsafe partial class RankGpu
             }
         }
 
+        // A simultaneous elementary row operation and its contragredient
+        // column operation change the basis in which splits are enumerated.
+        internal static int[] Orient(int[] factors,int orientation)
+        {
+            if(orientation==0)return factors;
+            var x=(int[])factors.Clone();
+            Random rng=new(orientation);
+            for(int step=0;step<24;step++){
+                int a=step%3,i=rng.Next(4),j=(i+1+rng.Next(3))%4;
+                for(int t=0;t<x.Length;t+=48)for(int k=0;k<4;k++){
+                    int row=t+16*a+k,col=t+16*((a+2)%3)+4*k;
+                    x[row+4*i]^=x[row+4*j];
+                    x[col+j]^=x[col+i];
+                }
+            }
+            return x;
+        }
+
         internal static Survey Explore(int[] factors,bool reverse,int depth=3)
+            =>Search(factors,reverse,depth,null,0);
+
+        internal static Survey Search(int[] factors,bool reverse,int depth,ulong[]? target,int seed)
         {
             ulong[] root=RankBinary.Pack(factors);
             Array.Sort(root);
@@ -94,15 +124,26 @@ internal static unsafe partial class RankGpu
             long drops=0;
             bool truncated=false;
             if(reverse){
-                // Split along each basis direction on every leg. From the
-                // lifted vertex enumerate the reverse direction of flips.
-                for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)for(int h=0;h<16;h++){
-                    ushort s=(ushort)(1<<h);
-                    if(Part(root[t],a)==s)continue;
-                    Move split=new(a,t,-1,Split:s);
+                // Include legs from the opposite endpoint. A split along
+                // such a leg creates an immediate match in that coordinate.
+                List<Move> splits=[];
+                for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)
+                    for(int h=0;h<16;h++)splits.Add(new(a,t,-1,Split:(ushort)(1<<h)));
+                int basis=splits.Count;
+                if(target!=null)
+                    for(int t=0;t<root.Length;t++)for(int a=0;a<3;a++)foreach(ulong term in target)
+                        splits.Add(new(a,t,-1,Split:(ushort)Part(term,a)));
+                if(seed!=0)new Random(seed).Shuffle(
+                    System.Runtime.InteropServices.CollectionsMarshal.AsSpan(splits)[(depth==3?basis:0)..]);
+                // Narrow the starting layer on deeper passes so a broad
+                // shallow frontier does not consume the entire state budget.
+                int width=seed==0?int.MaxValue:depth switch{3=>3200,4=>1024,5=>640,_=>384};
+                foreach(var split in splits){
+                    if(Part(root[split.I],split.Axis)==split.Split)continue;
                     var x=Apply(root,split);
                     if(!seen.Add(x))continue;
                     queue.Enqueue(new(x,[split]));
+                    if(queue.Count==width){truncated=true;break;}
                 }
             }else queue.Enqueue(new(root,[]));
 
@@ -122,7 +163,7 @@ internal static unsafe partial class RankGpu
                         }
                         if(results.Count>=Limit){truncated=true;break;}
                     }
-                    if(truncated)break;
+                    if(results.Count>=Limit)break;
                     continue;
                 }
                 if(reverse)results.Add(p);
@@ -137,13 +178,18 @@ internal static unsafe partial class RankGpu
                     if(z.Length<x.Length){
                         drops++;
                         if(ends.Add(z))results.Add(new(z,[..p.Steps,op]));
-                    }else if(seen.Count<=Limit)queue.Enqueue(new(z,[..p.Steps,op]));
-                    else{truncated=true;goto Full;}
+                    }else{
+                        queue.Enqueue(new(z,[..p.Steps,op]));
+                        if(seen.Count>=Limit){truncated=true;goto Full;}
+                    }
                 }
                 continue;
                 Full: break;
             }
-            var ordered=results.OrderBy(p=>p.Terms.Length).ThenBy(p=>reverse?-p.Steps.Length:p.Steps.Length)
+            // Every enqueued reverse state has a witness, including the
+            // unexpanded frontier at the search limit.
+            if(reverse)foreach(var p in queue){layers[p.Steps.Length]++;results.Add(p);}
+            var ordered=reverse?results.ToArray():results.OrderBy(p=>p.Terms.Length).ThenBy(p=>p.Steps.Length)
                 .ThenBy(p=>p.Terms[0]^p.Terms[^1]).Take(Math.Max(128,results.Count(p=>p.Terms.Length<=47))).ToArray();
             foreach(var p in ordered)Replay(root,p);
             return new(root,reverse,depth,layers,reducible,drops,truncated,ordered);
@@ -153,8 +199,52 @@ internal static unsafe partial class RankGpu
         {
             var x=root;
             foreach(var move in path.Steps)x=Apply(x,move);
-            if(!x.SequenceEqual(path.Terms) || !x.All(Whole) || FieldResidual(RankBinary.Expand(x),2).Any(v=>v!=0))
+            if(!x.AsSpan().SequenceEqual(path.Terms) || !Exact(x))
                 throw new InvalidDataException("Neighbourhood path replay failed");
+        }
+
+        // Evaluate all 4096 tensor cells using 16-bit slices of the third leg.
+        private static bool Exact(ulong[] terms)
+        {
+            Span<ushort> rows=stackalloc ushort[256];
+            rows.Clear();
+            for(int i=0;i<16;i++)for(int k=0;k<4;k++)
+                rows[16*i+4*(i%4)+k]=(ushort)(1<<(4*k+i/4));
+            foreach(ulong t in terms){
+                if(!Whole(t))return false;
+                for(ulong a=Part(t,0);a!=0;a&=a-1)
+                    for(ulong b=Part(t,1);b!=0;b&=b-1)
+                        rows[16*BitOperations.TrailingZeroCount(a)+BitOperations.TrailingZeroCount(b)]^=(ushort)Part(t,2);
+            }
+            return !rows.ContainsAnyExcept((ushort)0);
+        }
+
+        // Re-sort after every operation. The two edited terms may have
+        // moved or have identical copies elsewhere in the multiset.
+        internal static Move[] Inverse(ulong[] root,Path path)
+        {
+            Move[] back=new Move[path.Steps.Length];
+            var x=root;
+            int n=back.Length;
+            foreach(var op in path.Steps){
+                int a=op.Axis,b=(a+1)%3,c=(a+2)%3;
+                ulong left=x[op.I],right;
+                if(op.Split!=0){
+                    ulong bit=(ulong)op.Split<<(16*a);
+                    right=(left&~(Leg<<(16*a)))|bit;
+                    left^=bit;
+                }else{
+                    right=x[op.J];
+                    left^=Part(right,b)<<(16*b);
+                    right^=Part(left,c)<<(16*c);
+                }
+                x=Apply(x,op);
+                int i=Array.IndexOf(x,left),j=Array.IndexOf(x,right,left==right?i+1:0);
+                if(i<0 || j<0)throw new InvalidDataException("Irreversible neighbourhood step");
+                back[--n]=op.Split==0?new(a,i,j):new(a,i,-1,(1UL<<i)|(1UL<<j));
+            }
+            Replay(path.Terms,new(root,back));
+            return back;
         }
     }
 }

@@ -236,11 +236,17 @@ internal static unsafe partial class RankGpu
 
         internal static void Controls(string[] args)
         {
+            if (args is ["--transition-bench", var snapshot])
+            {
+                TransitionBenchmark(snapshot);
+                return;
+            }
             var d = new LiveDefect();
             foreach (int p in new[] { 3, 5, 101 })
                 for (int axis = 0; axis < 3; axis++) Moves(p, axis);
             foreach (var s in d.Pools) d.RoundTrip(s);
             JointControls(args.Contains("--bench") || args.Contains("--joint-bench"));
+            TransitionControls();
             Deletions();
             PipelineControls(d);
             if (args.Contains("--bench")) d.Measure();

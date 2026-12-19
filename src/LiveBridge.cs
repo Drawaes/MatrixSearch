@@ -1,3 +1,6 @@
+using Microsoft.Data.Sqlite;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -13,16 +16,39 @@ internal static unsafe partial class RankGpu
         public long Connections {get;set;}
         public long Meetings {get;set;}
         public int PolicyVersion {get;set;}
-        private Task<Neighborhood.Survey>? job;
-        private Neighborhood.Survey? readySurvey;
-        private int cursor;
-        private long origin;
+
+        private sealed record Candidate(LiveEquivalence Descriptor,byte[] Packed,long Key,byte[] Back);
+        private sealed record Prepared(Neighborhood.Survey Visit,Candidate[] Index,long Watermark);
+        private Task<Prepared>? job;
+        private Prepared? readySurvey;
+        private int cursor,orientation;
+        private long origin,target,scan,reversePass;
         private long nextSurvey;
         private long resolved;
+        private long legacyConnections,legacyPaths,witnessedPaths;
+
+        private long Scalar(string sql)
+        {
+            using var cmd=Query(sql);
+            return (long)cmd.ExecuteScalar()!;
+        }
+
+        private void CountVerifiedConnections()
+        {
+            Connections=Scalar("""
+                SELECT count(*) FROM (
+                  SELECT a,b FROM witnessed_bridges UNION SELECT a,b FROM circuit_bridges)
+                """);
+        }
 
         private void PreparePaths()
         {
+            // Legacy paths lack an independently verified return sequence.
+            // Keep both them and observed reachability separate from proofs.
             using var cmd=Query("""
+                CREATE TABLE IF NOT EXISTS circuit_roots(id INTEGER PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS circuit_bridges(
+                  a INTEGER,b INTEGER,via INTEGER,proof TEXT,PRIMARY KEY(a,b,via)) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS surveys(id INTEGER PRIMARY KEY,reverse INTEGER,depth INTEGER,layers TEXT,
                     reducible TEXT,drops INTEGER,truncated INTEGER);
                 CREATE TABLE IF NOT EXISTS paths(a INTEGER,b INTEGER,reverse INTEGER,steps TEXT,
@@ -31,9 +57,38 @@ internal static unsafe partial class RankGpu
                 CREATE INDEX IF NOT EXISTS rankindex ON vertices(r);
                 CREATE INDEX IF NOT EXISTS arrival ON edges(b);
                 CREATE TABLE IF NOT EXISTS bridges(a INTEGER,b INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS survey_queue(id INTEGER PRIMARY KEY,r INTEGER,low INTEGER,near INTEGER,
+                    done INTEGER NOT NULL DEFAULT 0);
+                CREATE INDEX IF NOT EXISTS survey_priority ON survey_queue(done,low DESC,near DESC,r,id);
+                CREATE INDEX IF NOT EXISTS circuit_priority ON survey_queue(r,low DESC,id);
+                CREATE TABLE IF NOT EXISTS scans(id INTEGER PRIMARY KEY,origin INTEGER,target INTEGER,orientation INTEGER,
+                    reverse INTEGER,depth INTEGER,root BLOB,layers TEXT,truncated INTEGER);
+                CREATE INDEX IF NOT EXISTS scan_pass ON scans(reverse,id) WHERE layers IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS witnesses(a INTEGER,b INTEGER,reverse INTEGER,scan INTEGER,
+                    steps BLOB,back BLOB,PRIMARY KEY(a,b,reverse)) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS witness_arrival ON witnesses(b,reverse,a);
+                CREATE TABLE IF NOT EXISTS witnessed_bridges(a INTEGER,b INTEGER,via INTEGER,inverse INTEGER,
+                    PRIMARY KEY(a,b)) WITHOUT ROWID;
                 """);
             cmd.ExecuteNonQuery();
-            Connections=CountConnections();
+            // Populate the priority queue once for pre-index archives. New
+            // observed exits maintain both counts incrementally in Record.
+            if(Scalar("SELECT NOT EXISTS(SELECT 1 FROM survey_queue)")!=0){
+                using var init=Query("""
+                    INSERT INTO survey_queue
+                    SELECT v.id,v.r,sum(w.r=47),sum(w.r=48),s.id IS NOT NULL
+                    FROM edges e JOIN vertices v ON e.a=v.id JOIN vertices w ON e.b=w.id
+                    LEFT JOIN surveys s ON s.id=v.id WHERE v.r BETWEEN 48 AND 54 GROUP BY v.id
+                    """);
+                init.ExecuteNonQuery();
+            }
+            reversePass=Scalar("SELECT count(*) FROM scans WHERE reverse=1 AND layers IS NOT NULL");
+            legacyConnections=Scalar("SELECT count(*) FROM bridges");
+            legacyPaths=Scalar("SELECT count(*) FROM paths");
+            witnessedPaths=Scalar("SELECT count(*) FROM witnesses");
+            StoredPaths=legacyPaths+witnessedPaths;
+            Meetings=Scalar("SELECT count(*) FROM witnessed_bridges");
+            RefreshCircuits();
             if(PolicyVersion<2){
                 foreach(var n in Nodes)n.Reward=0;
                 Array.Clear(Trials);
@@ -42,44 +97,132 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        // Intersection of directed forward and backward reachable sets.
-        // A shared ancestor alone does not give a directed connection.
-        private long CountConnections()
+        // Each move starts with axis (bit 2 = split, bit 3 = mask), I
+        // and J (-1 = 255), then an optional little-endian ushort or ulong.
+        internal static byte[] EncodeSteps(Neighborhood.Move[] moves)
         {
-            using var collect=Query("""
-                WITH RECURSIVE reach(src,dst) AS (
-                  SELECT id,id FROM vertices WHERE r=47
-                  UNION SELECT src,b FROM edges JOIN reach ON a=dst)
-                INSERT OR IGNORE INTO bridges
-                SELECT src,dst FROM reach JOIN vertices ON id=dst WHERE r=47 AND src<>dst
-                """);
-            collect.ExecuteNonQuery();
-            using var count=Query("SELECT count(*) FROM bridges");
-            return (long)count.ExecuteScalar()!;
+            using MemoryStream stream=new();
+            using BinaryWriter writer=new(stream);
+            foreach(var m in moves){
+                writer.Write((byte)(m.Axis|(m.Split!=0?4:m.Mask!=0?8:0)));
+                writer.Write((byte)m.I);
+                writer.Write(unchecked((byte)m.J));
+                if(m.Split!=0)writer.Write(m.Split);
+                else if(m.Mask!=0)writer.Write(m.Mask);
+            }
+            return stream.ToArray();
+        }
+
+        internal static Neighborhood.Move[] DecodeSteps(byte[] bytes)
+        {
+            using BinaryReader reader=new(new MemoryStream(bytes));
+            List<Neighborhood.Move> steps=[];
+            while(reader.BaseStream.Position<bytes.Length){
+                int tag=reader.ReadByte(),i=reader.ReadByte(),j=reader.ReadSByte();
+                if((tag&3)==3 || tag>=12)throw new InvalidDataException("Invalid move tag");
+                steps.Add(new(tag&3,i,j,(tag&8)!=0?reader.ReadUInt64():0,
+                    (tag&4)!=0?reader.ReadUInt16():(ushort)0));
+            }
+            return steps.ToArray();
+        }
+
+        // The worker owns its WAL reader. No graph objects or writer
+        // commands are shared. The live thread rechecks only later inserts.
+        private static Prepared PrepareSurvey(string file,long source,int[] start,int[]? opposite,int depth,int pass,int seed)
+        {
+            int[] oriented=Neighborhood.Orient(start,pass);
+            ulong[]? goal=opposite==null?null:RankBinary.Pack(Neighborhood.Orient(opposite,pass));
+            var visit=Neighborhood.Search(oriented,true,depth,goal,seed);
+            using SqliteConnection reader=new(new SqliteConnectionStringBuilder{
+                DataSource=file,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+            reader.Open();
+            using var latest=Command(reader,"SELECT coalesce(max(id),0) FROM vertices");
+            long watermark=(long)latest.ExecuteScalar()!;
+            using var lookup=Command(reader,"SELECT id,f FROM vertices WHERE s=$p0 AND id<=$p1","",watermark);
+            using var known=Command(reader,"SELECT 1 FROM witnesses WHERE a=$p0 AND b=$p1 AND reverse=1",source,0L);
+            Dictionary<string,List<LiveEquivalence>> classes=[];
+            List<Neighborhood.Path> unique=[];
+            List<Candidate> candidates=[];
+            int[] scratch=new int[start.Length+Width];
+            foreach(var path in visit.Results){
+                for(int t=0;t<path.Terms.Length;t++)
+                    for(int j=0;j<Width;j++)scratch[t*Width+j]=(int)(path.Terms[t]>>j)&1;
+                var eq=new LiveEquivalence(scratch);
+                if(!classes.TryGetValue(eq.Signature,out var bucket))classes.Add(eq.Signature,bucket=[]);
+                if(bucket.Any(prior=>prior.Equivalent(eq)))continue;
+                bucket.Add(eq);
+                var bytes=MemoryMarshal.AsBytes(path.Terms.AsSpan()).ToArray();
+                long key=Lookup(lookup,bytes,eq);
+                if(key!=0){
+                    known.Parameters[1].Value=key;
+                    if(known.ExecuteScalar()!=null)continue;
+                }
+                byte[] back=EncodeSteps(Neighborhood.Inverse(visit.Root,path));
+                candidates.Add(new(eq,bytes,key,back));
+                unique.Add(path);
+            }
+            return new(visit with{Results=unique.ToArray()},candidates.ToArray(),watermark);
         }
 
         private void ScheduleSurvey()
         {
-            // Visit common parents of several low vertices first. Also work
-            // backwards by splitting terms of reduced formulas. Only exact,
-            // replayed paths enter the intersection index.
-            bool reverse=Surveys%4==1 && ReverseSurveys<Nodes.Count(n=>n.Rank==47);
-            using var cmd=Query("""
-                SELECT v.id,v.f FROM vertices v
-                LEFT JOIN edges e ON v.id=e.a LEFT JOIN vertices w ON e.b=w.id
-                WHERE v.r BETWEEN $p0 AND $p1 AND NOT EXISTS(SELECT 1 FROM surveys s WHERE s.id=v.id)
-                GROUP BY v.id
-                ORDER BY count(CASE WHEN w.r=47 THEN 1 END) DESC,
-                         count(CASE WHEN w.r=48 THEN 1 END) DESC,v.r,v.id LIMIT 1
-                """,reverse?47:48,reverse?47:54);
-            using var reader=cmd.ExecuteReader();
-            if(!reader.Read()){
-                if(reverse)ReverseSurveys=Nodes.Count(n=>n.Rank==47);
-                return;
+            string file=db!.DataSource;
+            scan=target=orientation=0;
+            if(Surveys%2==0){
+                using var cmd=Query("""
+                    SELECT q.id,v.f FROM survey_queue q JOIN vertices v ON v.id=q.id
+                    WHERE q.done=0 ORDER BY q.low DESC,q.near DESC,q.r,q.id LIMIT 1
+                    """);
+                using var reader=cmd.ExecuteReader();
+                if(reader.Read()){
+                    origin=reader.GetInt64(0);
+                    int[] start=Decode((byte[])reader[1]);
+                    job=Task.Run(()=>new Prepared(Neighborhood.Explore(start,false,3),[],0));
+                    return;
+                }
             }
-            origin=reader.GetInt64(0);
-            int[] start=Decode((byte[])reader[1]);
-            job=Task.Run(()=>Neighborhood.Explore(start,reverse,reverse?2:3));
+
+            // Both members of a pair search towards one another. Rotate the
+            // partner after covering depths 3..6 and use new bases on repeats.
+            var endpoints=Nodes.Where(n=>n.Rank==47).OrderBy(n=>n.Key).ToArray();
+            int n=endpoints.Length;
+            if(n==0)return;
+            long cycle=reversePass/(n<=2?n:2*n);
+            int left=(int)(reversePass/2%n),right=n==1?left:(left+1+(int)(cycle/4%(n-1)))%n;
+            if(n==2)(left,right)=(0,1);
+            if(reversePass%2!=0)(left,right)=(right,left);
+            int depth=3+(int)(cycle%4);
+            int pass=orientation=(int)(cycle%int.MaxValue);
+            int seed=1+(int)(reversePass%(int.MaxValue-1));
+            long source=origin=endpoints[left].Key;
+            int[] root=endpoints[left].Expand();
+            int[]? opposite=null;
+            if(n>1){
+                target=endpoints[right].Key;
+                opposite=endpoints[right].Expand();
+            }
+            job=Task.Run(()=>PrepareSurvey(file,source,root,opposite,depth,pass,seed));
+        }
+
+        // a -> via is always a split/flip sequence. via -> b is either a
+        // forward descent, or the checked inverse of b's split/flip sequence.
+        // At via the two concrete representatives can differ by equivalence.
+        private void JoinWitness(long key,bool reverse,int rank)
+        {
+            if(!reverse && rank!=47)return;
+            using var join=Query(reverse?"""
+                INSERT OR IGNORE INTO witnessed_bridges
+                SELECT $p0,a,$p1,1 FROM witnesses WHERE b=$p1 AND reverse=1 AND a<>$p0
+                UNION ALL SELECT a,$p0,$p1,1 FROM witnesses WHERE b=$p1 AND reverse=1 AND a<>$p0
+                UNION ALL SELECT $p0,w.b,$p1,0 FROM witnesses w JOIN vertices v ON v.id=w.b
+                    WHERE w.a=$p1 AND w.reverse=0 AND v.r=47 AND w.b<>$p0
+                """:"""
+                INSERT OR IGNORE INTO witnessed_bridges
+                SELECT a,$p1,$p0,0 FROM witnesses WHERE b=$p0 AND reverse=1 AND a<>$p1
+                """,origin,key);
+            int added=join.ExecuteNonQuery();
+            if(added!=0)CountVerifiedConnections();
+            Meetings+=added;
         }
 
         public void Survey(long round,bool finish,Queue<LiveWalk.Hit> pending)
@@ -90,35 +233,76 @@ internal static unsafe partial class RankGpu
                 job=null;
                 cursor=0;
             }
-            if(readySurvey is {} visit){
+            if(readySurvey is {} batch){
+                var visit=batch.Visit;
                 active=-1;
-                int id=Resolve(RankBinary.Expand(visit.Root),-1,out _);
-                int limit=finish?visit.Results.Length:Math.Min(cursor+4,visit.Results.Length);
-                while(cursor<limit){
-                    var path=visit.Results[cursor++];
-                    int[] f=RankBinary.Expand(path.Terms);
-                    if(Observe(id,f,f.Length<=47*Width))
-                        pending.Enqueue(new(2,1,f));
-                    long key=resolved;
-                    using var cmd=Query("INSERT OR IGNORE INTO paths VALUES($p0,$p1,$p2,$p3)",
-                        origin,key,visit.Reverse?1:0,JsonSerializer.Serialize(path.Steps));
-                    if(cmd.ExecuteNonQuery()==0)continue;
-                    StoredPaths++;
-                    using var meet=Query("SELECT a FROM paths WHERE b=$p0 AND reverse=$p1 AND a<>$p2 LIMIT 1",
-                        key,visit.Reverse?0:1,origin);
-                    if(meet.ExecuteScalar() is long){
-                        Meetings++;
-                        Nodes[id].Reward+=.5;
-                    }
+                int id=Nodes.FindIndex(n=>n.Key==origin);
+                if(id<0)id=Resolve(RankBinary.Expand(visit.Root),-1,out _);
+                if(cursor==0 && !finish) CircuitSurvey(id,origin,visit.Root,pending);
+                if(scan==0){
+                    using var begin=Query("""
+                        INSERT INTO scans(origin,target,orientation,reverse,depth,root)
+                        VALUES($p0,$p1,$p2,$p3,$p4,$p5) RETURNING id
+                        """,origin,target,orientation,visit.Reverse?1:0,visit.Depth,
+                        MemoryMarshal.AsBytes(visit.Root.AsSpan()).ToArray());
+                    scan=(long)begin.ExecuteScalar()!;
                 }
+                do{
+                    using var transaction=db.BeginTransaction();
+                    long before=Connections;
+                    var clock=Stopwatch.GetTimestamp();
+                    using var recent=Query("SELECT id,f FROM vertices WHERE s=$p0 AND id>$p1","",batch.Watermark);
+                    using var vertex=VertexInsert();
+                    using var insert=Query("INSERT OR IGNORE INTO witnesses VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
+                        origin,0L,visit.Reverse?1:0,scan,Array.Empty<byte>(),Array.Empty<byte>());
+                    int limit=Math.Min(cursor+(visit.Reverse?32:4),visit.Results.Length);
+                    while(cursor<limit){
+                        int index=cursor++;
+                        var path=visit.Results[index];
+                        long key;
+                        bool fresh=false;
+                        byte[] back=[];
+                        if(visit.Reverse){
+                            // Keep the cold frontier on disk, outside Nodes and
+                            // the checkpoint. Recall promotes it on demand.
+                            var entry=batch.Index[index];
+                            key=entry.Key;
+                            if(key==0)key=Lookup(recent,entry.Packed,entry.Descriptor);
+                            if(key==0){
+                                key=AddVertex(vertex,path.Terms.Length,entry.Descriptor,entry.Packed);
+                                fresh=true;
+                            }
+                            back=entry.Back;
+                        }else{
+                            int[] f=RankBinary.Expand(path.Terms);
+                            if(Observe(id,f,f.Length<=47*Width))pending.Enqueue(new(2,1,f));
+                            key=resolved;
+                        }
+                        insert.Parameters[1].Value=key;
+                        insert.Parameters[4].Value=EncodeSteps(path.Steps);
+                        insert.Parameters[5].Value=back;
+                        if(insert.ExecuteNonQuery()!=0){
+                            StoredPaths++;
+                            witnessedPaths++;
+                            if(!fresh)JoinWitness(key,visit.Reverse,path.Terms.Length);
+                        }
+                        if(!finish && Stopwatch.GetElapsedTime(clock).TotalMilliseconds>=1)break;
+                    }
+                    if(Connections>before)Nodes[id].Reward+=.5;
+                    transaction.Commit();
+                }while(finish && cursor<visit.Results.Length);
                 if(cursor==visit.Results.Length){
                     using var done=Query("INSERT OR IGNORE INTO surveys VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)",
                         origin,visit.Reverse?1:0,visit.Depth,JsonSerializer.Serialize(visit.Layers),
                         JsonSerializer.Serialize(visit.Reducible),visit.Drops,visit.Truncated?1:0);
                     done.ExecuteNonQuery();
+                    using var complete=Query("""
+                        UPDATE scans SET layers=$p1,truncated=$p2 WHERE id=$p0;
+                        UPDATE survey_queue SET done=1 WHERE id=$p3;
+                        """,scan,JsonSerializer.Serialize(visit.Layers),visit.Truncated?1:0,origin);
+                    complete.ExecuteNonQuery();
                     Surveys++;
-                    Connections=CountConnections();
-                    if(visit.Reverse)ReverseSurveys++;
+                    if(visit.Reverse){ReverseSurveys++;reversePass++;}
                     if(visit.Truncated)Limited++;
                     Enumerated+=visit.Layers.Sum();
                     Reductions+=visit.Drops;
@@ -132,6 +316,9 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private object BridgeSummary()=>new{Surveys,ReverseSurveys,Limited,Enumerated,Reductions,StoredPaths,Meetings,Connections};
+        private object BridgeSummary()=>new{Surveys,ReverseSurveys,Limited,Enumerated,Reductions,StoredPaths,
+            Meetings,Connections,LegacyConnections=legacyConnections,LegacyPaths=legacyPaths,
+            WitnessedPaths=witnessedPaths,Origin=origin,Target=target,Orientation=orientation,
+            CircuitStatus=CircuitSummary()};
     }
 }

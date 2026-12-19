@@ -5,8 +5,14 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial record LiveTemplate
     {
-        public (double[] Best,double Ms) Release(double[] parent,int seed,int stage){
-            bool[] free=SelectRelease(parent,stage,out double sse);
+        public (double[] Best,double Ms) Release(double[] parent,int seed,int stage)=>
+            ReleaseTracked(parent,seed,stage,0,out _);
+
+        public (double[] Best,double Ms) ReleaseTracked(double[] parent,int seed,int stage,
+            ulong previous,out ReleaseDecision decision){
+            var plan=SelectRelease(parent,stage,previous);
+            decision=plan.Decision;
+            var free=plan.Free;
             var relaxed=Relax(free);
             relaxed.Check(parent);
             const int count=256,complexCount=188;
@@ -19,7 +25,7 @@ internal static unsafe partial class RankGpu
 
                 // Complex VarPro proposes directions. Restore the retained
                 // symmetries before scoring or optimizing any real proposal.
-                double ridge=Math.Clamp(.001*sse/Math.Max(1,squares),1e-12,1e-5);
+                double ridge=Math.Clamp(.001*plan.Sse/Math.Max(1,squares),1e-12,1e-5);
                 double ms=LiveGpuComplex.Run(re,im,Rank,complexCount,16,ridge);
                 for(int lane=0;lane<complexCount;lane++){
                     var x=data.Slice(lane*n,n);
@@ -36,11 +42,33 @@ internal static unsafe partial class RankGpu
                 // Lane zero carries the exact parent for the initial CPU replay.
                 data[..n].CopyTo(data.Slice(complexCount*n,n));
                 parent.CopyTo(data);
+                SeedDescent(parent,plan,data[^n..]);
                 var result=relaxed.Optimize(parent,data,256);
                 return (result.Best,ms+result.Ms);
             }finally{
                 ArrayPool<double>.Shared.Return(im);
                 ArrayPool<double>.Shared.Return(re);
+            }
+        }
+
+        // Use one real lane for the newly available descent direction. Minimize
+        // the linearized SSE along it, then verify the actual tensor and cap.
+        private static void SeedDescent(double[] parent,ReleasePlan plan,Span<double> lane){
+            if(plan.Decision.CapturedShare is null)return;
+            var image=new double[4096];
+            Differential(parent,plan.Direction,image);
+            double slope=0,curvature=0;
+            foreach(double v in plan.Direction)slope+=v*v;
+            foreach(double v in image)curvature+=v*v;
+            if(!(curvature>0))return;
+            double step=slope/curvature;
+            var trial=new double[parent.Length];
+            for(int k=0;k<8;k++,step*=.5){
+                for(int i=0;i<trial.Length;i++)trial[i]=parent[i]+step*plan.Direction[i];
+                if(NormRatio(trial)<=4096 && Loss(trial)<plan.Sse){
+                    trial.CopyTo(lane);
+                    return;
+                }
             }
         }
 

@@ -12,6 +12,7 @@ internal static unsafe partial class RankGpu
             internal readonly Population Bank = new(source.P, source.Rank)
             {
                 Steps = source.Steps,
+                Transitions = source.Transitions,
                 Archive = [.. source.Archive],
                 Pending = [.. source.Pending]
             };
@@ -206,6 +207,7 @@ internal static unsafe partial class RankGpu
             // Remove only the snapshotted prefix. All later offers survive.
             s.Pending.RemoveRange(0, job.Pending);
             s.Archive = job.Bank.Archive;
+            s.Transitions = job.Bank.Transitions;
             Credit(s, job.Bank);
             s.Steps++;
             s.Proposals += job.Count;
@@ -336,6 +338,12 @@ internal static unsafe partial class RankGpu
             s.Joint5 += delta.Joint5;
             s.Joint6 += delta.Joint6;
             s.JointGains += delta.JointGains;
+            s.Directed += delta.Directed;
+            s.Replayed += delta.Replayed;
+            s.Novel += delta.Novel;
+            s.TransitionGains += delta.TransitionGains;
+            s.TransitionEscapes += delta.TransitionEscapes;
+            s.TransitionBests += delta.TransitionBests;
             s.PairMoves += delta.PairMoves;
             s.SupportMoves += delta.SupportMoves;
             s.Crossovers += delta.Crossovers;

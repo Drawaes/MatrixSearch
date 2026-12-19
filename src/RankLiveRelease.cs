@@ -10,17 +10,20 @@ internal static unsafe partial class RankGpu
             public double Rate {get;set;}
             public double KernelMs {get;set;}
         }
-        public sealed record ReleasePath(string Label,int Stage,double[] Factors);
+        public sealed record ReleasePath(string Label,int Stage,double[] Factors){
+            public ulong FreeMask {get;init;}
+        }
         public Dictionary<string,OrbitScore> OrbitStats {get;set;}=[];
         public ReleasePath?[] Releasing {get;set;}=new ReleasePath?[2];
         public long[] Releases {get;set;}=new long[6];
         public long[] ReleaseWins {get;set;}=new long[6];
+        public ReleaseDecision?[] LastRelease {get;set;}=new ReleaseDecision?[6];
         public double?[] ReleaseBest {get;set;}=new double?[6];
         public long[] OrbitChoices {get;set;}=new long[2];
 
         private object ReleaseSummary()=>new{
-            Releases,ReleaseWins,ReleaseBest,OrbitChoices,
-            paths=Releasing.Select(x=>x==null?null:new{x.Label,x.Stage}),
+            Releases,ReleaseWins,ReleaseBest,LastRelease,OrbitChoices,
+            paths=Releasing.Select(x=>x==null?null:new{x.Label,x.Stage,x.FreeMask}),
             layouts=OrbitStats
         };
 
@@ -49,7 +52,9 @@ internal static unsafe partial class RankGpu
             if(!templates.TryGetValue(label,out var t))templates[label]=t=LiveTemplate.Read(label,rank);
             var parent=path?.Factors??OrbitLeaders.GetValueOrDefault(label)??t.Seed;
             if(NormRatio(parent)>4096){parent=t.Seed;path=null;}
-            var endpoint=path==null?t.Search(parent,seed):t.Release(parent,seed,path.Stage);
+            ReleaseDecision? decision=null;
+            var endpoint=path==null?t.Search(parent,seed):
+                t.ReleaseTracked(parent,seed,path.Stage,path.FreeMask,out decision);
             double before=Loss(parent),after=Loss(endpoint.Best);
             if(!double.IsFinite(after) || after>before+1e-8*(1+before))
                 throw new InvalidDataException("Invalid symmetry result");
@@ -72,6 +77,7 @@ internal static unsafe partial class RankGpu
                     Releasing[slot]=new(label,1,endpoint.Best);
             }else{
                 int i=slot*3+path.Stage-1;
+                LastRelease[i]=decision! with {Label=label};
                 Releases[i]++;
                 if(gain>1e-6)ReleaseWins[i]++;
                 double rel=Math.Sqrt(after)/8;
@@ -79,7 +85,7 @@ internal static unsafe partial class RankGpu
                     if(ReleaseBest[i] is {} previous)reward=Math.Min(.5,10*(1-rel/previous));
                     ReleaseBest[i]=rel;
                 }
-                if(path.Stage<3)Releasing[slot]=new(label,path.Stage+1,endpoint.Best);
+                if(path.Stage<3)Releasing[slot]=new(label,path.Stage+1,endpoint.Best){FreeMask=decision.FreeMask};
             }
             var item=Make(endpoint.Best,round,null,"projected "+label+(path==null?"":" release "+path.Stage));
             fresh.Add(item);

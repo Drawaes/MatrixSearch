@@ -16,9 +16,11 @@ internal static unsafe partial class RankGpu
 
         public void Dispose(){db?.Dispose();db=null;}
 
-        private SqliteCommand Query(string sql,params object[] args)
+        private SqliteCommand Query(string sql,params object[] args)=>Command(db!,sql,args);
+
+        private static SqliteCommand Command(SqliteConnection connection,string sql,params object[] args)
         {
-            var cmd=db!.CreateCommand();
+            var cmd=connection.CreateCommand();
             cmd.CommandText=sql;
             for(int i=0;i<args.Length;i++)cmd.Parameters.AddWithValue("$p"+i,args[i]);
             return cmd;
@@ -50,29 +52,56 @@ internal static unsafe partial class RankGpu
 
         private static int[] Decode(byte[] bytes)=>RankBinary.Expand(MemoryMarshal.Cast<byte,ulong>(bytes).ToArray());
 
+        private static long Lookup(SqliteCommand cmd,byte[] bytes,LiveEquivalence eq)
+        {
+            cmd.Parameters[0].Value=eq.Signature;
+            using var reader=cmd.ExecuteReader();
+            while(reader.Read()){
+                byte[] prior=(byte[])reader[1];
+                if(bytes.AsSpan().SequenceEqual(prior) || new LiveEquivalence(Decode(prior)).Equivalent(eq))
+                    return reader.GetInt64(0);
+            }
+            return 0;
+        }
+
         private long Intern(int[] x,LiveEquivalence eq,out bool added)
         {
-            added=false;
             byte[] bytes=MemoryMarshal.AsBytes(RankBinary.Pack(x).AsSpan()).ToArray();
-            using(var cmd=Query("SELECT id,f FROM vertices WHERE s=$p0",eq.Signature))
-            using(var reader=cmd.ExecuteReader())
-                while(reader.Read()){
-                    byte[] prior=(byte[])reader[1];
-                    if(bytes.AsSpan().SequenceEqual(prior) || new LiveEquivalence(Decode(prior)).Equivalent(eq))
-                        return reader.GetInt64(0);
-                }
-            int rank=x.Length/Width;
-            using var insert=Query("INSERT INTO vertices(r,s,f) VALUES($p0,$p1,$p2) RETURNING id",rank,eq.Signature,bytes);
+            using var cmd=Query("SELECT id,f FROM vertices WHERE s=$p0","");
+            long existing=Lookup(cmd,bytes,eq);
+            added=existing==0;
+            if(!added)return existing;
+            using var insert=VertexInsert();
+            return AddVertex(insert,x.Length/Width,eq,bytes);
+        }
+
+        private SqliteCommand VertexInsert()=>
+            Query("INSERT INTO vertices(r,s,f) VALUES($p0,$p1,$p2) RETURNING id",0,"",Array.Empty<byte>());
+
+        private long AddVertex(SqliteCommand insert,int rank,LiveEquivalence eq,byte[] bytes)
+        {
+            insert.Parameters[0].Value=rank;
+            insert.Parameters[1].Value=eq.Signature;
+            insert.Parameters[2].Value=bytes;
             long key=(long)insert.ExecuteScalar()!;
             Archived[rank]++;
-            added=true;
             return key;
         }
 
         private bool Record(Node parent,Node child,long count,bool restoring=false)
         {
             using var cmd=Query("INSERT OR IGNORE INTO edges VALUES($p0,$p1,$p2)",parent.Key,child.Key,count);
-            if(cmd.ExecuteNonQuery()!=0){ArchivedEdges++;return true;}
+            if(cmd.ExecuteNonQuery()!=0){
+                ArchivedEdges++;
+                if(parent.Rank is >=48 and <=54){
+                    using var queue=Query("""
+                        INSERT INTO survey_queue(id,r,low,near) VALUES($p0,$p1,$p2,$p3)
+                        ON CONFLICT(id) DO UPDATE SET low=low+excluded.low,near=near+excluded.near
+                        """,parent.Key,parent.Rank,child.Rank==47?1:0,child.Rank==48?1:0);
+                    queue.ExecuteNonQuery();
+                }
+                return true;
+            }
             if(!restoring){
                 using var update=Query("UPDATE edges SET n=n+1 WHERE a=$p0 AND b=$p1",parent.Key,child.Key);
                 update.ExecuteNonQuery();
@@ -84,7 +113,9 @@ internal static unsafe partial class RankGpu
         {
             if(db==null || Archived.Sum()<=Nodes.Count)return -1;
             byte[] bytes;
-            using(var cmd=Query("SELECT f FROM vertices WHERE id>=$p0 AND r BETWEEN 48 AND 54 ORDER BY id LIMIT 1",
+            // Seek by rowid. A range scan on rankindex would sort the entire
+            // rank-48 reverse frontier before selecting a single candidate.
+            using(var cmd=Query("SELECT f FROM vertices NOT INDEXED WHERE id>=$p0 AND r BETWEEN 48 AND 54 ORDER BY id LIMIT 1",
                 rng.NextInt64(1,Archived.Sum()+1))){
                 if(cmd.ExecuteScalar() is not byte[] f)return -1;
                 bytes=f;

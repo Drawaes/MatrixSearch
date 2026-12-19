@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
-    <BaseIntermediateOutputPath>../../tmp/R6Defect/checks/obj/</BaseIntermediateOutputPath>
-    <BaseOutputPath>../../tmp/R6Defect/checks/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../tmp/R7Defect/checks/obj/</BaseIntermediateOutputPath>
+    <BaseOutputPath>../../tmp/R7Defect/checks/bin/</BaseOutputPath>
   </PropertyGroup>
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup>

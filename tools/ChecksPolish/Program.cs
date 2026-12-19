@@ -189,6 +189,10 @@ internal static unsafe partial class RankGpu
     }
 
     private static void Main(string[] args){
+        if(args is ["--release","--cpu"]){
+            CheckRelease(["--cpu"]);
+            return;
+        }
         var dll=NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"matrix_discovery.dll"));
         NativeLibrary.SetDllImportResolver(typeof(RankGpu).Assembly,(name,_,_)=>name=="matrix_discovery"?dll:0);
         if(args is ["--replay",var path]){

@@ -5,9 +5,9 @@ internal static unsafe partial class RankGpu
     private sealed partial record LiveTemplate
     {
         public int[][] Groups()=>ProductOrbits();
-        public (bool[] Free,LiveTemplate Basis) Plan(double[] parent,int stage){
-            var free=SelectRelease(parent,stage,out _);
-            return (free,Relax(free));
+        public (ReleasePlan Plan,LiveTemplate Basis) Plan(double[] parent,int stage,ulong mask=0){
+            var plan=SelectRelease(parent,stage,mask);
+            return (plan,Relax(plan.Free));
         }
         public static double Score(double[] term,double[] e)=>Sensitivity(term,e);
         public static void CheckPhase(){
@@ -72,7 +72,7 @@ internal static unsafe partial class RankGpu
         e[3*256+4*16+5]=0;e[0]=2;
         Close(0,LiveTemplate.Score(term,e),"orthogonal residual");
         var rng=new Random(52);
-        int layouts=0,minGroups=int.MaxValue;
+        int layouts=0,minGroups=int.MaxValue,gradients=0;
         foreach(string path in Directory.EnumerateFiles("tools/Discovery/GpuCatalog/templates","*.br").Order()){
             string label=Path.GetFileNameWithoutExtension(path);
             int rank=int.Parse(label[^2..]);
@@ -85,10 +85,19 @@ internal static unsafe partial class RankGpu
             double[] probe=Enumerable.Range(0,rank*48).Select(_=>rng.NextDouble()-.5).ToArray();
             var projected=Project(probe,template);
             bool[] previous=new bool[rank];
+            ulong mask=0;
             var current=(double[])template.Seed.Clone();
             int dim=template.Dim;
             for(int stage=1;stage<=3;stage++){
-                var (free,basis)=template.Plan(current,stage);
+                var (plan,basis)=template.Plan(current,stage,mask);
+                if(stage>1 && template.Plan(current,stage).Plan.Decision!=plan.Decision)
+                    throw new Exception("Legacy orbit inference disagrees with checkpoint");
+                var restored=JsonSerializer.Deserialize<ReleaseDecision>(JsonSerializer.SerializeToUtf8Bytes(plan.Decision))!;
+                if(restored!=plan.Decision||(restored.FreeMask&mask)!=mask)throw new Exception("Release checkpoint");
+                mask=restored.FreeMask;
+                if(restored.CapturedShare.HasValue)gradients++;
+                CheckDirection(current,template,basis,previous,plan);
+                var free=plan.Free;
                 template.CheckSeeds(current,free);
                 if(free.All(b=>b)||basis.Dim<=dim||groups.Any(g=>g.Any(t=>free[t]!=free[g[0]])))
                     throw new Exception($"Incomplete orbit release {label} stage {stage}");
@@ -102,7 +111,10 @@ internal static unsafe partial class RankGpu
             }
             layouts++;
         }
-        Console.WriteLine($"Verified {layouts} catalog partitions and {3*layouts} release bases, minimum {minGroups} orbits.");
+        Console.WriteLine($"Verified {layouts} catalog partitions and {3*layouts} release bases, minimum {minGroups} orbits, {gradients} gradient selections.");
+        if(layouts==0)throw new Exception("No templates");
+        CheckAdaptive();
+        if(labels is ["--cpu"])return;
         if(labels.Length==0)labels=["SkewS3-47","Cycle-47","S4-46","SplitS3Alt-46"];
         foreach(string label in labels){
             int rank=int.Parse(label[^2..]);
@@ -110,11 +122,15 @@ internal static unsafe partial class RankGpu
             var parent=template.Search(template.Seed,123).Best;
             double initial=Loss(parent);
             int broken=0;
+            ulong mask=0;
             for(int stage=1;stage<=3;stage++){
                 template=LiveTemplate.Read(label,rank);
-                var (free,basis)=template.Plan(parent,stage);
+                var (plan,basis)=template.Plan(parent,stage,mask);
+                var free=plan.Free;
                 var copy=(double[])parent.Clone();
-                var (x,ms)=template.Release(parent,705+stage,stage);
+                var (x,ms)=template.ReleaseTracked(parent,705+stage,stage,mask,out var decision);
+                if(decision!=plan.Decision||(decision.FreeMask&mask)!=mask)throw new Exception("Inconsistent release");
+                mask=decision.FreeMask;
                 double before=Loss(parent),after=Loss(x),norm=NormRatio(x);
                 if(!copy.SequenceEqual(parent)||!(ms>0&&double.IsFinite(ms)&&after<=before+1e-9&&norm<=4096))
                     throw new Exception($"{label} failed at stage {stage}");
@@ -130,8 +146,7 @@ internal static unsafe partial class RankGpu
                     }
                     if(drift)broken++;
                 }
-                Console.WriteLine($"{label} stage={stage} dim={basis.Dim} free={free.Count(x=>x)} broken={broken} SSE={before:G10}->{after:G10} norm={norm:F4} ms={ms:F2}");
-                // Carry only serialized factors into the next stage.
+                Console.WriteLine($"{label} stage={stage} dim={basis.Dim} free={free.Count(x=>x)} broken={broken} added={decision.AddedOrbits} blocked={decision.BlockedNorm:G5} captured={decision.CapturedShare?.ToString("P2")??"curvature"} SSE={before:G10}->{after:G10} norm={norm:F4} ms={ms:F2}");
                 parent=JsonSerializer.Deserialize<double[]>(JsonSerializer.SerializeToUtf8Bytes(x))!;
             }
             if(broken==0 || Loss(parent)>=initial)throw new Exception($"{label} did not escape the template");

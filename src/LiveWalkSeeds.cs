@@ -110,7 +110,7 @@ internal static unsafe partial class RankGpu
 
         // Only pure Strassen-square batches are eligible. Their feedback
         // branches are drawn exclusively from this same batch.
-        private void KeepSquareReturns(List<Parent> samples)
+        private void KeepSquareReturns(List<Parent> samples, Action<Parent>? accepted = null)
         {
             DependencySearch? check = null;
             foreach (var sample in samples)
@@ -123,6 +123,8 @@ internal static unsafe partial class RankGpu
                 Verify(f, 2, 1);
                 if (Square48.Count >= 16) Square48.RemoveAt(0);
                 Square48.Add(sample);
+                SquareAccepted++;
+                accepted?.Invoke(sample);
             }
         }
 
@@ -246,7 +248,7 @@ internal static unsafe partial class RankGpu
             return f;
         }
 
-        private void Bridge(int p, List<Parent> samples)
+        private void Bridge(int p, List<Parent> samples, Action<Parent>? accepted = null)
         {
             // Sample after replay, so multi-step reductions can also feed
             // the defect solver. Reserve half the capacity for each field.
@@ -264,6 +266,57 @@ internal static unsafe partial class RankGpu
                 existing.Add(f);
                 sent++;
                 DefectSent++;
+                accepted?.Invoke(item);
+            }
+        }
+
+        // Capture transient states before the next split can discard them.
+        // Only unbroken Strassen-square batches populate the independent bank.
+        private void Capture48(int p, int count, int[][] seeds, sbyte[] early, int[] events, Journal journal)
+        {
+            var candidates = new List<Parent>();
+            var positions = new Dictionary<byte[], int>();
+            var seen = new HashSet<string>();
+            for (int slot = 0; slot < 32; slot++)
+            {
+                int pos = events[2 + slot];
+                if (pos == 0) continue;
+                int lane = pos & 65535, step = pos >> 16;
+                if (lane >= count || step is < 1 or > 1024 || (slot < 16) != (step <= 32))
+                    throw new InvalidDataException("Invalid GPU rank-48 sample");
+                var data = early.AsSpan(slot * 48 * Width, 48 * Width);
+                if (!seen.Add(Key(data, p))) continue;
+                int[] f = Expand(data);
+                Verify(f, p, 1);
+                EarlyVerified++;
+                if (p == 2) SquareCaptures++;
+                int[] root = seeds[lane % seeds.Length];
+                int distance = Changed(root, f);
+                if (root.Length == f.Length && Changed(NormalizeProducts(root, p), NormalizeProducts(f, p)) == 0)
+                    continue;
+                var parent = new Parent(MemoryMarshal.AsBytes(data).ToArray(), distance, null);
+                candidates.Add(parent);
+                positions.Add(parent.Data, pos);
+            }
+            if (candidates.Count == 0) return;
+            if (p == 2)
+            {
+                KeepSquareReturns(candidates, item =>
+                {
+                    int pos = positions[item.Data];
+                    journal.Save("square48", pos & 65535, pos >> 16, item.Data);
+                });
+            }
+            else
+            {
+                Bridge(p, candidates, item =>
+                {
+                    EarlyDefect++;
+                    if (journal.DefectRecorded) return;
+                    int pos = positions[item.Data];
+                    journal.Save("defect", pos & 65535, pos >> 16, item.Data);
+                    journal.DefectRecorded = true;
+                });
             }
         }
 

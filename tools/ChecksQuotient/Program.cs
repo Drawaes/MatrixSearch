@@ -4,6 +4,10 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
+        if(args.Contains("--bridge")){
+            LiveQuotient.CheckBridges();
+            return;
+        }
         static void Check(bool ok,string why)
         {
             if (!ok) throw new InvalidDataException(why);

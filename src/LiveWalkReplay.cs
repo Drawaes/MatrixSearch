@@ -1,0 +1,137 @@
+using System.Runtime.InteropServices;
+
+internal static unsafe partial class RankGpu
+{
+    private sealed partial class LiveWalk
+    {
+        [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_capture")]
+        private static partial int DiscoverCapture(int p, int rank, int limit, int steps, int mode, int count,
+            int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
+            int rows, int offset, int descent, uint* metrics, int band, int logical, int* events, sbyte* early, uint* trace);
+
+        public long BandBatches { get; set; }
+        public long BandBlocked { get; set; }
+        public long BandResident { get; set; }
+        public long BandBudget { get; set; }
+        public long BasisMoves { get; set; }
+        public long EarlyVerified { get; set; }
+        public long EarlyDefect { get; set; }
+        public long SquareCaptures { get; set; }
+        public long SquareAccepted { get; set; }
+        public long Recorded { get; set; }
+
+        // Replaying a reinforced lane starts with the exact injected sum.
+        // Binary launch zero uses the fixed 48-row reference catalogue.
+        // Save the remaining rows whenever they change, including removals.
+        public sealed record LaunchFrame(uint Random, int Mode, byte[]? ExtraRows);
+        public sealed record GpuTransition(int Version, string Kind, long Batch, int Seed, int Route, int Source,
+            int Lane, int Count, int P, int Denominator, int Limit, int Descent, bool Band, int Offset,
+            int LastSteps, byte[] Input, byte[] Output, LaunchFrame[] Frames, byte[]? GraphOrigin);
+        public Queue<GpuTransition> Transitions { get; set; } = [];
+        public Queue<GpuTransition> Endpoints { get; set; } = [];
+
+        private sealed class Journal(LiveWalk owner, int seed, int route, int source, int count, int den,
+            int limit, int descent, bool band, int[][] seeds)
+        {
+            private sealed record Launch(uint Random, byte[]? Injection, ulong[]? Catalogue);
+            private readonly List<Launch> launches = [];
+            private readonly Dictionary<byte[], (int Lane, int Segment)> samples = [];
+            private readonly Dictionary<int, int> restarts = [];
+            public bool KnownRecorded;
+            public bool DefectRecorded;
+
+            public void Begin(uint random, Parent? winner, ulong[]? catalogue) =>
+                launches.Add(new(random, winner?.Data, catalogue));
+
+            public void Restart(int lane) => restarts[lane] = launches.Count;
+
+            public void Track(Parent parent, int lane) => samples[parent.Data] = (lane, launches.Count - 1);
+
+            public void ParentSample(Parent parent, string kind = "parent")
+            {
+                if (samples.TryGetValue(parent.Data, out var pos))
+                    Save(kind, pos.Lane, 1024, parent.Data, pos.Segment);
+            }
+
+            public void Save(string kind, int id, int steps, byte[] data, int segment = -1)
+            {
+                if ((uint)id >= count || steps is < 1 or > 1024) throw new InvalidDataException("Walk capture position");
+                int last = segment < 0 ? launches.Count - 1 : segment;
+                int start = 0;
+                if (restarts.TryGetValue(id, out int reset) && reset <= last) start = reset;
+                if (id % 4 == 0)
+                    for (int k = last; k > start; k--)
+                        if (launches[k].Injection != null) { start = k; break; }
+                byte[] input = launches[start].Injection ??
+                    MemoryMarshal.AsBytes(Pack(seeds[id % seeds.Length]).AsSpan()).ToArray();
+                var frames = new LaunchFrame[last - start + 1];
+                ulong[]? previous = null;
+                for (int k = start; k <= last; k++)
+                {
+                    var item = launches[k];
+                    byte[]? rows = null;
+                    if (item.Catalogue != null && previous != item.Catalogue)
+                        rows = MemoryMarshal.AsBytes(item.Catalogue.AsSpan(DeviceKnown.Value.Length)).ToArray();
+                    previous = item.Catalogue;
+                    frames[k - start] = new(item.Random, k == 0 ? 1 : item.Injection == null ? 2 : 3, rows);
+                }
+                var queue = kind is "endpoint" or "square48" ? owner.Endpoints : owner.Transitions;
+                while (queue.Count >= 16) queue.Dequeue();
+                queue.Enqueue(new(1, kind, owner.Batches, seed, route, source, id, count, Routes[route].P, den,
+                    limit, descent, band, start * 1024, steps, input, data, frames,
+                    source >= 0 && start > 0 ? MemoryMarshal.AsBytes(Pack(seeds[0]).AsSpan()).ToArray() : null));
+                owner.Recorded++;
+            }
+        }
+
+        // Single-walk replay has private device buffers. It returns one word
+        // per attempted move, including zero for no change. Circuit words
+        // contain the cyclic start and grouping bit for the ten-column scan.
+        public static uint[] Replay(GpuTransition item)
+        {
+            if (item.Version != 1 || item.Count is < 1 or > 65536 || (uint)item.Lane >= item.Count ||
+                item.Offset < 0 || item.Offset % 1024 != 0 || item.Offset > 64512 ||
+                item.LastSteps is < 1 or > 1024 || item.Frames.Length is < 1 or > 64 ||
+                item.Offset + item.Frames.Length * 1024 > 65536 || item.P is not (0 or 2 or 3 or 5 or 7) ||
+                item.Denominator != 1 && (item.P != 0 || item.Denominator != 16))
+                throw new InvalidDataException("Invalid GPU transition");
+            var input = MemoryMarshal.Cast<byte, sbyte>(item.Input);
+            var expected = MemoryMarshal.Cast<byte, sbyte>(item.Output);
+            Verify(Expand(input), item.P, item.Denominator);
+            Verify(Expand(expected), item.P, item.Denominator);
+            int rank = input.Length / Width;
+            var output = new sbyte[33 * 64 * Width];
+            var moves = new uint[item.Frames.Length * 1024];
+            ulong[]? catalogue = item.P == 2 ? DeviceKnown.Value : null;
+            Stats stat = default;
+            uint* metrics = stackalloc uint[6];
+            for (int k = 0; k < item.Frames.Length; k++)
+            {
+                var frame = item.Frames[k];
+                if (frame.ExtraRows is { } extra)
+                {
+                    if (item.P != 2 || extra.Length % (48 * sizeof(ulong)) != 0)
+                        throw new InvalidDataException("Invalid replay catalogue");
+                    catalogue = [.. DeviceKnown.Value, .. MemoryMarshal.Cast<byte, ulong>(extra)];
+                }
+                int rows = (catalogue?.Length ?? 0) / 48;
+                int steps = k + 1 == item.Frames.Length ? item.LastSteps : 1024;
+                fixed (sbyte* x = input, y = output)
+                fixed (int* slots = new int[34 + (rows + 31) / 32], events = new int[35 + rows])
+                fixed (ulong* known = catalogue)
+                fixed (uint* trace = &moves[k * 1024])
+                {
+                    int rc = DiscoverCapture(item.P, rank, item.Limit, steps, k == 0 ? 1 : 2, 1, 1, frame.Random,
+                        x, y, &stat, out _, slots, known, rows, item.Offset + k * 1024, item.Descent, metrics,
+                        item.Band ? 1 : 0, item.Lane, events, null, trace);
+                    if (rc != 0) throw new InvalidOperationException($"GPU replay error {rc}");
+                }
+            }
+            var actual = output.AsSpan(0, stat.Rank * Width);
+            // Known rows are stored in catalogue order rather than lane order.
+            if (item.Kind == "known" ? Key(actual, 2) != Key(expected, 2) : !actual.SequenceEqual(expected))
+                throw new InvalidDataException("GPU transition replay mismatch");
+            return moves[..((item.Frames.Length - 1) * 1024 + item.LastSteps)];
+        }
+    }
+}

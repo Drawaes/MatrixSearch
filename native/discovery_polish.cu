@@ -122,10 +122,64 @@ struct Projection {
         __syncthreads();
     }
 };
+
+// M = sum_t |u_t||v_t||w_t| is homogeneous of degree three. Retract
+// before evaluating the SSE, leaving roundoff room for scalar CPU replay.
+// Store one coefficient per leg of grad M = coefficient * leg. After a
+// common rescaling these coefficients change by the same factor, which
+// cancels in the tangent projection. Use the zero subgradient at zero.
+__device__ double retract(double *x,int n,double limit,double *coefficient){
+    EACH(i,n){
+        double q=x[i]*x[i];
+        unsigned mask=0xffffu<<(threadIdx.x&16);
+        for(int d=8;d;d/=2)q+=__shfl_down_sync(mask,q,d,16);
+        if(i%16==0)coefficient[i/16]=q;
+    }
+    __syncthreads();
+    double mass=0;
+    EACH(t,n/48){
+        double *c=coefficient+3*t;
+        double w=sqrt(c[0]*c[1]*c[2]);
+        mass+=w;
+        for(int j=0;j<3;j++)c[j]=c[j]>0?w/c[j]:0;
+    }
+    mass=sum(mass);
+    if(mass>limit && isfinite(mass)){
+        double scale=cbrt(limit/mass);
+        EACH(i,n)x[i]*=scale;
+        __syncthreads();
+    }
+    return mass;
+}
+
+// The update subtracts p. A negative normal component points outside.
+// When the projected gradient binds, restrict the inverse-Hessian result
+// to the same tangent space. Otherwise keep any inward component.
+__device__ bool tangent(const double *x,const double *coefficient,double *p,int n,bool bind){
+    double pn=0,nn=0;
+    EACH(i,n){
+        double normal=x[i]*coefficient[i/16];
+        pn+=p[i]*normal;
+        nn+=normal*normal;
+    }
+    pn=sum(pn);
+    nn=sum(nn);
+    if(!(nn>0) || (!bind && pn>=0))return false;
+    double alpha=pn/nn;
+    EACH(i,n)p[i]-=alpha*x[i]*coefficient[i/16];
+    return true;
+}
+
+template<bool bounded>
 __global__ void optimize(double *data,double *work,double *report,int n,int steps,int history,
-                         Projection proj,double scale,bool matched,bool cached){
+                         Projection proj,double scale,bool matched,bool cached,const double *limits){
     __shared__ double e[16*Plane],rho[H],alpha[H];
     extern __shared__ double vectors[];
+    if constexpr(bounded){
+        proj={};
+        scale=0;
+        matched=false;
+    }
     int lane=blockIdx.x;
     int m=proj.dim?proj.dim:n;
     int stride=workStride(n,proj.dim,history!=0,cached);
@@ -138,6 +192,13 @@ __global__ void optimize(double *data,double *work,double *report,int n,int step
     __syncthreads();
     double gamma=1;
     int next=0,used=0,calls=1,accepted=0;
+    [[maybe_unused]] double limit=0;
+    [[maybe_unused]] bool active=false,bind=false;
+    if constexpr(bounded){
+        limit=limits[lane]*8*(1.-1.e-13);
+        double mass=retract(x,n,limit,norm);
+        active=mass>=limit*(1.-1.e-13);
+    }
     Loss f=loss(x,e,n,scale!=0,norm);
     double initial=f.sse;
     // Match once per lane, before the first gradient. Every line search and
@@ -147,6 +208,7 @@ __global__ void optimize(double *data,double *work,double *report,int n,int step
     double objective=f.objective(lambda);
     gradient(x,e,proj.dim?raw:g,n,lambda,norm);
     if(proj.dim)proj.multiply(raw,g,0,m);
+    if constexpr(bounded)if(active)bind=tangent(x,norm,g,n,false);
     double g0=dot(g,g,m);
     for(int k=0;k<steps && objective>1.e-24;k++){
         EACH(i,m)p[i]=g[i];
@@ -162,23 +224,42 @@ __global__ void optimize(double *data,double *work,double *report,int n,int step
             double beta=rho[j]*dot(Y+j*m,p,m);
             EACH(i,m)p[i]+=(alpha[j]-beta)*S[j*m+i];
         }
+        if constexpr(bounded)if(active)tangent(x,norm,p,n,bind);
         double slope=dot(g,p,m);
+        if constexpr(bounded){
+            // A curvature pair may straddle an active-set change.
+            if(!(slope>0) || !isfinite(slope)){
+                EACH(i,m)p[i]=g[i];
+                slope=dot(g,g,m);
+                used=0;
+                gamma=1;
+            }
+        }
         if(!(slope>0) || !isfinite(slope) || !isfinite(objective))break;
         if(proj.dim)proj.multiply(p,raw,m,n);
         const double *direction=proj.dim?raw:p;
         double a=used?1.:min(1.,1./sqrt(slope));
         Loss trial{};
         bool ok=false;
-        for(int h=0;h<60;h++){
+        for(int h=0;h<(bounded?24:60);h++){
             EACH(i,n)z[i]=x[i]-a*direction[i];
             __syncthreads();
+            if constexpr(bounded){
+                double mass=retract(z,n,limit,norm);
+                if(!isfinite(mass)){a*=.5;continue;}
+                active=mass>=limit*(1.-1.e-13);
+            }
             trial=loss(z,e,n,lambda!=0,norm);calls++;
+            // A rounded zero step cannot supply a new curvature pair. Avoid
+            // repeating a long line search at the same active optimum.
+            if constexpr(bounded)if(trial.sse==f.sse)break;
             if(trial.objective(lambda)<=objective-1.e-4*a*slope){ok=true;break;}
             a*=.5;
         }
         if(!ok)break;
         gradient(z,e,proj.dim?raw:gz,n,lambda,norm);
         if(proj.dim)proj.multiply(raw,gz,0,m);
+        if constexpr(bounded)bind=active && tangent(z,norm,gz,n,false);
         double sy=0,yy=0;
         EACH(i,m){
             double s=proj.dim?-a*p[i]:z[i]-x[i];
@@ -224,13 +305,14 @@ struct Buffer {
     }
 };
 struct Workspace {
-    Buffer batch,sparse;
+    Buffer batch,sparse,limits;
     cudaEvent_t begin=nullptr,end=nullptr;
     bool cacheVectors=false;
 };
 #define CHECK(x) do{auto err=(x);if(err!=cudaSuccess)return int(err);}while(0)
 int run(double *data,double *stats,int r,int count,int steps,int history,float *ms,double scale,
-        bool matched=false,int dim=0,int *offset=nullptr,int *index=nullptr,double *weight=nullptr){
+        bool matched=false,int dim=0,int *offset=nullptr,int *index=nullptr,double *weight=nullptr,
+        const double *limits=nullptr){
     if(!data||!stats||!ms||r<1||r>INT_MAX/workStride(48,48,true,false)||count<1||count>INT_MAX/5||
        steps<0||steps>(INT_MAX-1)/60||!std::isfinite(scale)||scale<0||dim<0||dim>48*r||
        (dim&&(!offset||!weight||!index)))return int(cudaErrorInvalidValue);
@@ -244,14 +326,24 @@ int run(double *data,double *stats,int r,int count,int steps,int history,float *
         int limit;
         CHECK(cudaDeviceGetAttribute(&limit,cudaDevAttrMaxSharedMemoryPerBlockOptin,device));
         ws.cacheVectors=limit>=96*1024;
-        if(ws.cacheVectors)
-            CHECK(cudaFuncSetAttribute(optimize,cudaFuncAttributeMaxDynamicSharedMemorySize,
+        if(ws.cacheVectors){
+            CHECK(cudaFuncSetAttribute(optimize<false>,cudaFuncAttributeMaxDynamicSharedMemorySize,
                                        CachedRank*VectorStride*sizeof(double)));
+            CHECK(cudaFuncSetAttribute(optimize<true>,cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                       CachedRank*VectorStride*sizeof(double)));
+        }
         CHECK(cudaEventCreate(&ws.begin));
     }
     if(!ws.end)CHECK(cudaEventCreate(&ws.end));
     Projection projection{};
     int n=r*48;
+    if(limits){
+        for(int i=0;i<count;i++)
+            if(!(limits[i]>0 && std::isfinite(8*limits[i])))return int(cudaErrorInvalidValue);
+        size_t bytes=count*sizeof(double);
+        CHECK(ws.limits.reserve(bytes));
+        CHECK(cudaMemcpy(ws.limits.ptr,limits,bytes,cudaMemcpyHostToDevice));
+    }
     if(dim){
         int rows=dim+n,nnz=offset[rows];
         if(nnz<=0)return int(cudaErrorInvalidValue);
@@ -272,13 +364,21 @@ int run(double *data,double *stats,int r,int count,int steps,int history,float *
     double *x=ws.batch.ptr,*work=x+elements,*report=work+scratch;
     CHECK(cudaMemcpy(x,data,elements*sizeof(double),cudaMemcpyHostToDevice));
     CHECK(cudaEventRecord(ws.begin));
-    optimize<<<count,256,shared>>>(x,work,report,n,steps,history,projection,scale,matched,cached);
+    if(limits)
+        optimize<true><<<count,256,shared>>>(x,work,report,n,steps,history,{},0,false,cached,ws.limits.ptr);
+    else
+        optimize<false><<<count,256,shared>>>(x,work,report,n,steps,history,projection,scale,matched,cached,nullptr);
     CHECK(cudaGetLastError());CHECK(cudaEventRecord(ws.end));CHECK(cudaEventSynchronize(ws.end));
     CHECK(cudaEventElapsedTime(ms,ws.begin,ws.end));
     CHECK(cudaMemcpy(data,x,elements*sizeof(double),cudaMemcpyDeviceToHost));
     CHECK(cudaMemcpy(stats,report,sb,cudaMemcpyDeviceToHost));
     return 0;
 }
+}
+extern "C" __declspec(dllexport) int polish_constrained(double *data,double *stats,int r,int count,
+        int steps,int history,float *ms,const double *limits){
+    if(!limits)return int(cudaErrorInvalidValue);
+    return run(data,stats,r,count,steps,history,ms,0,false,0,nullptr,nullptr,nullptr,limits);
 }
 extern "C" __declspec(dllexport) int polish_matched(double *data,double *stats,int r,int count,
         int steps,int history,float *ms,double fraction){
