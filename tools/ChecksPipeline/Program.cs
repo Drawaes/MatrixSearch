@@ -9,6 +9,28 @@ internal static unsafe partial class RankGpu
 
     private sealed partial class LiveState
     {
+        public static void ReplayPortfolio(JsonElement snapshot)
+        {
+            var bank=snapshot.Deserialize<Portfolio>()!;
+            if(bank.Entries.Count<3)return;
+            // Force leader churn during a full cycle, including a restart.
+            bank.Selected=30;
+            var anchor=bank.Entries.MinBy(e=>e.Parent.Loss)!.Parent;
+            var keys=new string[15];
+            for(int i=0;i<keys.Length;i++)
+            {
+                var f=anchor.Factors.Select(x=>x*(1-.00001*(i+1))).ToArray();
+                var leader=anchor with{Factors=f,Loss=Loss(f)};
+                bank.Admit(leader,[Id(leader)]);
+                keys[i]=bank.Choose().Key;
+                if(i==6)bank=JsonSerializer.Deserialize<Portfolio>(JsonSerializer.Serialize(bank))!;
+            }
+            CheckPipeline(keys[0]!=keys[1] && keys.Where((_,i)=>i%5!=4).Select((k,i)=>k==keys[i%2]).All(b=>b),
+                "changing leaders interrupted a continuation");
+            CheckPipeline(keys.Where((_,i)=>i%5==4).All(k=>k!=keys[0] && k!=keys[1]),"lost exploration");
+            Console.WriteLine($"rank {anchor.Rank} retained two six-visit paths across leader churn and restart");
+        }
+
         public static void PipelineControl(Candidate[] leaders,int slot,bool gpu)
         {
             LiveState state=new();
@@ -49,6 +71,7 @@ internal static unsafe partial class RankGpu
                 var bank=state.Portfolios[slot];
                 CheckPipeline(bank.Crossings==4 && bank.ArcSteps>0 && bank.ArcAccepted>0,
                     "missing crossing or arclength correction");
+                CheckPipeline(bank.RepeatedSteps>0 && bank.DeepestArc>=2,"continuation never resumed");
                 if(gpu){
                     for(int i=0;i<3;i++){
                         List<Candidate> batch=[];
@@ -78,8 +101,31 @@ internal static unsafe partial class RankGpu
         }
     }
 
+    private static void CheckStatus()
+    {
+        string folder=Directory.CreateTempSubdirectory("matrix-status-").FullName;
+        string path=Path.Combine(folder,"status.json");
+        try
+        {
+            CheckPipeline(Program.SaveStatus(path,1,false),"initial status");
+            if(OperatingSystem.IsWindows())
+            {
+                using var reader=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                CheckPipeline(!Program.SaveStatus(path,2,true) && File.ReadAllText(path).Trim()=="1","locked status");
+            }
+            CheckPipeline(Program.SaveStatus(path,3,false) && File.ReadAllText(path).Trim()=="3","final status");
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path+".tmp");
+            Directory.Delete(folder);
+        }
+    }
+
     private static void Main(string[] args)
     {
+        CheckStatus();
         // Analytic polynomial in a narrow scale window, including a held-out point.
         double[] t=[1,1.01,1.018,1.04,1.05];
         var f=t.Select(x=>Enumerable.Repeat(1+2*x-3*x*x+4*x*x*x,48).ToArray()).ToArray();
@@ -89,6 +135,8 @@ internal static unsafe partial class RankGpu
         if(args.Length==0)return;
         using var stream=new FileStream(args[0],FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
         using var doc=JsonDocument.Parse(stream);
+        if(doc.RootElement.GetProperty("Live").TryGetProperty("Portfolios",out var saved))
+            foreach(var bank in saved.EnumerateArray())LiveState.ReplayPortfolio(bank);
         var all=doc.RootElement.GetProperty("Live").GetProperty("Leaders").Deserialize<Candidate?[]>()!;
         foreach(int slot in new[]{0,1})
             LiveState.PipelineControl(all.OfType<Candidate>().Where(c=>c.Rank==47-slot).ToArray(),slot,args.Contains("--gpu"));

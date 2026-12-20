@@ -481,11 +481,14 @@ internal static unsafe partial class RankGpu
         DateTime started = DateTime.UtcNow;
         SymmetryTrial? trial = symmetrySeconds > 0 && verifiedRank == null ? new(started,symmetrySeconds) : null;
         if (deadline != null) minutes = Math.Max(0, (deadline.Value - started).TotalMinutes);
+        int deferredReports = 0;
+        bool reported = false;
         void Status(string phase, string? error = null)
         {
             double seconds = checkpoint.Seconds + timer.Elapsed.TotalSeconds;
-            Program.Save(Path.Combine(directory, "status.json"), new
+            bool published = Program.SaveStatus(Path.Combine(directory, "status.json"), new
             {
+                deferredReports,
                 phase, pid = Environment.ProcessId, updatedUtc = DateTime.UtcNow, startedUtc = started, deadlineUtc = started.AddMinutes(minutes),
                 settings, completedRounds = completed, savedRounds = writer.Saved, seconds,
                 totalStarts = history.Sum(item => item.Starts)+(history[0].Core?.Arms.Where((_,i)=>i!=4).Sum(a=>a.Starts)??0),
@@ -525,7 +528,10 @@ internal static unsafe partial class RankGpu
                     geometry = item.Rank >= 45 ? Geometry(item.Factors) : (ProductGeometry?)null
                 }),
                 error, scope = "Checkpoint factors are numerical approximations. Only independently verified identities count as discoveries."
-            });
+            }, intermediate: reported && phase == "running");
+            if (published) reported = true;
+            else if (++deferredReports == 1)
+                Console.Error.WriteLine("Status replacement blocked. Continuing with the last published report until the next update.");
         }
         Console.CancelKeyPress += handler;
         try

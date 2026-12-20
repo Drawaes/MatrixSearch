@@ -188,6 +188,19 @@ internal static unsafe partial class RankGpu
             return result;
         }
 
+        private static (ulong X, ulong Y, int Score) ScoreBlockFlip(ulong x, ulong y, int shared,
+            int rows, (int A, int C) spread)
+        {
+            // With one shared leg the support sum factors directly. Only this pair changes.
+            ulong u = x ^ (y & Leg((shared + 2) % 3));
+            ulong v = y ^ (x & Leg((shared + 1) % 3));
+            var before = BlockSpread([x, y], rows);
+            var after = BlockSpread([u, v], rows);
+            int left = spread.A - before.A + after.A, right = spread.C - before.C + after.C;
+            int score = 10 * (left + right) + 3 * Math.Min(left, right) + (before == (0, 0) ? 0 : 1);
+            return (u, v, score);
+        }
+
         // The first flip leaves one mixed A and one mixed C sharing B.
         // Their XOR on either outer leg recovers a factor of the original
         // block. Match it with a single repeated factor (3+1) or a pair
@@ -226,8 +239,8 @@ internal static unsafe partial class RankGpu
             for (int step = 0; step < 6; step++)
             {
                 int best = -1, ties = 0;
-                SupportStep? move = null;
-                ulong[]? next = null;
+                int pivot = -1, other = -1, axis = -1;
+                var baseline = BlockSpread(current, rows);
                 for (int x = 0; x < current.Length; x++)
                 for (int y = 0; y < current.Length; y++)
                 {
@@ -235,21 +248,17 @@ internal static unsafe partial class RankGpu
                     for (int shared = 0; shared < 3; shared++)
                     {
                         if (((current[x] ^ current[y]) & Leg(shared)) != 0 || PairMerge(current[x], current[y])) continue;
-                        var flip = new SupportStep((shared + 1) % 3, (1UL << x) | (1UL << y), x);
-                        var trial = ApplySupport(current, flip);
-                        if (removed.Contains(trial[x]) || removed.Contains(trial[y])) continue;
-                        var (left, right) = BlockSpread(trial, rows);
-                        int score = 10 * (left + right) + 3 * Math.Min(left, right) +
-                            (BlockSpread([current[x], current[y]], rows) == (0, 0) ? 0 : 1);
-                        if (score < best) continue;
+                        var (u, v, score) = ScoreBlockFlip(current[x], current[y], shared, rows, baseline);
+                        if (score < best || removed.Contains(u) || removed.Contains(v)) continue;
                         if (score > best) { best = score; ties = 0; }
-                        if (rng.Next(++ties) == 0) (move, next) = (flip, trial);
+                        if (rng.Next(++ties) == 0) (pivot, other, axis) = (x, y, (shared + 1) % 3);
                     }
                 }
-                if (next == null || move == null) break;
-                for (int t = 0; t < current.Length; t++)
-                    if (current[t] != next[t]) removed.Add(current[t]);
-                current = next;
+                if (pivot < 0) break;
+                var move = new SupportStep(axis, (1UL << pivot) | (1UL << other), pivot);
+                removed.Add(current[pivot]);
+                removed.Add(current[other]);
+                current = ApplySupport(current, move);
                 path.Add(move);
             }
             var spread = BlockSpread(current, rows);

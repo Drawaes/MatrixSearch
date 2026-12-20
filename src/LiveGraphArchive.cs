@@ -39,6 +39,9 @@ internal static unsafe partial class RankGpu
                 CREATE TABLE IF NOT EXISTS edges(a INTEGER,b INTEGER,n INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID;
                 """))init.ExecuteNonQuery();
             PreparePaths();
+            // Report saved exchange counts even if the worker stops before
+            // dispatching its first beam slice.
+            OpenBeam();
             Array.Clear(Archived);
             using(var cmd=Query("SELECT r,count(*) FROM vertices GROUP BY r"))
             using(var reader=cmd.ExecuteReader())

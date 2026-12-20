@@ -8,9 +8,26 @@ internal sealed class LiveSatClient : IDisposable
     private const int Length = 47 * 48;
     private readonly Lock gate = new();
     private Process? child;
+    private TimeSpan retiredCpu, lastCpu;
     private SafeFileHandle? job;
     private bool disposed, busy;
     private int[][] variants = [];
+
+    private TimeSpan ChildCpu()
+    {
+        if (child == null) return TimeSpan.Zero;
+        try { lastCpu = child.TotalProcessorTime; }
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            // Keep the last observation if the OS has already reaped the worker.
+        }
+        return lastCpu;
+    }
+
+    internal TimeSpan CpuTime
+    {
+        get { lock (gate) return retiredCpu + ChildCpu(); }
+    }
 
     // Drain once after Repair, before starting another request on this client.
     internal int[][] TakeBinaryVariants()
@@ -161,6 +178,8 @@ internal sealed class LiveSatClient : IDisposable
         catch (InvalidOperationException) { } // Exited between wait and kill.
         finally
         {
+            retiredCpu += ChildCpu();
+            lastCpu = TimeSpan.Zero;
             child.StandardInput.BaseStream.Dispose();
             child.StandardOutput.Dispose();
             child.Dispose();

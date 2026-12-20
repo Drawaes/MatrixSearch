@@ -32,6 +32,9 @@ internal static unsafe partial class RankGpu
             public long Evicted {get;set;}
             public long ArcSteps {get;set;}
             public long ArcAccepted {get;set;}
+            public string?[] ActivePaths {get;set;}=new string?[2];
+            public long RepeatedSteps {get;set;}
+            public long DeepestArc {get;set;}
             public long Turns {get;set;}
             public long Crossings {get;set;}
             public long CrossTrials {get;set;}
@@ -75,7 +78,8 @@ internal static unsafe partial class RankGpu
                 bool leader=protect.Contains(id);
                 if(!leader && same.Any(e=>Math.Abs(Math.Log(norm/e.Norm))<.04))return;
                 if(Entries.Count>=PoolSize){
-                    var victim=Entries.Where(e=>!protect.Contains(e.Key) && e.Visits>0 && Selected-e.Last>=6)
+                    var victim=Entries.Where(e=>!protect.Contains(e.Key) && !ActivePaths.Contains(e.Key) &&
+                            Selected-e.Last>=6 && (e.Visits>0 || leader && Entries.Count(t=>t.Root==e.Root)>1))
                         .OrderByDescending(e=>Entries.Count(t=>t.Root==e.Root)>1)
                         .ThenBy(e=>e.Last).ThenByDescending(e=>e.Parent.Loss).FirstOrDefault();
                     if(victim==null || !leader && (Selected-victim.Last<PoolSize ||
@@ -83,10 +87,42 @@ internal static unsafe partial class RankGpu
                     Entries.Remove(victim);
                     Evicted++;
                 }
-                var added=new Trajectory{Key=id,Root=root,Norm=norm,Parent=c};
+                var added=new Trajectory{Key=id,Root=root,Norm=norm,Parent=c,Last=Selected};
                 Entries.Add(added);
                 RememberPoint(c,added);
                 Admitted++;
+            }
+
+            // Interleave two six-visit continuations with fresh starts. Keep
+            // the selected anchors stable as the numerical leaders change.
+            public Trajectory Choose()
+            {
+                long turn=Selected++;
+                int phase=(int)(turn%5);
+                int lane=phase%2;
+                var least=Entries.OrderBy(e=>e.Visits).ThenBy(e=>e.Last).ThenBy(e=>e.Parent.Loss);
+                Trajectory? path=null;
+                if(phase==4)
+                    path=least.FirstOrDefault(e=>!ActivePaths.Contains(e.Key))??least.First();
+                else
+                {
+                    if(turn%15>=2)
+                        path=Entries.FirstOrDefault(e=>e.Key==ActivePaths[lane]);
+                    if(path==null)
+                    {
+                        var other=Entries.FirstOrDefault(e=>e.Key==ActivePaths[1-lane]);
+                        var pool=Entries.Where(e=>e!=other);
+                        path=lane==0 ? pool.MinBy(e=>e.Parent.Loss) :
+                            pool.OrderByDescending(e=>e.Norm>=2000)
+                                .ThenByDescending(e=>e.Root!=other?.Root)
+                                .ThenBy(e=>e.Visits).ThenBy(e=>e.Last).ThenBy(e=>e.Parent.Loss).FirstOrDefault();
+                        path??=least.First();
+                        ActivePaths[lane]=path.Key;
+                    }
+                }
+                path.Last=Selected;
+                path.Visits++;
+                return path;
             }
         }
 
@@ -94,7 +130,7 @@ internal static unsafe partial class RankGpu
 
         private object TrajectorySummary()=>Portfolios.Select((p,slot)=>new{
             rank=47-slot,count=p.Entries.Count,origins=p.Entries.Select(e=>e.Root).Distinct().Count(),
-            p.Selected,p.Admitted,p.Evicted,p.ArcSteps,p.ArcAccepted,p.Turns,p.Crossings,p.CrossTrials,
+            p.Selected,p.Admitted,p.Evicted,p.ArcSteps,p.ArcAccepted,p.RepeatedSteps,p.DeepestArc,p.ActivePaths,p.Turns,p.Crossings,p.CrossTrials,
             p.TangentExchanges,p.CrossingChoices,p.CrossWins,p.CrossRecords,p.Similarity,p.TangentCosine,p.Rejected,p.Device,
             leaders=p.Champions.Select((c,i)=>new{cap=CrossingCaps[i],relative=c==null?(double?)null:Math.Sqrt(c.Loss)/8,
                 norm=c==null?(double?)null:NormRatio(c.Factors),origin=c==null?null:RootOf(c)}),
@@ -117,12 +153,8 @@ internal static unsafe partial class RankGpu
             foreach(var c in ordered.Concat(p.Champions.OfType<Candidate>()).Concat(Recent[slot])
                 .Concat(StreamParents.Values.Where(c=>c.Rank==47-slot)))p.Admit(c,protect);
             if(p.Entries.Count==0)return null;
-            long turn=p.Selected++;
-            var orderedPaths=p.Entries.OrderBy(e=>e.Visits).ThenBy(e=>e.Last).ThenBy(e=>e.Parent.Loss);
-            var path=turn%3==0?p.Entries.MinBy(e=>e.Parent.Loss)!:
-                turn%3==1?orderedPaths.FirstOrDefault(e=>e.Norm>=2000)??orderedPaths.First():orderedPaths.First();
-            path.Last=p.Selected;
-            path.Visits++;
+            long turn=p.Selected;
+            var path=p.Choose();
 
             int target=CrossingCaps[(int)(turn%CrossingCaps.Length)];
             var pool=ordered.Concat(p.Champions.OfType<Candidate>()).Concat(p.Entries
@@ -168,6 +200,8 @@ internal static unsafe partial class RankGpu
             var arc=result.Arc;
             p.ArcSteps+=arc.Attempts-entry.Arc.Attempts;
             p.ArcAccepted+=arc.Accepted-entry.Arc.Accepted;
+            if(arc.Accepted>entry.Arc.Accepted && entry.Arc.Accepted>0)p.RepeatedSteps++;
+            p.DeepestArc=Math.Max(p.DeepestArc,arc.Accepted);
             p.Turns+=arc.Turns-entry.Arc.Turns;
             if(arc.Accepted>entry.Arc.Accepted)
                 Submit(arc.Point,entry.Parent,"pseudo-arclength",0,null);

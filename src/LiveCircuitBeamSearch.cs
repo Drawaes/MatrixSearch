@@ -103,6 +103,29 @@ internal static unsafe partial class RankGpu
             }
         }
 
+        private static bool CanFinishBeam(ulong[] terms, PairCircuit.Move op, int pivot, ulong last)
+        {
+            // Shared legs all receive the same XOR, so only collisions with
+            // untouched legs depend on the choice of private pivot.
+            ulong shared = op.Mask & last;
+            int shift = 16 * op.Axis;
+            for (ulong m = shared; m != 0; m &= m - 1)
+            {
+                int i = BitOperations.TrailingZeroCount(m);
+                if (!LegalPivot(terms, op.Axis, shared, i)) continue;
+                ulong updated = terms[i] ^ terms[pivot];
+                ulong other = last & ~shared;
+                while (other != 0)
+                {
+                    int j = BitOperations.TrailingZeroCount(other);
+                    if ((ushort)((updated ^ terms[j]) >> shift) == 0) break;
+                    other &= other - 1;
+                }
+                if (other == 0) return true;
+            }
+            return false;
+        }
+
         private static BeamRoute? TransportBeam(BeamNode parent, PairCircuit.Move[] path)
         {
             var terms = parent.Terms;
@@ -121,7 +144,12 @@ internal static unsafe partial class RankGpu
                 while (choices != 0)
                 {
                     int i = BitOperations.TrailingZeroCount(choices);
-                    if (LegalPivot(terms, op.Axis, op.Mask, i)) { pivot = i; break; }
+                    if (LegalPivot(terms, op.Axis, op.Mask, i) &&
+                        (n != steps.Length - 2 || CanFinishBeam(terms, op, i, future)))
+                    {
+                        pivot = i;
+                        break;
+                    }
                     choices &= choices - 1;
                 }
                 if (pivot < 0) return null;

@@ -75,6 +75,9 @@ if (args is ["parallel"])
             else Require(pid == Pid(solver), "Lost persistent worker");
         }
         if (p == 2) Require(seen.Count > 0, "No alternative parents");
+        TimeSpan cpu = solver.CpuTime;
+        solver.Dispose();
+        Require(cpu > TimeSpan.Zero && solver.CpuTime >= cpu, "Lost SAT process CPU time after exit");
         Console.WriteLine($"Concurrent F{p} requests passed, distinct variants={seen.Count}");
         return pid;
     })).ToArray();

@@ -46,6 +46,27 @@ internal static unsafe partial class RankGpu
             }
         }
 
+        private static void CheckBlockFlipScores(ulong[] terms, int rows)
+        {
+            var baseline = BlockSpread(terms, rows);
+            int checkedPairs = 0;
+            for (int x = 0; x < terms.Length; x++)
+            for (int y = 0; y < terms.Length; y++)
+            for (int shared = 0; shared < 3; shared++)
+            {
+                if (((terms[x] ^ terms[y]) & Leg(shared)) != 0 || PairMerge(terms[x], terms[y])) continue;
+                var step = new SupportStep((shared + 1) % 3, (1UL << x) | (1UL << y), x);
+                var trial = ApplySupport(terms, step);
+                var (a, c) = BlockSpread(trial, rows);
+                int expected = 10 * (a + c) + 3 * Math.Min(a, c) +
+                    (BlockSpread([terms[x], terms[y]], rows) == (0, 0) ? 0 : 1);
+                Require(ScoreBlockFlip(terms[x], terms[y], shared, rows, baseline) == (trial[x], trial[y], expected),
+                    $"Block flip mismatch rows={rows} pair={x},{y} shared={shared}");
+                checkedPairs++;
+            }
+            Require(checkedPairs > 0, "Missing block flip candidates");
+        }
+
         public static void BlockControl(string[] checkpoints)
         {
             var state = new LiveWalk();
@@ -100,6 +121,7 @@ internal static unsafe partial class RankGpu
                         Verify(RankBinary.Expand(current), 2, 1);
                         foreach (var flip in mix.Flips)
                         {
+                            if (pass == 0 && i == 0) CheckBlockFlipScores(current, rows);
                             current = ApplySupport(current, flip);
                             Verify(RankBinary.Expand(current), 2, 1);
                         }

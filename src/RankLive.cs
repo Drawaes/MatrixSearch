@@ -61,7 +61,9 @@ internal static unsafe partial class RankGpu
         private sealed record SatResult(int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants);
 
         public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
+        private RankLiveUsage? usage;
         public object Summary()=>new{
+            usage=usage?.Sample(Device.Sum(),TimeSpan.FromTicks(solvers.Sum(s=>s.CpuTime.Ticks))),
             research=ResearchSummary(),scheduler=ScheduleSummary(),complex=ComplexSummary(),modularOrbits=Modular.Summary(),FirstRound,Imported,rankOrder=new[]{47,46},Visits,Elapsed,Polished,Improvements,PolishMs,
             Iterations,Starts,ScheduleTrials,ScheduleGains,GaugeTrials,Projections,WalkMs,DefectMs,Lifts,ModularHits,
             SatRuns,SatGains,SatFailures,SatBest,NumericalFailures,LastFailure,Records,OrbitBatches,OrbitMs,CatalogImports,
@@ -72,6 +74,11 @@ internal static unsafe partial class RankGpu
         };
 
         public void Initialize(Candidate[][] population,int round,string path){
+            InitializeState(population,round,path);
+            usage=new RankLiveUsage(Device.Sum());
+        }
+
+        private void InitializeState(Candidate[][] population,int round,string path){
             directory=path;
             InitializeSchedule(population,round);
             if(!CatalogSeeded){

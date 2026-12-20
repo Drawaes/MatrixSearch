@@ -154,6 +154,19 @@ internal static unsafe partial class RankGpu
             Require(pair.Steps[0] == first && pair.Steps[1].I == 0 && pair.Steps[1].Mask == 5, "Incorrect transport");
             ulong[] expected = [0x0001_0003_0001, 0x0001_0004_0007, 0x0001_0006_0003, 0x0001_0008_0008];
             Require(pair.End.SequenceEqual(expected), "Incorrect paired endpoint");
+            // Pivot 0 changes the shared leg to 4 XOR 1 = 5, matching
+            // the untouched leg. Pivot 1 leaves a legal final pivot.
+            ulong[] collision = [x[0], x[1], x[2], 0x0001_0008_0005];
+            BeamState state = new();
+            var alternate = CoordinateBeam(parent with { Terms = collision },
+                [first with { Mask = 7 }, second with { I = 2, Mask = 12 }], state, 2)
+                ?? throw new Exception("Missed alternate private pivot");
+            Require(state.PairAttempts == 1 && alternate.Steps[0] == (first with { Mask = 7, I = 1 }),
+                "Abandoned the support order after a pivot collision");
+            ulong[] endpoint = [0x0001_0001_0003, 0x0001_0007_0002, 0x0001_0008_0003, 0x0001_000C_0006];
+            Require(alternate.End.SequenceEqual(endpoint) &&
+                PairCircuit.Apply(PairCircuit.Apply(collision, alternate.Steps[0]), alternate.Steps[1]).SequenceEqual(endpoint),
+                "Incorrect alternate paired endpoint");
             Require(CoordinateBeam(parent, [first, second with { I = 2, Mask = 12 }], new(), 2) == null,
                 "Disjoint supports counted as coordinated");
             ulong[] five = [..x, 0x0001_0010_0010];
@@ -329,6 +342,7 @@ internal static unsafe partial class RankGpu
                     graph = new();
                     graph.Initialize([]);
                     graph.Open(folder);
+                    Require(graph.beam?.Slices == i && graph.beam.Runs == 1, "Missing counters before first resumed dispatch");
                 }
             }
             Console.WriteLine(JsonSerializer.Serialize(graph.BeamSummary()));
