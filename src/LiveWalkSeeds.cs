@@ -322,6 +322,7 @@ internal static unsafe partial class RankGpu
             {
                 KeepSquareReturns(candidates, journal.Profile, item =>
                 {
+                    ObserveBinary(-1, Unpack(item), false, journal);
                     int pos = positions[item.Data];
                     journal.Save("square48", pos & 65535, pos >> 16, item.Data);
                 });

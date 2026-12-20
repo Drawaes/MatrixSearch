@@ -7,6 +7,11 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
+        if (args is ["--allocation"])
+        {
+            LiveWalk.AllocationControl();
+            return;
+        }
         if (args is ["--supports"])
         {
             LiveWalk.SupportControl();
@@ -316,7 +321,7 @@ internal static unsafe partial class RankGpu
                 Require(state.Sources.Values.Sum(x => x.Walks) == state.Walks &&
                     state.Sources.Values.All(x => x.MinimumRanks.Values.Sum() == x.Walks &&
                     x.SnapshotSlots == x.VerifiedSnapshots + x.DuplicateSnapshots), "source accounting");
-                Require(state.Sources["BinaryDiverse"].Walks == count * ((batches + 1) / Schedule.Length),
+                Require(state.Sources["BinaryDiverse"].Walks == count * ((batches + 1) / Schedule.Length + state.DivertedSquares),
                     "missing diverse graph batch");
                 Require(state.Binary48Starts > 0 && state.Binary49Starts > 0, "missing binary family");
                 Require(state.CompletedLanes.Sum() + state.TerminalLanes == count * state.LongBatches.Sum(), "lane totals");

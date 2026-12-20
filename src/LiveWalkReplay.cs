@@ -36,6 +36,14 @@ internal static unsafe partial class RankGpu
             SquareStart[]? starts = null, bool delayed = false, SourceStats? profile = null)
         {
             public bool Independent => starts != null;
+            public long NovelDescents { get; private set; }
+
+            // Undoing prelaunch alignments only restores the square root.
+            public void Descent(int rank)
+            {
+                if (rank < (Independent ? 49 : seeds[0].Length / Width)) NovelDescents++;
+            }
+
             public SourceStats Profile { get; } = profile ?? new();
             private sealed record Launch(uint Random, byte[]? Injection, ulong[]? Catalogue);
             private readonly List<Launch> launches = [];

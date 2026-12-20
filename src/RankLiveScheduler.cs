@@ -156,6 +156,9 @@ internal static unsafe partial class RankGpu
             double circuitMs=0;
             if(verified==null){
                 var wide=Walk.Graph.WideTick(round,false,Walk.Pending);
+                var beam=Walk.Graph.BeamTick(round,false,Walk.Pending);
+                wide.Wall+=beam.Wall;
+                wide.Reward+=beam.Reward;
                 if(wide.Wall>0 || wide.Ms>0){
                     circuitMs=wide.Ms;
                     Device[0]+=wide.Ms;
@@ -217,7 +220,7 @@ internal static unsafe partial class RankGpu
                     break;
                 }
                 case 2:
-                    ms=Polish(slot,round,seed,parents,fresh);
+                    ms=Polish(slot,round,seed,PolishParents(slot,parents),fresh);
                     break;
                 case 3:
                     ms=OrbitStep(slot,round,seed,fresh,out reward);

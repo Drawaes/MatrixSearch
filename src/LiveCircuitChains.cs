@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
@@ -13,8 +12,10 @@ internal static unsafe partial class RankGpu
             public readonly ulong[] Packed=packed;
             public readonly List<ExactExit> Exits=[];
             public readonly Dictionary<string,ulong[]> Starts=[];
-            public readonly bool Isolated=!PairCircuit.Descents(input.Terms).Any();
-            public int Pivots,Extended,Triple,Chains,Changed,Longest;
+            public readonly bool Isolated=input.Cached==null && !PairCircuit.Descents(input.Terms).Any();
+            public readonly ulong[] Visited=input.Visited??new ulong[packed.Length];
+            public readonly int[] Widths=new int[49];
+            public int Pivots,Extended,Triple,Chains,Changed,Longest,Remaining,Drops,Collapses;
         }
 
         private static bool LegalPivot(ulong[] x,int axis,ulong mask,int pivot)
@@ -28,60 +29,111 @@ internal static unsafe partial class RankGpu
             return true;
         }
 
+        private const int PivotBudget=96,ContinuationBudget=384;
+
+        // Interleave widths, then prefer immediate drops and pivots which
+        // occur on few supports of this axis. Break ties reproducibly.
+        private static IEnumerable<(int Slot,int Pivot)> Balanced(Expansion r,Random rng,int budget)
+        {
+            int[] incidence=new int[144],frequency=new int[3*49];
+            var choices=new List<(int Slot,int Pivot,bool Drop,int Tie)>();
+            for(int s=0;s<r.Packed.Length;s++){
+                int a=(int)(r.Packed[s]>>48);
+                ulong mask=r.Packed[s]&CircuitSupports.All;
+                int width=BitOperations.PopCount(mask);
+                if((r.Visited[s]&~mask)!=0)throw new InvalidDataException("Invalid visited pivot mask");
+                frequency[a*49+width]++;
+                for(ulong m=mask;m!=0;m&=m-1){
+                    int i=BitOperations.TrailingZeroCount(m);
+                    incidence[48*a+i]++;
+                    if((r.Visited[s]&(1UL<<i))==0)
+                        choices.Add((s,i,!LegalPivot(r.Root.Terms,a,mask,i),rng.Next()));
+                }
+            }
+            r.Remaining=choices.Count;
+            int Axis(int slot)=>(int)(r.Packed[slot]>>48);
+            var widths=choices.GroupBy(p=>BitOperations.PopCount(r.Packed[p.Slot]&CircuitSupports.All))
+                .OrderBy(g=>g.Key==3).ThenBy(g=>g.Count())
+                .Select(g=>g.OrderByDescending(p=>p.Drop)
+                    .ThenBy(p=>frequency[Axis(p.Slot)*49+g.Key])
+                    .ThenBy(p=>incidence[Axis(p.Slot)*48+p.Pivot])
+                    .ThenBy(p=>p.Tie).ToArray()).ToArray();
+            for(int j=0;j<choices.Count;j++){
+                bool any=false;
+                foreach(var group in widths){
+                    if(j>=group.Length)continue;
+                    any=true;
+                    yield return (group[j].Slot,group[j].Pivot);
+                    if(--budget==0)yield break;
+                }
+                if(!any)break;
+            }
+        }
+
         private static Expansion Explore(ExactRoot root,ulong[][] masks,int offset)
         {
             ulong[] terms=root.Terms;
             PairCircuit.Check(terms);
-            List<ulong> packed=[];
-            for(int a=0;a<3;a++){
-                foreach(ulong mask in masks[offset+a]){
-                    if(mask>>48!=0 || BitOperations.PopCount(mask)<2 || !ExactSupports.One(terms,a,mask))
-                        throw new InvalidDataException("Invalid rank-one support");
-                    packed.Add(mask|((ulong)a<<48));
-                }
+            ulong[] packed=root.Cached??Enumerable.Range(0,3)
+                .SelectMany(a=>masks[offset+a].Select(m=>m>>48==0?m|((ulong)a<<48):throw new InvalidDataException("Invalid mask")))
+                .Order().ToArray();
+            if(terms.Length!=48 || root.Visited!=null && root.Visited.Length!=packed.Length)
+                throw new InvalidDataException("Invalid pivot cache");
+            ulong previous=0;
+            foreach(ulong word in packed){
+                ulong mask=word&CircuitSupports.All;
+                if(word<=previous || word>>48>=3 || BitOperations.PopCount(mask)<2 || !ExactSupports.One(terms,(int)(word>>48),mask))
+                    throw new InvalidDataException("Invalid rank-one support");
+                previous=word;
             }
-            // The high 16 bits of each cached mask name its free leg.
-            packed.Sort();
-            var r=new Expansion(root,LiveSpan.Profile(terms),packed.ToArray());
+            var r=new Expansion(root,root.Cached==null?LiveSpan.Profile(terms):"",packed);
             var rng=new Random(unchecked((int)root.Id*1640531527));
-            rng.Shuffle(CollectionsMarshal.AsSpan(packed));
-            HashSet<(int,string)> reached=[];
+            var reached=new HashSet<(int,ulong[])>(new ReachedComparer());
             void Reduce(ulong[] x,PairCircuit.Move[] steps)
             {
-                foreach(var path in PairCircuit.Descents(x)){
-                    string key=Convert.ToBase64String(MemoryMarshal.AsBytes(path.End.AsSpan()));
-                    if(!reached.Add((steps.Length,key)))continue;
+                void Save(PairCircuit.Route path){
+                    if(!reached.Add((steps.Length,path.End)))return;
                     PairCircuit.Check(path.End);
                     r.Exits.Add(new(steps,path));
                 }
-            }
-
-            // Exhaustively enumerate supports. Pivot and chain exploration
-            // use a separate budget. Favor nontrivial short exchanges.
-            List<(ulong[] State,PairCircuit.Move Step)> starts=[];
-            foreach(ulong word in packed.OrderBy(w=>Priority(w&((1UL<<48)-1)))){
-                int a=(int)(word>>48);
-                ulong mask=word&((1UL<<48)-1);
-                int width=BitOperations.PopCount(mask),taken=0;
-                int start=rng.Next(48);
-                for(int j=0;j<48 && taken<12 && r.Pivots<96;j++){
-                    int i=(start+j)%48;
-                    if((mask&(1UL<<i))==0 || !LegalPivot(terms,a,mask,i))continue;
-                    var move=new PairCircuit.Move("exchange",a,i,Mask:mask);
-                    ulong[] middle=PairCircuit.Apply(terms,move);
-                    r.Pivots++;
-                    if(width<=46)r.Extended++;
-                    if(width==3)r.Triple++;
-                    Reduce(middle,[move]);
-                    if(++taken==1 && starts.Count<8)starts.Add((middle,move));
+                if(x.Length<48){
+                    r.Drops++;
+                    Save(new(x,[],x));
+                    return;
+                }
+                foreach(var path in PairCircuit.Descents(x))Save(path);
+                foreach(var collapse in PairCircuit.Collapses(x)){
+                    r.Collapses++;
+                    Save(new(x,[collapse],PairCircuit.Apply(x,collapse)));
                 }
             }
+
+            List<(ulong[] State,PairCircuit.Move Step)> starts=[];
+            foreach(var (slot,i) in Balanced(r,rng,root.Cached==null?PivotBudget:ContinuationBudget)){
+                ulong word=packed[slot];
+                int a=(int)(word>>48);
+                ulong mask=word&CircuitSupports.All;
+                int width=BitOperations.PopCount(mask);
+                var move=new PairCircuit.Move("exchange",a,i,Mask:mask);
+                ulong[] middle=PairCircuit.Apply(terms,move);
+                r.Visited[slot]|=1UL<<i;
+                r.Remaining--;
+                r.Widths[width]++;
+                r.Pivots++;
+                if(width<=46)r.Extended++;
+                if(width==3)r.Triple++;
+                Reduce(middle,[move]);
+                if(middle.Length==48 && starts.Count<2 && !starts.Any(s=>s.Step.Axis==a && s.Step.Mask==mask))
+                    starts.Add((middle,move));
+            }
+            // Cached passes finish direct coverage only.
+            if(root.Cached!=null)return r;
 
             // Grow two independent paths before requesting a reduction.
             // Every extension changes the free leg. Prefer a new pair
             // space, but allow one neutral step to cross a flat region.
             HashSet<string> seen=[r.Profile];
-            foreach(var (middle,move) in starts.Take(2)){
+            foreach(var (middle,move) in starts){
                 var x=middle;
                 List<PairCircuit.Move> path=[move];
                 string first=LiveSpan.Profile(x);
@@ -108,6 +160,19 @@ internal static unsafe partial class RankGpu
                 Reduce(x,path.ToArray());
             }
             return r;
+        }
+
+        private sealed class ReachedComparer : IEqualityComparer<(int Depth,ulong[] Terms)>
+        {
+            public bool Equals((int Depth,ulong[] Terms) x,(int Depth,ulong[] Terms) y)=>
+                x.Depth==y.Depth && x.Terms.AsSpan().SequenceEqual(y.Terms);
+            public int GetHashCode((int Depth,ulong[] Terms) value)
+            {
+                HashCode hash=new();
+                hash.Add(value.Depth);
+                foreach(ulong word in value.Terms)hash.Add(word);
+                return hash.ToHashCode();
+            }
         }
 
         private static int Priority(ulong mask)=>BitOperations.PopCount(mask) switch{

@@ -19,6 +19,7 @@ internal static unsafe partial class RankGpu
                 }
                 var rng = new Random(133 + p);
                 var output = new byte[reference.Length];
+                ConflictControls(reference, p);
                 for (int axis = 0; axis < 3; axis++)
                 {
                     int[] legs = Enumerable.Range(0, WindowSize).Select(h => h * Width + 16 * axis).ToArray();
@@ -56,15 +57,72 @@ internal static unsafe partial class RankGpu
                 int found = 0;
                 for (int i = 0; i < 16; i++)
                 {
-                    if (!RepairWindow(source, p, output, rng, out var residual, out bool bridged)) continue;
+                    if (!RepairWindow(source, p, output, rng, out var residual, out var repair)) continue;
                     var actual = FieldResidual(Expand(output), p);
-                    Require(bridged && HasProducts(Expand(output)) && source.Support.All(x => actual[x >> 8] == 0) &&
+                    Require(repair.Bridged && HasProducts(Expand(output)) && source.Support.All(x => actual[x >> 8] == 0) &&
                         residual.SequenceEqual(Sparse(actual)), "invisible window prediction");
                     found++;
                 }
                 Require(found > 0, "no invisible pivot opened");
             }
-            Console.WriteLine("Six 32-equation window closures, inconsistent rows and nonlinear pivot checks passed.");
+            Console.WriteLine("Window closures, conflict witnesses, adaptive exchanges and nonlinear pivot checks passed.");
+        }
+
+        private static void ConflictControls(byte[] reference, int p)
+        {
+            // Split the first contribution across two products sharing C.
+            // Dropping the second A correction leaves a mandatory edit
+            // coupled to an initially correct row with opposite RHS.
+            int other = Enumerable.Range(1, 63).First(i => reference[i * Width + 32] != 0) * Width;
+            int b = reference.AsSpan(other + 16, 16).IndexOf((byte)1);
+            byte[] f = [.. reference];
+            f[16 + b] = f[15] = 1;
+            f[other] = f[other + 15] = (byte)(p - 1);
+            var parent = Inspect(f, 1, [], p);
+            var legs = Enumerable.Range(0, 17).Select(i => i * Width).Where(i => i != other).Take(16).ToArray();
+            var dst = new byte[f.Length];
+            var rng = new Random(231);
+            Require(SolveWindow(f, parent.Support, parent.Support, legs, p, dst, rng, out var spill, true)
+                && spill.Length == 1 && spill.SequenceEqual(Sparse(FieldResidual(Expand(dst), p))), "collateral row lost");
+            var w = windowWorkspace!;
+            Require(w.Conflicts == 1 && w.Sizes[0] == 2 && w.Breaks(f.AsSpan(other, Width), 0, p) == 1 &&
+                legs.All(i => w.Breaks(f.AsSpan(i, Width), 0, p) == 0), "invalid conflict projection");
+            var stats = new WindowStats();
+            Require(RefineWindow(f, parent.Support, parent.Support, legs, p, dst, rng, 3, ref stats, out var rest)
+                && stats.Passes == 2 && stats.Exchanges > 0 && legs.Contains(other) && rest.Length == 0
+                && HasProducts(Expand(dst)) && FieldResidual(Expand(dst), p).All(x => x == 0), "exchange failed to close");
+
+            // Mixed axes, dependent pivots and non-unit coefficients.
+            // Independently check y A = 0 and y b != 0 on each learned row.
+            var dense = new byte[16 * Width];
+            for (int i = 0; i < dense.Length; i++) dense[i] = (byte)(rng.Next(4) == 0 ? rng.Next(1, p) : 0);
+            for (int i = 0; i < legs.Length; i++) legs[i] = i * Width + 16 * (i % 3);
+            int[] rhs = Enumerable.Range(0, 40).Select(i => ((i * 67) << 8) | rng.Next(1, p)).ToArray();
+            SolveWindow(dense, rhs, [], legs, p, dst.AsSpan(0, dense.Length), rng, out _, true);
+            Require(w.Conflicts > 0, "no mixed conflicts");
+            for (int k = 0; k < w.Conflicts; k++)
+            {
+                int value = 0;
+                foreach (int item in w.Witness.AsSpan(257 * k, w.Sizes[k]))
+                    value += (item & 255) * w.Rhs[item >> 8];
+                Require(value % p != 0, "consistent witness");
+                foreach (int leg in legs)
+                for (int x = 0; x < 16; x++)
+                {
+                    int sum = 0, axis = leg % Width / 16;
+                    foreach (int item in w.Witness.AsSpan(257 * k, w.Sizes[k]))
+                    {
+                        int id = item >> 8, v = item & 255;
+                        for (int a = 0; a < 3; a++)
+                        {
+                            int j = (id >> (8 - 4 * a)) & 15;
+                            v *= a == axis ? (j == x ? 1 : 0) : dense[leg / Width * Width + 16 * a + j];
+                        }
+                        sum += v;
+                    }
+                    Require(sum % p == 0, "witness has nonzero column");
+                }
+            }
         }
 
         private static void WindowBenchmark(string file)
@@ -80,14 +138,29 @@ internal static unsafe partial class RankGpu
                 var costs = new List<double>();
                 var losses = new List<int>();
                 var nontrivial = new List<int>();
-                int opened = 0;
+                var baseline = new List<int>();
+                var singleCosts = new List<double>();
+                int improved = 0, recovered = 0;
+                int opened = 0, passes = 0, conflicts = 0, exchanges = 0, gains = 0;
                 for (int i = 0; i < 128; i++)
                 {
                     var parent = parents[i % parents.Length];
+                    int seed = rng.Next();
                     long start = Stopwatch.GetTimestamp();
-                    bool ok = RepairWindow(parent, s.P, dst, rng, out var residual, out bool bridge);
+                    bool single = RepairWindow(parent, s.P, dst, new Random(seed), out var before, out _, passes: 1);
+                    singleCosts.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    if (single) baseline.Add(before.Length);
+                    start = Stopwatch.GetTimestamp();
+                    bool ok = RepairWindow(parent, s.P, dst, new Random(seed), out var residual, out var repair);
                     costs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-                    if (bridge) opened++;
+                    Require(!single || ok && residual.Length <= before.Length, "lost single-pass solution");
+                    if (ok && !single) recovered++;
+                    if (single && residual.Length < before.Length) improved++;
+                    if (repair.Bridged) opened++;
+                    passes += repair.Passes;
+                    conflicts += repair.Conflicts;
+                    exchanges += repair.Exchanges;
+                    gains += repair.Gains;
                     if (!ok) continue;
                     int[] f = Expand(dst);
                     int[] actual = FieldResidual(f, s.P);
@@ -97,7 +170,7 @@ internal static unsafe partial class RankGpu
                     var check = Inspect(dst, residual.Length, [], s.P);
                     if (!check.Trap) nontrivial.Add(residual.Length);
                 }
-                Require(nontrivial.Count > 0, "no usable windows");
+                Require(nontrivial.Count > 0 && baseline.Count > 0, "no usable windows for comparison");
                 // Include the standard generation mixture and four workers.
                 var times = new List<double>();
                 for (int i = -1; i < 9; i++)
@@ -123,18 +196,29 @@ internal static unsafe partial class RankGpu
                 }
                 catch (InvalidDataException ex) when (ex.Message.Contains("Inconsistent")) { }
                 SameState(oracle, d, "window rollback");
-                for (int i = 0; i < 4; i++)
+                long resumes = s.WindowResumes;
+                for (int i = 0; i < 6; i++)
                 {
                     d.Prefetch(s.P, 47, 142 + i, 128);
                     d.CpuStep(s.P, 47, 1000 + i, 128);
                     oracle.ReferenceStep(s.P, 47, 142 + i, 128);
                     SameState(oracle, d, "window resume");
+                    if (s.Partial is { } saved)
+                    {
+                        Validate(saved.State, s.P);
+                        Require(!saved.State.Trap && saved.Locked.All(x => saved.State.Support.All(y =>
+                            x >> 8 != y >> 8)), "invalid retained partial");
+                    }
                 }
-                Require(s.WindowTrials > 0 && s.WindowScored > 0 && BestNontrivial(s) <= 2, "inactive window selection");
+                Require(s.WindowTrials > 0 && s.WindowScored > 0 && BestNontrivial(s) <= 2 &&
+                    s.WindowResumes > resumes && s.WindowExchanges > 0, "inactive window selection");
                 Console.WriteLine($"F{s.P}/47 {parents.Length} parents, bridges {opened}/128, simultaneous {losses.Count}, " +
+                    $"single pass {baseline.Count}, median {baseline.Order().ElementAt(baseline.Count / 2)} errors, " +
+                    $"{singleCosts.Order().ElementAt(64):F3} ms, improved {improved}, recovered {recovered}, " +
                     $"nontrivial {nontrivial.Count}, best/median nontrivial errors {nontrivial.Min()}/{nontrivial.Order().ElementAt(nontrivial.Count / 2)}, " +
                     $"median window {costs.Order().ElementAt(64):F3} ms, 8192 prepare {times.Order().ElementAt(4):F3} ms, " +
-                    $"pipeline trials {s.WindowTrials}, unique {s.WindowScored}, kept {s.WindowKept}, exact {s.WindowExact}");
+                    $"passes {passes}, conflicts {conflicts}, exchanges {exchanges}, gains {gains}, " +
+                    $"pipeline trials {s.WindowTrials}, resumes {s.WindowResumes - resumes}, unique {s.WindowScored}, kept {s.WindowKept}, exact {s.WindowExact}");
             }
         }
     }

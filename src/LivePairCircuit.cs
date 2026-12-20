@@ -15,7 +15,7 @@ internal static unsafe partial class RankGpu
 
         // Factor the xor of selected outer products. Over F2 a nonzero
         // rank-one matrix has identical nonzero rows.
-        private static ulong Pair(ulong[] terms,int a,ulong mask)
+        private static ulong Pair(ulong[] terms,int a,ulong mask,bool collapse=false)
         {
             int b=(a+1)%3,c=(a+2)%3;
             Span<ushort> rows=stackalloc ushort[16];
@@ -28,6 +28,7 @@ internal static unsafe partial class RankGpu
             ulong left=0,right=0;
             for(int k=0;k<16;k++){
                 if(rows[k]==0)continue;
+                if(collapse)throw new InvalidDataException("Nonzero pair relation");
                 if(right!=0 && rows[k]!=right)return 0;
                 left|=1UL<<k;
                 right=rows[k];
@@ -66,20 +67,65 @@ internal static unsafe partial class RankGpu
                     y[j]=y[^1];
                     Array.Resize(ref y,y.Length-1);
                     break;
+                case "collapse":
                 case "exchange":
                     if(terms.Length==64 || BitOperations.PopCount(mask)<2 || mask>>terms.Length!=0 || (mask&(1UL<<i))==0)
                         throw new InvalidDataException("Invalid circuit support");
-                    ulong z=Pair(terms,a,mask);
-                    if(z==0)throw new InvalidDataException("Sum of pairs is not rank one");
+                    ulong z=Pair(terms,a,mask,kind=="collapse");
+                    if(z==0 && kind=="exchange")throw new InvalidDataException("Sum of pairs is not rank one");
                     ulong v=Part(terms[i],a)<<(16*a);
                     for(ulong m=mask;m!=0;m&=m-1)y[BitOperations.TrailingZeroCount(m)]^=v;
-                    y[i]=z|v;
+                    // The pivot disappears for a kernel relation. Other
+                    // selected products vanish exactly when their free leg
+                    // equals the pivot's. Never discard an unrelated zero.
+                    y[i]=z==0?0:z|v;
+                    int count=0;
+                    for(int k=0;k<y.Length;k++)
+                        if((mask&(1UL<<k))==0 || Part(y[k],a)!=0)y[count++]=y[k];
+                    if(count!=y.Length)Array.Resize(ref y,count);
                     break;
                 default:throw new InvalidDataException("Invalid circuit move");
             }
             if(!y.All(Valid))throw new InvalidDataException("Invalid product");
             Array.Sort(y);
             return y;
+        }
+
+        // Each of the 256 equations for a pair relation is the intersection
+        // of two bit planes. A missing pivot gives a free variable. Solve
+        // backwards to recover a basis of actual zero sums for replay.
+        internal static List<Move> Collapses(ulong[] x)
+        {
+            List<Move> moves=[];
+            Span<ulong> planes=stackalloc ulong[48],basis=stackalloc ulong[64];
+            planes.Clear();
+            for(int i=0;i<x.Length;i++)
+                for(ulong t=x[i];t!=0;t&=t-1)planes[BitOperations.TrailingZeroCount(t)]|=1UL<<i;
+            for(int a=0;a<3;a++){
+                basis.Clear();
+                int b=16*((a+1)%3),c=16*((a+2)%3),rank=0;
+                for(int j=b;j<b+16 && rank<x.Length;j++)
+                for(int k=c;k<c+16;k++){
+                    ulong row=planes[j]&planes[k];
+                    while(row!=0){
+                        int h=BitOperations.TrailingZeroCount(row);
+                        if(basis[h]==0){basis[h]=row;rank++;break;}
+                        row^=basis[h];
+                    }
+                }
+                if(rank==x.Length)continue;
+                for(int i=0;i<x.Length;i++){
+                    if(basis[i]!=0)continue;
+                    ulong mask=1UL<<i;
+                    for(int h=i-1;h>=0;h--)
+                        if((BitOperations.PopCount(basis[h]&mask)&1)!=0)mask|=1UL<<h;
+                    // Two equal pairs already have a local merge (or cancel).
+                    if(BitOperations.PopCount(mask)==2 && x[i]!=x[BitOperations.TrailingZeroCount(mask)])continue;
+                    for(ulong m=mask;m!=0;m&=m-1)
+                        moves.Add(new("collapse",a,BitOperations.TrailingZeroCount(m),Mask:mask));
+                }
+            }
+            return moves;
         }
 
         internal static Move[] Elementary(Bridge bridge,int tries)
@@ -151,6 +197,13 @@ internal static unsafe partial class RankGpu
             return new(route.End,inverse.ToArray(),route.Start);
         }
 
+        private static int MergeLeg(ulong diff)
+        {
+            if(diff==0)return -1;
+            int leg=BitOperations.TrailingZeroCount(diff)/16;
+            return (diff&~(65535UL<<(16*leg)))==0?leg:-1;
+        }
+
         // Try an immediate merge and every one-flip setup for a merge.
         internal static IEnumerable<Route> Descents(ulong[] root)
         {
@@ -166,19 +219,34 @@ internal static unsafe partial class RankGpu
                         continue;
                     }
                     if(Part(root[i],c)==Part(root[j],c))continue;
-                    Move flip=new("flip",a,i,j);
-                    var y=Apply(root,flip);
-                    foreach(int k in new[]{i,j}){
+                    // Only the two modified products can create a new
+                    // merge. Defer allocation and sorting until one can.
+                    ulong[]? y=null;
+                    Move? flip=null;
+                    for(int side=0;side<2;side++){
+                        int k=side==0?i:j;
                         int q=k==i?b:c;
                         ulong changed=root[k]^(Part(root[k==i?j:i],q)<<(16*q));
+                        if(y==null){
+                            // The modified operands still differ on b and c.
+                            bool possible=false;
+                            for(int h=0;h<root.Length;h++){
+                                if(h==i || h==j)continue;
+                                if(MergeLeg(changed^root[h])>=0){
+                                    possible=true;
+                                    break;
+                                }
+                            }
+                            if(!possible)continue;
+                            flip=new("flip",a,i,j);
+                            y=Apply(root,flip);
+                        }
                         int t=Array.IndexOf(y,changed);
                         for(int h=0;h<y.Length;h++){
-                            ulong diff=changed^y[h];
-                            if(diff==0)continue;
-                            int leg=BitOperations.TrailingZeroCount(diff)/16;
-                            if((diff&~(65535UL<<(16*leg)))!=0)continue;
+                            int leg=MergeLeg(changed^y[h]);
+                            if(leg<0)continue;
                             Move m=new("merge",leg,t,h);
-                            yield return new(root,[flip,m],Apply(y,m));
+                            yield return new(root,[flip!,m],Apply(y,m));
                         }
                     }
                 }

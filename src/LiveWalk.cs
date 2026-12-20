@@ -66,7 +66,7 @@ internal static unsafe partial class RankGpu
             SupportSearch, Binary48Starts, Binary49Starts, Square48Starts, Independent48 = Square48.Count,
             DefectSent, DefectPending = ToDefect.Count, EarlyVerified, EarlyDefect, BasisMoves, SquareCaptures, SquareAccepted,
             BandBatches, BandBlocked, BandResident, BandBudget, Recorded,
-            ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource,
+            ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource, DivertedSquares,
             Reduction, DepthBatches, LastSteps, LastLimit, LastDescent, DistinctReturns,
             ChartStarts, LaurentStarts, CompletionStarts, Offered, OfferedPending = Offers.Count,
             Routes = Routes.Select((route, i) => new
@@ -120,7 +120,7 @@ internal static unsafe partial class RankGpu
         }
 
         private void Inspect(ReadOnlySpan<sbyte> data, int p, int den, int source, bool sampledKnown = false,
-            HashSet<string>? observed = null)
+            HashSet<string>? observed = null, Journal? journal = null)
         {
             string key = Key(data, p);
             bool reference = p == 2 && Obstructed.Value.Contains(key);
@@ -135,10 +135,11 @@ internal static unsafe partial class RankGpu
             if (sampledKnown && !record) return;
             int[] f = Expand(data);
             Verify(f, p, den);
-            bool lift = p != 2 || Graph.Observe(source, f, true);
+            bool lift = p != 2 || ObserveBinary(source, f, true, reference || repeat || sampledKnown ? null : journal);
             if (record) DistinctReturns++;
             if (reference || repeat) return;
             Hits.Add(key);
+            if (p != 2) journal?.Descent(f.Length / Width);
             if (p > 2 && f.Length == 47 * Width) RememberOffer(p, f);
             if (lift || f.Length < 47 * Width) Pending.Enqueue(new Hit(p, den, f));
         }
@@ -223,12 +224,16 @@ internal static unsafe partial class RankGpu
                 Sampled++;
             }
             if (fresh.Count == 0) return null;
-            Parent? target = ReduceSamples(route, fresh, source, observed, continuations, journal.Independent ? journal : null);
+            Parent? target = ReduceSamples(route, fresh, source, observed, continuations, journal);
             if (p is 3 or 5) Bridge(p, fresh);
             if (journal.Independent)
             {
                 journal.Profile.Feedback48 += fresh.Count(x => x.Data.Length == 48 * Width);
-                KeepSquareReturns(fresh, journal.Profile, x => journal.ParentSample(x, "square48"));
+                KeepSquareReturns(fresh, journal.Profile, x =>
+                {
+                    ObserveBinary(-1, Unpack(x), false, journal);
+                    journal.ParentSample(x, "square48");
+                });
             }
             var low = fresh.OrderBy(x => x.Data.Length).ThenByDescending(x => x.Changed).First();
             var far = fresh.MaxBy(x => x.Changed)!;
@@ -270,7 +275,7 @@ internal static unsafe partial class RankGpu
             int[] first = Unpack(best);
             if (observed.Add(Key(Pack(first), 2)))
             {
-                Graph.Observe(source, first, false);
+                ObserveBinary(source, first, false, journal);
                 journal.ParentSample(best);
             }
             // Symmetric multiset difference counts additions and deletions
@@ -286,7 +291,7 @@ internal static unsafe partial class RankGpu
             }
             if (far != null && observed.Add(Key(MemoryMarshal.Cast<byte, sbyte>(far.Data), 2)))
             {
-                Graph.Observe(source, Unpack(far), false);
+                ObserveBinary(source, Unpack(far), false, journal);
                 journal.ParentSample(far);
             }
         }
@@ -314,13 +319,10 @@ internal static unsafe partial class RankGpu
 
         private void Batch(int seed, int count)
         {
-            int route = Schedule[Batches % Schedule.Length];
+            var (route, visit, diverse, diverted) = NextRoute();
             var (p, rank) = Routes[route];
             int den = p == 0 && rank == 48 ? 16 : 1;
             var random = new Random(seed);
-            bool diverse = Batches % Schedule.Length == DiverseSlot;
-            // Keep the regular graph/exploration rotation independent of the extra slot.
-            long visit = Visits[route] - (route == 0 ? Sources.GetValueOrDefault("BinaryDiverse")?.Batches ?? 0 : 0);
             var pool = Pools[route];
             if (p == 2) InitializeGraph();
             int source = -1;
@@ -346,7 +348,7 @@ internal static unsafe partial class RankGpu
                 // Keep one origin across every segment. Feedback branches
                 // from this batch only, never from a historical pool winner.
                 origin = diverse ? "BinaryDiverse" : "BinaryGraph";
-                (source, representative) = diverse ? Graph.DiverseStart(seed) : Graph.Select(seed);
+                (source, representative) = diverse ? Graph.DiverseStart(seed, DiversityRate) : Graph.Select(seed);
                 if (source < 0 || representative.Length is < 47 * Width or > 54 * Width)
                     throw new InvalidDataException("Invalid graph start rank");
                 seeds = [representative];
@@ -530,7 +532,7 @@ internal static unsafe partial class RankGpu
                             throw new InvalidDataException("Walk hit index");
                         var bytes = output.AsSpan((32 + i) * 64 * Width, stats[id].Rank * Width);
                         int prior = Hits.Count;
-                        Inspect(bytes, p, den, source, observed: observed);
+                        Inspect(bytes, p, den, source, observed: observed, journal: journal);
                         int elapsed = events[34 + rows + id];
                         if (Hits.Count > prior && elapsed > 0)
                             journal.Save("endpoint", id, elapsed, MemoryMarshal.AsBytes(bytes).ToArray());
@@ -594,7 +596,8 @@ internal static unsafe partial class RankGpu
                 if (band) BandBatches++;
                 if (p == 2) ObserveParents(source, continuations, observed, journal);
                 if (offer != null) Offers.Remove(offer);
-                profile.Complete(minima, limit, KernelMs - priorMs);
+                profile.Complete(minima, limit, KernelMs - priorMs, n, journal.NovelDescents);
+                if (diverted) DivertedSquares++;
                 profile.DefectSent += DefectSent - priorSent;
                 LastSource = origin;
                 LastSteps = steps;

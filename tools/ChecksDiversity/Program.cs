@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
-        string folder = Directory.CreateDirectory(Path.Combine("tmp", "R9Polish", Guid.NewGuid().ToString("N"))).FullName;
+        string folder = Directory.CreateDirectory(Path.Combine("tmp", "R10diversity", Guid.NewGuid().ToString("N"))).FullName;
         var walk = new LiveWalk();
         walk.InitializeGraph();
         using var graph = walk.Graph;
@@ -25,10 +25,10 @@ internal static unsafe partial class RankGpu
             cmd.ExecuteNonQuery();
         }
 
-        private DiversityChoice Start(int seed)
+        private DiversityChoice Start(int seed, Func<int, double>? rate = null)
         {
             long trials = Trials.Sum(), starts = Nodes.Sum(n => n.Starts), previous = Selections;
-            var (id, f) = DiverseStart(seed);
+            var (id, f) = DiverseStart(seed, rate);
             Assert(Selections == previous + 1 && Trials.Sum() == trials + 1, "Selection accounting");
             Assert(active == id && SuggestedDepth(id) is >= 0 and <= 2, "Depth selection");
             Assert(Nodes.Sum(n => n.Starts) == starts + 1 && Nodes[id].LastUse == Observations, "Node accounting");
@@ -41,13 +41,20 @@ internal static unsafe partial class RankGpu
         private static void CheckScore()
         {
             DiversityChoice c = new(1, 48, "", 0, 1, 1, 1, 1, 0, true);
-            double score = DiversityScore(c);
-            Assert(score > DiversityScore(c with { Uses = 3 }), "Usage");
-            Assert(score > DiversityScore(c with { Observations = 100 }), "Rarity");
-            Assert(score > DiversityScore(c with { NoReturn = false }), "Return");
-            Assert(score > DiversityScore(c with { Distance = .25 }), "Endpoint distance");
-            Assert(score < DiversityScore(c with { Supports = 32 }), "Supports");
-            Assert(score < DiversityScore(c with { FlipPairs = 8 }), "Flips");
+            void Better(DiversityChoice a, DiversityChoice b, string label)
+            {
+                double[] scores = DiversityScores([a, b]);
+                Assert(scores[0] > scores[1] && scores[1] == 0, label);
+            }
+            Better(c, c with { Uses = 3 }, "Usage");
+            Better(c, c with { Observations = 100 }, "Rarity");
+            Better(c, c with { NoReturn = false }, "Return");
+            Better(c, c with { Distance = .25 }, "Endpoint distance");
+            Better(c with { Supports = 32 }, c, "Supports");
+            Better(c with { FlipPairs = 8 }, c, "Flips");
+            Assert(DiversityScores([c]).Single() == 0, "Singleton");
+            Assert(DiversityScores([c, c with { Distance = 1.001 }]).SequenceEqual(
+                DiversityScores([c, c with { Distance = 100 }])), "Within-rank scaling");
         }
 
         private static void CheckMetric(byte[] data)
@@ -105,15 +112,20 @@ internal static unsafe partial class RankGpu
             long endpoint = Nodes[0].Key;
             Execute("INSERT INTO exact_roots VALUES($p0,64,0,NULL)", root);
             int old = Nodes.Count;
-            var winner = Start(10);
+            DiversityChoice Pick48(int seed)
+            {
+                var choice = Start(seed, r => r == 48 ? 1 : 0);
+                return choice.Rank == 48 ? choice : Start(seed + 1, r => r == 48 ? 1 : 0);
+            }
+            var winner = Pick48(10);
             Assert(winner.Vertex == root && winner.Distance > 0 && winner.NoReturn && winner.Supports == 64,
                 "Exchange-rich archive parent");
             Assert(Nodes.Count == old + 1 && winner.Observations == 0 && winner.Uses == 0, "Cold recall");
-            var repeat = Start(11);
+            var repeat = Pick48(11);
             Assert(repeat.Vertex == root && repeat.Uses == 1 && repeat.Observations == 1, "Bank charge");
             void Returned(string label)
             {
-                var pick = Start(42);
+                var pick = Pick48(42);
                 Assert(pick.Vertex == root && !pick.NoReturn, label);
             }
             Execute("INSERT INTO wide_exits(a,b) VALUES($p0,$p1)", root, endpoint);
@@ -137,10 +149,11 @@ internal static unsafe partial class RankGpu
             for (int i = 2; i <= 8; i++) AddSplit(i);
             Assert(terms.Length == 55, "Over-limit control");
             TrackSpan(LiveSpan.Profile(terms), Scalar("SELECT max(id) FROM vertices"));
-            var ids = DiversitySample(new Random(63));
-            Assert(ids.Count >= 8 && ids.Count <= 16, "Bounded rank sample");
-            for (int i = 0; i < 16; i++) Start(200 + i);
-            Assert(DiversityRanks.Sum() == DiversityStarts && DiversityRanks.Skip(1).Count(n => n > 0) > 1, "Rank diversity");
+            var counts = (long[])DiversityRanks.Clone();
+            for (int i = 0; i < 32; i++) Start(200 + i, r => r == 52 ? 4 : 0);
+            Assert(DiversityRanks.Sum() == DiversityStarts && DiversityRanks[5] - counts[5] == 25 &&
+                DiversityRanks.Zip(counts).All(p => p.First > p.Second), "Adaptive rank floor");
+            CheckGaps();
             Assert(Scalar("SELECT sum(uses) FROM span_bank") == DiversityStarts - 1, "One bank charge per archive choice");
             var state = JsonSerializer.SerializeToUtf8Bytes(this);
             using var restored = JsonSerializer.Deserialize<LiveQuotient>(state)!;
@@ -158,6 +171,26 @@ internal static unsafe partial class RankGpu
             if (scale) Scale();
         }
 
+        private void CheckGaps()
+        {
+            using var tx = db!.BeginTransaction();
+            long first = Scalar("SELECT max(id) FROM vertices") + 1;
+            for (int i = 0; i < 31; i++) Execute("INSERT INTO vertices(id,r) VALUES($p0,54)", first + i);
+            Execute("INSERT INTO vertices(id,r) VALUES($p0,54)", first + 1000000);
+            Archived[54] += 32;
+            var rng = new Random(191);
+            Dictionary<long, int> hits = [];
+            for (int i = 0; i < 512; i++)
+            {
+                var sample = DiversitySample(rng, 54).ToHashSet();
+                Assert(sample.Count == 16, "Distinct uniform sample");
+                foreach (long id in sample) hits[id] = hits.GetValueOrDefault(id) + 1;
+            }
+            Assert(hits.Count == 33 && hits.Values.All(n => n is > 180 and < 320), "Sparse id bias");
+            Archived[54] -= 32;
+            tx.Rollback();
+        }
+
         // The synthetic rows only exercise the indexed sampler. They have
         // no factors and are never handed to the solver or its verifier.
         private void Scale()
@@ -171,9 +204,9 @@ internal static unsafe partial class RankGpu
                 var timer = Stopwatch.StartNew();
                 for (int i = 0; i < 128; i++)
                 {
-                    var ids = DiversitySample(rng);
-                    Assert(ids.Count is >= 8 and <= 16, "Unbounded sample");
-                    sampled.UnionWith(ids);
+                    var ids = DiversitySample(rng, 48).ToHashSet();
+                    Assert(ids.Count == Math.Min(16, Archived[48]), "Unbounded sample");
+                    sampled.UnionWith(DiversitySample(rng, 47));
                 }
                 Assert(endpoints.IsSubsetOf(sampled), "Rank-48 arrivals crowded out older endpoints");
                 Console.WriteLine($"{count} vertices, {timer.Elapsed.TotalMicroseconds / 128:F1} us/indexed sample");
@@ -185,7 +218,10 @@ internal static unsafe partial class RankGpu
                 WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<1000000)
                 INSERT INTO vertices(r) SELECT 48 FROM ids
                 """);
+            Archived[48] += 1000000;
             Measure();
+            Archived[48] -= 1000000;
+            rankPages.Clear();
             tx.Rollback();
         }
     }

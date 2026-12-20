@@ -36,22 +36,29 @@ internal static unsafe partial class RankGpu
         }
 
         private static bool RepairWindow(Entry parent, int p, Span<byte> dst, Random rng,
-            out int[] residual, out bool bridged)
+            out int[] residual, out WindowStats stats, ReadOnlySpan<int> locked = default, int passes = 3)
         {
             residual = [];
-            bridged = false;
+            stats = default;
+            stats.Resumed = !locked.IsEmpty;
             Span<byte> initial = stackalloc byte[parent.Factors.Length];
             parent.Factors.CopyTo(initial);
-            Span<int> support = stackalloc int[2 + 2 * 256];
+            Span<int> support = stackalloc int[SupportLimit + 2 * 256];
             parent.Support.CopyTo(support);
-            int n = 2;
+            int n = parent.Support.Length;
+            Span<int> required = stackalloc int[locked.Length + 2];
+            locked.CopyTo(required);
             Span<int> legs = stackalloc int[WindowSize];
             ulong used = 0;
-            int first = rng.Next(2);
+            int first = rng.Next(n);
+            int second = (first + (n == 2 ? 1 : rng.Next(1, n))) % n;
+            required[^2] = parent.Support[first];
+            required[^1] = parent.Support[second];
+            stats.Locked = required.ToArray();
             int mode = rng.Next(4);
             for (int h = 0; h < WindowSize; h++)
             {
-                int id = h < 2 ? parent.Support[first ^ h] >> 8 : support[rng.Next(n)] >> 8;
+                int id = h < 2 ? required[locked.Length + h] >> 8 : support[rng.Next(n)] >> 8;
                 int leg = WindowLeg(initial, id, used, h < 2, rng);
                 if (leg < 0)
                 {
@@ -80,7 +87,7 @@ internal static unsafe partial class RankGpu
                     int pos = 16 * axis + ((id >> (8 - 4 * axis)) & 15);
                     if (term[pos] != 0) continue;
                     if (!Change(term, pos, rng.Next(1, p), support, ref n, p)) return false;
-                    bridged = true;
+                    stats.Bridged = true;
                     // Moving instead of extending support avoids the extra
                     // outer product of the old leg and the new correction.
                     if (mode == 0) continue;
@@ -90,13 +97,13 @@ internal static unsafe partial class RankGpu
                 }
                 if (n == 0) { initial.CopyTo(dst); return true; }
             }
-            return SolveWindow(initial, support[..n], parent.Support, legs, p, dst, rng, out residual);
+            return RefineWindow(initial, support[..n], required, legs, p, dst, rng, passes, ref stats, out residual);
         }
 
         // Reused only within a synchronous generation worker. A window never
         // publishes scratch storage to a batch, selector or checkpoint.
         [ThreadStatic] private static WindowWorkspace? windowWorkspace;
-        private sealed class WindowWorkspace
+        private sealed partial class WindowWorkspace
         {
             internal readonly ulong[] Rows = new ulong[4096];
             internal readonly byte[] Rhs = new byte[4096];
@@ -107,10 +114,11 @@ internal static unsafe partial class RankGpu
 
         private static bool SolveWindow(ReadOnlySpan<byte> initial, ReadOnlySpan<int> support,
             ReadOnlySpan<int> required, ReadOnlySpan<int> legs, int p, Span<byte> dst, Random rng,
-            out int[] residual)
+            out int[] residual, bool learn = false)
         {
             residual = [];
             var w = windowWorkspace ??= new();
+            w.Conflicts = 0;
             Array.Clear(w.Rows);
             Array.Clear(w.Rhs);
             int length = 0;
@@ -128,16 +136,19 @@ internal static unsafe partial class RankGpu
                 var b = term.Slice(16 * ((axis + 1) % 3), 16);
                 var c = term.Slice(16 * ((axis + 2) % 3), 16);
                 for (int j = 0; j < 16; j++)
-                for (int k = 0; k < 16; k++)
                 {
-                    int v = b[j] * c[k] % p;
-                    if (v == 0) continue;
-                    int cell = Index47(axis, 0, 16 * j + k);
-                    for (int a = 0; a < 16; a++)
+                    if (b[j] == 0) continue;
+                    for (int k = 0; k < 16; k++)
                     {
-                        int id = cell | (a << shifts[h]);
-                        if (w.Rows[id] == 0 && w.Rhs[id] == 0) w.Cells[length++] = id;
-                        w.Rows[id] |= (ulong)v << (4 * h);
+                        if (c[k] == 0) continue;
+                        ulong coefficient = (ulong)(b[j] * c[k] % p) << (4 * h);
+                        int cell = Index47(axis, 0, 16 * j + k);
+                        for (int a = 0; a < 16; a++)
+                        {
+                            int id = cell | (a << shifts[h]);
+                            if (w.Rows[id] == 0 && w.Rhs[id] == 0) w.Cells[length++] = id;
+                            w.Rows[id] |= coefficient;
+                        }
                     }
                 }
             }
@@ -171,10 +182,15 @@ internal static unsafe partial class RankGpu
                         if (born[scalar] == 0)
                         {
                             born[scalar] = ++rank;
+                            w.Pivot[scalar] = (id << 8) | inv[(int)(packed >> (4 * h))];
                             ends[scalar] = 256 * scalar;
                             rhs[scalar] = v;
                         }
-                        else if (q < 0 && rhs[scalar] != v) return false;
+                        else if (q < 0 && rhs[scalar] != v)
+                        {
+                            if (learn) w.LearnConflict(id, shifts[..legs.Length], ends, p);
+                            return false;
+                        }
                         if (q < 0) hard = rank;
                         if (q < support.Length) bad = rank;
                         continue;
@@ -197,6 +213,7 @@ internal static unsafe partial class RankGpu
                     if (born[col] == 0)
                     {
                         born[col] = ++rank;
+                        w.Pivot[col] = (id << 8) | inv[d];
                         rhs[col] = value * inv[d] % p;
                         int pos = col * 256;
                         for (int j = col + 1; j < vars; j++)
@@ -219,12 +236,17 @@ internal static unsafe partial class RankGpu
                     }
                     col++;
                 }
-                if (q < 0 && value != 0) return false;
+                if (q < 0 && value != 0)
+                {
+                    if (learn) w.LearnConflict(id, shifts[..legs.Length], ends, p);
+                    return false;
+                }
                 if (q < 0) hard = rank;
                 if (q < support.Length) bad = rank;
             }
 
             Span<int> delta = stackalloc int[256];
+            Span<int> previous = stackalloc int[256];
             Span<int> errors = stackalloc int[SupportLimit];
             Span<int> winner = stackalloc int[SupportLimit];
             int best = SupportLimit + 1;
@@ -241,6 +263,8 @@ internal static unsafe partial class RankGpu
                     for (int j = col * 256; j < ends[col]; j++) value -= delta[w.Columns[j]] * w.Values[j];
                     delta[col] = Mod(value, p);
                 }
+                if (prefix != rank && delta[..vars].SequenceEqual(previous[..vars])) continue;
+                delta[..vars].CopyTo(previous);
                 int loss = 0;
                 for (int q = 0; q < length; q++)
                 {
@@ -254,6 +278,8 @@ internal static unsafe partial class RankGpu
                     }
                     value = Mod(value, p);
                     if (value == 0) continue;
+                    if (learn && prefix == rank && w.Conflicts < ConflictLimit)
+                        w.LearnConflict(id, shifts[..legs.Length], ends, p);
                     if (++loss >= best) break;
                     errors[loss - 1] = (id << 8) | value;
                 }

@@ -162,14 +162,14 @@ internal static unsafe partial class RankGpu
                 {
                     Reduction.Endpoints++;
                     Minimum = Math.Min(Minimum, end.Factors.Length / Width);
-                    Inspect(Pack(end.Factors), p, den, source, observed: observed);
+                    Inspect(Pack(end.Factors), p, den, source, observed: observed, journal: journal);
                 }
                 foreach (var intermediate in job.Intermediates)
                 {
                     var bytes = Pack(intermediate);
                     if (!observed.Add(Key(bytes, p))) continue;
                     Reduction.IntermediateOffers++;
-                    if (p == 2 && intermediate.Length <= 54 * Width) Graph.Observe(source, intermediate, false);
+                    if (p == 2 && intermediate.Length <= 54 * Width) ObserveBinary(source, intermediate, false, journal);
                     else fresh.Add(new Parent(MemoryMarshal.AsBytes(bytes.AsSpan()).ToArray(), 0, null));
                 }
             }
@@ -185,7 +185,7 @@ internal static unsafe partial class RankGpu
                     var bytes = MemoryMarshal.AsBytes(Pack(best.Factors).AsSpan()).ToArray();
                     result = new(bytes, Changed(Unpack(result), best.Factors), null);
                     fresh.Add(result);
-                    journal?.TrackReduction(result, samples[pick.i]);
+                    if (journal?.Independent == true) journal.TrackReduction(result, samples[pick.i]);
                     if (p == 2 && best.Factors.Length <= 54 * Width) continuations.Add(result);
                 }
             }

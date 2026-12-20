@@ -41,6 +41,15 @@ internal static unsafe partial class RankGpu
             public long CompleteRepairs {get;set;}
             public long TwoDigitBlocks {get;set;}
             public long FrontierAttempts {get;set;}
+            public long QAttempts {get;set;}
+            public long QLifts {get;set;}
+            public long QRetryLifts {get;set;}
+            public long FeedbackRounds {get;set;}
+            public long FeedbackRows {get;set;}
+            public long FeedbackLifts {get;set;}
+            public long FeedbackLimit {get;set;}
+            public long[] AxisAttempts {get;set;}=new long[3];
+            public long[] AxisLifts {get;set;}=new long[3];
             public long Breakthroughs {get;set;}
             public long RetryBreakthroughs {get;set;}
             public int ProgressVisits {get;set;}
@@ -64,7 +73,8 @@ internal static unsafe partial class RankGpu
             l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts,
             l.DepthAdmissions,l.PrecisionStarts,l.Redistributed,l.Guided,l.GuidedRepairs,l.Retries,l.RetryWins,
             l.MultiFailures,l.MultiCleared,l.MultiLifts,l.CompleteRepairs,l.TwoDigitBlocks,l.FrontierAttempts,l.Breakthroughs,
-            l.RetryBreakthroughs,l.ProgressVisits,l.FrontierRecords,
+            l.RetryBreakthroughs,l.ProgressVisits,l.FrontierRecords,l.QAttempts,l.QLifts,l.QRetryLifts,
+            l.FeedbackRounds,l.FeedbackRows,l.FeedbackLifts,l.FeedbackLimit,l.AxisAttempts,l.AxisLifts,
             frontierBest=l.FrontierBest==4097?(int?)null:l.FrontierBest,
             witnesses=l.Failed.Select(w=>new{w.Modulus,rows=w.Rows.Length,certificates=1+w.Additional.Length}),
             depths=l.Depths.GroupBy(e=>e.Modulus).Select(g=>new{modulus=g.Key,count=g.Count(),

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
@@ -56,6 +57,12 @@ internal static unsafe partial class RankGpu
                         id INTEGER PRIMARY KEY,supports INTEGER,exits INTEGER,masks BLOB);
                     CREATE TABLE IF NOT EXISTS exact_paths(
                         a INTEGER,b INTEGER,n INTEGER,steps TEXT,PRIMARY KEY(a,b,n)) WITHOUT ROWID;
+                    CREATE TABLE IF NOT EXISTS pivot_coverage(
+                        id INTEGER PRIMARY KEY,visited BLOB,remaining INTEGER,priority INTEGER NOT NULL);
+                    CREATE INDEX IF NOT EXISTS pivot_pending ON pivot_coverage(priority DESC,id) WHERE remaining<>0;
+                    CREATE TABLE IF NOT EXISTS pivot_scan(
+                        singleton INTEGER PRIMARY KEY,cursor INTEGER,stop INTEGER);
+                    INSERT OR IGNORE INTO pivot_scan SELECT 1,0,coalesce(max(id),0) FROM exact_roots;
                     """);
                 setup.ExecuteNonQuery();
                 tx.Commit();
@@ -83,7 +90,87 @@ internal static unsafe partial class RankGpu
             wideHigh=Scalar("SELECT coalesce(max(id),0) FROM vertices");
         }
 
-        private sealed record ExactRoot(long Id,ulong[] Terms);
+        private sealed record ExactRoot(long Id,ulong[] Terms,ulong[]? Cached=null,ulong[]? Visited=null);
+
+        // Bound each migration page. Old exact roots recorded no pivot
+        // masks, so their coordinated reduction coverage starts empty.
+        private void StageCached()
+        {
+            using var scan=Query("SELECT cursor,stop FROM pivot_scan WHERE singleton=1");
+            using var position=scan.ExecuteReader();
+            position.Read();
+            long cursor=position.GetInt64(0),stop=position.GetInt64(1);
+            position.Close();
+            if(cursor>=stop)return;
+            using var tx=db!.BeginTransaction();
+            using var read=Query("""
+                SELECT id,masks,exits FROM exact_roots WHERE id>$p0 AND id<=$p1 ORDER BY id LIMIT 128
+                """,cursor,stop);
+            using var stage=Query("INSERT OR IGNORE INTO pivot_coverage VALUES($p0,NULL,-1,$p1)",0L,0);
+            using var rows=read.ExecuteReader();
+            int count=0;
+            while(rows.Read()){
+                cursor=rows.GetInt64(0);
+                count++;
+                var masks=MemoryMarshal.Cast<byte,ulong>((byte[])rows[1]);
+                if(masks.Length==0)continue;
+                ulong widths=0;
+                foreach(ulong word in masks)widths|=1UL<<BitOperations.PopCount(word&CircuitSupports.All);
+                int score=100*BitOperations.PopCount(widths&~(1UL<<3))+Math.Min(64,masks.Length);
+                stage.Parameters[0].Value=cursor;
+                stage.Parameters[1].Value=score+(rows.GetInt64(2)==0?16:0);
+                stage.ExecuteNonQuery();
+            }
+            rows.Close();
+            using var save=Query("UPDATE pivot_scan SET cursor=$p0 WHERE singleton=1",count<128?stop:cursor);
+            save.ExecuteNonQuery();
+            tx.Commit();
+        }
+
+        private ExactRoot[] CachedWide()
+        {
+            // Look ahead through triple-only pages even when there is a
+            // backlog of ordinary roots. Keep the read bounded per tick.
+            using var rare=Query("""
+                SELECT count(*) FROM (SELECT 1 FROM pivot_coverage INDEXED BY pivot_pending
+                    WHERE remaining<>0 AND priority>=100 LIMIT $p0)
+                """,CachedBatch);
+            if((long)rare.ExecuteScalar()!<CachedBatch)
+                StageCached();
+            using var get=Query("""
+                SELECT p.id,v.f,e.masks,e.supports,p.visited
+                FROM pivot_coverage p INDEXED BY pivot_pending
+                JOIN exact_roots e ON e.id=p.id JOIN vertices v ON v.id=p.id
+                WHERE p.remaining<>0 ORDER BY p.priority DESC,p.id LIMIT $p0
+                """,CachedBatch);
+            using var reader=get.ExecuteReader();
+            List<ExactRoot> roots=[];
+            while(reader.Read()){
+                var words=MemoryMarshal.Cast<byte,ulong>((byte[])reader[1]).ToArray();
+                Array.Sort(words);
+                byte[] masks=(byte[])reader[2];
+                byte[]? visited=reader.IsDBNull(4)?null:(byte[])reader[4];
+                if(masks.Length!=8*reader.GetInt64(3) || visited!=null && visited.Length!=masks.Length)
+                    throw new InvalidDataException("Invalid pivot coverage length");
+                roots.Add(new(reader.GetInt64(0),words,MemoryMarshal.Cast<byte,ulong>(masks).ToArray(),
+                    visited==null?null:MemoryMarshal.Cast<byte,ulong>(visited).ToArray()));
+            }
+            return roots.ToArray();
+        }
+
+        private void SaveCoverage(Expansion result)
+        {
+            // One 48-bit visited mask per word in the immutable support list.
+            // Finish partial parents before starting another migration page.
+            using var save=Query("""
+                INSERT INTO pivot_coverage VALUES($p0,$p1,$p2,$p3)
+                ON CONFLICT(id) DO UPDATE SET visited=excluded.visited,remaining=excluded.remaining,
+                    priority=excluded.priority
+                """,result.Root.Id,MemoryMarshal.AsBytes(result.Visited.AsSpan()).ToArray(),
+                result.Remaining,result.Root.Cached==null?10000:20000);
+            save.ExecuteNonQuery();
+        }
+
         private ExactRoot[] NextWide(int size)
         {
             InitializeWide();

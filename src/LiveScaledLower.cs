@@ -4,21 +4,21 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveScaled
     {
-        private readonly record struct Move(int Offset,ulong Terms,int Step);
+        private readonly record struct Move(int Offset,ulong Terms,int Step,int Second=0,int Delta=0);
 
         // A column is a legal move, represented by its effect on every
         // failed parity. Keep a basis and the actual moves used to form it.
-        private sealed class Responses(int count)
+        private sealed class Responses(int count,ulong target)
         {
-            private readonly uint[] pivot=new uint[count],combination=new uint[count];
-            private readonly uint[] original=new uint[count];
+            private readonly ulong[] pivot=new ulong[count],combination=new ulong[count];
+            private readonly ulong[] original=new ulong[count];
             private readonly Move[] moves=new Move[count];
             private int size;
 
-            public void Add(uint effect,Move move)
+            public void Add(ulong effect,Move move)
             {
-                uint column=effect;
-                uint path=1U<<size;
+                ulong column=effect;
+                ulong path=1UL<<size;
                 while(effect!=0){
                     int j=BitOperations.TrailingZeroCount(effect);
                     if(pivot[j]==0){
@@ -40,11 +40,11 @@ internal static unsafe partial class RankGpu
 
             public int[]? Solve(int[] x,int mask)
             {
-                uint target=(1U<<count)-1,path=0;
-                while(target!=0){
-                    int j=BitOperations.TrailingZeroCount(target);
+                ulong right=target,path=0;
+                while(right!=0){
+                    int j=BitOperations.TrailingZeroCount(right);
                     if(pivot[j]==0)return null;
-                    target^=pivot[j];
+                    right^=pivot[j];
                     path^=combination[j];
                 }
                 int[] child=x.ToArray();
@@ -53,6 +53,10 @@ internal static unsafe partial class RankGpu
                     for(ulong terms=move.Terms;terms!=0;terms&=terms-1){
                         int j=48*BitOperations.TrailingZeroCount(terms)+move.Offset;
                         child[j]=(child[j]+move.Step)&mask;
+                        if(move.Delta!=0){
+                            j+=move.Second-move.Offset;
+                            child[j]=(child[j]+move.Delta)&mask;
+                        }
                     }
                 }
                 return child;
@@ -63,7 +67,8 @@ internal static unsafe partial class RankGpu
         // quadratic terms. Same-axis columns are exactly additive. Mixed
         // proposals are accepted only after replaying the whole tensor.
         internal static int[]? ChangeDigit(Obstruction failure,int q,Random rng,
-            IReadOnlyList<Obstruction>? previous=null,int[]? lower=null,bool complete=false,bool requireEarlier=false)
+            IReadOnlyList<Obstruction>? previous=null,int[]? lower=null,bool complete=false,bool requireEarlier=false,
+            int firstAxis=-1,int[][]? extra=null)
         {
             if(previous!=null)failure=Combine(failure,q,previous);
             int m=failure.Modulus,mask=2*Math.Max(m,q)-1;
@@ -80,7 +85,7 @@ internal static unsafe partial class RankGpu
                     if(!HasProducts(candidate))return;
                 }
                 int[] residual=Residual(candidate,q,2*m);
-                if(!ClearsAll(residual,failure))return;
+                if(!ClearsAll(residual,failure,extra))return;
                 int errors=residual.Count(v=>v!=0);
                 if(errors<cost){cost=errors;best=candidate;}
             }
@@ -95,16 +100,34 @@ internal static unsafe partial class RankGpu
                 if(complete)return best;
             }
 
-            var gradients=failure.Supports.Select(rows=>Contract(x,rows)).ToArray();
+            // A retry can expose a parity that was zero on this parent.
+            // Preserve those zeros while fixing the original contradictions.
+            var supports=failure.Supports.Concat(extra??[]).ToArray();
+            if(supports.Length>64)throw new InvalidDataException("Too many scaled constraints");
+            var residual=Residual(x,q,2*m);
+            ulong target=0;
+            for(int k=0;k<supports.Length;k++)
+                foreach(int h in supports[k])if((residual[h]&m)!=0)target^=1UL<<k;
+            var gradients=supports.Select(rows=>Contract(x,rows)).ToArray();
             int count=gradients.Length;
-            uint[] effects=new uint[x.Length];
-            for(int k=0;k<count;k++)for(int j=0;j<x.Length;j++)
-                if((gradients[k][j]&2)!=0)effects[j]|=1U<<k;
+            ulong[] effects=new ulong[x.Length],odd=new ulong[x.Length];
+            var high=new Responses(count,target);
+            for(int j=0;j<x.Length;j++){
+                for(int k=0;k<count;k++){
+                    if((gradients[k][j]&2)!=0)effects[j]|=1UL<<k;
+                    if((gradients[k][j]&1)!=0)odd[j]|=1UL<<k;
+                }
+                // A child witness may no longer annihilate the original
+                // derivative. Allow the parent's high digit in that row.
+                if(odd[j]!=0)high.Add(odd[j],new(j%48,1UL<<(j/48),m));
+            }
 
-            var mixed=new Responses(count);
-            Responses[] axes=[new(count),new(count),new(count)];
+            var mixed=new Responses(count,target);
+            Responses[] axes=[new(count,target),new(count,target),new(count,target)];
+            mixed.Include(high);
+            foreach(var basis in axes)basis.Include(high);
             Span<ulong> pivot=stackalloc ulong[64];
-            int first=rng.Next(3);
+            int first=firstAxis<0?rng.Next(3):firstAxis;
             for(int pass=0;pass<3;pass++){
                 int axis=(first+pass)%3,a=16*axis,b=16*((axis+1)%3),c=16*((axis+2)%3);
                 var axisMoves=axes[axis];
@@ -129,8 +152,12 @@ internal static unsafe partial class RankGpu
                     for(int col=free-1;col>=0;col--)
                         if((BitOperations.PopCount(d&pivot[col])&1)!=0)d|=1UL<<col;
                     for(int i=0;i<16;i++){
-                        uint effect=0;
-                        for(ulong u=d;u!=0;u&=u-1)effect^=effects[48*BitOperations.TrailingZeroCount(u)+a+i];
+                        ulong effect=0,low=0;
+                        for(ulong u=d;u!=0;u&=u-1){
+                            int j=48*BitOperations.TrailingZeroCount(u)+a+i;
+                            effect^=effects[j]^(low&odd[j]);
+                            low^=odd[j];
+                        }
                         if(effect==0)continue;
                         var move=new Move(a+i,d,rng.Next(2)==0?m/2:-m/2);
                         axisMoves.Add(effect,move);
@@ -152,8 +179,8 @@ internal static unsafe partial class RankGpu
             if(requireEarlier){
                 recent=axes;
                 recentMixed=mixed;
-                axes=[new(count),new(count),new(count)];
-                mixed=new(count);
+                axes=[new(count,target),new(count,target),new(count,target)];
+                mixed=new(count,target);
             }
             for(int pass=0;pass<3;pass++){
                 int axis=(first+pass)%3,a=16*axis,b=16*((axis+1)%3),c=16*((axis+2)%3);
@@ -164,9 +191,9 @@ internal static unsafe partial class RankGpu
                     int divisor=Math.Min(m,(u*v)&-(u*v));
                     if(divisor<4)continue;
                     for(int i=0;i<16;i++){
-                        uint effect=0;
+                        ulong effect=0;
                         for(int k=0;k<count;k++)
-                            if((gradients[k][48*t+a+i]&divisor)!=0)effect|=1U<<k;
+                            if((gradients[k][48*t+a+i]&divisor)!=0)effect|=1UL<<k;
                         if(effect==0)continue;
                         var move=new Move(a+i,1UL<<t,m/divisor);
                         axisMoves.Add(effect,move);
@@ -179,7 +206,49 @@ internal static unsafe partial class RankGpu
             }
             if(recentMixed!=null)mixed.Include(recentMixed);
             Consider(mixed.Solve(x,mask));
+            if(best==null && firstAxis>=0){
+                var pairs=new Responses(count,target);
+                AddPairs(pairs,x,m,first,gradients,supports);
+                pairs.Include(mixed);
+                Consider(pairs.Solve(x,mask));
+                mixed.Include(pairs);
+                Consider(mixed.Solve(x,mask));
+            }
             return best;
+        }
+
+        // When the three leg valuations sum to log2(m), changing two
+        // normalized coordinates together contributes a cross term at m.
+        // It can reach rows invisible to either single-coordinate move.
+        // Generate pairs only at coordinates of the original witnesses.
+        private static void AddPairs(Responses pairs,int[] x,int m,int first,int[][] gradients,int[][] supports)
+        {
+            Span<int> power=stackalloc int[3];
+            int[] anchors=supports.Take(WitnessLimit).SelectMany(rows=>rows).Take(32).ToArray();
+            for(int t=0;t<x.Length;t+=48){
+                for(int axis=0;axis<3;axis++){
+                    int bits=0;
+                    for(int i=0;i<16;i++)bits|=x[t+16*axis+i];
+                    power[axis]=bits&-bits;
+                }
+                if(power[0]*power[1]*power[2]!=m)continue;
+                for(int pass=0;pass<3;pass++){
+                    int a=(first+pass)%3,b=(a+1)%3,c=(a+2)%3;
+                    int shift=8-4*c,other=4095^(15<<shift);
+                    foreach(int h in anchors){
+                        int u=16*a+((h>>(8-4*a))&15),v=16*b+((h>>(8-4*b))&15);
+                        ulong effect=0;
+                        for(int k=0;k<supports.Length;k++){
+                            int change=power[a]*gradients[k][t+u]+power[b]*gradients[k][t+v];
+                            foreach(int row in supports[k])
+                                if(((row^h)&other)==0)
+                                    change+=power[a]*power[b]*x[t+16*c+((row>>shift)&15)];
+                            if((change&m)!=0)effect|=1UL<<k;
+                        }
+                        if(effect!=0)pairs.Add(effect,new(u,1UL<<(t/48),power[a],v,power[b]));
+                    }
+                }
+            }
         }
 
         private static bool SamePrefix(int[] x,int[] y,int modulus)
@@ -193,7 +262,7 @@ internal static unsafe partial class RankGpu
         private static int[]? GaugeCorrection(int[] x,Obstruction failure,int q)
         {
             var g=failure.Supports.Select(w=>Contract(x,w)).ToArray();
-            var system=new Responses(g.Length);
+            var system=new Responses(g.Length,(1UL<<g.Length)-1);
             for(int j=0;j<x.Length;j++){
                 uint effect=0;
                 for(int k=0;k<g.Length;k++)if((g[k][j]&1)!=0)effect|=1U<<k;

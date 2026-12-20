@@ -85,10 +85,10 @@ internal static unsafe partial class RankGpu
         private static bool Clears(int[] x,int q,Obstruction failure)
             =>ClearsAll(Residual(x,q,2*failure.Modulus),failure);
 
-        private static bool ClearsAll(int[] residual,Obstruction failure)
+        private static bool ClearsAll(int[] residual,Obstruction failure,int[][]? extra=null)
         {
             if(residual.Any(v=>(v&(failure.Modulus-1))!=0))return false;
-            foreach(var rows in failure.Supports){
+            foreach(var rows in failure.Supports.Concat(extra??[])){
                 int right=0;
                 foreach(int h in rows)right^=residual[h];
                 if(right!=0)return false;

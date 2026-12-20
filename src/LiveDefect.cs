@@ -49,6 +49,12 @@ internal static unsafe partial class RankGpu
             public long Canceled { get; set; }
             public long WindowTrials { get; set; }
             public long WindowBridges { get; set; }
+            public long WindowPasses { get; set; }
+            public long WindowConflicts { get; set; }
+            public long WindowExchanges { get; set; }
+            public long WindowGains { get; set; }
+            public long WindowResumes { get; set; }
+            public PartialWindow? Partial { get; set; }
             public long WindowScored { get; set; }
             public long WindowKept { get; set; }
             public long WindowExact { get; set; }
@@ -127,7 +133,9 @@ internal static unsafe partial class RankGpu
             s.JointTrials, s.Joint4, s.Joint5, s.Joint6, s.JointGains,
             s.Directed, s.Replayed, s.Novel, s.TransitionGains, s.TransitionEscapes, s.TransitionBests,
             Learning = TransitionSummary(s),
-            Windows = new { s.WindowTrials, s.WindowBridges, s.WindowScored, s.WindowKept, s.WindowExact },
+            Windows = new { s.WindowTrials, s.WindowBridges, s.WindowPasses, s.WindowConflicts,
+                s.WindowExchanges, s.WindowGains, s.WindowResumes, PartialErrors = s.Partial?.State.Errors,
+                s.WindowScored, s.WindowKept, s.WindowExact },
             Exploration = new
             {
                 Scouts = s.Scouts.Length, Pairs = s.Complements.Length,

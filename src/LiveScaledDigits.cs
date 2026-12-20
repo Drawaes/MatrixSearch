@@ -8,6 +8,7 @@ internal static unsafe partial class RankGpu
         {
             public bool Retry {get;init;}
             public int Certificates {get;init;}
+            public Repair? Plan {get;init;}
         }
         private const int QueueLimit=16,MaxModulus=256;
 
@@ -90,7 +91,7 @@ internal static unsafe partial class RankGpu
         // has been reached, branches carry ordinary nonnegative residues.
         internal static void Enqueue(Lane lane,int[] x,int m,int q)=>Enqueue(lane,x,m,q,false);
 
-        private static void Enqueue(Lane lane,int[] x,int m,int q,bool retry,int certificates=0)
+        private static void Enqueue(Lane lane,int[] x,int m,int q,bool retry,int certificates=0,Repair? plan=null)
         {
             int mask=Math.Max(m,2*q)-1;
             int[] y=Array.ConvertAll(x,v=>v&mask);
@@ -99,7 +100,7 @@ internal static unsafe partial class RankGpu
             int pos=lane.Pending.FindIndex(b=>b.Modulus<m);
             if(pos<0)pos=lane.Pending.Count;
             if(pos==QueueLimit)return;
-            lane.Pending.Insert(pos,new(y,m){Retry=retry,Certificates=certificates});
+            lane.Pending.Insert(pos,new(y,m){Retry=retry,Certificates=certificates,Plan=plan});
             if(retry)lane.Retries++;
             if(lane.Pending.Count>QueueLimit)lane.Pending.RemoveAt(QueueLimit);
             if(m==2*q)lane.Liftable++;
@@ -125,12 +126,14 @@ internal static unsafe partial class RankGpu
                 throw new InvalidDataException("Invalid scaled lift checkpoint");
             RecordModulus(lane,m,q,false);
             if(m>=q)lane.FrontierAttempts++;
+            if(m==q)lane.QAttempts++;
             if(m>=2*q && Extract(x,q,m) is {} exact)return exact;
             if(m==MaxModulus)return null;
             // Extend negative representatives with a leading one before
             // computing the RHS, so free columns retain their small values.
             if(m>=2*q)x=Array.ConvertAll(x,v=>v>m/2?v+m:v);
             int[] residual=Residual(x,q,2*m);
+            if(node.Plan is {} plan)ValidatePlan(node,plan,q,residual);
             var corrections=JointCorrections(x,residual,m,seed,out var conflicts,out var lower,out bool complete,true);
             if(corrections==null){
                 lane.Obstructions++;
@@ -143,8 +146,11 @@ internal static unsafe partial class RankGpu
                 int count=1+failure.Additional.Length;
                 if(count>1)lane.MultiFailures++;
                 RememberFailure(lane,failure);
-                // Bound backtracking to one retry per failed branch at
-                // this modulus. A successful lift opens a new digit.
+                if(m==q && (!node.Retry || node.Plan!=null)){
+                    if(m>=8 && !complete)lane.TwoDigitBlocks++;
+                    RepairFrontier(lane,node,failure,q,seed,lower,complete);
+                    return null;
+                }
                 var rng=new Random(seed);
                 bool requireEarlier=m>=8 && !complete;
                 if(requireEarlier)lane.TwoDigitBlocks++;
@@ -177,8 +183,16 @@ internal static unsafe partial class RankGpu
                 if(node.Retry && !counted){
                     lane.RetryWins++;
                     if(node.Certificates>1)lane.MultiLifts++;
-                    counted=true;
                 }
+                if(m==q && !counted){
+                    lane.QLifts++;
+                    if(node.Retry)lane.QRetryLifts++;
+                    if(node.Plan is {} solved){
+                        lane.AxisLifts[solved.Axis]++;
+                        if(solved.Round>0)lane.FeedbackLifts++;
+                    }
+                }
+                counted=true;
                 RecordModulus(lane,next,q,node.Retry);
                 Enqueue(lane,y,next,q);
                 lane.Branches++;

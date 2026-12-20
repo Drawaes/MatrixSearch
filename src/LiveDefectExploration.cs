@@ -3,6 +3,7 @@ internal static unsafe partial class RankGpu
     private sealed partial class LiveDefect
     {
         public sealed record Scout(Entry State, int Depth, long Born);
+        public sealed record PartialWindow(Entry State, int[] Locked, long Born);
         public sealed record Complement(Entry Left, Entry Right, long Born, bool Mixed);
 
         private enum Route { Climb, Solve, Reverse, Mix, Cross, Window }
@@ -18,6 +19,7 @@ internal static unsafe partial class RankGpu
             {
                 internal Score? Result;
                 internal int Novelty;
+                internal int[] Locked = [];
             }
 
             private readonly int prime, start, ceiling;
@@ -28,11 +30,16 @@ internal static unsafe partial class RankGpu
             private readonly Choice?[] choices;
             private readonly Entry[] twoErrors;
             private readonly int windowStart;
-            private readonly bool[] windows, bridges;
+            private readonly bool[] windows;
+            private readonly WindowStats[] repairs;
+            private readonly PartialWindow? partial;
+            private readonly long step;
 
             private Exploration(Population s, int start, int count)
             {
                 prime = s.P;
+                step = s.Steps;
+                partial = s.Partial;
                 this.start = start;
                 twoErrors = prime is 3 or 5 && s.Rank == 47
                     ? s.Archive.Where(e => e.Errors == 2 && !e.Trap).ToArray() : [];
@@ -41,7 +48,7 @@ internal static unsafe partial class RankGpu
                 int slots = twoErrors.Length == 0 ? 0 : (available + 1023) / 1024;
                 choices = new Choice?[windowStart + slots];
                 windows = new bool[slots];
-                bridges = new bool[slots];
+                repairs = new WindowStats[slots];
                 int best = s.Archive.FirstOrDefault(e => !e.Trap)?.Errors ?? 1;
                 ceiling = Math.Min(SupportLimit, best + 16);
                 var parents = new List<Scout>();
@@ -90,10 +97,13 @@ internal static unsafe partial class RankGpu
                 if (slot >= windowStart)
                 {
                     int k = slot - windowStart;
-                    var parent = twoErrors[rng.Next(twoErrors.Length)];
+                    bool resume = partial != null && ((step + k) & 3) == 1;
+                    var parent = resume ? partial!.State : twoErrors[rng.Next(twoErrors.Length)];
+                    int[] locked = resume ? partial!.Locked : [];
                     windows[k] = true;
-                    if (!RepairWindow(parent, prime, dst, rng, out var residual, out bridges[k])) return false;
-                    choices[slot] = new(Route.Window, parent, 0, residual, 2);
+                    if (!RepairWindow(parent, prime, dst, rng, out var residual, out repairs[k], locked)) return false;
+                    if (resume && residual.Length >= parent.Errors) return false;
+                    choices[slot] = new(Route.Window, parent, 0, residual, 2) { Locked = repairs[k].Locked! };
                     return true;
                 }
                 if (slot < PairLimit)
@@ -216,7 +226,16 @@ internal static unsafe partial class RankGpu
 
                 var candidates = new List<Choice>();
                 s.WindowTrials += windows.AsSpan().Count(true);
-                s.WindowBridges += bridges.AsSpan().Count(true);
+                if (now - s.Partial?.Born >= Lifetime) s.Partial = null;
+                foreach (var repair in repairs)
+                {
+                    if (repair.Bridged) s.WindowBridges++;
+                    if (repair.Resumed) s.WindowResumes++;
+                    s.WindowPasses += repair.Passes;
+                    s.WindowConflicts += repair.Conflicts;
+                    s.WindowExchanges += repair.Exchanges;
+                    s.WindowGains += repair.Gains;
+                }
                 Choice? sparse = null, projected = null;
                 int best = next.Where(e => !e.Trap).Min(e => (int?)e.Errors) ?? 4097;
                 Choice? improvement = null;
@@ -266,8 +285,11 @@ internal static unsafe partial class RankGpu
                 {
                     var child = Checked(pick);
                     if (!child.Support.AsSpan().SequenceEqual(pick.Support) ||
-                        child.Support.Any(x => pick.Parent.Support.Any(y => x >> 8 == y >> 8)))
+                        child.Support.Any(x => pick.Locked.Any(y => x >> 8 == y >> 8)))
                         throw new InvalidDataException("Window left an original error");
+                    if (child.Errors is >= 2 and <= SupportLimit && !child.Trap &&
+                        child.Errors < (s.Partial?.State.Errors ?? int.MaxValue))
+                        s.Partial = new(child, pick.Locked, now);
                     if (!next.Contains(child)) { next.Add(child); s.Admitted++; }
                     s.WindowKept++;
                 }

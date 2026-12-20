@@ -220,6 +220,7 @@ internal static unsafe partial class RankGpu
             CheckRedistribution(q);
             CheckObstructions(q);
             CheckSimultaneous(q);
+            CheckFeedback(q);
         }
         CheckScaledSchedule();
         CheckFullLower(46);
@@ -228,6 +229,8 @@ internal static unsafe partial class RankGpu
         CheckJoint(46);
         CheckJoint(47);
         CheckPopulation();
+        int replay=Array.IndexOf(args,"--replay");
+        if(replay>=0)ReplayFrontier(args[replay+1]);
         if(!args.Contains("--gpu"))return;
         CheckPrecisionDevice();
         foreach(int q in new[]{2,4,8})CheckDevice(q);

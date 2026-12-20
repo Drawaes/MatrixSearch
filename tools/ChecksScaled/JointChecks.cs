@@ -119,6 +119,7 @@ internal static unsafe partial class RankGpu
         lane.Pending.Add(new(x,2){Retry=true});
         var (_,reward)=LiveScaled.Collect(lane,64,8,EmptyBatch(),23);
         RequireScaled(lane.RetryWins==1001 && lane.HighestModulus==8 && lane.Breakthroughs==0 &&
+            lane.QLifts==0 && lane.QAttempts==0 && lane.AxisAttempts.Sum()==0 &&
             reward==0 && lane.ProgressVisits==0 && lane.Liftable==0,"shallow retry counted as a record");
         lane.Pending.Clear();
         RequireScaled(scaled.SelectIndex(0,3)==0,"historical retries biased allocation");
@@ -134,6 +135,19 @@ internal static unsafe partial class RankGpu
             RequireScaled(again==0 && lane.Breakthroughs==1,"repeated lift rewarded");
         }
         RequireScaled(lane.ProgressVisits==0 && scaled.SelectIndex(0,3)==0,"expired progress");
+        lane.QLifts=1;
+        lane.QAttempts=10;
+        RequireScaled(scaled.SelectIndex(0,3)==2 && scaled.SelectIndex(0,0)==0,"verified yield priority");
+        var record=new LiveScaled.Lane{FrontierBest=2};
+        var batch=new LiveScaled.Batch(1,64*48){Cuts=1};
+        x=SchoolScaled(8);
+        x[0]=2;
+        for(int i=0;i<x.Length;i++)batch.Data[i]=(sbyte)x[i];
+        batch.Scores[0]=1;
+        var (_,credit)=LiveScaled.Collect(record,64,8,batch,2);
+        RequireScaled(credit==0 && record.FrontierRecords==1 && record.ProgressVisits==0,"near miss rewarded");
+        LiveScaled.RetainDepth(record,new(new byte[64*48],0,0,16));
+        RequireScaled(LiveScaled.SelectParent(record,0,8).Modulus==8,"completed parent blocked frontier");
         Console.WriteLine("Verified shallow retry, ceiling crossing, repeat suppression and exploration floor.");
     }
 }

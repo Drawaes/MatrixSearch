@@ -180,10 +180,9 @@ internal static unsafe partial class RankGpu
         internal static (int[]? Proof,double Reward) Collect(Lane lane,int rank,int q,Batch batch,int seed)
         {
             int n=rank*48;
-            long records=lane.Breakthroughs,frontier=lane.FrontierRecords;
+            long records=lane.Breakthroughs;
             if(lane.ProgressVisits>0)lane.ProgressVisits--;
-            // Restore the baseline of a pre-frontier checkpoint without
-            // issuing a reward for a result already in its depth pool.
+            // Restore the baseline of a pre-frontier checkpoint.
             if(lane.FrontierBest==4097)
                 foreach(var entry in lane.Depths)
                     if(entry.Modulus==q)lane.FrontierBest=Math.Min(lane.FrontierBest,entry.Errors);
@@ -229,12 +228,12 @@ internal static unsafe partial class RankGpu
             // Jacobian on a retained near miss as well.
             if(lane.Pending.Count==0 && lane.Deleted.Count>0 && lane.Turns%8==0){
                 long turn=lane.Turns/8-1;
-                var parent=SelectParent(lane,turn);
+                var parent=SelectParent(lane,turn,q);
                 if(parent.Modulus<2*q)
                     Enqueue(lane,Array.ConvertAll(parent.Data,b=>(int)(sbyte)b),parent.Modulus,q);
             }
             var proof=Advance(lane,q,seed);
-            return (proof,2.0*(lane.Breakthroughs-records)+.25*(lane.FrontierRecords-frontier));
+            return (proof,2.0*(lane.Breakthroughs-records));
         }
     }
 }

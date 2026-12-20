@@ -166,6 +166,7 @@ internal static unsafe partial class RankGpu
                 Allocation.LifetimeReward[5]+=reward;
             }
             if(gpu!=null)return gpu;
+            CollectAnalysis(slot,round,candidates,finish);
             if(CollectResearch(slot,finish) is {} found)return found;
             if(CollectExploration(slot,round,candidates,finish) is {} exact)return exact;
             if(refine[slot] is {} q && (finish||q.IsCompleted)){
@@ -350,6 +351,7 @@ internal static unsafe partial class RankGpu
             List<int[]> proofs=[];
             Walk.Graph.Survey(round,true,Walk.Pending);
             Walk.Graph.WideTick(round,true,Walk.Pending);
+            Walk.Graph.BeamTick(round,true,Walk.Pending);
             while(Walk.Pending.Count>0){
                 var factors=Walk.Step(0,1,out int field);
                 if(Lift(factors,field,48) is {} exact)proofs.Add(exact);

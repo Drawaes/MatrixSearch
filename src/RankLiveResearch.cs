@@ -17,7 +17,7 @@ internal static unsafe partial class RankGpu
         public long[] DegreeVisits {get;set;}=new long[2];
         public Dictionary<string,string> BorderProofs {get;set;}=[];
         private object ResearchSummary()=>new{
-            BinaryVariants,ReconstructionTrials,Certificates,BorderTrials,
+            Analysis,BinaryVariants,ReconstructionTrials,Certificates,BorderTrials,
             BorderProofs,border=Border.Select(f=>f==null?null:LiveBorder.Summary(f))
         };
 
@@ -34,6 +34,7 @@ internal static unsafe partial class RankGpu
             var leaders=Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>()
                 .DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
             if(leaders.Length==0)return;
+            StartAnalysis(slot,seed,leaders);
             if(borderJobs[slot]==null && Visits[slot]%12==1){
                 int degree=1+(int)(DegreeVisits[slot]++%3);
                 int index=(degree-1)*2+slot;
@@ -76,6 +77,19 @@ internal static unsafe partial class RankGpu
             Console.WriteLine($"Verified {tag} formula of rank {rank} saved in {path}");
         }
 
+        private void PublishBorder(string certificate,string label)
+        {
+            string folder=Path.Combine(directory,"certificates","formal");
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,label+".json");
+            File.WriteAllText(path+".tmp",certificate);
+            File.Move(path+".tmp",path,true);
+            BorderProofs[label]=path;
+            using var doc=JsonDocument.Parse(certificate);
+            var exact=doc.RootElement.GetProperty("Extraction");
+            if(exact.ValueKind==JsonValueKind.Object)Publish(exact.GetRawText());
+        }
+
         private int[]? CollectResearch(int slot,bool finish)
         {
             if(borderJobs[slot] is {} job && (finish || job.IsCompleted)){
@@ -84,18 +98,7 @@ internal static unsafe partial class RankGpu
                 int index=(result.Degree-1)*2+slot;
                 BorderTrials[index]++;
                 if(result.Loss<(Border[index]?.Loss??double.MaxValue))Border[index]=result;
-                if(certificate!=null){
-                    string label=$"border-{47-slot}-{result.Degree}";
-                    string folder=Path.Combine(directory,"certificates","formal");
-                    Directory.CreateDirectory(folder);
-                    string path=Path.Combine(folder,label+".json");
-                    File.WriteAllText(path+".tmp",certificate);
-                    File.Move(path+".tmp",path,true);
-                    BorderProofs[label]=path;
-                    using var doc=JsonDocument.Parse(certificate);
-                    var exact=doc.RootElement.GetProperty("Extraction");
-                    if(exact.ValueKind==JsonValueKind.Object)Publish(exact.GetRawText());
-                }
+                if(certificate!=null)PublishBorder(certificate,$"border-{47-slot}-{result.Degree}");
             }
             if(recoverJobs[slot] is {} task && (finish || task.IsCompleted)){
                 recoverJobs[slot]=null;

@@ -14,6 +14,7 @@ internal static unsafe partial class RankGpu
                 Steps = source.Steps,
                 Transitions = source.Transitions,
                 Scouts = source.Scouts,
+                Partial = source.Partial,
                 Complements = source.Complements,
                 Archive = [.. source.Archive],
                 Pending = [.. source.Pending]
@@ -211,6 +212,7 @@ internal static unsafe partial class RankGpu
             s.Archive = job.Bank.Archive;
             s.Transitions = job.Bank.Transitions;
             s.Scouts = job.Bank.Scouts;
+            s.Partial = job.Bank.Partial;
             s.Complements = job.Bank.Complements;
             Credit(s, job.Bank);
             s.Steps++;
@@ -358,6 +360,11 @@ internal static unsafe partial class RankGpu
             s.Canceled += delta.Canceled;
             s.WindowTrials += delta.WindowTrials;
             s.WindowBridges += delta.WindowBridges;
+            s.WindowPasses += delta.WindowPasses;
+            s.WindowConflicts += delta.WindowConflicts;
+            s.WindowExchanges += delta.WindowExchanges;
+            s.WindowGains += delta.WindowGains;
+            s.WindowResumes += delta.WindowResumes;
             s.WindowScored += delta.WindowScored;
             s.WindowKept += delta.WindowKept;
             s.WindowExact += delta.WindowExact;
