@@ -44,19 +44,6 @@ internal static unsafe partial class RankGpu
         private static readonly string[] BranchNames=[
             "branch continuation","branch interpolation","collective cancellation","Jacobian null escape","Laurent evaluation"];
 
-        private Candidate? SelectAnchor(int slot,Candidate[] leaders)
-        {
-            var track=Tracks[slot];
-            var best=leaders.Where(c=>LiveFamily.Norm(c.Factors) is >0 and <=4096)
-                .OrderBy(c=>c.Loss).Take(3).ToArray();
-            if(best.Length==0)return null;
-            if(TrackParents[slot] is not {} parent)return best[0];
-            if(track.Lower.Done && track.Upper.Done)
-                return best[(int)((track.Reanchors+1)%best.Length)];
-            // Keep the same origin until a material improvement or a completed sweep.
-            return best[0].Loss<.99*parent.Loss?best[0]:parent;
-        }
-
         private static IEnumerable<(int Kind,double[] Factors)> Proposals(LiveBranch.Result branch)
         {
             if(branch.Track.Latest is {} step)yield return (0,step);

@@ -9,7 +9,7 @@ internal static unsafe partial class RankGpu
         private const int BeamWidth = 6, BeamSlice = 4, BeamDelay = 2, BeamInterval = 12;
         private const int BeamSample = 24, BeamPairBudget = 32;
         private sealed record BeamNode(ulong[] Terms, PairCircuit.Move[] Steps, string[] Profiles,
-            int LastChange, double Score, int Pairs = 0);
+            int LastChange, double Score, int Pairs = 0, int Triples = 0, int Quads = 0);
         private sealed record BeamState
         {
             public long Root { get; set; }
@@ -23,6 +23,23 @@ internal static unsafe partial class RankGpu
             public long PairAttempts { get; set; }
             public long PairedMoves { get; set; }
             public long PairedWitnesses { get; set; }
+            public long TripleAttempts { get; set; }
+            public long TripleMoves { get; set; }
+            public long TripleWitnesses { get; set; }
+            public long QuadAttempts { get; set; }
+            public long QuadMoves { get; set; }
+            public long QuadWitnesses { get; set; }
+            public long QueueCursor { get; set; }
+            public long Scanned { get; set; }
+            public long Selections { get; set; }
+            public long FirstStarts { get; set; }
+            public long ZeroQuotaHits { get; set; }
+            public long FewQuotaHits { get; set; }
+            public long UnrestrictedStarts { get; set; }
+            public long FallbackStarts { get; set; }
+            public long Quarantines { get; set; }
+            public long ReleasedStarts { get; set; }
+            public long IdleSelections { get; set; }
             public int Depth { get; set; }
             public BeamNode[] Frontier { get; set; } = [];
             public string[] Home { get; set; } = [];
@@ -56,6 +73,10 @@ internal static unsafe partial class RankGpu
                 sample = BeamSample, pairBudget = BeamPairBudget, s.Destinations, s.Candidates,
                 s.SaturatedCandidates, s.UncoveredStarts, s.FewStarts, s.SaturatedStarts,
                 s.PairAttempts, s.PairedMoves, s.PairedWitnesses,
+                s.TripleAttempts, s.TripleMoves, s.TripleWitnesses, s.QuadAttempts, s.QuadMoves, s.QuadWitnesses,
+                page = BeamPage, quarantine = BeamQuarantine, quotas = new { zero = 5, few = 2, unrestricted = 1 },
+                s.QueueCursor, s.Scanned, s.Selections, s.FirstStarts, s.ZeroQuotaHits, s.FewQuotaHits,
+                s.UnrestrictedStarts, s.FallbackStarts, s.Quarantines, s.ReleasedStarts, s.IdleSelections,
                 s.Root, s.Depth, frontier = s.Frontier.Length, s.Runs, s.Slices, s.Exchanges,
                 s.Ascents, s.Reductions, s.PeakRank, s.Penalized, s.KnownReturns, s.At8, s.At16, s.At32,
                 s.Witnesses, s.Endpoints, s.WorkerMs
@@ -93,46 +114,6 @@ internal static unsafe partial class RankGpu
             return string.Join(" UNION ", sources) + " LIMIT 5";
         }
 
-        // Wrap the rowid seek for small archives. The support bonus and
-        // jitter break ties within a coverage tier, even for very large caches.
-        private long BeamParent(Random rng, BeamState state, string destinations)
-        {
-            long last = Scalar("SELECT coalesce(max(id),0) FROM exact_roots");
-            if (last == 0) return 0;
-            using var cmd = Query("""
-                SELECT id,supports,exits FROM exact_roots WHERE id>=$p0
-                UNION ALL SELECT id,supports,exits FROM exact_roots WHERE id<$p0 LIMIT $p1
-                """, 1 + rng.NextInt64(last), BeamSample);
-            using var count = Query($"SELECT count(*) FROM ({destinations})", 0L);
-            using var rows = cmd.ExecuteReader();
-            long winner = 0;
-            double best = double.NegativeInfinity;
-            while (rows.Read())
-            {
-                int supports = rows.GetInt32(1);
-                if (supports == 0) continue;
-                long id = rows.GetInt64(0);
-                int coverage = Math.Min(5, rows.GetInt32(2));
-                if (coverage < 5)
-                {
-                    count.Parameters[0].Value = id;
-                    coverage = Math.Max(coverage, (int)(long)count.ExecuteScalar()!);
-                }
-                state.Candidates++;
-                if (coverage == 5) state.SaturatedCandidates++;
-                double score = .1 * Math.Min(10, Math.Log2(1.0 + supports)) + 2 * rng.NextDouble()
-                    - 3 * coverage - (coverage == 5 ? 6 : 0);
-                if (score > best) (winner, best, state.Destinations) = (id, score, coverage);
-            }
-            if (winner != 0)
-            {
-                if (state.Destinations == 0) state.UncoveredStarts++;
-                else if (state.Destinations <= 2) state.FewStarts++;
-                else if (state.Destinations == 5) state.SaturatedStarts++;
-            }
-            return winner;
-        }
-
         private BeamInput? PrepareBeam(long round)
         {
             var state = beam! with { };
@@ -144,7 +125,13 @@ internal static unsafe partial class RankGpu
                 if (Scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='exact_roots')") == 0) return null;
                 string destinations = BeamDestinations();
                 state.Root = BeamParent(rng, state, destinations);
-                if (state.Root == 0) return null;
+                if (state.Root == 0)
+                {
+                    state.IdleSelections++;
+                    WriteBeam(state);
+                    beam = state;
+                    return null;
+                }
                 state.Runs++;
                 using var read = Query("""
                     SELECT supports,length(masks),substr(masks,1+8*($p1 % max(1,supports-1023)),8192)
@@ -184,7 +171,13 @@ internal static unsafe partial class RankGpu
                 int inserted = save.ExecuteNonQuery();
                 state.Witnesses += inserted;
                 if (exit.Pairs > 0) state.PairedWitnesses += inserted;
+                if (exit.Triples > 0) state.TripleWitnesses += inserted;
+                if (exit.Quads > 0) state.QuadWitnesses += inserted;
             }
+            if (beam!.Depth == 0)
+                CommitBeamStart(state);
+            else if (state.Selections > 0 && result.Exits.Length > 0 && state.Destinations < 5)
+                RefreshBeamRoot(state);
             state.Endpoints += NewEndpoints - before;
             if (state.Depth == 32 || state.Frontier.Length == 0)
             {
@@ -192,11 +185,16 @@ internal static unsafe partial class RankGpu
                 state.Frontier = [];
                 state.Home = [];
             }
-            using var write = Query("INSERT OR REPLACE INTO beam_checkpoint VALUES(1,$p0)", JsonSerializer.Serialize(state));
-            write.ExecuteNonQuery();
+            WriteBeam(state);
             tx.Commit();
             beam = state;
             return 2 * (NewEndpoints - before);
+        }
+
+        private void WriteBeam(BeamState state)
+        {
+            using var write = Query("INSERT OR REPLACE INTO beam_checkpoint VALUES(1,$p0)", JsonSerializer.Serialize(state));
+            write.ExecuteNonQuery();
         }
 
         // Only the dispatch thread touches SQLite, graph classes or the hit queue.

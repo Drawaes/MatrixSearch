@@ -44,7 +44,8 @@ internal static unsafe partial class RankGpu
             // Undoing prelaunch alignments only restores the square root.
             public void Descent(int rank)
             {
-                if (rank < (starts != null ? 49 : seeds[0].Length / Width)) NovelDescents++;
+                int root = starts != null ? 49 : blocks != null ? (blocks[0].Rows == 2 ? 52 : 54) : seeds[0].Length / Width;
+                if (rank < root) NovelDescents++;
             }
 
             public SourceStats Profile { get; } = profile ?? new();
@@ -109,10 +110,9 @@ internal static unsafe partial class RankGpu
             if (item.Block is { } block)
             {
                 if (item.Version != 2 || item.Route != 3 || item.Source != -1 || item.P != 2 || item.Band ||
-                    item.Square != null || item.Delayed || item.Kind == "square48" || item.Origin != BlockName(block.Rows) ||
+                    item.Square != null || item.Delayed || item.Kind == "square48" || item.Origin != BlockName(block) ||
                     item.Limit <= input.Length / Width || item.Limit > 64 || item.Frames.Any(x => x.Mode == 3) ||
-                    RootFor(block.Rows) is not { } root || ComposeBlock(root, block.Seed) is not { } f ||
-                    !input.SequenceEqual(Pack(f)))
+                    !input.SequenceEqual(Pack(ReplayBlock(block))))
                     throw new InvalidDataException("Invalid block ancestry");
             }
             else if (item.Kind == "block48" || item.Origin?.StartsWith("BinaryBlock", StringComparison.Ordinal) == true)

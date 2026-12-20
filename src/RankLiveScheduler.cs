@@ -100,6 +100,7 @@ internal static unsafe partial class RankGpu
             foreach(var c in fresh){
                 double ratio=NormRatio(c.Factors);
                 if(!double.IsFinite(c.Loss)||!(ratio<=4096))continue;
+                Portfolios[slot].RememberPoint(c);
                 for(int i=0;i<Caps.Length;i++){
                     int k=Caps.Length*slot+i;
                     if(ratio<=Caps[i] && c.Loss<(Leaders[k]?.Loss??double.MaxValue)){
@@ -142,7 +143,8 @@ internal static unsafe partial class RankGpu
         }
 
         private Candidate[] Parents(int slot,Candidate[] population)=>
-            Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>().Concat(Recent[slot]).Concat(new[]{ExploreParents[slot],Released[slot]}.OfType<Candidate>())
+            Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>()
+                .Concat(Portfolios[slot].Champions.OfType<Candidate>()).Concat(Recent[slot]).Concat(new[]{ExploreParents[slot],Released[slot]}.OfType<Candidate>())
                 .Concat(population.Where(c=>NormRatio(c.Factors)<=4096).Take(4))
                 .DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
 
@@ -220,7 +222,8 @@ internal static unsafe partial class RankGpu
                     break;
                 }
                 case 2:
-                    ms=Polish(slot,round,seed,PolishParents(slot,parents),fresh);
+                    ms=TrajectoryBatch(slot,round,seed,parents,fresh);
+                    ms+=Polish(slot,round,seed,PolishParents(slot,parents),fresh);
                     break;
                 case 3:
                     ms=OrbitStep(slot,round,seed,fresh,out reward);

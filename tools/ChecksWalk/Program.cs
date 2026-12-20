@@ -7,9 +7,9 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
-        if (args is ["--blocks"])
+        if (args is ["--blocks", ..])
         {
-            LiveWalk.BlockControl();
+            LiveWalk.BlockControl(args[1..]);
             return;
         }
         if (args is ["--allocation"])

@@ -5,7 +5,10 @@ using System.Text.Json.Serialization;
 
 internal static class LiveContinuation
 {
-    private const double Cap=4096, MinStep=.018;
+    private const double Cap=4096, MinStep=.018, FineFrom=3000, MeshStep=.05;
+    private const double MeshSpacing=1.0005; // Same distinct-scale test as LiveFamily.Search.
+    private static ReadOnlySpan<double> Mesh=>[3072,3150,3300,3450,3525,3600,3750,3900,4000,Cap];
+    private const int BudgetMs=335;
     private const int MaxPoints=10;
 
     public sealed class Track
@@ -30,13 +33,19 @@ internal static class LiveContinuation
         [JsonIgnore] public double[][] Samples=>Anchor.Length==0?[]:[..Lower.Points.Reverse(),Anchor,..Upper.Points];
     }
 
-    public static State Advance(State prior,double[] anchor,string lineage,int seed)
+    private static double[] BalancedAnchor(double[] anchor)
     {
-        var timer=Stopwatch.StartNew();
         if(anchor.Length is not (46*48 or 47*48) || !(LiveFamily.Norm(anchor) is >=1 and <=Cap))
             throw new ArgumentException("Expected bounded rank 46 or 47 factors.",nameof(anchor));
         var start=anchor.ToArray();
         if(!RankGaugeFit.Balance(start,0))throw new ArithmeticException("Degenerate continuation anchor");
+        return start;
+    }
+
+    public static State Advance(State prior,double[] anchor,string lineage,int seed)
+    {
+        var timer=Stopwatch.StartNew();
+        var start=BalancedAnchor(anchor);
         // A changed lineage never contributes a secant. Within a lineage,
         // allow small leader improvements to accumulate before restarting.
         bool reset=prior.Anchor.Length!=anchor.Length || prior.Lineage!=lineage ||
@@ -61,33 +70,61 @@ internal static class LiveContinuation
         }
         double baseline=LiveBorder.FamilyError(start);
         var solver=new Solver(start.Length);
-        for(int attempt=0;attempt<6 && timer.ElapsedMilliseconds<360 && !(s.Lower.Done && s.Upper.Done);attempt++){
+        double msPerIteration=0;
+        for(int attempt=0;attempt<6 && !(s.Lower.Done && s.Upper.Done);attempt++){
             bool down=s.Upper.Done || (s.NextLower && !s.Lower.Done);
-            s.NextLower=!down;
             var track=down?s.Lower:s.Upper;
             var points=track.Points;
             var x=points.Length==0?start:points[^1];
             var previous=points.Length<2?start:points[^2];
             double norm=LiveFamily.Norm(x);
-            double target=Math.Clamp(norm*Math.Exp(down?-track.Step:track.Step),1,Cap-1e-8);
-            if((down?-1:1)*Math.Log(target/norm)<MinStep-1e-12){track.Done=true;continue;}
+            double target=NextNorm(norm,down,track.Step);
+            bool fine=Math.Max(norm,target)>=FineFrom;
+            double distance=(down?-1:1)*Math.Log(target/norm);
+            double minimum=fine?Math.Log(MeshSpacing):MinStep;
+            if(distance<minimum-1e-12){track.Done=true;continue;}
+            int iterations=fine?512:168;
+            double before=timer.Elapsed.TotalMilliseconds;
+            if(before+msPerIteration*iterations>=BudgetMs)break;
+            s.NextLower=!down;
             s.Attempts++;
             double error=LiveBorder.FamilyError(x);
             var y=Predict(x,previous,target,norm);
-            double result=solver.Correct(y,target,timer);
+            double result=solver.Correct(y,target,timer,iterations);
+            msPerIteration=Math.Max(msPerIteration,(timer.Elapsed.TotalMilliseconds-before)/iterations);
+            // Retry a truncated correction on the next dispatch instead of
+            // comparing a partially solved point against a full solve.
+            if(timer.ElapsedMilliseconds>=BudgetMs && s.Attempts>prior.Attempts+1){
+                s.NextLower=down;
+                break;
+            }
             if(double.IsFinite(result) && result<=Math.Max(1e-12,Math.Min(3.9*baseline,1.55*error))
                 && Math.Abs(LiveFamily.Norm(y)-target)<1e-9 && Local(x,y)){
                 track.Points=[..points,y];
-                track.Done=track.Points.Length>=MaxPoints;
-                track.Step=Math.Clamp(track.Step*(result<=1.2*error?1.18:.85),MinStep,.18);
+                track.Done=track.Points.Length>=MaxPoints || target is 1 or Cap;
+                track.Step=fine?MeshStep:Math.Clamp(track.Step*(result<=1.2*error?1.18:.85),MinStep,.18);
                 s.Accepted++;
                 s.Latest=y.ToArray();
             }else{
-                track.Step*=.55;
-                track.Done=track.Step<MinStep;
+                track.Step=distance*.55;
+                track.Done=track.Step<minimum;
             }
         }
         return s;
+    }
+
+    // Stop at the same norms from either direction, including when resuming
+    // a coarse track. A rejected step can still bisect the gap to a stop.
+    private static double NextNorm(double norm,bool down,double step)
+    {
+        if(norm>=FineFrom)step=Math.Min(step,MeshStep);
+        double target=Math.Clamp(norm*Math.Exp(down?-step:step),1,Cap);
+        foreach(double stop in Mesh){
+            if(down){
+                if(stop*MeshSpacing<norm && stop>target)target=stop;
+            }else if(stop>norm*MeshSpacing && stop<target)target=stop;
+        }
+        return target;
     }
 
     private static bool Local(double[] x,double[] y)
@@ -98,6 +135,28 @@ internal static class LiveContinuation
             if(!(xy>.95*Math.Sqrt(xx*yy) && yy>.64*xx && yy<1.56*xx))return false;
         }
         return true;
+    }
+
+    public static double[] PredictAt(double[] anchor,double[]? neighbor,double target)
+    {
+        if(!(target is >=1 and <=Cap))throw new ArgumentOutOfRangeException(nameof(target));
+        var x=BalancedAnchor(anchor);
+        double norm=LiveFamily.Norm(x);
+        if(neighbor?.Length==x.Length){
+            var previous=neighbor.ToArray();
+            if(RankGaugeFit.Balance(previous,0) && Local(x,previous)){
+                double old=LiveFamily.Norm(previous);
+                if(Math.Abs(old-norm)>1e-9*norm){
+                    var y=Predict(x,previous,target,norm);
+                    if(RankGaugeFit.Balance(y,0) && Local(x,y)){
+                        Retract(y,target);
+                        return y;
+                    }
+                }
+            }
+        }
+        Retract(x,target);
+        return x;
     }
 
     // Extrapolate product weights in norm and unit directions in reciprocal
@@ -119,7 +178,8 @@ internal static class LiveContinuation
 
     private static void Retract(double[] x,double target)
     {
-        double scale=Math.Cbrt(target/LiveFamily.Norm(x));
+        // Leave room for rounding when a downstream cap check recomputes the norm.
+        double scale=Math.Cbrt(Math.Max(1+1e-14,target*(1-1e-14))/LiveFamily.Norm(x));
         for(int i=0;i<x.Length;i++)x[i]*=scale;
     }
 
@@ -136,13 +196,13 @@ internal static class LiveContinuation
             for(int i=0;i<n;i++)v[i]-=a*unit[i];
         }
 
-        public double Correct(double[] x,double target,Stopwatch timer)
+        public double Correct(double[] x,double target,Stopwatch timer,int iterations)
         {
             // A secant of unit directions leaves the three spheres by
             // different amounts. Restore equal leg lengths before forming J.
             if(!RankGaugeFit.Balance(x,0))return double.PositiveInfinity;
             double predicted=LiveBorder.FamilyError(x),error=predicted;
-            for(int pass=0;pass<3 && timer.ElapsedMilliseconds<390;pass++){
+            for(int pass=0;pass<3 && timer.ElapsedMilliseconds<BudgetMs;pass++){
                 for(int i=0;i<n;i+=48){
                     double w=LiveFamily.Weight(x,i),length=Math.Cbrt(w);
                     for(int j=i;j<i+48;j++){
@@ -160,7 +220,7 @@ internal static class LiveContinuation
                 double rr=Dot(residual,residual);
                 // Solve the damped Gauss-Newton equations on the tangent
                 // plane by conjugate gradients, then replay after retraction.
-                for(int it=0;it<168 && rr>1e-25 && timer.ElapsedMilliseconds<400;it++){
+                for(int it=0;it<iterations && rr>1e-25 && timer.ElapsedMilliseconds<BudgetMs;it++){
                     Differential(direction);
                     Adjoint(normal);
                     Project(normal);

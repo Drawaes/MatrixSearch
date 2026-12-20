@@ -65,7 +65,7 @@ internal static unsafe partial class RankGpu
             ShadowResumes, ShadowPending = ShadowParents.Count, ShadowMs,
             SupportSearch, Binary48Starts, Binary49Starts, Square48Starts, Independent48 = Square48.Count,
             BlockStarts, BlockSeeds, BlockFallbacks, BlockDuplicates, BlockDependent, BlockCaptures,
-            BlockAccepted, Block48Starts, BlockParents = Block48.Count,
+            BlockAccepted, Block48Starts, BlockParents = Block48.Count, BlockVariants,
             DefectSent, DefectPending = ToDefect.Count, EarlyVerified, EarlyDefect, BasisMoves, SquareCaptures, SquareAccepted,
             BandBatches, BandBlocked, BandResident, BandBudget, Recorded,
             ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource, DivertedSquares,
@@ -332,6 +332,7 @@ internal static unsafe partial class RankGpu
             int[][] seeds;
             SquareStart[]? starts = null;
             BlockStart[]? blocks = null;
+            int depth = (visit % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
             SquarePlan plan = default;
             string origin;
             var offer = diverse ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
@@ -370,9 +371,10 @@ internal static unsafe partial class RankGpu
                 Binary48Starts++;
             }
             else if (route == 3 && BlockRows(visit) is > 0 and var rows &&
-                PrepareBlocks(rows, count, seed, out seeds, out blocks))
+                PrepareBlocks(rows, count, ref seed, ref depth, out seeds, out blocks))
             {
-                origin = BlockName(rows);
+                origin = BlockName(blocks![0]);
+                random = new Random(seed);
             }
             else if (visit % 3 != 0 && pool.Count > 0)
             {
@@ -401,8 +403,7 @@ internal static unsafe partial class RankGpu
             }
             bool independent = starts != null || blocks != null;
             int n = seeds[0].Length / Width;
-            int depth = source >= 0 ? Graph.SuggestedDepth(source)
-                : (visit % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
+            if (source >= 0) depth = Graph.SuggestedDepth(source);
             int segments = (p == 2 ? 4 : 16) << depth;
             int steps = segments * 1024;
             int descent = depth switch { 0 => steps / 3, 1 => steps / 2, _ => steps * 3 / 4 };
@@ -414,6 +415,7 @@ internal static unsafe partial class RankGpu
             });
             bool band = p == 2 && !independent && n <= 51 && (rank == 47 ? visit % 2 == 1 : visit % 3 == 1);
             if (starts != null) limit = plan.Ceiling;
+            else if (blocks != null) limit = blocks[0].Rows == 2 ? 54 : 56;
             else if (band) limit = 51;
             int flags = ProfileFlag | (band ? BandFlag : 0) | (plan.Delay ? DelayFlag : 0);
             if (!Sources.TryGetValue(origin, out var profile)) Sources[origin] = profile = new SourceStats();

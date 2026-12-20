@@ -46,7 +46,7 @@ internal static unsafe partial class RankGpu
                 INSERT INTO exact_roots SELECT n,1,0,NULL FROM ids;
                 """);
             long before = state.Candidates;
-            Require(Pick() != 0 && state.Candidates - before == BeamSample, "Exceeded root sample budget");
+            Require(Pick() != 0 && state.Candidates - before is > 0 and <= BeamSample, "Exceeded root sample budget");
             using var plan = graph.Query("EXPLAIN QUERY PLAN " + graph.BeamDestinations(), 2);
             using var rows = plan.ExecuteReader();
             int seeks = 0;
@@ -58,6 +58,90 @@ internal static unsafe partial class RankGpu
             Require(seeks == 3, "Expected indexed destination seeks");
         }
 
+        public static void CheckQueue()
+        {
+            string folder = BeamFolder();
+            using var graph = new LiveQuotient();
+            graph.Initialize([]);
+            graph.Open(folder);
+            graph.OpenBeam();
+            void Execute(string sql)
+            {
+                using var cmd = graph.Query(sql);
+                cmd.ExecuteNonQuery();
+            }
+            Execute("""
+                CREATE TABLE exact_roots(id INTEGER PRIMARY KEY,supports INTEGER,exits INTEGER,masks BLOB);
+                WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<2000001)
+                INSERT INTO exact_roots SELECT n,1,CASE WHEN n<=1999901 THEN 5 ELSE n%2 END,NULL FROM ids;
+                """);
+            long Pick()
+            {
+                var prior = graph.beam!;
+                var state = prior with { };
+                state.Root = graph.BeamParent(new Random(12), state, graph.BeamDestinations());
+                Require(state.Scanned - prior.Scanned <= BeamPage && state.Candidates - prior.Candidates <= BeamSample,
+                    "Exceeded selection budget");
+                if (state.Root != 0)
+                {
+                    state.Runs++;
+                    graph.SaveBeam(new(state, []), []);
+                }
+                return state.Root;
+            }
+            long saturated = Pick();
+            Require(saturated != 0 && graph.beam!.Quarantines == 1 && graph.beam.Scanned == BeamPage &&
+                graph.Scalar("SELECT count(*) FROM beam_queue") == BeamPage, "Unbounded migration");
+            using (var plan = graph.Query("EXPLAIN QUERY PLAN " + BeamSeek, 0, 1, 6))
+            using (var reader = plan.ExecuteReader())
+                Require(reader.Read() && reader.GetString(3).Contains("SEARCH beam_queue USING COVERING INDEX beam_pending")
+                    && !reader.Read(), "Queue scan or sort");
+
+            // Populate the remainder directly to exercise a full-sized index.
+            Execute("""
+                INSERT INTO beam_queue(id,tier)
+                SELECT id,CASE WHEN exits=5 THEN 3 ELSE exits END FROM exact_roots WHERE id>129;
+                INSERT INTO exact_roots VALUES(1,1,0,NULL);
+                """);
+            Require(graph.Scalar("SELECT tier FROM beam_queue WHERE id=1") == 0, "Missed insertion behind cursor");
+            graph.OpenBeam();
+            Require(graph.beam!.QueueCursor == 129 && graph.beam.Selections == 1 &&
+                graph.Scalar($"SELECT ready FROM beam_queue WHERE id={saturated}") == BeamQuarantine + 1,
+                "Lost queue state on reopen");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 1; i < 16; i++)
+            {
+                Require(Pick() > 0, "Missing queue candidate");
+                if (i % 8 != 7)
+                    Require(graph.beam.Destinations == (i % 8 < 5 ? 0 : 1), "Wrong quota");
+            }
+            var end = graph.beam;
+            Require(end.ZeroQuotaHits == 9 && end.FewQuotaHits == 4 && end.UnrestrictedStarts == 2 &&
+                end.FallbackStarts == 1 && end.Selections == 16, "Selection counters");
+            Console.WriteLine($"2M queue, 15 picks in {watch.Elapsed.TotalMilliseconds:F1} ms, scanned {end.Scanned}, candidates {end.Candidates}");
+        }
+
+        public static void CheckQuarantine()
+        {
+            using var graph = new LiveQuotient();
+            graph.Initialize([]);
+            graph.Open(BeamFolder());
+            graph.OpenBeam();
+            using (var setup = graph.Query("""
+                CREATE TABLE exact_roots(id INTEGER PRIMARY KEY,supports INTEGER,exits INTEGER,masks BLOB);
+                INSERT INTO exact_roots VALUES(1,1,5,NULL);
+                """)) setup.ExecuteNonQuery();
+            var state = new BeamState();
+            long Pick() => graph.BeamParent(new Random(3), state, graph.BeamDestinations());
+            state.Root = Pick();
+            graph.CommitBeamStart(state);
+            Require(state.Root == 1 && Pick() == 0, "Saturated root escaped quarantine");
+            state.Selections = 7;
+            Require(Pick() == 1 && state.UnrestrictedStarts == 1, "Unrestricted selection blocked");
+            state.Selections = BeamQuarantine;
+            Require(Pick() == 1 && state.ReleasedStarts == 1, "Quarantine never expired");
+        }
+
         public static void CheckPair()
         {
             // Sorting swaps the first two products. The shared term moves
@@ -66,12 +150,25 @@ internal static unsafe partial class RankGpu
             BeamNode parent = new(x, [], [], 0, 0);
             PairCircuit.Move first = new("exchange", 0, 0, Mask: 3);
             PairCircuit.Move second = new("exchange", 0, 1, Mask: 6);
-            var pair = CoordinateBeam(parent, [first, second], new()) ?? throw new Exception("Missing pair");
-            Require(pair.First == first && pair.Second.I == 0 && pair.Second.Mask == 5, "Incorrect transport");
+            var pair = CoordinateBeam(parent, [first, second], new(), 2) ?? throw new Exception("Missing pair");
+            Require(pair.Steps[0] == first && pair.Steps[1].I == 0 && pair.Steps[1].Mask == 5, "Incorrect transport");
             ulong[] expected = [0x0001_0003_0001, 0x0001_0004_0007, 0x0001_0006_0003, 0x0001_0008_0008];
-            Require(PairCircuit.Apply(pair.Middle, pair.Second).SequenceEqual(expected), "Incorrect paired endpoint");
-            Require(CoordinateBeam(parent, [first, second with { I = 2, Mask = 12 }], new()) == null,
+            Require(pair.End.SequenceEqual(expected), "Incorrect paired endpoint");
+            Require(CoordinateBeam(parent, [first, second with { I = 2, Mask = 12 }], new(), 2) == null,
                 "Disjoint supports counted as coordinated");
+            ulong[] five = [..x, 0x0001_0010_0010];
+            parent = new(five, [], [], 0, 0);
+            for (int size = 3; size <= 4; size++)
+            {
+                var moves = Enumerable.Range(0, size).Select(i => first with { I = i, Mask = 3UL << i }).ToList();
+                var route = CoordinateBeam(parent, moves, new(), size) ?? throw new Exception("Missing coordinated route");
+                var replay = five;
+                Require(route.Steps.Length == size, "Wrong route length");
+                foreach (var op in route.Steps) replay = PairCircuit.Apply(replay, op);
+                Require(replay.SequenceEqual(route.End) && replay.Length == five.Length, "Wrong transported endpoint");
+                moves[^1] = moves[0];
+                Require(CoordinateBeam(parent, moves, new(), size) == null, "Duplicate support counted");
+            }
         }
 
         private void SeedBeam(ulong[] root)
@@ -146,7 +243,7 @@ internal static unsafe partial class RankGpu
                 routes.Add(rows.GetString(1));
             }
             Require(routes.Count == beam!.Witnesses && routes.Count > 0, "Missing witnesses");
-            Require(depths.SetEquals([8, 16, 32]), "Missing milestone");
+            Require(depths.SetEquals(beam.At32 > 0 ? [8, 16, 32] : [8, 16]), "Missing milestone");
             return string.Join("|", routes);
         }
 
@@ -158,7 +255,7 @@ internal static unsafe partial class RankGpu
             graph.Initialize(classes);
             graph.Open(folder);
             graph.SeedBeam(root);
-            for (int round = 0; round <= 2 * BeamInterval; round += BeamInterval)
+            for (int round = 0; round <= 6 * BeamInterval; round += BeamInterval)
             {
                 graph.BeamTick(round, false, pending);
                 graph.BeamTick(round, true, pending);
@@ -166,6 +263,10 @@ internal static unsafe partial class RankGpu
             Console.WriteLine(JsonSerializer.Serialize(graph.BeamSummary()));
             Require(graph.beam!.KnownReturns > 0 && graph.beam.Penalized >= graph.beam.KnownReturns,
                 "No known return penalty");
+            Require(graph.beam.QuadAttempts >= graph.beam.QuadMoves && graph.beam.QuadMoves > 0 &&
+                graph.beam.QuadWitnesses > 0 && graph.beam.QuadWitnesses <= graph.beam.Witnesses,
+                "Missing certified four-way exchanges");
+            graph.CheckPaths(root);
             Require(graph.Suppressed > 0 && pending.Count == 0 && graph.beam.Endpoints == 0, "Obstructed return escaped");
             using var corrupt = graph.Query("""
                 UPDATE beam_checkpoint SET state=json_set(state,'$.Frontier[0].Terms[0]',0) WHERE id=1
@@ -205,6 +306,8 @@ internal static unsafe partial class RankGpu
                 Require(graph.BeamTick(round, true, pending) == default, "Duplicate drain");
                 var s = graph.beam!;
                 Require(s.Depth == (i * BeamSlice) % 32 && s.Slices == i && s.Runs == 1, "Slice boundary");
+                Require(s.FirstStarts == 1 && s.Selections == 1 && s.Scanned == 1 &&
+                    graph.Scalar("SELECT visits FROM beam_queue") == 1, "Resumed root counted twice");
                 Require(s.Frontier.Length <= BeamWidth && graph.beamTask == null, "Unbounded beam");
                 foreach (var node in s.Frontier)
                 {
@@ -234,6 +337,10 @@ internal static unsafe partial class RankGpu
             Require(end.Penalized > 0 && end.At8 == 1 && end.At16 == 1 && end.At32 == 1, "Beam policy");
             Require(end.PairAttempts >= end.PairedMoves && end.PairedMoves > 0 && end.PairedWitnesses > 0 &&
                 end.PairedWitnesses <= end.Witnesses, "No certified paired witnesses");
+            Require(end.TripleAttempts >= end.TripleMoves && end.TripleMoves > 0 && end.TripleWitnesses > 0 &&
+                end.TripleWitnesses <= end.Witnesses, "No certified triple witnesses");
+            Require(end.Quarantines == 1 && graph.Scalar("SELECT ready FROM beam_queue") == 1 + BeamQuarantine,
+                "Probe saturation did not quarantine the root");
             Require(reward == 2 * end.Endpoints && pending.Count > 0, "Missing reward or pending hits");
             foreach (var hit in pending)
             {
@@ -248,15 +355,26 @@ internal static unsafe partial class RankGpu
         }
 
         private static string BeamFolder() => Directory.CreateDirectory(
-            Path.Combine("tmp", "R11beam", Guid.NewGuid().ToString("N"))).FullName;
+            Path.Combine("tmp", "R12beam", Guid.NewGuid().ToString("N"))).FullName;
     }
 
-    private static void Main()
+    private static void Main(string[] args)
     {
+        foreach (string path in args)
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var checkpoint = JsonSerializer.Deserialize<Checkpoint>(file)!;
+            using var live = checkpoint.Live!;
+            Require(checkpoint.Rounds >= 0 && checkpoint.Elites.Length == checkpoint.Options.Ranks.Length &&
+                live.Walk.Graph.BeamSummary() != null, "Invalid campaign checkpoint");
+            Console.WriteLine($"Loaded {path} at round {checkpoint.Rounds}");
+        }
         using var doc = JsonDocument.Parse(File.ReadAllBytes("proofs/binary-circuit-3-4.json"));
         var root = doc.RootElement.GetProperty("Vertex172").Deserialize<ulong[]>()!;
         Array.Sort(root);
         LiveQuotient.CheckCoverage();
+        LiveQuotient.CheckQuarantine();
+        LiveQuotient.CheckQueue();
         LiveQuotient.CheckPair();
         LiveQuotient.CheckLegacy(root);
         Require(LiveQuotient.RunBeam(root, false) == LiveQuotient.RunBeam(root, true), "Resume changed paths");

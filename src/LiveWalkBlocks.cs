@@ -1,10 +1,28 @@
+using System.Diagnostics;
+using System.Numerics;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveWalk
     {
-        public sealed record BlockStart(int Rows, int Seed);
+        public sealed record BlockMix(int Anchor, int[] Splits, SupportStep Reduction, SupportStep[] Flips);
+        public sealed record BlockStart(int Rows, int Seed, BlockMix? Mix = null, bool Control = false);
+        public sealed record BlockPair(int Seed, int Count, int Depth, BlockStart[] Starts);
+        public Dictionary<int, BlockPair> PendingBlocks { get; set; } = [];
+        public sealed class BlockStats
+        {
+            public long Batches { get; set; }
+            public long Seeds { get; set; }
+            public long Splits { get; set; }
+            public long Reductions { get; set; }
+            public long Flips { get; set; }
+            public long MixedA { get; set; }
+            public long MixedC { get; set; }
+            public long RejectedMixes { get; set; }
+            public double CpuMs { get; set; }
+        }
+        public Dictionary<string, BlockStats> BlockVariants { get; set; } = [];
         public long BlockStarts { get; set; }
         public long BlockSeeds { get; set; }
         public long BlockFallbacks { get; set; }
@@ -19,6 +37,8 @@ internal static unsafe partial class RankGpu
         // turns on their own cursors, including after checkpoint recovery.
         private static int BlockRows(long visit) => (visit % 12) switch { 2 => 2, 8 => 3, _ => 0 };
         private static string BlockName(int rows) => rows == 2 ? "BinaryBlock22" : "BinaryBlock31";
+        private static string BlockName(BlockStart start) => BlockName(start.Rows) +
+            (start.Control ? "Control" : start.Mix == null ? "" : "Mixed");
 
         private sealed record BlockRoot(int[] Top, int[] Bottom);
         private static readonly Lazy<BlockRoot?> Halves = new(() => LoadBlock(2, "2x4x4_m26_ZT"));
@@ -98,12 +118,172 @@ internal static unsafe partial class RankGpu
             return f;
         }
 
-        private bool PrepareBlocks(int rows, int count, int seed, out int[][] seeds, out BlockStart[]? starts)
+        private static (int A, int C) BlockAnchors(ulong[] terms, int rows)
         {
+            ulong a = (1UL << (4 * rows)) - 1, c = ((1UL << rows) - 1) * 0x1111UL << 32;
+            int i = Array.FindIndex(terms, t => (t & a) != 0 && (t & (Leg(0) ^ a)) != 0);
+            int j = Array.FindIndex(terms, t => (t & c) != 0 && (t & (Leg(2) ^ c)) != 0);
+            if (i < 0 || j < 0 || i == j) throw new InvalidDataException("Missing cross-block flip");
+            return (i, j);
+        }
+
+        private static (int A, int C) BlockSpread(ReadOnlySpan<ulong> terms, int rows)
+        {
+            ulong a = (1UL << (4 * rows)) - 1, c = ((1UL << rows) - 1) * 0x1111UL << 32;
+            int left = 0, right = 0;
+            foreach (ulong t in terms)
+            {
+                if ((t & a) != 0 && (t & (Leg(0) ^ a)) != 0) left++;
+                if ((t & c) != 0 && (t & (Leg(2) ^ c)) != 0) right++;
+            }
+            return (left, right);
+        }
+
+        // A B C = A (B+D) C + A D C. Collect products on the shared
+        // middle leg D until their A or C factors have a binary dependency.
+        private static ulong[] RaiseBlock(ulong[] terms, int anchor, int[] splits)
+        {
+            if ((uint)anchor >= terms.Length) throw new InvalidDataException("Invalid block anchor");
+            ulong d = terms[anchor] & Leg(1);
+            ulong[] raised = new ulong[terms.Length + splits.Length];
+            terms.CopyTo(raised, 0);
+            for (int k = 0; k < splits.Length; k++)
+            {
+                int i = splits[k];
+                if ((uint)i >= terms.Length || (terms[i] & Leg(1)) == d || raised[i] != terms[i])
+                    throw new InvalidDataException("Invalid block split");
+                raised[i] ^= d;
+                raised[terms.Length + k] = (terms[i] & ~Leg(1)) | d;
+            }
+            return raised;
+        }
+
+        private static int[] ReplayBlock(BlockStart start)
+        {
+            if (RootFor(start.Rows) is not { } root || ComposeBlock(root, start.Seed) is not { } f)
+                throw new InvalidDataException("Missing block root");
+            if (start.Mix is not { } mix) return f;
+            var rootTerms = RankBinary.Pack(f);
+            int n = rootTerms.Length;
+            var (i, j) = BlockAnchors(rootTerms, start.Rows);
+            if (start.Control || mix.Anchor != i || mix.Splits == null || mix.Splits.Length != 4 - start.Rows ||
+                mix.Reduction is not { Collapse: true, Axis: 0 or 2 } reduction ||
+                reduction.Pivot != (reduction.Axis == 0 ? i : j) ||
+                reduction.Mask != ((1UL << i) | (1UL << j) | (((1UL << mix.Splits.Length) - 1) << n)) ||
+                mix.Flips is not { Length: >= 2 and <= 6 })
+                throw new InvalidDataException("Invalid block path");
+            var terms = RaiseBlock(rootTerms, mix.Anchor, mix.Splits);
+            terms = ApplySupport(terms, reduction);
+            foreach (var flip in mix.Flips)
+            {
+                if (flip is not { Collapse: false } || BitOperations.PopCount(flip.Mask) != 2)
+                    throw new InvalidDataException("Invalid block flip");
+                terms = ApplySupport(terms, flip);
+            }
+            var (a, c) = BlockSpread(terms, start.Rows);
+            if (terms.Length != n + mix.Splits.Length - 1 || a < 2 || c < 2)
+                throw new InvalidDataException("Invalid block descent");
+            var result = RankBinary.Expand(terms);
+            Verify(result, 2, 1);
+            return result;
+        }
+
+        // The first flip leaves one mixed A and one mixed C sharing B.
+        // Their XOR on either outer leg recovers a factor of the original
+        // block. Match it with a single repeated factor (3+1) or a pair
+        // summing to that factor (2+2). Pivot across the row boundary.
+        private static BlockMix? MixBlock(ulong[] terms, int rows, Random rng)
+        {
+            int n = terms.Length;
+            var (i, j) = BlockAnchors(terms, rows);
+            List<(int Axis, int[] Splits)> choices = [];
+            for (int axis = 0; axis <= 2; axis += 2)
+            {
+                ulong mask = Leg(2 - axis);
+                ulong target = (terms[i] ^ terms[j]) & mask;
+                for (int k = 0; k < n; k++)
+                {
+                    if (((terms[k] ^ terms[i]) & Leg(1)) == 0) continue;
+                    if (rows == 3)
+                    {
+                        if ((terms[k] & mask) == target) choices.Add((axis, [k]));
+                        continue;
+                    }
+                    for (int l = 0; l < k; l++)
+                        if (((terms[l] ^ terms[i]) & Leg(1)) != 0 && ((terms[l] ^ terms[k]) & mask) == target)
+                            choices.Add((axis, [l, k]));
+                }
+            }
+            if (choices.Count == 0) return null;
+            var (free, splits) = choices[rng.Next(choices.Count)];
+            var raised = RaiseBlock(terms, i, splits);
+            ulong circuit = (1UL << i) | (1UL << j) | (((1UL << splits.Length) - 1) << n);
+            var reduction = new SupportStep(free, circuit, free == 0 ? i : j, true);
+            ulong[] current = ApplySupport(raised, reduction);
+            if (current.Length != raised.Length - 1) return null;
+            List<SupportStep> path = [];
+            HashSet<ulong> removed = [];
+            for (int step = 0; step < 6; step++)
+            {
+                int best = -1, ties = 0;
+                SupportStep? move = null;
+                ulong[]? next = null;
+                for (int x = 0; x < current.Length; x++)
+                for (int y = 0; y < current.Length; y++)
+                {
+                    if (x == y) continue;
+                    for (int shared = 0; shared < 3; shared++)
+                    {
+                        if (((current[x] ^ current[y]) & Leg(shared)) != 0 || PairMerge(current[x], current[y])) continue;
+                        var flip = new SupportStep((shared + 1) % 3, (1UL << x) | (1UL << y), x);
+                        var trial = ApplySupport(current, flip);
+                        if (removed.Contains(trial[x]) || removed.Contains(trial[y])) continue;
+                        var (left, right) = BlockSpread(trial, rows);
+                        int score = 10 * (left + right) + 3 * Math.Min(left, right) +
+                            (BlockSpread([current[x], current[y]], rows) == (0, 0) ? 0 : 1);
+                        if (score < best) continue;
+                        if (score > best) { best = score; ties = 0; }
+                        if (rng.Next(++ties) == 0) (move, next) = (flip, trial);
+                    }
+                }
+                if (next == null || move == null) break;
+                for (int t = 0; t < current.Length; t++)
+                    if (current[t] != next[t]) removed.Add(current[t]);
+                current = next;
+                path.Add(move);
+            }
+            var spread = BlockSpread(current, rows);
+            return path.Count >= 2 && spread.A >= 2 && spread.C >= 2
+                ? new(i, splits, reduction, [.. path]) : null;
+        }
+
+        private bool PrepareBlocks(int rows, int count, ref int seed, ref int depth, out int[][] seeds, out BlockStart[]? starts)
+        {
+            long begin = Stopwatch.GetTimestamp();
             List<int[]> inputs = [];
             List<BlockStart> paths = [];
-            if (RootFor(rows) is { } root)
+            if (PendingBlocks.Remove(rows, out var pair) && pair.Count == count && RootFor(rows) != null)
             {
+                if (pair.Depth is < 0 or > 1 || pair.Starts is not { Length: >= 1 and <= 8 } || pair.Starts.Length > count ||
+                    pair.Starts.Any(s => s == null || s.Rows != rows || s.Control != pair.Starts[0].Control ||
+                        s.Control != (s.Mix == null)))
+                    throw new InvalidDataException("Invalid matched block controls");
+                seed = pair.Seed;
+                depth = pair.Depth;
+                paths.AddRange(pair.Starts);
+                inputs.AddRange(paths.Select(ReplayBlock));
+            }
+            else if (RootFor(rows) is { } root)
+            {
+                // Alternate which arm sees the novelty archive first. Keep
+                // lane roots, RNG, ceiling and walk length matched on resume.
+                string mixedName = BlockName(rows) + "Mixed";
+                if (!BlockVariants.TryGetValue(mixedName, out var construction))
+                    BlockVariants[mixedName] = construction = new();
+                long pass = construction.Batches;
+                bool controlFirst = pass % 2 != 0;
+                if (rows == 2) depth = (int)((pass + pass / 2) % 2);
+                List<BlockStart> pending = [];
                 var rng = new Random(seed);
                 var check = new DependencySearch(2);
                 HashSet<string> profiles = [], signatures = [];
@@ -112,17 +292,47 @@ internal static unsafe partial class RankGpu
                     int key = rng.Next();
                     if (ComposeBlock(root, key) is not { } f) continue;
                     if (check.Analyze(f, false).Relations.Count != 0) { BlockDependent++; continue; }
-                    // Different invariant values certify inequivalence. Treat
-                    // collisions conservatively and skip the candidate.
-                    if (!signatures.Add(new LiveEquivalence(f).Signature) ||
-                        !profiles.Add(LiveSpan.Profile(RankBinary.Pack(f)))) { BlockDuplicates++; continue; }
-                    inputs.Add(f);
-                    paths.Add(new(rows, key));
+                    var terms = RankBinary.Pack(f);
+                    var mix = MixBlock(terms, rows, new Random(key));
+                    if (mix == null) { construction.RejectedMixes++; continue; }
+                    var path = new BlockStart(rows, key, mix);
+                    var mixed = ReplayBlock(path);
+                    if (check.Analyze(mixed, false).Relations.Count != 0) { BlockDependent++; continue; }
+                    // Require distinct invariants within both arms and across the pair.
+                    string s = new LiveEquivalence(f).Signature, t = new LiveEquivalence(mixed).Signature;
+                    string u = LiveSpan.Profile(terms), v = LiveSpan.Profile(RankBinary.Pack(mixed));
+                    if (s == t || u == v || signatures.Contains(s) || signatures.Contains(t) ||
+                        profiles.Contains(u) || profiles.Contains(v)) { BlockDuplicates++; continue; }
+                    signatures.Add(s);
+                    signatures.Add(t);
+                    profiles.Add(u);
+                    profiles.Add(v);
+                    var control = new BlockStart(rows, key, Control: true);
+                    inputs.Add(controlFirst ? f : mixed);
+                    paths.Add(controlFirst ? control : path);
+                    pending.Add(controlFirst ? path : control);
                 }
+                if (paths.Count > 0)
+                    PendingBlocks[rows] = new(seed, count, depth, [.. pending]);
             }
             seeds = inputs.ToArray();
             starts = inputs.Count == 0 ? null : paths.ToArray();
             if (starts == null) { BlockFallbacks++; return false; }
+            string name = BlockName(starts[0]);
+            if (!BlockVariants.TryGetValue(name, out var stats)) BlockVariants[name] = stats = new();
+            stats.Batches++;
+            for (int k = 0; k < seeds.Length; k++)
+            {
+                var (a, c) = BlockSpread(RankBinary.Pack(seeds[k]), rows);
+                stats.Seeds++;
+                stats.MixedA += a;
+                stats.MixedC += c;
+                if (starts[k].Mix is not { } mix) continue;
+                stats.Splits += mix.Splits.Length;
+                stats.Reductions++;
+                stats.Flips += mix.Flips.Length;
+            }
+            stats.CpuMs += Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             BlockSeeds += seeds.Length;
             BlockStarts++;
             return true;

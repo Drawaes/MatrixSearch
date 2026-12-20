@@ -57,57 +57,103 @@ internal static unsafe partial class RankGpu
                 .Concat(moves).Distinct().Take(BeamWidth);
         }
 
-        private sealed record BeamPair(BeamNode Parent, PairCircuit.Move First, ulong[] Middle, PairCircuit.Move Second);
+        private sealed record BeamRoute(BeamNode Parent, PairCircuit.Move[] Steps, ulong[] End);
 
-        // Choose two overlapping supports in the same pair space before
-        // pruning. A private pivot in A leaves every pair in B unchanged.
-        // Transport B through the free-leg XORs and the intermediate sort,
-        // then pivot on a shared term whose free leg just changed.
-        private static BeamPair? CoordinateBeam(BeamNode parent, List<PairCircuit.Move> moves, BeamState state)
+        // Choose a connected sequence before pruning. Each pivot must be
+        // private to its support among the remaining supports, so their
+        // pair sums survive unchanged. Only the free legs and order change.
+        private static BeamRoute? CoordinateBeam(BeamNode parent, List<PairCircuit.Move> moves, BeamState state, int size)
         {
-            var sample = moves.DistinctBy(m => (m.Axis, m.Mask)).Take(BeamPairBudget)
+            var sample = moves.DistinctBy(m => (m.Axis, m.Mask)).Take(64)
                 .OrderByDescending(m => BitOperations.PopCount(m.Mask) > 2).ToArray();
-            int attempts = 0;
-            foreach (var a in sample)
-            foreach (var b in sample)
+            var path = new PairCircuit.Move[size];
+            int budget = BeamPairBudget;
+            return Extend(0, 0);
+
+            BeamRoute? Extend(int index, ulong used)
             {
-                ulong shared = a.Mask & b.Mask;
-                if (a.Axis != b.Axis || shared == 0 || (a.Mask & ~b.Mask) == 0) continue;
-                if (++attempts > BeamPairBudget) return null;
-                state.PairAttempts++;
-                var x = parent.Terms;
-                int i = a.I;
-                if ((b.Mask & (1UL << i)) != 0)
+                for (int k = 0; k < sample.Length && budget > 0; k++)
                 {
-                    ulong candidates = a.Mask & ~b.Mask;
-                    while (candidates != 0 && !LegalPivot(x, a.Axis, a.Mask, BitOperations.TrailingZeroCount(candidates)))
-                        candidates &= candidates - 1;
-                    if (candidates == 0) continue;
-                    i = BitOperations.TrailingZeroCount(candidates);
+                    var candidate = sample[k];
+                    if ((used & (1UL << k)) != 0 || index > 0 &&
+                        (candidate.Axis != path[0].Axis || (candidate.Mask & path[index - 1].Mask) == 0)) continue;
+                    // Reject prefixes that have already lost a private pivot.
+                    ulong remaining = candidate.Mask;
+                    bool possible = true;
+                    for (int j = index - 1; j >= 0; j--)
+                    {
+                        if ((path[j].Mask & ~remaining) == 0) { possible = false; break; }
+                        remaining |= path[j].Mask;
+                    }
+                    if (!possible) continue;
+                    path[index] = candidate;
+                    if (index + 1 < size)
+                    {
+                        if (index > 0) budget--;
+                        if (Extend(index + 1, used | (1UL << k)) is { } result) return result;
+                        continue;
+                    }
+                    budget--;
+                    if (size == 2) state.PairAttempts++;
+                    if (size == 3) state.TripleAttempts++;
+                    if (size == 4) state.QuadAttempts++;
+                    if (TransportBeam(parent, path) is { } route) return route;
                 }
-                var first = a with { I = i };
-                var middle = PairCircuit.Apply(x, first);
-                ulong leg = x[i] & (65535UL << (16 * a.Axis));
-                ulong mask = 0, pivots = 0;
-                for (ulong m = b.Mask; m != 0; m &= m - 1)
-                {
-                    int j = BitOperations.TrailingZeroCount(m);
-                    bool changed = (shared & (1UL << j)) != 0;
-                    ulong term = changed ? x[j] ^ leg : x[j];
-                    int k = Array.IndexOf(middle, term);
-                    while (k >= 0 && (mask & (1UL << k)) != 0) k = Array.IndexOf(middle, term, k + 1);
-                    if (k < 0) throw new InvalidDataException("Missing transported beam product");
-                    mask |= 1UL << k;
-                    if (changed) pivots |= 1UL << k;
-                }
-                for (; pivots != 0; pivots &= pivots - 1)
-                {
-                    int pivot = BitOperations.TrailingZeroCount(pivots);
-                    if (LegalPivot(middle, b.Axis, mask, pivot))
-                        return new(parent, first, middle, b with { I = pivot, Mask = mask });
-                }
+                return null;
             }
-            return null;
+        }
+
+        private static BeamRoute? TransportBeam(BeamNode parent, PairCircuit.Move[] path)
+        {
+            var terms = parent.Terms;
+            var steps = (PairCircuit.Move[])path.Clone();
+            Span<int> map = stackalloc int[52];
+            ulong changed = 0;
+            for (int n = 0; n < steps.Length; n++)
+            {
+                var op = steps[n];
+                ulong future = 0;
+                for (int k = n + 1; k < steps.Length; k++) future |= steps[k].Mask;
+                ulong choices = op.Mask & ~future;
+                // Finish on a product modified by the previous exchange.
+                if (future == 0) choices &= changed;
+                int pivot = -1;
+                while (choices != 0)
+                {
+                    int i = BitOperations.TrailingZeroCount(choices);
+                    if (LegalPivot(terms, op.Axis, op.Mask, i)) { pivot = i; break; }
+                    choices &= choices - 1;
+                }
+                if (pivot < 0) return null;
+                steps[n] = op with { I = pivot };
+                var next = PairCircuit.Apply(terms, steps[n]);
+                ulong leg = terms[pivot] & (65535UL << (16 * op.Axis));
+                // Map the union once so duplicate products have consistent
+                // identities across all remaining masks.
+                ulong occupied = 0;
+                changed = 0;
+                for (ulong m = future; m != 0; m &= m - 1)
+                {
+                    int i = BitOperations.TrailingZeroCount(m);
+                    bool touched = (op.Mask & (1UL << i)) != 0;
+                    ulong term = touched ? terms[i] ^ leg : terms[i];
+                    int j = Array.IndexOf(next, term);
+                    while (j >= 0 && (occupied & (1UL << j)) != 0) j = Array.IndexOf(next, term, j + 1);
+                    if (j < 0) throw new InvalidDataException("Missing transported beam product");
+                    map[i] = j;
+                    occupied |= 1UL << j;
+                    if (touched) changed |= 1UL << j;
+                }
+                for (int k = n + 1; k < steps.Length; k++)
+                {
+                    ulong mask = 0;
+                    for (ulong m = steps[k].Mask; m != 0; m &= m - 1)
+                        mask |= 1UL << map[BitOperations.TrailingZeroCount(m)];
+                    steps[k] = steps[k] with { Mask = mask };
+                }
+                terms = next;
+            }
+            return new(parent, steps, terms);
         }
 
         // Split off a factor shared with another term, then immediately use
@@ -168,7 +214,7 @@ internal static unsafe partial class RankGpu
                 state.Home = known.Select(LiveSpan.Profile).Distinct().ToArray();
             }
             List<BeamNode> exits = [];
-            List<BeamPair> pairs = [];
+            List<BeamRoute>[] routes = [[], [], [], []];
             for (int layer = 0; layer < BeamSlice; layer++)
             {
                 int depth = ++state.Depth;
@@ -178,29 +224,26 @@ internal static unsafe partial class RankGpu
                 foreach (var parent in state.Frontier)
                 {
                     var moves = BeamMoves(parent.Terms, depth == 1 ? masks : [], rng);
-                    if (layer % 2 == 0 && CoordinateBeam(parent, moves, state) is { } pair)
-                        pairs.Add(pair);
+                    for (int size = 2; size <= BeamSlice - layer; size++)
+                        if (CoordinateBeam(parent, moves, state, size) is { } route)
+                            routes[layer + size - 1].Add(route);
                     foreach (var move in BeamSingles(moves))
                         Expand(parent, parent.Terms, [move]);
                     if (depth > 1 && parent.Terms.Length < 52 && depth - parent.LastChange > BeamDelay &&
                         BeamAscent(parent.Terms, rng) is { } up)
                         Expand(parent, up.Terms, [up.Split, up.Exchange]);
                 }
-                // Each pair spans two layers within this slice. Only complete
-                // routes compete for the frontier or enter a checkpoint.
-                if (layer % 2 == 1)
-                {
-                    foreach (var pair in pairs)
-                        Expand(pair.Parent, pair.Middle, [pair.First, pair.Second]);
-                    pairs.Clear();
-                }
+                foreach (var route in routes[layer])
+                    Expand(route.Parent, route.End, route.Steps, true);
 
-                void Expand(BeamNode parent, ulong[] terms, PairCircuit.Move[] moves)
+                void Expand(BeamNode parent, ulong[] terms, PairCircuit.Move[] moves, bool coordinated = false)
                 {
-                    ulong[] next = PairCircuit.Apply(terms, moves[^1]);
-                    bool paired = moves.Length == 2 && moves[0].Kind == "exchange";
-                    state.Exchanges += paired ? 2 : 1;
-                    if (paired) state.PairedMoves++;
+                    ulong[] next = coordinated ? terms : PairCircuit.Apply(terms, moves[^1]);
+                    int count = coordinated ? moves.Length : 1;
+                    state.Exchanges += count;
+                    if (count == 2) state.PairedMoves++;
+                    if (count == 3) state.TripleMoves++;
+                    if (count == 4) state.QuadMoves++;
                     state.PeakRank = Math.Max(state.PeakRank, next.Length);
                     bool up = moves[0].Kind == "split";
                     if (up) state.Ascents++;
@@ -209,9 +252,10 @@ internal static unsafe partial class RankGpu
                     bool returns = parent.Profiles.Contains(profile);
                     double score = .65 * parent.Score + rng.NextDouble();
                     if (moves[^1].Axis != parent.Steps.LastOrDefault()?.Axis) score += .5;
-                    if (paired) score += .5;
+                    if (coordinated) score += .5 * (count - 1);
                     var node = new BeamNode(next, [..parent.Steps, ..moves], [..parent.Profiles, profile], changed, score,
-                        parent.Pairs + (paired ? 1 : 0));
+                        parent.Pairs + (count == 2 ? 1 : 0), parent.Triples + (count == 3 ? 1 : 0),
+                        parent.Quads + (count == 4 ? 1 : 0));
                     // Keep the unreduced sibling even when a merge is available.
                     // The cooldown is measured in exchanges, never flips or merges.
                     if (depth - changed >= BeamDelay)
@@ -234,7 +278,7 @@ internal static unsafe partial class RankGpu
                                 bool back = returns || node.Profiles.Contains(key);
                                 if (back) state.Penalized++;
                                 children.Add(new(drop.End, [..node.Steps, ..drop.Steps], [..node.Profiles, key],
-                                    depth, score + (back ? -5 : 1), node.Pairs));
+                                    depth, score + (back ? -5 : 1), node.Pairs, node.Triples, node.Quads));
                                 state.Reductions++;
                             }
                     }
@@ -246,7 +290,7 @@ internal static unsafe partial class RankGpu
                 var ranked = children.OrderByDescending(c => c.Score)
                     .DistinctBy(c => (c.Terms.Length, c.Profiles[^1])).ToArray();
                 state.Frontier = ranked.DistinctBy(c => c.Terms.Length).Concat(ranked).Distinct().Take(BeamWidth).ToArray();
-                if (state.Frontier.Length == 0) break;
+                if (state.Frontier.Length == 0 && !routes.Skip(layer + 1).Any(r => r.Count != 0)) break;
                 if (!probe) continue;
                 if (depth == 8) state.At8++;
                 if (depth == 16) state.At16++;
@@ -264,7 +308,7 @@ internal static unsafe partial class RankGpu
                 }
             }
             var selected = exits.GroupBy(e => LiveSpan.Profile(e.Terms))
-                .OrderBy(g => state.Home.Contains(g.Key)).Take(4).Select(g => g.MaxBy(e => e.Pairs)!).ToArray();
+                .OrderBy(g => state.Home.Contains(g.Key)).Take(4).Select(g => g.MaxBy(e => (e.Quads, e.Triples, e.Pairs))!).ToArray();
             foreach (var exit in selected) ReplayBeam(root, exit, state.Depth, true);
             state.Slices++;
             state.WorkerMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
