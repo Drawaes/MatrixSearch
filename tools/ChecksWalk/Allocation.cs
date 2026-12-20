@@ -32,7 +32,7 @@ internal static unsafe partial class RankGpu
             Require(log.NovelDescents == 1 && state.Graph.FreshDescents > 0,
                 "same rank, equivalent edge or known return credited");
 
-            string folder = Directory.CreateDirectory(Path.Combine("tmp", "R10diversity",
+            string folder = Directory.CreateDirectory(Path.Combine("tmp", "R11walk",
                 Guid.NewGuid().ToString("N"))).FullName;
             state.Graph.Open(folder);
             state.Graph.Dispose();

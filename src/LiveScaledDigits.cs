@@ -175,7 +175,7 @@ internal static unsafe partial class RankGpu
                     lane.DigitRepairs++;
                     int errors=Inspect(y,q,out ulong support,out next,out long precision);
                     var bytes=Array.ConvertAll(y,v=>unchecked((byte)(v>=q?v-2*q:v)));
-                    Retain(lane,new(bytes,errors,support,next){Precision=precision});
+                    Retain(lane,new(bytes,errors,support,next){Precision=precision},q);
                     lane.DeletionBest=Math.Min(lane.DeletionBest,errors);
                     RecordFrontier(lane,next,q,errors);
                 }

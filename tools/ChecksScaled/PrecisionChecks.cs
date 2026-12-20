@@ -89,6 +89,34 @@ internal static unsafe partial class RankGpu
     private static void CheckPrecision()
     {
         const int q=8,n=64*48;
+        var diverse=new LiveScaled.Lane();
+        LiveScaled.Elite MakeElite(int factor,int other=-1)
+        {
+            var seed=SchoolScaled(q);
+            seed[0]=factor;
+            if(other>=0)seed[48*other+other/4]=2;
+            int errors=LiveScaled.Inspect(seed,q,out ulong support,out int m,out long precision);
+            return new(Array.ConvertAll(seed,v=>(byte)v),errors,support,m){Precision=precision};
+        }
+        foreach(int factor in new[]{2,4,6})LiveScaled.RetainDepth(diverse,MakeElite(factor),q);
+        var novel=MakeElite(2,1);
+        LiveScaled.RetainDepth(diverse,novel,q);
+        // Missing products 0 and 63 give the same residual as duplicating
+        // product 0 in place of 63. Only the duplicate has an odd U,V
+        // pair and hence a usable derivative on equation 0.
+        var missing=MakeElite(2,63);
+        var twice=SchoolScaled(q);
+        Array.Copy(twice,0,twice,63*48,48);
+        int count=LiveScaled.Inspect(twice,q,out ulong support,out int modulus);
+        var duplicate=new LiveScaled.Elite(Array.ConvertAll(twice,v=>(byte)v),count,support,modulus);
+        RequireScaled(missing.Support==duplicate.Support &&
+            LiveScaled.Blocked(missing).SequenceEqual(new[]{0,4095}) &&
+            LiveScaled.Blocked(duplicate).SequenceEqual(new[]{4095}),"signature reduced to residual support");
+        diverse=JsonSerializer.Deserialize<LiveScaled.Lane>(JsonSerializer.Serialize(diverse))!;
+        LiveScaled.RetainDepth(diverse,MakeElite(8),q);
+        RequireScaled(diverse.Depths.Count==3 && diverse.Depths[0].Errors==1 &&
+            LiveScaled.Blocked(diverse.Depths[2]).SequenceEqual(new[]{0,20}) &&
+            LiveScaled.SelectParent(diverse,2,q)==diverse.Depths[2],"lost diverse q parent");
         var lane=new LiveScaled.Lane();
         var batch=new LiveScaled.Batch(15,n){Cuts=15};
         // Twelve one-error candidates fill the raw pool. A row with

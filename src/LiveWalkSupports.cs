@@ -181,7 +181,7 @@ internal static unsafe partial class RankGpu
                 if (terms.Length == 48)
                 {
                     var sample = new Parent(Array.ConvertAll(f, x => (byte)x), 0, null);
-                    KeepSquareReturns([sample], new SourceStats(), _ => SupportSearch.Accepted48++);
+                    KeepIndependentReturns([sample], new SourceStats(), _ => SupportSearch.Accepted48++, block: false);
                 }
                 else Inspect(Pack(f), 2, 1, -1, observed: []);
             }

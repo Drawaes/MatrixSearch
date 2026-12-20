@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
-        string folder = Directory.CreateDirectory(Path.Combine("tmp", "R10diversity", Guid.NewGuid().ToString("N"))).FullName;
+        string folder = Directory.CreateDirectory(Path.Combine("tmp", "R11walk", Guid.NewGuid().ToString("N"))).FullName;
         var walk = new LiveWalk();
         walk.InitializeGraph();
         using var graph = walk.Graph;
@@ -53,6 +53,13 @@ internal static unsafe partial class RankGpu
             Better(c with { Supports = 32 }, c, "Supports");
             Better(c with { FlipPairs = 8 }, c, "Flips");
             Assert(DiversityScores([c]).Single() == 0, "Singleton");
+            var known = c with { NoReturn = false, Distance = 100, Supports = 999, FlipPairs = 40, Exits = 100 };
+            var fresh = c with { Observations = 0, NoReturn = false };
+            var both = c with { Observations = 0, Uses = 5, Distance = 0 };
+            var random = new Random(151);
+            Assert(ChooseDiverse([known, c], random) == 1 && ChooseDiverse([known, fresh], random) == 1 &&
+                ChooseDiverse([known, c, fresh, both], random) == 3 && ChooseDiverse([known], random) == 0,
+                "New and no-return preference with scored fallback");
             Assert(DiversityScores([c, c with { Distance = 1.001 }]).SequenceEqual(
                 DiversityScores([c, c with { Distance = 100 }])), "Within-rank scaling");
         }

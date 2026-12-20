@@ -89,7 +89,7 @@ internal static unsafe partial class RankGpu
             static Parent Wrap(int[] f) => new(MemoryMarshal.AsBytes(Pack(f).AsSpan()).ToArray(), 0, null);
             var profile = new SourceStats();
             var fixtures = new LiveWalk();
-            fixtures.KeepSquareReturns([Wrap(Inflated(Binary.Value[0])), Wrap(root), Wrap(root)], profile, _ => { });
+            fixtures.KeepIndependentReturns([Wrap(Inflated(Binary.Value[0])), Wrap(root), Wrap(root)], profile, _ => { }, false);
             Require(profile.Accepted48 == 1 && profile.RejectedSimilar == 1 && profile.RejectedDependent == 1,
                 "admission counters");
 

@@ -11,13 +11,14 @@ internal static unsafe partial class RankGpu
         public long DiversityScored { get; set; }
         public long DiversityNew { get; set; }
         public long DiversityNoReturn { get; set; }
+        public long DiversityFallbacks { get; set; }
         public long[] DiversityRanks { get; set; } = new long[8];
         public DiversityChoice? DiversityLast { get; set; }
         private byte[][]? diversityEndpoints;
 
         public object DiversitySummary() => new
         {
-            DiversityStarts, DiversityScored, DiversityNew, DiversityNoReturn,
+            DiversityStarts, DiversityScored, DiversityNew, DiversityNoReturn, DiversityFallbacks,
             ranks = DiversityRanks.Select((starts, i) => new { rank = 47 + i, starts }),
             last = DiversityLast
         };
@@ -128,6 +129,17 @@ internal static unsafe partial class RankGpu
             return scores;
         }
 
+        // Prefer both signals together, then either. Retain the rank budget
+        // even if every sampled profile has already returned.
+        private static int Priority(DiversityChoice c) => (c.Observations == 0 ? 1 : 0) + (c.NoReturn ? 1 : 0);
+
+        private static int ChooseDiverse(IReadOnlyList<DiversityChoice> choices, Random random)
+        {
+            double[] scores = DiversityScores(choices);
+            return Enumerable.Range(0, scores.Length)
+                .MaxBy(i => (Priority(choices[i]), scores[i] + .5 * random.NextDouble()));
+        }
+
         public (int Id, int[] Factors) DiverseStart(int seed, Func<int, double>? rate = null)
         {
             if (db != null) InitializeWide();
@@ -203,8 +215,7 @@ internal static unsafe partial class RankGpu
                         n.Next.Keys.Any(k => k == id || Nodes[k].Rank <= 47), n.Starts, n.Arrivals);
                 }
             }
-            double[] scores = DiversityScores(choices);
-            int indexOfBest = Enumerable.Range(0, scores.Length).MaxBy(i => scores[i] + .5 * random.NextDouble());
+            int indexOfBest = ChooseDiverse(choices, random);
             var best = choices[indexOfBest];
             var winner = candidates[indexOfBest];
 
@@ -225,6 +236,7 @@ internal static unsafe partial class RankGpu
             DiversityStarts++;
             DiversityRanks[selected.Rank - 47]++;
             if (best.NoReturn) DiversityNoReturn++;
+            if (Priority(best) == 0) DiversityFallbacks++;
             DiversityLast = best;
             return (choice, selected.Expand());
         }

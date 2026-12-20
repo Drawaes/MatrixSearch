@@ -94,7 +94,7 @@ internal static unsafe partial class RankGpu
             // Visits counts actual launches. Advance only the rotation
             // cursor past a diverted fresh turn, preserving pool and 48 turns.
             long visit = Visits[route] + (route == 3 ? DivertedSquares : 0);
-            bool diverted = route == 3 && (visit % 3 == 0 || visit % 3 == 2 && Pools[3].Count == 0)
+            bool diverted = route == 3 && (visit % 3 == 0 || visit % 3 == 2 && BlockRows(visit) == 0 && Pools[3].Count == 0)
                 && DivertSquare();
             if (diverted) route = 0;
             if (route == 0)

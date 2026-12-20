@@ -8,6 +8,7 @@ internal static unsafe partial class RankGpu
         public sealed record Elite(byte[] Data,int Errors,ulong Support,int Modulus)
         {
             public long Precision {get;init;}
+            internal int[]? BlockedRows {get;set;}
         }
         private const int Capacity=12;
 
@@ -153,9 +154,9 @@ internal static unsafe partial class RankGpu
             return errors;
         }
 
-        private static void Retain(Lane lane,Elite child)
+        private static void Retain(Lane lane,Elite child,int q)
         {
-            RetainDepth(lane,child);
+            RetainDepth(lane,child,q);
             var pool=lane.Deleted;
             // Limit clones with the same residual support while allowing
             // different binary derivatives on the same set of defects.
@@ -211,7 +212,7 @@ internal static unsafe partial class RankGpu
                 }
                 if(cut){
                     RecordFrontier(lane,m,q,score);
-                    if(full)Retain(lane,new(MemoryMarshal.AsBytes(row).ToArray(),score,support,m){Precision=precision});
+                    if(full)Retain(lane,new(MemoryMarshal.AsBytes(row).ToArray(),score,support,m){Precision=precision},q);
                     if(score<lane.DeletionBest){
                         if(lane.DeletionBest!=4097)lane.Improvements++;
                         lane.DeletionBest=score;

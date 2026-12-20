@@ -108,15 +108,16 @@ internal static unsafe partial class RankGpu
         public List<Parent> Square48 { get; set; } = [];
         public long Square48Starts { get; set; }
 
-        // Only uninterrupted Strassen-square batches are eligible.
-        private void KeepSquareReturns(List<Parent> samples, SourceStats profile, Action<Parent> accepted)
+        // Keep the two uninterrupted construction families separate.
+        private void KeepIndependentReturns(List<Parent> samples, SourceStats profile, Action<Parent> accepted, bool block)
         {
+            var bank = block ? Block48 : Square48;
             DependencySearch? check = null;
             foreach (var sample in samples)
             {
                 if (sample.Data.Length != 48 * Width) continue;
                 int[] f = Unpack(sample);
-                if (Square48.Any(parent => Changed(Unpack(parent), f) < 3))
+                if (bank.Any(parent => Changed(Unpack(parent), f) < 3))
                 {
                     profile.RejectedSimilar++;
                     continue;
@@ -128,9 +129,9 @@ internal static unsafe partial class RankGpu
                     continue;
                 }
                 Verify(f, 2, 1);
-                if (Square48.Count >= 16) Square48.RemoveAt(0);
-                Square48.Add(sample);
-                SquareAccepted++;
+                if (bank.Count >= 16) bank.RemoveAt(0);
+                bank.Add(sample);
+                if (block) BlockAccepted++; else SquareAccepted++;
                 profile.Accepted48++;
                 accepted(sample);
             }
@@ -279,7 +280,7 @@ internal static unsafe partial class RankGpu
         }
 
         // Capture transient states before the next split can discard them.
-        // Only unbroken Strassen-square batches populate the independent bank.
+        // Only uninterrupted construction batches populate their banks.
         private void Capture48(int p, int count, int[][] seeds, sbyte[] early, int[] events, Journal journal)
         {
             var candidates = new List<Parent>();
@@ -308,7 +309,8 @@ internal static unsafe partial class RankGpu
                     journal.Profile.Ineligible48++;
                     continue;
                 }
-                if (p == 2) SquareCaptures++;
+                if (journal.IsBlock) BlockCaptures++;
+                else if (p == 2) SquareCaptures++;
                 int[] root = seeds[lane % seeds.Length];
                 int distance = Changed(root, f);
                 if (root.Length == f.Length && Changed(NormalizeProducts(root, p), NormalizeProducts(f, p)) == 0)
@@ -320,12 +322,12 @@ internal static unsafe partial class RankGpu
             if (candidates.Count == 0) return;
             if (p == 2)
             {
-                KeepSquareReturns(candidates, journal.Profile, item =>
+                KeepIndependentReturns(candidates, journal.Profile, item =>
                 {
                     ObserveBinary(-1, Unpack(item), false, journal);
                     int pos = positions[item.Data];
-                    journal.Save("square48", pos & 65535, pos >> 16, item.Data);
-                });
+                    journal.Save(journal.ReturnKind, pos & 65535, pos >> 16, item.Data);
+                }, journal.IsBlock);
             }
             else
             {

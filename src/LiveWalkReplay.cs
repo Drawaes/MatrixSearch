@@ -27,21 +27,24 @@ internal static unsafe partial class RankGpu
         public sealed record GpuTransition(int Version, string Kind, long Batch, int Seed, int Route, int Source,
             int Lane, int Count, int P, int Denominator, int Limit, int Descent, bool Band, int Offset,
             int LastSteps, byte[] Input, byte[] Output, LaunchFrame[] Frames, byte[]? GraphOrigin,
-            string? Origin = null, SquareStart? Square = null, bool Delayed = false, byte[]? Reduced = null);
+            string? Origin = null, SquareStart? Square = null, bool Delayed = false, byte[]? Reduced = null,
+            BlockStart? Block = null);
         public Queue<GpuTransition> Transitions { get; set; } = [];
         public Queue<GpuTransition> Endpoints { get; set; } = [];
 
         private sealed class Journal(LiveWalk owner, int seed, int route, int source, int count, int den,
             int limit, int descent, bool band, int[][] seeds, string? origin = null,
-            SquareStart[]? starts = null, bool delayed = false, SourceStats? profile = null)
+            SquareStart[]? starts = null, bool delayed = false, SourceStats? profile = null, BlockStart[]? blocks = null)
         {
-            public bool Independent => starts != null;
+            public bool IsBlock => blocks != null;
+            public bool Independent => starts != null || IsBlock;
+            public string ReturnKind => IsBlock ? "block48" : "square48";
             public long NovelDescents { get; private set; }
 
             // Undoing prelaunch alignments only restores the square root.
             public void Descent(int rank)
             {
-                if (rank < (Independent ? 49 : seeds[0].Length / Width)) NovelDescents++;
+                if (rank < (starts != null ? 49 : seeds[0].Length / Width)) NovelDescents++;
             }
 
             public SourceStats Profile { get; } = profile ?? new();
@@ -91,14 +94,40 @@ internal static unsafe partial class RankGpu
                     previous = item.Catalogue;
                     frames[k - start] = new(item.Random, k == 0 ? 1 : item.Injection == null ? 2 : 3, rows);
                 }
-                var queue = kind is "endpoint" or "square48" ? owner.Endpoints : owner.Transitions;
+                var queue = kind is "endpoint" or "square48" or "block48" ? owner.Endpoints : owner.Transitions;
                 while (queue.Count >= 16) queue.Dequeue();
                 queue.Enqueue(new(2, kind, owner.Batches, seed, route, source, id, count, Routes[route].P, den,
                     limit, descent, band, start * 1024, steps, input, data, frames,
                     source >= 0 && start > 0 ? MemoryMarshal.AsBytes(Pack(seeds[0]).AsSpan()).ToArray() : null,
-                    origin, starts?[id % seeds.Length], delayed, reduction));
+                    origin, starts?[id % seeds.Length], delayed, reduction, blocks?[id % seeds.Length]));
                 owner.Recorded++;
             }
+        }
+
+        private static void CheckAncestry(GpuTransition item, ReadOnlySpan<sbyte> input)
+        {
+            if (item.Block is { } block)
+            {
+                if (item.Version != 2 || item.Route != 3 || item.Source != -1 || item.P != 2 || item.Band ||
+                    item.Square != null || item.Delayed || item.Kind == "square48" || item.Origin != BlockName(block.Rows) ||
+                    item.Limit <= input.Length / Width || item.Limit > 64 || item.Frames.Any(x => x.Mode == 3) ||
+                    RootFor(block.Rows) is not { } root || ComposeBlock(root, block.Seed) is not { } f ||
+                    !input.SequenceEqual(Pack(f)))
+                    throw new InvalidDataException("Invalid block ancestry");
+            }
+            else if (item.Kind == "block48" || item.Origin?.StartsWith("BinaryBlock", StringComparison.Ordinal) == true)
+                throw new InvalidDataException("Missing block ancestry");
+            else if (item.Square is { } square)
+            {
+                var plan = new SquarePlan(square.Moves.Length, item.Limit, item.Delayed);
+                if (item.Version != 2 || item.Route != 3 || item.Source != -1 || item.P != 2 || item.Band ||
+                    item.Limit is < 53 or > 55 || item.Origin != plan.Name ||
+                    item.Frames.Any(x => x.Mode == 3) || !input.SequenceEqual(Pack(ReplaySquare(square))))
+                    throw new InvalidDataException("Invalid Strassen ancestry");
+            }
+            else if (item.Delayed || item.Version == 2 &&
+                (item.Kind == "square48" || item.Origin?.StartsWith("Strassen", StringComparison.Ordinal) == true))
+                throw new InvalidDataException("Missing Strassen ancestry");
         }
 
         // Single-walk replay has private device buffers. It returns one word
@@ -116,17 +145,7 @@ internal static unsafe partial class RankGpu
             var expected = MemoryMarshal.Cast<byte, sbyte>(item.Output);
             Verify(Expand(input), item.P, item.Denominator);
             Verify(Expand(expected), item.P, item.Denominator);
-            if (item.Square is { } square)
-            {
-                var plan = new SquarePlan(square.Moves.Length, item.Limit, item.Delayed);
-                if (item.Version != 2 || item.Route != 3 || item.Source != -1 || item.P != 2 || item.Band ||
-                    item.Limit is < 53 or > 55 || item.Origin != plan.Name ||
-                    item.Frames.Any(x => x.Mode == 3) || !input.SequenceEqual(Pack(ReplaySquare(square))))
-                    throw new InvalidDataException("Invalid Strassen ancestry");
-            }
-            else if (item.Delayed || item.Version == 2 &&
-                (item.Kind == "square48" || item.Origin?.StartsWith("Strassen", StringComparison.Ordinal) == true))
-                throw new InvalidDataException("Missing Strassen ancestry");
+            CheckAncestry(item, input);
             int flags = (item.Version == 2 ? ProfileFlag : 0) | (item.Delayed ? DelayFlag : 0) |
                 (item.Band ? BandFlag : 0);
             int rank = input.Length / Width;

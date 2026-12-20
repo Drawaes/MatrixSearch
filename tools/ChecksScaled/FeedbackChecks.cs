@@ -106,7 +106,8 @@ internal static unsafe partial class RankGpu
                         "invalid replay lift");
                 lane.Pending.Clear();
             }
-            Console.WriteLine($"rank={rank} q={q} parents={parents.Length} trials={attempts} solves={lane.QAttempts} " +
+            Console.WriteLine($"rank={rank} q={q} savedSignatures={LiveScaled.FrontierSignatures(saved,q)} " +
+                $"parents={parents.Length} trials={attempts} solves={lane.QAttempts} " +
                 $"lifts={lane.QLifts} retryLifts={lane.QRetryLifts} feedback={lane.FeedbackLifts}/{lane.FeedbackRounds} " +
                 $"added={lane.FeedbackRows} capped={lane.FeedbackLimit} ms={watch.Elapsed.TotalMilliseconds:F1}");
         }

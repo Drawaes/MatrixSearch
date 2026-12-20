@@ -42,10 +42,22 @@ internal static unsafe partial class RankGpu
             lane.FrontierBest=errors;
         }
 
-        private static void RememberFailure(Lane lane,Obstruction failure)
+        // The certificate bundle identifies the obstruction independently
+        // of factor order, gauge and the order in which rows were found.
+        internal static bool SameObstruction(Obstruction a,Obstruction b)
+            =>a.Modulus==b.Modulus && a.Additional.Length==b.Additional.Length &&
+                a.Supports.All(rows=>b.Supports.Any(other=>rows.AsSpan().SequenceEqual(other)));
+
+        internal static void RememberFailure(Lane lane,Obstruction failure)
         {
             var saved=lane.Failed;
-            saved.RemoveAll(w=>w.Modulus==failure.Modulus && w.Data.AsSpan().SequenceEqual(failure.Data));
+            saved.RemoveAll(w=>w.Modulus==failure.Modulus &&
+                (w.Data.AsSpan().SequenceEqual(failure.Data) || SameObstruction(w,failure)));
+            // Compact duplicate bundles inherited from old checkpoints
+            // before evicting a distinct witness.
+            for(int i=saved.Count-2;i>=0;i--)
+                for(int j=i+1;j<saved.Count;j++)
+                    if(SameObstruction(saved[i],saved[j])){saved.RemoveAt(i);break;}
             if(saved.Count>=4){
                 int min=saved.Min(w=>w.Modulus);
                 if(min>failure.Modulus)return;

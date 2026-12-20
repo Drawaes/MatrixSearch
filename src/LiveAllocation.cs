@@ -3,12 +3,14 @@ internal static unsafe partial class RankGpu
     // One allocation window spans eight seconds of recorded CUDA work.
     // Deficits integrate the share in effect at dispatch, so changing a target
     // never requests a catch-up batch for hours of historical GPU time.
-    private sealed class LiveAllocation
+    private sealed class LiveAllocation : System.Text.Json.Serialization.IJsonOnDeserialized
     {
-        private static readonly double[] Baseline=[18,10,23,10,2,27,10];
-        private static readonly double[] Floors=[7,4,10,3,1,12,4];
+        private const int ScaledEngine=6,BoostWindows=6;
+        private static readonly double[] Baseline=[18,10,27,10,2,31,2];
+        private static readonly double[] Floors=[7,4,10,3,1,12];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
+        public long ScaledUntilWindow { get; set; }
         public double[] Targets { get; set; } = [..Baseline];
         public double[] Credit { get; set; } = new double[7];
         public double[] Work { get; set; } = new double[7];
@@ -24,6 +26,13 @@ internal static unsafe partial class RankGpu
 
         public double[] Assisted {get;set;}=new double[7];
         public long CpuRecords {get;set;}
+
+        void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+        {
+            // Reprice legacy seven-engine checkpoints without discarding
+            // accumulated deficits or the partial measurement window.
+            if(Targets.Length==Baseline.Length)Rebalance();
+        }
 
         public void Attribute(Candidate c,int owner,double gain)
         {
@@ -68,6 +77,12 @@ internal static unsafe partial class RankGpu
             WindowCost[engine]+=Math.Max(ms,wall);
             Signal[engine]+=reward;
             LifetimeReward[engine]+=reward;
+            // Scaled.Step pays two units per verified new modulus above q.
+            // Neither historical rates nor assisted credit can renew this.
+            if(engine==ScaledEngine && reward>=2){
+                ScaledUntilWindow=Windows+BoostWindows;
+                Rebalance();
+            }
             if (WindowMs.Sum()<8000) return;
             for (int i=0;i<Baseline.Length;i++)
             {
@@ -86,15 +101,18 @@ internal static unsafe partial class RankGpu
         private void Rebalance()
         {
             int first=Promoted?1:0;
-            double spare=100-Floors.Skip(first).Sum();
+            bool boosted=Windows<ScaledUntilWindow;
+            Targets[ScaledEngine]=boosted?10:Baseline[ScaledEngine];
+            double spare=100-Targets[ScaledEngine]-Floors.Skip(first).Sum();
             double total=0;
-            for (int i=first;i<Baseline.Length;i++)
+            for (int i=first;i<ScaledEngine;i++)
             {
-                Targets[i]=(Baseline[i]-Floors[i])*(1+Rate[i]);
+                double share=Baseline[i]-(boosted && i is 2 or 5?4:0);
+                Targets[i]=(share-Floors[i])*(1+Rate[i]);
                 total+=Targets[i];
             }
             if (Promoted) Targets[0]=0;
-            for (int i=first;i<Baseline.Length;i++) Targets[i]=Floors[i]+spare*Targets[i]/total;
+            for (int i=first;i<ScaledEngine;i++) Targets[i]=Floors[i]+spare*Targets[i]/total;
         }
 
         public double Measure(LiveDefect.Population pool)
@@ -109,7 +127,7 @@ internal static unsafe partial class RankGpu
 
         public object Summary(string[] engines)=>new
         {
-            FirstRound,Windows,CpuRecords,Promoted,Nontrivial,
+            FirstRound,Windows,ScaledUntilWindow,CpuRecords,Promoted,Nontrivial,
             engines=engines.Select((name,i)=>new
             {
                 name,targetPercent=Targets[i],actualPercent=100*Work[i]/Math.Max(1e-9,Work.Sum()),

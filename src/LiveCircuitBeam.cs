@@ -7,12 +7,22 @@ internal static unsafe partial class RankGpu
     private sealed partial class LiveQuotient
     {
         private const int BeamWidth = 6, BeamSlice = 4, BeamDelay = 2, BeamInterval = 12;
+        private const int BeamSample = 24, BeamPairBudget = 32;
         private sealed record BeamNode(ulong[] Terms, PairCircuit.Move[] Steps, string[] Profiles,
-            int LastChange, double Score);
+            int LastChange, double Score, int Pairs = 0);
         private sealed record BeamState
         {
             public long Root { get; set; }
             public long Runs { get; set; }
+            public int Destinations { get; set; }
+            public long Candidates { get; set; }
+            public long SaturatedCandidates { get; set; }
+            public long UncoveredStarts { get; set; }
+            public long FewStarts { get; set; }
+            public long SaturatedStarts { get; set; }
+            public long PairAttempts { get; set; }
+            public long PairedMoves { get; set; }
+            public long PairedWitnesses { get; set; }
             public int Depth { get; set; }
             public BeamNode[] Frontier { get; set; } = [];
             public string[] Home { get; set; } = [];
@@ -43,6 +53,9 @@ internal static unsafe partial class RankGpu
             return new
             {
                 width = BeamWidth, slice = BeamSlice, delay = BeamDelay, active = beamTask != null,
+                sample = BeamSample, pairBudget = BeamPairBudget, s.Destinations, s.Candidates,
+                s.SaturatedCandidates, s.UncoveredStarts, s.FewStarts, s.SaturatedStarts,
+                s.PairAttempts, s.PairedMoves, s.PairedWitnesses,
                 s.Root, s.Depth, frontier = s.Frontier.Length, s.Runs, s.Slices, s.Exchanges,
                 s.Ascents, s.Reductions, s.PeakRank, s.Penalized, s.KnownReturns, s.At8, s.At16, s.At32,
                 s.Witnesses, s.Endpoints, s.WorkerMs
@@ -65,16 +78,32 @@ internal static unsafe partial class RankGpu
                 throw new InvalidDataException("Invalid beam checkpoint");
         }
 
-        // Choose among a small rowid window. Roots with no known exit get a bonus,
-        // but a new random offset and tie break allow revisits on small archives.
-        private long BeamParent(Random rng)
+        // Each ledger is ordered by (a,b,...). Different depths and ledgers
+        // can certify the same destination. Older archives may lack a ledger.
+        private string BeamDestinations()
         {
-            if (Scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='exact_roots')") == 0) return 0;
+            using var tables = Query("""
+                SELECT name FROM sqlite_master WHERE type='table'
+                AND name IN ('exact_paths','wide_exits','beam_paths')
+                """);
+            using var rows = tables.ExecuteReader();
+            List<string> sources = [];
+            while (rows.Read())
+                sources.Add($"SELECT b FROM (SELECT DISTINCT b FROM {rows.GetString(0)} WHERE a=$p0 ORDER BY b LIMIT 5)");
+            return string.Join(" UNION ", sources) + " LIMIT 5";
+        }
+
+        // Wrap the rowid seek for small archives. The support bonus and
+        // jitter break ties within a coverage tier, even for very large caches.
+        private long BeamParent(Random rng, BeamState state, string destinations)
+        {
             long last = Scalar("SELECT coalesce(max(id),0) FROM exact_roots");
             if (last == 0) return 0;
             using var cmd = Query("""
-                SELECT id,supports,exits FROM exact_roots WHERE id>=$p0 ORDER BY id LIMIT 8
-                """, 1 + rng.NextInt64(last));
+                SELECT id,supports,exits FROM exact_roots WHERE id>=$p0
+                UNION ALL SELECT id,supports,exits FROM exact_roots WHERE id<$p0 LIMIT $p1
+                """, 1 + rng.NextInt64(last), BeamSample);
+            using var count = Query($"SELECT count(*) FROM ({destinations})", 0L);
             using var rows = cmd.ExecuteReader();
             long winner = 0;
             double best = double.NegativeInfinity;
@@ -82,8 +111,24 @@ internal static unsafe partial class RankGpu
             {
                 int supports = rows.GetInt32(1);
                 if (supports == 0) continue;
-                double score = Math.Log2(1.0 + supports) + (rows.GetInt32(2) == 0 ? 2 : 0) + 3 * rng.NextDouble();
-                if (score > best) (winner, best) = (rows.GetInt64(0), score);
+                long id = rows.GetInt64(0);
+                int coverage = Math.Min(5, rows.GetInt32(2));
+                if (coverage < 5)
+                {
+                    count.Parameters[0].Value = id;
+                    coverage = Math.Max(coverage, (int)(long)count.ExecuteScalar()!);
+                }
+                state.Candidates++;
+                if (coverage == 5) state.SaturatedCandidates++;
+                double score = .1 * Math.Min(10, Math.Log2(1.0 + supports)) + 2 * rng.NextDouble()
+                    - 3 * coverage - (coverage == 5 ? 6 : 0);
+                if (score > best) (winner, best, state.Destinations) = (id, score, coverage);
+            }
+            if (winner != 0)
+            {
+                if (state.Destinations == 0) state.UncoveredStarts++;
+                else if (state.Destinations <= 2) state.FewStarts++;
+                else if (state.Destinations == 5) state.SaturatedStarts++;
             }
             return winner;
         }
@@ -96,7 +141,9 @@ internal static unsafe partial class RankGpu
             if (state.Depth == 0)
             {
                 var rng = new Random(unchecked((int)(round + 1640531527 * state.Runs)));
-                state.Root = BeamParent(rng);
+                if (Scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='exact_roots')") == 0) return null;
+                string destinations = BeamDestinations();
+                state.Root = BeamParent(rng, state, destinations);
                 if (state.Root == 0) return null;
                 state.Runs++;
                 using var read = Query("""
@@ -112,11 +159,7 @@ internal static unsafe partial class RankGpu
                 // archive growth cannot change a resumed search.
                 foreach (var n in Nodes.Where(n => n.Rank == 47 && n.Obstructed).Take(5))
                     known.Add(RankBinary.Pack(n.Expand()));
-                using var exits = Query("""
-                    SELECT f FROM vertices WHERE id IN (
-                        SELECT b FROM (SELECT b FROM exact_paths WHERE a=$p0 LIMIT 8)
-                        UNION ALL SELECT b FROM (SELECT b FROM beam_paths WHERE a=$p0 LIMIT 8))
-                    """, state.Root);
+                using var exits = Query($"SELECT f FROM vertices WHERE id IN ({destinations})", state.Root);
                 using var reader = exits.ExecuteReader();
                 while (reader.Read()) known.Add(MemoryMarshal.Cast<byte, ulong>((byte[])reader[0]).ToArray());
             }
@@ -138,7 +181,9 @@ internal static unsafe partial class RankGpu
                 long to = ClassOf(exit.Terms, pending);
                 using var save = Query("INSERT OR IGNORE INTO beam_paths VALUES($p0,$p1,$p2,$p3)",
                     state.Root, to, state.Depth, JsonSerializer.Serialize(exit.Steps));
-                state.Witnesses += save.ExecuteNonQuery();
+                int inserted = save.ExecuteNonQuery();
+                state.Witnesses += inserted;
+                if (exit.Pairs > 0) state.PairedWitnesses += inserted;
             }
             state.Endpoints += NewEndpoints - before;
             if (state.Depth == 32 || state.Frontier.Length == 0)

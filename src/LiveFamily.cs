@@ -120,11 +120,15 @@ internal static class LiveFamily
     internal static double[] Interpolate(double[][] aligned,double[] eps,int d)
     {
         int m=eps.Length,n=aligned[0].Length;
+        // Scale a local trajectory to [-1,1] for the QR solve. Convert
+        // back to the original epsilon before testing any formal order.
+        double center=(eps.Max()+eps.Min())*.5, radius=(eps.Max()-eps.Min())*.5;
+        if(!(radius>0))throw new ArithmeticException("Coincident scales");
         if(m<d+1 || aligned.Length!=m || d is <1 or >3)throw new ArgumentException();
         var q=new double[d+1,m];
         var r=new double[d+1,d+1];
         for(int j=0;j<=d;j++){
-            for(int i=0;i<m;i++)q[j,i]=Math.Pow(eps[i],j);
+            for(int i=0;i<m;i++)q[j,i]=Math.Pow((eps[i]-center)/radius,j);
             for(int pass=0;pass<2;pass++)for(int k=0;k<j;k++){
                 double a=0;
                 for(int i=0;i<m;i++)a+=q[k,i]*q[j,i];
@@ -146,6 +150,11 @@ internal static class LiveFamily
                 for(int k=j+1;k<=d;k++)a-=r[j,k]*polynomial[at+48*k];
                 polynomial[at+48*j]=a/r[j,j];
             }
+            // In-place translation of sum b_j ((eps-center)/radius)^j.
+            for(int j=1;j<=d;j++)polynomial[at+48*j]/=Math.Pow(radius,j);
+            for(int start=d-1;start>=0;start--)
+                for(int j=start;j<d;j++)
+                    polynomial[at+48*j]-=center*polynomial[at+48*(j+1)];
         }
         return polynomial;
     }
@@ -183,18 +192,23 @@ internal static class LiveFamily
 
     // Keep scales separate even when one record wins several norm caps.
     // Never fabricate samples by rescaling products of one decomposition.
-    internal static Model? Search(double[][] leaders,int seed,int degree,int window,int carrier)
+    internal static Model? Search(double[][] leaders,int seed,int degree,int window,int carrier,bool tracked=false)
     {
         if(degree is <1 or >3 || carrier is <0 or >2 || window<0)throw new ArgumentOutOfRangeException();
         var sorted=leaders.Select((f,i)=>new Member(f,Norm(f),i))
             .Where(x=>x.Norm>0 && x.Norm<=4096 && x.Factors.All(double.IsFinite))
             .OrderByDescending(x=>x.Norm).ToArray();
         List<Member> tiers=[];
+        // Continuation samples share an anchor and can be much closer
+        // than unrelated cap leaders. Ignore numerical duplicates.
+        double spacing=tracked?1.0005:1.075;
         foreach(var s in sorted)
-            if(tiers.Count==0 || tiers[^1].Norm>1.075*s.Norm)tiers.Add(s);
+            if(tiers.Count==0 || tiers[^1].Norm>spacing*s.Norm)tiers.Add(s);
         int count=degree+2;
         if(tiers.Count<count)return null;
-        var members=tiers.Skip(window%(tiers.Count-count+1)).Take(count).ToArray();
+        var members=tracked
+            ? Enumerable.Range(0,count).Select(i=>tiers[i*(tiers.Count-1)/(count-1)]).ToArray()
+            : tiers.Skip(window%(tiers.Count-count+1)).Take(count).ToArray();
         double unit=members[0].Norm;
         // A simple pole uses t=unit/norm. Higher orders allow fractional
         // powers. Test on the second tier, strictly inside the fitted range.

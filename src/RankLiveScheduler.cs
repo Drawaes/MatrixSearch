@@ -343,6 +343,7 @@ internal static unsafe partial class RankGpu
                     Retain();
                 }
             }
+            MeasureBranchPolish(slot,parents,initial,data,n);
             Polished[slot]+=count;
             if(Batches[4+slot]%6==0)
                 ms+=PolishLowNorm(slot,round,seed,parents,fresh);

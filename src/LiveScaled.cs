@@ -76,6 +76,7 @@ internal static unsafe partial class RankGpu
             l.RetryBreakthroughs,l.ProgressVisits,l.FrontierRecords,l.QAttempts,l.QLifts,l.QRetryLifts,
             l.FeedbackRounds,l.FeedbackRows,l.FeedbackLifts,l.FeedbackLimit,l.AxisAttempts,l.AxisLifts,
             frontierBest=l.FrontierBest==4097?(int?)null:l.FrontierBest,
+            frontierSignatures=FrontierSignatures(l,2<<(i%3)),
             witnesses=l.Failed.Select(w=>new{w.Modulus,rows=w.Rows.Length,certificates=1+w.Additional.Length}),
             depths=l.Depths.GroupBy(e=>e.Modulus).Select(g=>new{modulus=g.Key,count=g.Count(),
                 fail4=g.First().Precision>>26,fail8=i%3==0?(long?)null:(g.First().Precision>>13)&8191,

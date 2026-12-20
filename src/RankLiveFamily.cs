@@ -23,7 +23,7 @@ internal static unsafe partial class RankGpu
         }
 
         private sealed record Work(Candidate[] Parents,LiveFamily.Model? Model,
-            LiveSharedResidual.Result? Shared,string? FiniteCertificate);
+            LiveSharedResidual.Result? Shared,string? FiniteCertificate,Candidate? Anchor,LiveBranch.Result? Branch);
 
         public FamilyProgress[] Analysis {get;set;}=[new(),new()];
         public LiveBorder.Fit?[] FamilyFits {get;set;}=new LiveBorder.Fit?[6];
@@ -40,6 +40,8 @@ internal static unsafe partial class RankGpu
             int degree=1+(int)(turn%3);
             // Rotate each horizon across every contiguous scale window.
             int window=(int)(turn/3%int.MaxValue),carrier=(int)((2+turn/21)%3);
+            var anchor=SelectAnchor(slot,leaders);
+            var prior=Tracks[slot];
             analysisJobs[slot]=Task.Run(()=>{
                 var samples=leaders.Select(c=>c.Factors.ToArray()).ToArray();
                 var model=LiveFamily.Search(samples,seed,degree,window,carrier);
@@ -47,7 +49,13 @@ internal static unsafe partial class RankGpu
                 string? exact=null;
                 if(model!=null)exact=LiveReconstruction.Recover(model.Finite,null);
                 if(exact==null && shared!=null)exact=LiveReconstruction.Recover(shared.Factors,null);
-                return new Work(leaders,model,shared,exact);
+                LiveBranch.Result? branch=null;
+                if(anchor!=null){
+                    branch=LiveBranch.Advance(prior,anchor.Factors,RootOf(anchor),seed,degree,carrier);
+                    foreach(var (_,f) in Proposals(branch))
+                        if(exact==null)exact=LiveReconstruction.Recover(f,null);
+                }
+                return new Work(leaders,model,shared,exact,anchor,branch);
             });
         }
 
@@ -61,6 +69,7 @@ internal static unsafe partial class RankGpu
             try{job=task.GetAwaiter().GetResult();}
             catch(ArithmeticException e){stats.Skipped++;Failure(e);return;}
             if(job.FiniteCertificate!=null)Publish(job.FiniteCertificate);
+            if(job.Branch!=null)RecordBranch(slot,round,job.Anchor!,job.Branch,candidates);
             if(job.Model is {} model){
                 stats.Models++;
                 stats.FormalChecks++;
@@ -105,10 +114,11 @@ internal static unsafe partial class RankGpu
         private Candidate[] PolishParents(int slot,Candidate[] ordinary)
         {
             var added=AnalysisStarts.Skip(2*slot).Take(2).OfType<Candidate>().ToArray();
-            if(added.Length==0)return ordinary;
+            var branch=BranchStarts.Skip(5*slot).Take(5).OfType<Candidate>().ToArray();
+            if(added.Length==0 && branch.Length==0)return ordinary;
             Analysis[slot].GpuParents+=added.Length;
             Array.Clear(AnalysisStarts,2*slot,2);
-            return added.Concat(ordinary).DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
+            return branch.Concat(added).Concat(ordinary).DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
         }
     }
 }

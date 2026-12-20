@@ -64,6 +64,8 @@ internal static unsafe partial class RankGpu
             ShadowSamples, ShadowShears, ShadowSplits, ShadowDrops, ShadowRecovered, ShadowRejected, ShadowHits,
             ShadowResumes, ShadowPending = ShadowParents.Count, ShadowMs,
             SupportSearch, Binary48Starts, Binary49Starts, Square48Starts, Independent48 = Square48.Count,
+            BlockStarts, BlockSeeds, BlockFallbacks, BlockDuplicates, BlockDependent, BlockCaptures,
+            BlockAccepted, Block48Starts, BlockParents = Block48.Count,
             DefectSent, DefectPending = ToDefect.Count, EarlyVerified, EarlyDefect, BasisMoves, SquareCaptures, SquareAccepted,
             BandBatches, BandBlocked, BandResident, BandBudget, Recorded,
             ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource, DivertedSquares,
@@ -229,11 +231,11 @@ internal static unsafe partial class RankGpu
             if (journal.Independent)
             {
                 journal.Profile.Feedback48 += fresh.Count(x => x.Data.Length == 48 * Width);
-                KeepSquareReturns(fresh, journal.Profile, x =>
+                KeepIndependentReturns(fresh, journal.Profile, x =>
                 {
                     ObserveBinary(-1, Unpack(x), false, journal);
-                    journal.ParentSample(x, "square48");
-                });
+                    journal.ParentSample(x, journal.ReturnKind);
+                }, journal.IsBlock);
             }
             var low = fresh.OrderBy(x => x.Data.Length).ThenByDescending(x => x.Changed).First();
             var far = fresh.MaxBy(x => x.Changed)!;
@@ -329,6 +331,7 @@ internal static unsafe partial class RankGpu
             int[]? representative = null;
             int[][] seeds;
             SquareStart[]? starts = null;
+            BlockStart[]? blocks = null;
             SquarePlan plan = default;
             string origin;
             var offer = diverse ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
@@ -355,12 +358,21 @@ internal static unsafe partial class RankGpu
             }
             else if (p == 2 && rank == 49 && visit % 3 == 1)
             {
-                origin = Square48.Count == 0 ? "Binary48" : "Square48";
-                int[][] bank = Square48.Count == 0 ? Binary48.Value : Square48.Select(Unpack).ToArray();
-                if (Square48.Count != 0) Square48Starts++;
+                bool block = Block48.Count > 0 && (Square48.Count == 0 || Binary48Starts % 2 == 0);
+                var parents = block ? Block48 : Square48;
+                origin = block ? "Block48" : parents.Count == 0 ? "Binary48" : "Square48";
+                int[][] bank = parents.Count == 0 ? Binary48.Value : parents.Select(Unpack).ToArray();
+                if (block) Block48Starts++;
+                else if (parents.Count != 0) Square48Starts++;
                 int size = Math.Min(count, Math.Min(bank.Length, 8));
-                seeds = Enumerable.Range(0, size).Select(i => bank[(int)((visit / 3 * size + i) % bank.Length)]).ToArray();
+                long pass = block ? Block48Starts - 1 : parents.Count > 0 ? Square48Starts - 1 : visit / 3;
+                seeds = Enumerable.Range(0, size).Select(i => bank[(int)((pass * size + i) % bank.Length)]).ToArray();
                 Binary48Starts++;
+            }
+            else if (route == 3 && BlockRows(visit) is > 0 and var rows &&
+                PrepareBlocks(rows, count, seed, out seeds, out blocks))
+            {
+                origin = BlockName(rows);
             }
             else if (visit % 3 != 0 && pool.Count > 0)
             {
@@ -387,7 +399,7 @@ internal static unsafe partial class RankGpu
                 if (p is 3 or 5 && rank == 48) pass *= 2;
                 seeds = Fresh(p, rank, count, pass, random);
             }
-            bool square = starts != null;
+            bool independent = starts != null || blocks != null;
             int n = seeds[0].Length / Width;
             int depth = source >= 0 ? Graph.SuggestedDepth(source)
                 : (visit % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
@@ -400,13 +412,13 @@ internal static unsafe partial class RankGpu
                 1 => Math.Max(n + 2, 54),
                 _ => Math.Max(n + 4, random.Next(58, 65))
             });
-            bool band = p == 2 && !square && n <= 51 && (rank == 47 ? visit % 2 == 1 : visit % 3 == 1);
-            if (square) limit = plan.Ceiling;
+            bool band = p == 2 && !independent && n <= 51 && (rank == 47 ? visit % 2 == 1 : visit % 3 == 1);
+            if (starts != null) limit = plan.Ceiling;
             else if (band) limit = 51;
             int flags = ProfileFlag | (band ? BandFlag : 0) | (plan.Delay ? DelayFlag : 0);
             if (!Sources.TryGetValue(origin, out var profile)) Sources[origin] = profile = new SourceStats();
             var journal = new Journal(this, seed, route, source, count, den, limit, descent, band, seeds,
-                origin, starts, plan.Delay, profile);
+                origin, starts, plan.Delay, profile, blocks);
             var minima = new byte[count];
             Array.Fill(minima, (byte)n);
             double priorMs = KernelMs;
@@ -560,13 +572,13 @@ internal static unsafe partial class RankGpu
                     {
                         // Retain one full-length continuation, preferring a
                         // lane that did not take any reinforcement branches.
-                        // Square lanes never branch. Prefer a chain witness
+                        // Independent lanes never branch. Prefer a chain witness
                         // when compaction has retained an eligible lane.
                         int selected = -1;
                         for (int slot = 0; slot < 32; slot++)
                         {
                             int lane = index[slot + 1];
-                            if (lane < 0 || !square && p == 2 && count > 1 && lane % 4 == 0) continue;
+                            if (lane < 0 || !independent && p == 2 && count > 1 && lane % 4 == 0) continue;
                             if (selected == -1) selected = slot;
                             if (starts == null) break;
                             var root = starts[lane % starts.Length];
@@ -587,9 +599,8 @@ internal static unsafe partial class RankGpu
                     if ((segment + 1) % interval == 0)
                         winner = Feedback(route, seeds, den, output, stats, index, continuations, source, observed, journal,
                             ((segment + 1) / interval) % 2 != 0, out guided);
-                    // Square lanes stay attached to the original root and
-                    // its exchange witnesses through the entire launch.
-                    if (p != 2 || square) winner = null;
+                    // Independent lanes retain their original construction.
+                    if (p != 2 || independent) winner = null;
                     if (catalogue != null && before != Hits.Count && segment + 1 < segments)
                         catalogue = Catalogue(representative);
                 }

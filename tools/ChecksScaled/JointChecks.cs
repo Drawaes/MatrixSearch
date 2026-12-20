@@ -62,7 +62,19 @@ internal static unsafe partial class RankGpu
         LiveScaled.Advance(lane,q,81);
         var w=lane.Failed.Single();
         RequireScaled(w.Additional.Length==2 && LiveScaled.VerifyObstruction(w,q),"three simultaneous witnesses");
+        var reordered=new LiveScaled.Obstruction(q,w.Data.ToArray(),w.Additional[0]){
+            Additional=[w.Additional[1],w.Rows]
+        };
+        for(int j=0;j<48;j++)
+            (reordered.Data[j],reordered.Data[j+48])=(reordered.Data[j+48],reordered.Data[j]);
+        RequireScaled(LiveScaled.VerifyObstruction(reordered,q) && LiveScaled.SameObstruction(w,reordered),
+            "gauge or ordering changed obstruction signature");
+        var archive=new LiveScaled.Lane{Failed=[w,w,w,w]};
+        LiveScaled.RememberFailure(archive,reordered);
+        RequireScaled(archive.Failed.Single()==reordered,"duplicate witness bundle retained");
         var singleton=w with {Additional=[]};
+        LiveScaled.RememberFailure(archive,singleton);
+        RequireScaled(archive.Failed.Count==2,"different obstruction bundles merged");
         var old=JsonSerializer.Deserialize<LiveScaled.Obstruction>(JsonSerializer.Serialize(new{w.Modulus,w.Data,w.Rows}))!;
         RequireScaled(old.Additional.Length==0 && LiveScaled.VerifyObstruction(old,q),"legacy witness");
         RequireScaled(LiveScaled.Combine(singleton,q,[w]).Additional.Length==2,"compatible reuse");
@@ -127,13 +139,31 @@ internal static unsafe partial class RankGpu
         RequireScaled(scaled.SelectIndex(0,3)==2 && scaled.SelectIndex(1,3)==0,"pending work not prioritized");
         var (proof,bonus)=LiveScaled.Collect(lane,64,8,EmptyBatch(),99);
         RequireScaled(proof!=null && Exact(proof) && bonus>=2 && lane.ProgressVisits==6,"progress bonus");
+        var budget=JsonSerializer.Deserialize<LiveAllocation>(
+            """{"Windows":100,"Targets":[18,10,23,10,2,27,10],"Credit":[0,0,0,0,0,0,17],"Rate":[0,0,0,0,0,0,2]}""")!;
+        RequireScaled(budget.Targets.SequenceEqual(new double[]{18,10,27,10,2,31,2}) &&
+            budget.Credit[6]==17,"legacy scaled allocation");
+        budget.Charge(6,20,30,reward);
+        RequireScaled(budget.Targets[6]==2,"shallow promotion");
+        budget.Charge(6,20,30,bonus);
+        budget=JsonSerializer.Deserialize<LiveAllocation>(JsonSerializer.Serialize(budget))!;
+        RequireScaled(budget.Targets[6]==10 && budget.ScaledUntilWindow==106,"lost promotion");
         RequireScaled(Enumerable.Range(0,6).Select(i=>scaled.SelectIndex(0,i)).SequenceEqual(new[]{0,1,2,2,2,2}),
             "exploration floor");
         for(int i=0;i<6;i++){
             LiveScaled.Enqueue(lane,SchoolScaled(8),16,8);
             var (_,again)=LiveScaled.Collect(lane,64,8,EmptyBatch(),42);
             RequireScaled(again==0 && lane.Breakthroughs==1,"repeated lift rewarded");
+            budget.Charge(6,8000,8000,again);
+            RequireScaled(budget.Targets[6]==(i<5?10:2),"promotion expiry");
         }
+        for(int i=0;i<6000;i++){
+            int engine=budget.Next(true);
+            RequireScaled(engine>0,"promoted walk");
+            budget.Charge(engine,10+engine,20+engine,engine==2?.5:0);
+        }
+        RequireScaled(budget.Targets[6]==2 && budget.Targets[2]>27 && budget.Targets[0]==0 &&
+            budget.Work.Skip(1).All(v=>v>0) && Math.Abs(budget.Targets.Sum()-100)<1e-8,"allocation floor");
         RequireScaled(lane.ProgressVisits==0 && scaled.SelectIndex(0,3)==0,"expired progress");
         lane.QLifts=1;
         lane.QAttempts=10;
@@ -146,7 +176,7 @@ internal static unsafe partial class RankGpu
         batch.Scores[0]=1;
         var (_,credit)=LiveScaled.Collect(record,64,8,batch,2);
         RequireScaled(credit==0 && record.FrontierRecords==1 && record.ProgressVisits==0,"near miss rewarded");
-        LiveScaled.RetainDepth(record,new(new byte[64*48],0,0,16));
+        LiveScaled.RetainDepth(record,new(new byte[64*48],0,0,16),8);
         RequireScaled(LiveScaled.SelectParent(record,0,8).Modulus==8,"completed parent blocked frontier");
         Console.WriteLine("Verified shallow retry, ceiling crossing, repeat suppression and exploration floor.");
     }
