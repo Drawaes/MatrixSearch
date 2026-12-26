@@ -86,7 +86,7 @@ internal static unsafe partial class RankGpu
 
         private static void TransitionControls()
         {
-            foreach (int p in new[] { 3, 5, 101 })
+            foreach (int p in new[] { 3, 5, 7, 101 })
                 for (int axis = 0; axis < 3; axis++) PlantedTransition(p, axis);
             var d = new LiveDefect();
             int[] seed = File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c => c - '0').ToArray();

@@ -7,7 +7,7 @@ internal static unsafe partial class RankGpu
     {
         private static void WindowControls()
         {
-            foreach (int p in new[] { 3, 5 })
+            foreach (int p in new[] { 3, 5, 7 })
             {
                 var reference = new byte[64 * Width];
                 int term = 0;

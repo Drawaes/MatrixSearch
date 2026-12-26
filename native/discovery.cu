@@ -123,7 +123,7 @@ extern "C" __declspec(dllexport) int defect_host_free(void *ptr){
 extern "C" __declspec(dllexport) int discover_defect3(int p,int rank,int count,
         const unsigned char *input,int *scores,float *kernelMs,float *uploadMs){
     if(count<1 || count>65536 || rank<2 || rank>48 || !input || !scores || !kernelMs || !uploadMs)return -1;
-    if(p!=3 && p!=5 && p!=101)return -3;
+    if(p!=3 && p!=5 && p!=7 && p!=101)return -3;
     int device;
     CHECK(cudaGetDevice(&device));
     auto &w=workspaces[device*2];
@@ -136,7 +136,7 @@ extern "C" __declspec(dllexport) int discover_defect3(int p,int rank,int count,
     int rc=w.start();if(rc)return rc;
     dim3 grid(count,3);
     #define DEFECT3(P) case P: defect<P,true><<<grid,256>>>((const unsigned char*)w.input.ptr,w.scores.ptr,rank);break
-    switch(p){DEFECT3(3);DEFECT3(5);DEFECT3(101);}
+    switch(p){DEFECT3(3);DEFECT3(5);DEFECT3(7);DEFECT3(101);}
     #undef DEFECT3
     rc=w.finish(kernelMs);if(rc)return rc;
     CHECK(cudaEventElapsedTime(uploadMs,w.upload,w.begin));
@@ -233,7 +233,7 @@ extern "C" __declspec(dllexport) int discover(int p,int rank,int limit,int steps
     CHECK(cudaMemcpy(w.input.ptr,input,forms*sizeof(Form),cudaMemcpyHostToDevice));
     int rc=w.start();if(rc)return rc;
     #define SCORE(P) case P: defect<P><<<count,256>>>((unsigned char*)w.input.ptr,w.scores.ptr,rank);break
-    switch(p){SCORE(3);SCORE(5);SCORE(101);default:return -3;}
+    switch(p){SCORE(3);SCORE(5);SCORE(7);SCORE(101);default:return -3;}
     rc=w.finish(ms);if(rc)return rc;
     CHECK(cudaMemcpy(stats,w.scores.ptr,size_t(count)*sizeof(int),cudaMemcpyDeviceToHost));
     return 0;

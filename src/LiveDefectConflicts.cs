@@ -150,7 +150,7 @@ internal static unsafe partial class RankGpu
         // error and votes for the one delta that also clears it.
         private static int Tighten(Span<byte> factors, Span<int> support, int n, ReadOnlySpan<int> required, int p)
         {
-            var inverse = Inverses[p == 3 ? 0 : 1];
+            var inverse = InverseFor(p);
             Span<int> votes = stackalloc int[16 * 5];
             Span<int> filled = stackalloc int[16];
             for (int step = 0; step < 4 && n > 0; step++)

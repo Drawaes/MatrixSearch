@@ -266,7 +266,7 @@ internal static unsafe partial class RankGpu
                 .Select(x => NormalizeProducts(x.Factors, p)).ToList();
             foreach (var item in samples.Where(x => x.Data.Length == 48 * Width).OrderByDescending(x => x.Changed))
             {
-                if (sent == 2 || ToDefect.Count >= 16 || ToDefect.Count(x => x.P == p) >= 8) break;
+                if (sent == 2 || ToDefect.Count >= 24 || ToDefect.Count(x => x.P == p) >= 8) break;
                 var f = NormalizeProducts(Unpack(item), p);
                 if (existing.Any(x => Changed(f, x) < 4)) continue;
                 Verify(f, p, 1);

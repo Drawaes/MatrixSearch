@@ -9,6 +9,10 @@ internal static unsafe partial class RankGpu
     private static partial int ScaledPopulation(sbyte* data,int* plan,int* result,int rank,int count,
         int templates,int cuts,int q,int sweeps,int seed,out float ms);
 
+    [LibraryImport("matrix_scaled",EntryPoint="scaled_population_coupled")]
+    private static partial int ScaledPopulationCoupled(sbyte* data,int* plan,int* result,int rank,int count,
+        int templates,int cuts,int q,int sweeps,int seed,out float ms,int coupled);
+
     // Work with integral factors of q*T. Never pass a zero-target identity
     // to the ordinary binary quotient or unscaled Hensel lifter.
     private sealed partial class LiveScaled
@@ -64,6 +68,9 @@ internal static unsafe partial class RankGpu
             public long CoupledReadbacks {get;set;}
             public long CoupledDeviceGains {get;set;}
             public int SeedImports {get;set;}
+            public int ReopenImports {get;set;}
+            public int ReopenHits {get;set;}
+            public int ReopenBest {get;set;}=4097;
             public int SeedWindows {get;set;}
             public int SeedBest {get;set;}=4097;
             public long CoupledGains {get;set;}
@@ -80,6 +87,7 @@ internal static unsafe partial class RankGpu
             retained=l.Deleted.Count,retainedBest=l.Deleted.Count==0?(int?)null:l.Deleted[0].Errors,
             pending=l.Pending.Count,l.Reused,l.Admissions,l.Coordinated,l.DigitRepairs,l.Obstructions,
             l.CoupledAttempts,l.CoupledTemplates,l.CoupledGains,l.CoupledReadbacks,l.CoupledDeviceGains,
+            l.ReopenImports,l.ReopenHits,reopenBest=l.ReopenBest==4097?(int?)null:l.ReopenBest,
             l.SeedImports,l.SeedWindows,seedBest=l.SeedBest==4097?(int?)null:l.SeedBest,
             l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts,
             l.DepthAdmissions,l.PrecisionStarts,l.Redistributed,l.Guided,l.GuidedRepairs,l.Retries,l.RetryWins,
@@ -212,7 +220,7 @@ internal static unsafe partial class RankGpu
             var batch=Prepare(lane,rank,idx,count,seed);
             float ms;
             fixed(sbyte* x=batch.Data)fixed(int* p=batch.Plan,s=batch.Scores){
-                int rc=ScaledPopulation(x,p,s,rank,count,batch.Templates,batch.Cuts,q,3,seed,out ms);
+                int rc=ScaledPopulationCoupled(x,p,s,rank,count,batch.Templates,batch.Cuts,q,3,seed,out ms,batch.CoupledIndex);
                 if(rc!=0)throw new InvalidOperationException($"Scaled CUDA error {rc}");
             }
             var (proof,reward)=Collect(lane,rank,q,batch,seed);

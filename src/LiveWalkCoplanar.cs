@@ -70,7 +70,7 @@ internal static unsafe partial class RankGpu
         private void ShadowWalk(int[] f, Random random, int[] buffer, int steps, Action<int[]>? check = null)
         {
             int changes = 0;
-            int ceiling = steps < 64 ? 54 : random.Next(4) switch { 0 => 49, 1 => 50, _ => 54 };
+            int ceiling = steps < 64 ? 50 : random.Next(4) switch { 0 => 49, 1 => 50, _ => 54 };
             ulong used = 0;
             bool above = f.Length > 48*Width;
             for (int step = 0; step < steps && f.Length >= 48*Width; step++)
@@ -81,8 +81,8 @@ internal static unsafe partial class RankGpu
                     g = ShadowCollapse(f, (axis+h)%3, buffer);
                 int old = f.Length;
                 if (g != null) f = g;
-                else if (old < ceiling*Width && (step < 6 || random.Next(4) == 0) &&
-                         Coplanar(f, random, used) is { } bridge)
+                else if (old < ceiling*Width && step < steps - 4 && (step < 2 || random.Next(4) == 0) &&
+                         Coplanar(f, random, step == 0 || random.Next(4) == 0 ? used : 0) is { } bridge)
                 {
                     for (int i = 0; i < old; i += Width)
                         if (!bridge.AsSpan(i,Width).SequenceEqual(f.AsSpan(i,Width))) used |= 1UL<<(i/Width);
@@ -90,8 +90,8 @@ internal static unsafe partial class RankGpu
                     f = bridge;
                     ShadowBridges++;
                 }
-                else if (ShadowShear(f, random, cancel: steps >= 64 && random.Next(4) != 0)) ShadowShears++;
-                else if ((step == 0 && old < 64*Width) || (steps >= 64 && old < ceiling*Width))
+                else if (ShadowShear(f, random, cancel: step >= steps - 4 || random.Next(4) != 0)) ShadowShears++;
+                else if ((step == 0 && old < 64*Width) || (steps >= 64 && step < steps - 4 && old < ceiling*Width))
                 {
                     f = ShadowSplit(f, random);
                     ShadowSplits++;

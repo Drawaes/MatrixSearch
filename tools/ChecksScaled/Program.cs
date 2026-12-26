@@ -111,14 +111,14 @@ internal static unsafe partial class RankGpu
                 merit==precision[t],"residual mismatch");
         }
         Array.Fill(b.Scores,4097);
-        for(int g=0;g<11;g++){
+        for(int g=0;g<12;g++){
             int lo=g<6?g*b.Cuts/6:b.Cuts+(g-6)*(count-b.Cuts)/2;
             int hi=g<6?(g+1)*b.Cuts/6:b.Cuts+(g-5)*(count-b.Cuts)/2;
             if(g>=8){lo=0;hi=b.Cuts;}
             if(lo==hi)continue;
-            bool precise=g>=8 || (g<6 && g%2==1);
+            bool precise=g is >=8 and <11 || (g<6 && g%2==1);
             int winner=Enumerable.Range(lo,hi-lo)
-                .Where(i=>g<8 || depth[b.Plan[i]]==(2<<(g-8)))
+                .Where(i=>g==11?b.Plan[i]==b.CoupledIndex:g<8 || depth[b.Plan[i]]==(2<<(g-8)))
                 .DefaultIfEmpty(-1).MinBy(i=>i<0?long.MaxValue:precise?precision[b.Plan[i]]:scores[b.Plan[i]]);
             if(winner<0)continue;
             b.Scores[winner]=scores[b.Plan[winner]];
@@ -188,7 +188,7 @@ internal static unsafe partial class RankGpu
                 sl.Turns++;
             }
             double elapsed=watch.Elapsed.TotalMilliseconds/runs;
-            Console.WriteLine($"q={2<<idx} 1024 proposals mean preparation {elapsed:F3} ms, templates {templates/runs}, upload {templates/runs*47*48+4096} bytes, normal readback {11*(64*48+8)} bytes");
+            Console.WriteLine($"q={2<<idx} 1024 proposals mean preparation {elapsed:F3} ms, templates {templates/runs}, upload {templates/runs*47*48+4096} bytes, normal readback {12*(64*48+8)} bytes");
         }
     }
 
@@ -215,8 +215,8 @@ internal static unsafe partial class RankGpu
 
     private static void Main(string[] args)
     {
-        if(args is ["--coupled",var path]){
-            ReplayCoupled(path);
+        if(args is ["--coupled" or "--shortlist",var path]){
+            ReplayCoupled(path,args[0]=="--shortlist");
             return;
         }
         foreach(int q in new[]{2,4,8}){
@@ -235,6 +235,12 @@ internal static unsafe partial class RankGpu
             lane=JsonSerializer.Deserialize<LiveScaled.Lane>(JsonSerializer.Serialize(lane))!;
             LiveScaled.ImportLift(lane,q);
             LiveScaled.ImportLift(lane,q);
+            LiveScaled.ImportLift(lane,q);
+            Console.WriteLine($"q={q} reopened={lane.ReopenHits}/{lane.ReopenImports} best={lane.ReopenBest}");
+            RequireScaled(lane.ReopenImports==2 && lane.ReopenHits==2 && lane.Pending.Count==6 &&
+                lane.Pending.All(node=>LiveScaled.Residual(node.X,q,node.Modulus).All(v=>v==0)) &&
+                lane.Pending[0].X.Zip(lane.Pending[2].X).Any(z=>(z.First-z.Second)%q!=0) &&
+                lane.Pending[3].X.Zip(lane.Pending[5].X).Any(z=>(z.First-z.Second)%q!=0),"lower digit replay");
             RequireScaled(lane.SeedImports==2 && lane.SeedWindows is >=48 and <=288 && lane.SeedBest<132 && lane.Pending.Count>=2 &&
                 lane.HighestModulus==4*q && lane.Breakthroughs==0 && lane.Liftable==0,"seed checkpoint");
             for(int i=0;i<12 && lane.Pending.Count>0;i++){

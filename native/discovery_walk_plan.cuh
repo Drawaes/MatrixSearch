@@ -43,9 +43,11 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
     // Reserve room for catalogue growth without relocating the live states.
     size_t bytes=((size_t(count)*2+32)*192+64*64*3+capture)*sizeof(Form)+
         count*record+(indices+6+eventWords+traceWords)*sizeof(int)+size_t(rows)*48*sizeof(uint64_t);
-    // Odd fields only. Preserve the binary replay protocol. Pad the last
-    // chunk so each warp has private scratch for its entire probe.
-    size_t slots=metrics && p>=3 ? (count<1024?count:count>=16384?4096:((count+4095)/4096)*1024) : 0;
+    // A probe may occur in every warp during the segment. Reuse private
+    // scratch only across serial kernel launches, including partial tails.
+    int chunk=metrics && p>=3?4096:16384;
+    size_t slots=metrics && p>=3 ? std::min(chunk,count) : 0;
+    constexpr int shifts[]={12,7,6,8}; // legacy, 128, 64, 256
     size_t wideOffset=bytes;
     bytes+=slots*wideBytes;
     if(bytes>w.capacity){
@@ -78,12 +80,13 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
         events?detail:nullptr,early?snapshots:nullptr,
         trace?reinterpret_cast<unsigned*>(detail+eventWords):nullptr,
         (flags&4)?detail+34+rows+count:nullptr,
-        slots?reinterpret_cast<unsigned char*>(w.data)+wideOffset:nullptr,logical+1};
+        slots?reinterpret_cast<unsigned char*>(w.data)+wideOffset:nullptr,
+        shifts[(flags>>3)&3],flags&32,logical+1};
     if(!w.begin)PLAN_CHECK(cudaEventCreate(&w.begin));
     if(!w.end)PLAN_CHECK(cudaEventCreate(&w.end));
     PLAN_CHECK(cudaEventRecord(w.begin));
-    for(int first=0;first<count;first+=16384){
-        int stop=first+16384<count?first+16384:count;
+    for(int first=0;first<count;first+=chunk){
+        int stop=first+chunk<count?first+chunk:count;
         #define PLANNED(P) case P: walk<P><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);break
         if(flags&1)walk<2,true><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);
         else if(flags&2)walk<2,false,true><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);
@@ -138,6 +141,7 @@ extern "C" __declspec(dllexport) int discover_walk_circuits(int p,int rank,int l
 // The band argument is a bit mask. Bit 0 selects the original 51 band,
 // bit 1 delays binary pair reductions and bit 2 opts into three extra
 // event words: 49 -> 48, >49 -> 48, and steps under the delay policy.
+// Bits 3-4 select the wide period (4096,128,64,256). Bit 5 enables F7 basis moves.
 // Existing 0/1 calls retain identical buffer sizes and move semantics.
 // Positions use (one-based local step << 16) | zero-based walk ID.
 // Optional replay runs one original walk in isolated buffers. Each trace
@@ -147,7 +151,7 @@ extern "C" __declspec(dllexport) int discover_walk_capture(int p,int rank,int li
         int *index,const uint64_t *known,int rows,int offset,int descent,unsigned *metrics,
         int band,int logical,int *events,Form *early,unsigned *trace){
     if(!metrics || !events || steps<1 || steps>1024 || offset>65536-steps ||
-       (band&~7) || ((band&3)==3) ||
+       (band&~63) || ((band&24) && p<3) || ((band&32) && p!=7) || ((band&3)==3) ||
        ((band&1) && (p!=2 || rank<47 || limit!=51)) ||
        ((band&2) && (p!=2 || rank<47 || limit<53 || limit>55)) ||
        logical< -1 || logical>65535 || (logical>=0 && (count!=1 || seeds!=1 || mode==Reinforce)) ||

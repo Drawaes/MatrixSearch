@@ -67,6 +67,7 @@ struct WalkPlan {
     unsigned *trace;
     int *profile; // Opt-in counts of drops to 48 and delayed steps.
     unsigned char *wide;
+    int wideShift,sevenBasis;
     int tag; // One plus the original walk ID during single-walk replay.
 };
 
@@ -185,7 +186,8 @@ template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form
     for(int step=baseStep;step<steps && step-baseStep<1024 && !st.hit && n>=2*stride;step++){
         elapsed=step+1;
         int global=plan.offset+step;
-        [[maybe_unused]] bool probe=plan.scratch && ((global+logical)&511)==0 && n>=3;
+        bool wideNow=plan.wide && ((global+logical)&((1<<plan.wideShift)-1))==0;
+        [[maybe_unused]] bool probe=plan.scratch && (wideNow || ((global+logical)&511)==0) && n>=3;
         int before=n;
         [[maybe_unused]] uint64_t left=0,right=0;
         if constexpr(Band){
@@ -202,14 +204,12 @@ template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form
         unsigned move=0;
         if constexpr(P>=2){
             if(probe){
-                int pass=global>>9;
+                int pass=global>>(wideNow && plan.wideShift<9?plan.wideShift:9);
                 if(!lane)atomicAdd(plan.metrics,1u);
                 freeAxis=(logical+pass+int(global==0?random%3:0))%3;
                 int start=(logical/3+pass*13)%n;
-                // At most one of four IDs spaced 1024 apart can probe wide
-                // during a <=1024-step launch. The next chunk runs serially.
-                if(plan.wide && ((global+logical)&4095)==0){
-                    int slot=((id-firstId)/4096)*1024+(id-firstId)%1024;
+                if(wideNow){
+                    int slot=id-firstId;
                     collapsed=circuit<P,true>(s,n,lane,freeAxis,start,false,
                         plan.wide+slot*wideBytes,weight);
                 }else collapsed=circuit<P>(s,n,lane,freeAxis,start,pass&1,
@@ -220,8 +220,8 @@ template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form
         // A quarter of the lanes take one exact basis move on an
         // early 48-product state. Others keep the ordinary flip path.
         bool rebase=false;
-        if constexpr(P==3 || P==5){
-            rebase=plan.events && !collapsed && n==48 && (logical&3)==0 && (global&1023)==0;
+        if constexpr(P==3 || P==5 || P==7){
+            rebase=plan.events && (P!=7 || plan.sevenBasis) && !collapsed && n==48 && (logical&3)==0 && (global&1023)==0;
             if(rebase){
                 move=basisMove<P>(s,lane,rng);
                 if(!lane)atomicAdd(plan.events,1);

@@ -169,13 +169,14 @@ extern "C" __declspec(dllexport) int scaled_repair(signed char* data,int* result
 
 
 // Six deletion strata alternate objectives. Two ordinary winners and
-// one survivor at each achieved depth complete the shortlist. The public
+// one survivor at each achieved depth are joined by a reserved
+// coupled-template winner. The public
 // score remains the exact failure count. A zero triggers full readback.
 namespace {
-constexpr int winnerCount=11;
+constexpr int winnerCount=12;
 struct Winner { int index,score; signed char x[64*48]; };
 
-__global__ void gather(const signed char* batch,const int* scores,const unsigned long long* merit,Winner* out,int n,int cuts,int count){
+__global__ void gather(const signed char* batch,const int* scores,const unsigned long long* merit,Winner* out,const int* plan,int coupled,int n,int cuts,int count){
     int i=blockIdx.x,t=threadIdx.x;
     int from=i<6?i*cuts/6:cuts+(i-6)*(count-cuts)/2;
     int to=i<6?(i+1)*cuts/6:cuts+(i-5)*(count-cuts)/2;
@@ -185,7 +186,10 @@ __global__ void gather(const signed char* batch,const int* scores,const unsigned
     for(int j=from+t;j<to;j+=128){
         if(scores[j]==4097)continue;
         unsigned long long quality=merit[j];
-        if(i>=8){
+        if(i==11){
+            if(plan[j]!=coupled)continue;
+            quality=scores[j];
+        }else if(i>=8){
             int depth=(quality>>26)?2:(quality>>13)?4:quality?8:16;
             if(depth!=(2<<(i-8)))continue;
         }else if(i>=6 || !(i&1))quality=scores[j];
@@ -207,9 +211,9 @@ __global__ void gather(const signed char* batch,const int* scores,const unsigned
 }
 }
 
-extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* plan,int* result,
-    int rank,int count,int templates,int cuts,int q,int sweeps,int seed,float* ms){
-    if(!data||!plan||!result||!ms||rank<2||rank>64||count<1||count>4096||templates<1||templates>count||
+extern "C" __declspec(dllexport) int scaled_population_coupled(signed char* data,int* plan,int* result,
+    int rank,int count,int templates,int cuts,int q,int sweeps,int seed,float* ms,int coupled){
+    if(coupled < -1 || coupled>=templates || !data||!plan||!result||!ms||rank<2||rank>64||count<1||count>4096||templates<1||templates>count||
        cuts<0||cuts>count||(q!=2&&q!=4&&q!=8)||sweeps<0||sweeps>16||seed<0)return int(cudaErrorInvalidValue);
     for(int i=0;i<count;i++)if(plan[i]<0||plan[i]>=templates)return int(cudaErrorInvalidValue);
     static std::mutex gate;
@@ -236,7 +240,7 @@ extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* pl
     CHECK(cudaEventRecord(start,stream));
     repair<true><<<count,512,0,stream>>>(buffer,scores,rank,q,sweeps,seed%rank,input,indices,cuts,seed,merit);
     CHECK(cudaGetLastError());
-    gather<<<winnerCount,128,0,stream>>>(buffer,scores,merit,selected,n,cuts,count);
+    gather<<<winnerCount,128,0,stream>>>(buffer,scores,merit,selected,indices,coupled,n,cuts,count);
     CHECK(cudaGetLastError());
     CHECK(cudaEventRecord(end,stream));
     CHECK(cudaMemcpyAsync(host,selected,winnerCount*sizeof(Winner),cudaMemcpyDeviceToHost,stream));
@@ -254,4 +258,9 @@ extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* pl
         std::memcpy(data+host[i].index*n,host[i].x,n);
     }
     return 0;
+}
+
+extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* plan,int* result,
+    int rank,int count,int templates,int cuts,int q,int sweeps,int seed,float* ms){
+    return scaled_population_coupled(data,plan,result,rank,count,templates,cuts,q,sweeps,seed,ms,-1);
 }

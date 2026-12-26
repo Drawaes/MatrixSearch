@@ -94,7 +94,7 @@ internal static unsafe partial class RankGpu
 
             Span<int> basis = stackalloc int[6 * 7], pivots = stackalloc int[6];
             int rank = 0, minimum = 1;
-            int[] inv = Inverses[p == 3 ? 0 : p == 5 ? 1 : 2];
+            int[] inv = InverseFor(p);
             // Interpolate the sampled error first, then other affected errors,
             // then zero constraints in a random cyclic order.
             int start = rng.Next(length);

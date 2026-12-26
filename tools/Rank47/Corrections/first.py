@@ -75,6 +75,62 @@ def common_kernel(rows, omit):
     return directions
 
 
+# The second pair of each group uses a difference for its first entry.
+PAIRS = ((8, 77), (41, 99), (13, 71), (33, 101), (14, 74), (35, 97))
+COMMON = {41: 69, 33: 72, 35: 75}
+
+
+def family(mask):
+    check(0 <= mask < 64, "Invalid pair mask")
+    groups = sum(bool(mask & (3 << i)) for i in (0, 2, 4))
+    return 102-groups, 2*mask.bit_count()+groups
+
+
+def verify_families(data):
+    """Certify the block decomposition before using pair supports as strata."""
+    _, omit, keep, rows = data
+    check(common_kernel(rows, omit) == [{a: 1, b: 1} for a, b in COMMON.items()],
+          "Unexpected common directions")
+    active = sorted(set(omit)-set(COMMON.values()))
+    check(active == sorted(sum(PAIRS, ())), "Unexpected effective coordinates")
+    parts = {k: [{} for _ in rows] for k in active}
+    for h, row in enumerate(rows):
+        for i, j, v in row:
+            if omit[i] in parts:
+                add(parts[omit[i]][h], keep[j], v)
+
+    def rank(vectors, units=False):
+        span = Elimination()
+        for vector in vectors:
+            if units:
+                rem, _ = span.reduce(vector)
+                check(rem and abs(rem[min(rem)]) == 1, "Nonunit block pivot")
+            span.insert(vector)
+        return len(span.pivots)
+
+    used, forms = set(), []
+    for g in (0, 2, 4):
+        group = PAIRS[g:g+2]
+        indices = [h for h in range(24) if any(parts[k][h] for pair in group for k in pair)]
+        check(len(indices) == 8 and used.isdisjoint(indices), "Overlapping blocks")
+        used.update(indices)
+        scalar = [h for h in indices if rank(parts[k][h] for k in active) == 1]
+        shared = [parts[k][h] for h in scalar for k in active if parts[k][h]]
+        check(len(scalar) == 4 and rank(shared) == 1, "Missing common scalar")
+        j = min(shared[0])
+        weights = [{k: parts[k][h][j] for k in active if parts[k][h]} for h in scalar]
+        check(rank(weights, True) == 4, "Singular scalar equations")
+        forms.append(shared[0])
+        for pair in group:
+            rest = [h for h in indices if h not in scalar and any(parts[k][h] for k in pair)]
+            check(len(rest) == 2 and all(not parts[k][h] for k in active if k not in pair for h in rest),
+                  "Unexpected matrix equations")
+            forms.extend(parts[k][h] for k in pair for h in rest)
+    check(rank(forms, True) == 27, "Dependent block forms")
+    dims = [family(mask)[0] for mask in range(64)]
+    check([dims.count(d) for d in range(102, 98, -1)] == [1, 9, 27, 27], "Invalid family counts")
+
+
 def compatible(model, matrix, kernel, expanded=False):
     """Return Y directions and the induced linear/quadratic changes to W,D."""
     extra, omit, keep, equations = bilinear(model, matrix)
@@ -109,6 +165,8 @@ def compatible(model, matrix, kernel, expanded=False):
 if __name__ == "__main__":
     model = read()
     matrices = system(model["X"] + model["M"])
+    verify_families(bilinear(model, matrices[0]))
+    print("Verified 64 pair supports and 27 independent forms.")
     compatible(model, *matrices)
     compatible(model, *matrices, expanded=True)
     print("36 coordinates, 24 independent quadratics, 110 monomials.")

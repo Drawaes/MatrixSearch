@@ -96,14 +96,25 @@ internal static unsafe partial class RankGpu
         }
 
         private Population[] pools =
-            [new(3, 47), new(3, 46), new(5, 47), new(5, 46), new(101, 47), new(101, 46)];
+            [new(3, 47), new(3, 46), new(5, 47), new(5, 46), new(101, 47), new(101, 46), new(7, 47), new(7, 46)];
 
         // The checkpoint serializer sees only complete batches. Normal
         // scheduling reads kernel time without waiting for the CPU selector.
         public Population[] Pools
         {
             get { lock (gate) { FinishSelection(); return pools; } }
-            set { lock (gate) { FinishSelection(); Discard(); completed.Clear(); pools = value; } }
+            set
+            {
+                lock (gate)
+                {
+                    FinishSelection();
+                    Discard();
+                    completed.Clear();
+                    // Old checkpoints have six populations. Generate() cold starts
+                    // missing banks on demand, including already seeded campaigns.
+                    pools = value.Any(s => s.P == 7) ? value : [.. value, new(7, 47), new(7, 46)];
+                }
+            }
         }
 
         [System.Text.Json.Serialization.JsonIgnore]
@@ -113,7 +124,7 @@ internal static unsafe partial class RankGpu
 
         private Population Pool(int p, int rank)
         {
-            if (p is not (3 or 5 or 101)) throw new ArgumentOutOfRangeException(nameof(p));
+            if (p is not (3 or 5 or 7 or 101)) throw new ArgumentOutOfRangeException(nameof(p));
             if (rank is not (46 or 47)) throw new ArgumentOutOfRangeException(nameof(rank));
             var pool = pools.Single(s => s.P == p && s.Rank == rank);
             if (selecting?.Pool == pool) FinishSelection();
@@ -243,7 +254,7 @@ internal static unsafe partial class RankGpu
             Span<int> rows = stackalloc int[4096];
             Span<int> pivots = stackalloc int[256];
             Span<int> columns = stackalloc int[256];
-            int[] inverse = Inverses[p == 3 ? 0 : p == 5 ? 1 : 2];
+            int[] inverse = InverseFor(p);
             for (int a = 0; a < 3; a++)
             {
                 rows[..(16 * stride)].Clear();

@@ -76,7 +76,7 @@ internal static unsafe partial class RankGpu
             {
                 for (int j = 0; j < 2; j++)
                 {
-                    // Six consecutive steps, first prepared synchronously.
+                    // One step per pool, first prepared synchronously.
                     // Alternate mode order and discard the first warmup burst.
                     int mode = (j + round) % 2;
                     var d = target[mode];
@@ -84,7 +84,7 @@ internal static unsafe partial class RankGpu
                     for (int i = 0; i < d.pools.Length; i++)
                     {
                         var s = d.pools[i];
-                        int seed = 1303 + 6 * round + i;
+                        int seed = 1303 + d.pools.Length * round + i;
                         void Next()
                         {
                             if (i + 1 == d.pools.Length) return;
@@ -111,10 +111,10 @@ internal static unsafe partial class RankGpu
                 bursts[mode].Sort();
                 int mid = bursts[mode].Count / 2;
                 double median = (bursts[mode][mid - 1] + bursts[mode][mid]) / 2;
-                Console.WriteLine($"GPU 8192 asyncSelect={mode} median six-step burst={median:F3} ms " +
+                Console.WriteLine($"GPU 8192 asyncSelect={mode} median burst={median:F3} ms " +
                     $"mean={bursts[mode].Average():F3} ms total kernel with warmup={d.KernelMs:F3} ms");
                 Console.WriteLine(JsonSerializer.Serialize(d.PipelineSummary()));
-                Require(d.consumed == rounds * 5 && d.synchronous == rounds && d.failures == 0,
+                Require(d.consumed == rounds * (d.pools.Length - 1) && d.synchronous == rounds && d.failures == 0,
                     "GPU prefetch counts");
                 foreach (var s in d.Pools)
                 {
@@ -168,9 +168,9 @@ internal static unsafe partial class RankGpu
                 oracle.ReferenceStep(s.P, s.Rank, 120 + i, count);
                 SameState(oracle, d, "double buffer selection");
             }
-            Require(d.samePoolSkips == 6 && d.scheduled == 6 && d.consumed == 6 && d.discarded == 0,
+            Require(d.samePoolSkips == d.Pools.Length && d.scheduled == d.Pools.Length && d.consumed == d.Pools.Length && d.discarded == 0,
                 "same pool should not displace a valid prediction");
-            Console.WriteLine("BeforeScore protected factors and hashes through six buffer handoffs.");
+            Console.WriteLine("BeforeScore protected factors and hashes through all buffer handoffs.");
         }
         private static void CheckSelection(LiveDefect populated)
         {
@@ -236,7 +236,7 @@ internal static unsafe partial class RankGpu
             // without adding a rank-48 production pool.
             using var file = JsonDocument.Parse(File.ReadAllText("src/RankOrbitSeeds.json"));
             var dyadic = file.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!;
-            foreach (int p in new[] { 3, 5, 101 })
+            foreach (int p in new[] { 3, 5, 7, 101 })
             {
                 int inv = Reciprocal(16 % p, p);
                 var x = dyadic.Select(v => Mod(v * inv, p)).ToArray();
@@ -253,6 +253,16 @@ internal static unsafe partial class RankGpu
         private static void PipelineControls(LiveDefect populated)
         {
             CheckSelection(populated);
+            var legacy = new LiveDefect { Pools = populated.Pools.Where(s => s.P != 7).ToArray() };
+            var migrated = Clone(legacy);
+            var ledger = new LiveAllocation { Nontrivial = [1, 2, 3, 4, 5, 6] };
+            foreach (int rank in new[] { 47, 46 })
+            {
+                migrated.CpuStep(7, rank, 908 + rank, 48);
+                ledger.Measure(migrated.Pool(7, rank));
+            }
+            Require(migrated.Pools.Length == 8 && ledger.Nontrivial.Length == 8 &&
+                ledger.Nontrivial[4] == 5 && ledger.Nontrivial[5] == 6, "legacy F7 migration");
             BufferHandoff(populated);
             const int count = 48;
             var d = Clone(populated);
@@ -282,8 +292,8 @@ internal static unsafe partial class RankGpu
                 SameState(oracle, d, "second step or duplicate credit");
                 Require(s.Pending.Count == 0, "late seed not consumed");
             }
-            Require(d.scheduled == 6 && d.consumed == 6 && d.ready == 6 && d.synchronous == 6, "hit counters");
-            Console.WriteLine("Six pools matched direct generation and selection including all counters and late seeds.");
+            Require(d.scheduled == d.Pools.Length && d.consumed == d.Pools.Length && d.ready == d.Pools.Length && d.synchronous == d.Pools.Length, "hit counters");
+            Console.WriteLine("All pools matched direct generation and selection including all counters and late seeds.");
 
             d = new LiveDefect();
             oracle = new LiveDefect();

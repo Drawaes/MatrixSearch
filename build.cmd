@@ -15,6 +15,8 @@ nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\M
 if errorlevel 1 exit /b 1
 nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64" -O3 -std=c++17 -arch=sm_120 --shared -Xcompiler /MD native\scaled.cu -o bin\Release\net10.0\matrix_scaled.dll
 if errorlevel 1 exit /b 1
+nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64" -O3 -std=c++17 -arch=sm_120 --shared -Xcompiler /MD native\field.cu -o bin\Release\net10.0\matrix_field.dll
+if errorlevel 1 exit /b 1
 nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64" -O3 -std=c++17 -arch=sm_120 --shared -Xcompiler /MD native\complex_varpro.cu -o bin\Release\net10.0\matrix_complex.dll
 if errorlevel 1 exit /b 1
 nvcc -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64" -O3 -std=c++17 -arch=sm_120 --shared -Xcompiler /MD native\discovery.cu native\discovery_polish.cu -o bin\Release\net10.0\matrix_discovery.dll

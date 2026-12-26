@@ -65,7 +65,7 @@ internal static unsafe partial class RankGpu
                 int bytes = count * s.Rank * Width;
                 var pageable = d.foreground.Input[..bytes].ToArray();
                 Rotate(pageable, expanded, s.Rank, count);
-                LegacyScore(previous, s.P, s.Rank, count, expanded, expected);
+                LegacyScore(s.P == 7 ? 0 : previous, s.P, s.Rank, count, expanded, expected);
                 LegacyScore(0, s.P, s.Rank, count, expanded, actual);
                 Require(expected.SequenceEqual(actual), "legacy ABI changed");
                 d.ScoreDevice(s, count);
@@ -93,7 +93,7 @@ internal static unsafe partial class RankGpu
                     int test = (mode + k) % 3;
                     long start = Stopwatch.GetTimestamp();
                     float ms;
-                    if (test == 0) ms = LegacyScore(previous, s.P, s.Rank, count, expanded, actual);
+                    if (test == 0) ms = LegacyScore(s.P == 7 ? 0 : previous, s.P, s.Rank, count, expanded, actual);
                     else if (test == 1)
                     {
                         fixed (byte* x = pageable)
@@ -106,13 +106,13 @@ internal static unsafe partial class RankGpu
                     Require(expected.SequenceEqual(test == 2 ? d.scores : actual), "reused workspace mismatch");
                 }
             }
-            Require(d.pinnedBatches == 36 && d.pageableBatches == 0, "pinned pages unavailable");
-            Require(d.uploadBytes == (long)count * 48 * (46 + 47) * 18, "upload accounting");
-            Console.WriteLine($"CPU subset and all {6 * 3 * count} native scores matched, prior DLL={previous != 0}.");
-            static double Median(List<double> v) => (v.Order().ElementAt(14) + v.Order().ElementAt(15)) / 2;
+            Require(d.pinnedBatches == 6 * d.pools.Length && d.pageableBatches == 0, "pinned pages unavailable");
+            Require(d.uploadBytes == (long)count * 48 * (46 + 47) * 3 * d.pools.Length, "upload accounting");
+            Console.WriteLine($"CPU subset and all {d.pools.Length * 3 * count} native scores matched, prior DLL={previous != 0}.");
+            static double Median(List<double> v) => (v.Order().ElementAt(v.Count/2 - 1) + v.Order().ElementAt(v.Count/2)) / 2;
             for (int i = 0; i < 3; i++)
                 Console.WriteLine($"{new[] { "legacy expanded", "single pageable", "single pinned" }[i]} " +
-                    $"median of 30, wall {Median(times[i]):F3} ms, kernel {Median(kernels[i]):F3} ms");
+                    $"median of {times[i].Count}, wall {Median(times[i]):F3} ms, kernel {Median(kernels[i]):F3} ms");
             CheckDeviceCompletions(previous, count);
         }
 
@@ -125,7 +125,7 @@ internal static unsafe partial class RankGpu
             var expanded = new byte[3 * raw.Length];
             var expected = new int[3 * count];
             var actual = new int[3 * count];
-            foreach (int p in new[] { 3, 5, 101 })
+            foreach (int p in new[] { 3, 5, 7, 101 })
             {
                 int inv = Reciprocal(16 % p, p);
                 var seed = dyadic.Select(v => (byte)Mod(v * inv, p)).ToArray();
@@ -148,7 +148,7 @@ internal static unsafe partial class RankGpu
                     }
                 }
                 Rotate(raw, expanded, rank, count);
-                LegacyScore(previous, p, rank, count, expanded, expected);
+                LegacyScore(p == 7 ? 0 : previous, p, rank, count, expanded, expected);
                 fixed (byte* x = raw)
                 fixed (int* z = actual)
                     Require(DiscoverDefect3(p, rank, count, x, z, out _, out _) == 0, "rank 48 launch");

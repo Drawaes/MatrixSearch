@@ -1,5 +1,25 @@
 internal static unsafe partial class RankGpu
 {
+    private static int FieldDimension(IEnumerable<int[]> rows,int p)
+    {
+        var basis = new SortedDictionary<int,int[]>();
+        foreach (var row in rows)
+        {
+            foreach (var (i, pivot) in basis)
+            {
+                int scale = row[i];
+                if (scale == 0) continue;
+                for (int j = i; j < row.Length; j++) row[j] = Mod(row[j]-pivot[j]*scale,p);
+            }
+            int h = Array.FindIndex(row,v => v != 0);
+            if (h < 0) continue;
+            int inv = Reciprocal(row[h],p);
+            for (int j = h; j < row.Length; j++) row[j] = row[j]*inv%p;
+            basis.Add(h,row);
+        }
+        return basis.Count;
+    }
+
     private static void ReplayField(string input)
     {
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(input));
@@ -8,7 +28,27 @@ internal static unsafe partial class RankGpu
         int[] f = root.GetProperty("factors").EnumerateArray().Select(x => x.GetInt32()).ToArray();
         if (p is not (7 or 11 or 13) || f.Length != 47*Width || !HasProducts(f) ||
             f.Any(v => v < 0 || v >= p)) throw new InvalidDataException("Invalid field factors");
-        int errors = FieldResidual(f,p).Count(v => v != 0);
+        var residual = FieldResidual(f,p);
+        int errors = residual.Count(v => v != 0);
+        if (root.TryGetProperty("spans",out var spans))
+        {
+            var terms = f.Chunk(Width).ToArray();
+            int missed = FieldResidual(new int[f.Length],p).Zip(residual).Count(x => x.First != 0 && x.Second != 0);
+            if (missed != root.GetProperty("missed").GetInt32() || errors-missed != root.GetProperty("extra").GetInt32())
+                throw new InvalidDataException("Field support mismatch");
+            for (int a = 0; a < 3; a++)
+            {
+                var cols = terms.Select(t => t.AsSpan(16*a,16).ToArray());
+                var pairs = terms.Select(t => Enumerable.Range(0,256).Select(h =>
+                    t[16*((a+1)%3)+h/16]*t[16*((a+2)%3)+h%16]%p).ToArray());
+                var unfold = Enumerable.Range(0,16).Select(i => Enumerable.Range(0,256).Select(h =>
+                    residual[SliceIndex(a,i,h/16,h%16)]).ToArray());
+                if (FieldDimension(cols,p) != spans[a].GetInt32() ||
+                    FieldDimension(pairs,p) != root.GetProperty("paired")[a].GetInt32() ||
+                    FieldDimension(unfold,p) != root.GetProperty("residualRanks")[a].GetInt32())
+                    throw new InvalidDataException("Field rank mismatch");
+            }
+        }
         if (errors != root.GetProperty("errors").GetInt32()) throw new InvalidDataException("Field score mismatch");
         Console.WriteLine($"p={p} errors={errors}");
         if (errors != 0) return;
@@ -98,14 +138,26 @@ internal static unsafe partial class RankGpu
             }
             var source = ProjectShadow(Reconstruct(Load(DefaultSource))!,Scale);
             var basis = Signature(source);
+            int overlaps = 0;
             int checkedSteps = 0, changed = 0, max = 0, exact = 0, certified = 0;
             var state = new LiveWalk();
             for (int trial = 0; trial < trials; trial++)
             {
                 bool above = false;
+                int[] previous = source;
+                var touched = new HashSet<int>();
                 state.ShadowWalk((int[])source.Clone(),new Random(47+trial),buf,64, f =>
                 {
                     checkedSteps++;
+                    if (f.Length > previous.Length)
+                    {
+                        for (int i = 0; i < previous.Length; i += Width)
+                            if (!previous.AsSpan(i,Width).SequenceEqual(f.AsSpan(i,Width)) && !touched.Add(i))
+                                overlaps++;
+                        touched.Add(previous.Length);
+                    }
+                    if (f.Length < previous.Length) touched.Clear();
+                    previous = f.ToArray();
                     Require(!FieldResidual(f,ShadowPrime).AsSpan().ContainsAnyExcept(0), "shadow identity");
                     if (above && f.Length == 48*Width)
                     {
@@ -122,9 +174,22 @@ internal static unsafe partial class RankGpu
                         max = Math.Max(max,basis.Except(Signature(f)).Count());
                 });
             }
-            Require(state.ShadowBridges >= trials && (trials < 10 || max >= 18), "disjoint coplanar moves");
+            var shortWalk = new LiveWalk();
+            for (int trial = 0; trial < trials; trial++)
+            {
+                int step = 0, prior = source.Length;
+                shortWalk.ShadowWalk((int[])source.Clone(),new Random(47+trial),buf,8, f =>
+                {
+                    Require(f.Length <= 50*Width && (step < 4 || f.Length <= prior), "short descent");
+                    Require(!FieldResidual(f,ShadowPrime).AsSpan().ContainsAnyExcept(0), "short identity");
+                    step++;
+                    prior = f.Length;
+                });
+            }
+            Console.WriteLine($"short walks={trials} drops={shortWalk.ShadowDrops} returns={shortWalk.ShadowReturns}");
+            Require(state.ShadowBridges >= trials && (trials < 10 || overlaps > 0), "overlapping excursions");
             Console.WriteLine($"walks={trials} verified={checkedSteps} bridges={state.ShadowBridges} " +
-                $"shears={state.ShadowShears} drops={state.ShadowDrops} maxChanged={max} " +
+                $"shears={state.ShadowShears} drops={state.ShadowDrops} maxChanged={max} overlaps={overlaps} " +
                 $"returns={state.ShadowReturns} certified={certified} different={changed} exactDifferent={exact} hits={state.ShadowHits}");
         }
     }

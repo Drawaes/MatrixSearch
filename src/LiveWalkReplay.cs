@@ -9,6 +9,8 @@ internal static unsafe partial class RankGpu
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent, uint* metrics, int band, int logical, int* events, sbyte* early, uint* trace);
 
+        private const int Wide128 = 8, Wide64 = 16, Wide256 = 24, SevenBasis = 32;
+
         public long BandBatches { get; set; }
         public long BandBlocked { get; set; }
         public long BandResident { get; set; }
@@ -28,13 +30,13 @@ internal static unsafe partial class RankGpu
             int Lane, int Count, int P, int Denominator, int Limit, int Descent, bool Band, int Offset,
             int LastSteps, byte[] Input, byte[] Output, LaunchFrame[] Frames, byte[]? GraphOrigin,
             string? Origin = null, SquareStart? Square = null, bool Delayed = false, byte[]? Reduced = null,
-            BlockStart? Block = null);
+            BlockStart? Block = null, int OddFlags = 0);
         public Queue<GpuTransition> Transitions { get; set; } = [];
         public Queue<GpuTransition> Endpoints { get; set; } = [];
 
         private sealed class Journal(LiveWalk owner, int seed, int route, int source, int count, int den,
             int limit, int descent, bool band, int[][] seeds, string? origin = null,
-            SquareStart[]? starts = null, bool delayed = false, SourceStats? profile = null, BlockStart[]? blocks = null)
+            SquareStart[]? starts = null, bool delayed = false, SourceStats? profile = null, BlockStart[]? blocks = null, int oddFlags = 0)
         {
             public bool IsBlock => blocks != null;
             public bool Independent => starts != null || IsBlock;
@@ -100,7 +102,7 @@ internal static unsafe partial class RankGpu
                 queue.Enqueue(new(2, kind, owner.Batches, seed, route, source, id, count, Routes[route].P, den,
                     limit, descent, band, start * 1024, steps, input, data, frames,
                     source >= 0 && start > 0 ? MemoryMarshal.AsBytes(Pack(seeds[0]).AsSpan()).ToArray() : null,
-                    origin, starts?[id % seeds.Length], delayed, reduction, blocks?[id % seeds.Length]));
+                    origin, starts?[id % seeds.Length], delayed, reduction, blocks?[id % seeds.Length], oddFlags));
                 owner.Recorded++;
             }
         }
@@ -135,7 +137,8 @@ internal static unsafe partial class RankGpu
         // contain the cyclic start and grouping bit for the ten-column scan.
         public static uint[] Replay(GpuTransition item)
         {
-            if (item.Version is not (1 or 2) || item.Count is < 1 or > 65536 || (uint)item.Lane >= item.Count ||
+            if ((item.OddFlags & ~56) != 0 || item.OddFlags != 0 && (item.Version != 2 || item.P != 7) ||
+                item.Version is not (1 or 2) || item.Count is < 1 or > 65536 || (uint)item.Lane >= item.Count ||
                 item.Offset < 0 || item.Offset % 1024 != 0 || item.Offset > 64512 ||
                 item.LastSteps is < 1 or > 1024 || item.Frames.Length is < 1 or > 64 ||
                 item.Offset + item.Frames.Length * 1024 > 65536 || item.P is not (0 or 2 or 3 or 5 or 7) ||
@@ -146,7 +149,7 @@ internal static unsafe partial class RankGpu
             Verify(Expand(input), item.P, item.Denominator);
             Verify(Expand(expected), item.P, item.Denominator);
             CheckAncestry(item, input);
-            int flags = (item.Version == 2 ? ProfileFlag : 0) | (item.Delayed ? DelayFlag : 0) |
+            int flags = item.OddFlags | (item.Version == 2 ? ProfileFlag : 0) | (item.Delayed ? DelayFlag : 0) |
                 (item.Band ? BandFlag : 0);
             int rank = input.Length / Width;
             var output = new sbyte[33 * 64 * Width];

@@ -12,6 +12,11 @@ internal static unsafe partial class RankGpu
             ReplayField(input);
             return;
         }
+        if (args is ["--cadence"])
+        {
+            LiveWalk.Cadence();
+            return;
+        }
         if (args is ["--wide"])
         {
             LiveWalk.WideControl();

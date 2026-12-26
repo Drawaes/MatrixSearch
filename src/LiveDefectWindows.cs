@@ -157,7 +157,7 @@ internal static unsafe partial class RankGpu
             Span<int> born = stackalloc int[256], ends = stackalloc int[256];
             Span<int> rhs = stackalloc int[256], row = stackalloc int[256];
             born.Clear();
-            var inv = Inverses[p == 3 ? 0 : 1];
+            var inv = InverseFor(p);
             // Eliminate both original errors first. Then include the bridge
             // spill, followed by every touched zero. A consistent system
             // gives a full closure. Prefixes are useful only for near misses.

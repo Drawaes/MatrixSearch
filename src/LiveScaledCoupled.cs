@@ -115,7 +115,7 @@ internal static unsafe partial class RankGpu
         }
 
         // Count actual tensor changes rather than edits of the factor gauge.
-        private static bool WideEnough(int[] x,int[] y,int q)
+        private static bool WideEnough(int[] x,int[] y,int q,int minimum=8)
         {
             int changed=0;
             for(int t=0;t<x.Length;t+=48){
@@ -128,7 +128,7 @@ internal static unsafe partial class RankGpu
                     for(int k=t+32;k<t+48;k++)
                         if(((a*x[k]-b*y[k])&(2*q-1))!=0){different=true;break;}
                 }
-                if(different && ++changed==8)return true;
+                if(different && ++changed==minimum)return true;
             }
             return false;
         }

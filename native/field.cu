@@ -1,0 +1,115 @@
+// Independent restarts of a finite-field linear mode subproblem. A block
+// owns one RHS. The Python caller checks the full tensor and rank conditions.
+#include <cuda_runtime.h>
+#include <cstdint>
+
+namespace {
+using byte = unsigned char;
+
+__device__ unsigned draw(unsigned &x){
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    return x;
+}
+
+template<int P>
+__global__ void votes(const int *offset,const int *terms,const byte *rhs,
+                      int rows,int cols,int sides,int passes,unsigned seed,
+                      byte *delta,int *scores,int first){
+    const int id=first+blockIdx.x, lane=threadIdx.x;
+    unsigned rng=seed ^ (0x9e3779b9u*(1+id));
+    draw(rng);
+    // Restarts range from complete sweeps to sparse edits. Each restart
+    // shares its order and frozen fraction across the 16 untied fibres.
+    unsigned order=seed ^ (0x85ebca6bu*(1+id/sides));
+    int start=draw(order)%cols, reverse=draw(order)&1, freeze=(id/sides)%8;
+    __shared__ byte error[4096], point[256];
+    __shared__ int hist[P], best, sum;
+    if(!lane)sum=0;
+    for(int j=lane;j<rows;j+=blockDim.x)error[j]=rhs[(id%sides)*rows+j];
+    for(int j=lane;j<cols;j+=blockDim.x)point[j]=0;
+    __syncthreads();
+    for(int pass=0;pass<passes;pass++){
+        for(int k=0;k<cols;k++){
+            int j=(start+(reverse?cols-k:k))%cols;
+            if(int(draw(order)&7)<freeze)continue;
+            int from=offset[j], to=offset[j+1];
+            if(lane<P)hist[lane]=0;
+            __syncthreads();
+            for(int i=from+lane;i<to;i+=blockDim.x){
+                int h=terms[i];
+                atomicAdd(hist+error[h>>8]*(h&15)%P,1);
+            }
+            __syncthreads();
+            if(!lane){
+                int winner=0;
+                // A fraction of first passes perturb one coordinate to
+                // cross a plateau. Later passes only take strict gains.
+                if(!pass && !k && (id/sides)%3==2)winner=1+draw(rng)%(P-1);
+                else for(int v=1;v<P;v++)if(hist[v]>hist[winner])winner=v;
+                point[j]=(point[j]+winner)%P;
+                best=winner;
+            }
+            __syncthreads();
+            int step=best;
+            if(step)for(int i=from+lane;i<to;i+=blockDim.x){
+                int h=terms[i];
+                error[h>>8]=(error[h>>8]+P*P-step*((h>>4)&15))%P;
+            }
+            __syncthreads();
+        }
+        reverse^=1;
+    }
+    for(int j=lane;j<cols;j+=blockDim.x)delta[id*cols+j]=point[j];
+    int count=0;
+    for(int j=lane;j<rows;j+=blockDim.x)count+=error[j]!=0;
+    atomicAdd(&sum,count);
+    __syncthreads();
+    if(!lane)scores[id]=sum;
+}
+
+struct Workspace {
+    byte *mem=nullptr;
+    ~Workspace(){if(mem)cudaFree(mem);}
+};
+}
+
+#define TRY(x) do {auto rc=(x); if(rc!=cudaSuccess)return int(rc);} while(0)
+
+extern "C" __declspec(dllexport) int field_modes(int prime,int rows,int cols,int sides,int trials,
+        int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores){
+    if(rows<1 || rows>4096 || cols<1 || cols>256 || sides<1 || sides>16 ||
+       trials<1 || trials>131072 || passes<1 || passes>16 || !offset || !terms || !rhs ||
+       !delta || !scores || offset[0]!=0 || (prime!=7 && prime!=11 && prime!=13))return -1;
+    for(int i=0;i<cols;i++){
+        if(offset[i+1]<offset[i] || offset[i+1]-offset[i]>rows)return -1;
+        int last=-1;
+        for(int k=offset[i];k<offset[i+1];k++){
+            int h=terms[k];
+            if((h>>8)<=last || (h>>8)>=rows || (h&15)*((h>>4)&15)%prime!=1)return -1;
+            last=h>>8;
+        }
+    }
+    Workspace w;
+    int blocks=trials*sides;
+    size_t bytes=sizeof(int)*(cols+1+offset[cols]+blocks)+rows*sides+blocks*cols;
+    TRY(cudaMalloc(&w.mem,bytes));
+    auto off=reinterpret_cast<int*>(w.mem);
+    auto nz=off+cols+1;
+    auto result=nz+offset[cols];
+    auto b=reinterpret_cast<byte*>(result+blocks);
+    auto x=b+rows*sides;
+    TRY(cudaMemcpy(off,offset,(cols+1)*sizeof(int),cudaMemcpyHostToDevice));
+    TRY(cudaMemcpy(nz,terms,offset[cols]*sizeof(int),cudaMemcpyHostToDevice));
+    TRY(cudaMemcpy(b,rhs,rows*sides,cudaMemcpyHostToDevice));
+    // Bound each invocation on a display device.
+    for(int i=0;i<blocks;i+=8192){
+        int n=blocks-i<8192?blocks-i:8192;
+        #define RUN(P) case P: votes<P><<<n,128>>>(off,nz,b,rows,cols,sides,passes,seed,x,result,i);break
+        switch(prime){RUN(7);RUN(11);RUN(13);}
+        #undef RUN
+        TRY(cudaGetLastError());
+    }
+    TRY(cudaMemcpy(delta,x,blocks*cols,cudaMemcpyDeviceToHost));
+    TRY(cudaMemcpy(scores,result,blocks*sizeof(int),cudaMemcpyDeviceToHost));
+    return 0;
+}

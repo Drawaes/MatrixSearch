@@ -143,11 +143,13 @@ The 888-parameter runs start with the same 885 coordinates and three zeros. The 
 
 ## Leading spaces and finite fields
 
-Run these from the repository root. Only the last two Python searches use NumPy. The default field budget is two trials with two sweeps and seed 47. Use `--trials`, `--sweeps`, `--prime` and `--seed` to vary it. The explicit output folders below keep the two sets of results separate.
+Run these from the repository root. Only the last two Python searches use NumPy. The default field budget uses seed 47 and two sweeps. The nonlinear search takes two samples **per pair mask**. The symmetry search takes two trials per group. Use `--trials`, `--sweeps`, `--prime` and `--seed` to vary it. The explicit output folders below keep the two sets of results separate.
 
 ```powershell
 python tools/Rank47/Corrections/deform.py
 python tools/Rank47/Corrections/deform.py --original
+python tools/Rank47/Corrections/deform.py --coupled 128
+python tools/Rank47/Corrections/islands.py
 python tools/Rank47/Corrections/prime.py --save tmp/Rank47/prime
 python tools/Rank47/Corrections/symmetry.py --save tmp/Rank47/groups
 dotnet run --project tools/ChecksWalk -c Release -- --field tmp/Rank47/prime/p7.json
@@ -155,16 +157,62 @@ dotnet run --project tools/ChecksWalk -c Release -- --field tmp/Rank47/prime/p7.
 
 [Leading spaces](deform.py) computes exact action ranks of 721 on T and 528 on X. The 47-dimensional infinitesimal stabilizer of T acts with rank 47 on X. The difference 528 − 47 = 481 counts tangent directions in that quotient. It does not establish 481 independent extra parameters for a finite specialization.
 
-For a shear G in one mode, the script pulls T back through G⁻¹. Projecting two modes modulo their leading spans kills J(X,Y). For an order-one construction with 14 tail products the resulting matrix rank must be at most 14. The three original ranks were all seven. All 210 unit shears changing a leading subspace passed this necessary test. None solved the order-one coefficient equation with the inherited 14 tail products allowed to change one common leg. The order-two scan releases W,D and one common leg of S. It also checks single-mode combinations from the linear kernel, testing invertibility and a change of leading space. There were no solutions in these trials. More general changes of Y, the tail factors and multiple modes remain open.
+For a shear G in one mode, the script pulls T back through G⁻¹. Projecting two modes modulo their leading spans kills J(X,Y). For an order-one construction with 14 tail products the resulting matrix rank must be at most 14. The three original ranks were all seven. All 210 unit shears changing a leading subspace passed this necessary test. None solved the order-one coefficient equation with the inherited 14 tail products allowed to change one common leg. The order-two scan releases W,D and one common leg of S. It also checks single-mode combinations from the linear kernel, testing invertibility and a change of leading space. There were no solutions in these trials. The joint calculation below removes those single-mode restrictions.
 
-[Nonlinear specialization](prime.py) samples u, solves for v, reconstructs W,D and rechecks degrees zero through two modulo p. It evaluates every nonzero t, skips zero legs and varies the ambient coordinates on alternating trials. Subsequent steps release all 47 products, including all tail coordinates. Each mode gives a 256 × 47 linear system with 16 right hand sides. Consistent solves are replayed as a whole. For inconsistent systems, independent subsystems propose changes, followed by coordinate votes. Each field also runs a planted recovery check on all three modes of school multiplication.
+### Coupled leading spaces
 
-[Symmetric sums](symmetry.py) generate whole orbits by permuting the contracted indices of the trace. The D₄ partition is 5×8 + 4 + 2 + 1. A₄ uses 3×12 + 6 + 3 + 1 + 1. S₃ × C₂ uses 3×12 + 6 + 3 + 2. Stabilizer orbits tie the entries of each representative. Every scalar update is linear on one leg across its orbit. The search checks closure, 47 distinct nonzero products and the sum of matrix ranks on each leg. It targets sums of at least 65 on all three legs and retains any exact identity.
+[The coupled solver](coupled.py) works in a frame where X stays fixed. Three independent 16 × 16 matrices pull back T. The first two nonconstant equations are
 
-| Prime | Full nonlinear starts | Fewest errors | D₄ | A₄ | S₃ × C₂ |
-|---:|---:|---:|---:|---:|---:|
-| 7 | 11 | 54 | 92 | 2,184 | 124 |
-| 11 | 20 | 46 | 76 | 196 | 184 |
-| 13 | 23 | 46 | 164 | 2,284 | 100 |
+```text
+J(X,Y) + F(M)                      = 0
+J(X,W) + Q(X,Y) + J(M,D) + F(S)   = (I+L₀) ⊗ (I+L₁) ⊗ (I+L₂) T.
+```
 
-Each error count is the number of nonzero residual entries among 4,096. The two symmetry trials use dense and sparse starts respectively. Python replays the best points with integer arithmetic. The C# `--field` check independently reproduced all twelve scores. Only a zero residual enters field lifting, both directly and after a compatible basis change. A rational result needs exact tensor verification. The table describes a small sample and gives no lower bound on rank.
+The exact Jacobian includes all 1,584 Y entries, 432 M entries, 2,016 W and D entries, 240 S entries and 768 frame entries. To measure motion of a leading space, project each change of an X factor modulo its original 11-dimensional span. The solver quotients these motions by the action of the infinitesimal stabilizer of T, computed on the same projections. For both the original and reduced formula the Jacobian has rank 3,234. Stabilizer motion has dimension 39. No independent motion of these spaces remains in this tangent calculation. This conclusion concerns the chosen frame chart at the two starting points. Changes of the internal configuration of X and other components of the solution set remain open.
+
+The finite test combines tangent directions and uses the initial Jacobian to correct the nonlinear residual. It rejects singular frames, inverts each accepted frame, and expands the result over the rationals. For three changed spaces it also checks that projecting the pulled-back target onto all three five-dimensional quotients gives the sum of the five projected S products. Cycling the contracted indices supplies a separate positive control.
+
+On the reduced point, 128 trials with seed 47 yielded **11 verified three-mode refits** passing the projected-tail check. They came from directions with stabilizer tangent motion. No inequivalence claim follows. The smallest residual support at t = ±1 was 248 entries. That count is for rational specialization. The other trials gave six one-mode and 27 two-mode refits, 41 singular frames, 20 unresolved residuals and 23 iteration limits.
+
+### The 64 pair masks
+
+[The exact block check](first.py) splits off the three common directions. Use 41−69, 33−72 and 35−75 for the three difference coordinates. From low to high bits of the mask, the pairs are
+
+| Group | First bit | Second bit |
+|---|---|---|
+| 1 | (8,77) | (41−69,99) |
+| 2 | (13,71) | (33−72,101) |
+| 3 | (14,74) | (35−75,97) |
+
+A set bit requires a nonzero pair. Each group has four equations involving one shared scalar form in v, plus two 2 × 2 matrix equations on the two pairs. Elimination checks 27 independent forms with unit pivots. With b active pairs in g occupied groups the rank of A(u) is 2b+g. The dimension is 3+2b+99−(2b+g) = 102−g, before the 786 W,D kernel directions. The counts at dimensions 102, 101, 100 and 99 are 1, 9, 27 and 27. These are support strata. The kernel in v can depend on the directions of the nonzero pairs.
+
+[Nonlinear specialization](prime.py) samples each mask separately. Use `--families 0 5 63` for a subset. Each seed depends on the prime, mask and trial so a single mask reproduces its full-run draws. Sparse sampling sets the common directions and v to zero and uses a random unit coordinate per active pair. Both variants solve for W,D and replay degrees zero through two. [The cubic projection](anchor.py) then includes Z,E,U and the first derivative of three unrestricted frame changes. It checks the remaining cubic coefficients and includes a positive control on the reduced formula. A nonzero cubic remainder is allowed for finite specialization.
+
+At each nonzero t the solver alternates 256 × 47 mode systems with 16 right hand sides and coordinate voting. It checks consistent solves atomically. Inconsistent solves can propose changes from independent subsystems. Scratch passes can restore missing factor dimensions by adding complementary directions to redundant rows and can perturb dependent paired columns. A nonexact pass must retain all three spans of dimension 16 and all three paired-column ranks of 47. The final point is encoded back into Z,E,U at its chosen t, and the script checks the low orders and the finite specialization. Such an encoding at one t gives no extra cancellation at degree three.
+
+[Symmetric sums](symmetry.py) use permutations of the contracted indices. D₄ uses 5×8 + 4 + 2 + 1, A₄ uses 3×12 + 6 + 3 + 1 + 1 and S₃ × C₂ uses 3×12 + 6 + 3 + 2. The solver constructs the full linear map from all tied variables on one leg to the 4,096 coefficients, removes duplicate equations and attempts exact elimination. It tests all three planted mode recoveries, scores proposals against the full tensor and perturbs tied entries after stalled sweeps. Orbit-leg voting rolls back rank losses. Nonexact leaders must also have 47 distinct products, group closure and matrix rank sums of at least 65 on each leg. Exact identities bypass heuristic rank filters.
+
+### Field controls
+
+The optional [CUDA mode solver](../../../native/field.cu) batches randomized restarts of each inconsistent linear subproblem. It varies the order, frozen fraction and initial perturbation. [The host](batch.py) replays shortlisted deltas and the searches replay the full tensor. A restart is one proposed mode update. Many share the same starting formula. The CPU solvers work without CUDA. For GPU checks, build `matrix_field.dll` with the command in the repository's `build.cmd` and keep it in `bin/Release/net10.0`. Run from the repository root with NumPy.
+
+```powershell
+python tools/Rank47/Corrections/batch.py
+python tools/Rank47/Corrections/prime.py --save tmp/Rank47/field
+python tools/Rank47/Corrections/prime.py --sparse --trials 1 --save tmp/Rank47/sparse
+python tools/Rank47/Corrections/prime.py --sparse --trials 1 --gpu 512 --save tmp/Rank47/allgpu
+python tools/Rank47/Corrections/symmetry.py --trials 4 --sweeps 3 --gpu 1024 --save tmp/Rank47/groups
+dotnet run --project tools/ChecksWalk -c Release -- --field tmp/Rank47/sparse/p11.json
+```
+
+All 64 masks yielded usable starts at each prime. The two unrestricted trials gave 766, 1,280 and 1,536 usable specializations. One sparse trial gave 362, 614 and 744. Each sparse CUDA mode received 512 restarts, for 5,283,840 proposals over the three primes. The orbit experiment used 331,776 proposals. No complete mode solve occurred outside the planted controls.
+
+| Prime | Unrestricted CPU | Sparse CPU | Sparse with CUDA | D₄ | A₄ | S₃ × C₂ |
+|---:|---:|---:|---:|---:|---:|---:|
+| 7 | 112 | 53 | 48 | 416 | 340 | 164 |
+| 11 | 120 | 44 | 48 | 372 | 424 | 658 |
+| 13 | 109 | 53 | 52 | 432 | 544 | 284 |
+
+The table gives nonzero residual counts. The best was mask 5 over F₁₁ at t = 3. It missed 26 of the 64 required entries and had 18 extra entries. Its residual flattening ranks were 13, 14 and 12. The zero tensor alone misses 64 entries. Earlier unguarded searches reached 46 errors while losing factor dimensions. These scores give no rank bound. GPU proposals changed the search trajectories and did not improve every field.
+
+The [replay archive](../../../proofs/Matrix-rank47-field-controls.zip) contains all 18 leaders, per-mask results and a standalone Python checker. Extract it and run `python -B verify.py`. The C# `--field` checker also reproduced all 18 scores and rank diagnostics. Only a zero residual enters field lifting, both directly and after a compatible basis change. Rational reconstruction requires exact verification.

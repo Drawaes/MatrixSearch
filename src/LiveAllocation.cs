@@ -20,7 +20,11 @@ internal static unsafe partial class RankGpu
         public double[] Signal { get; set; } = new double[7];
         public double[] Rate { get; set; } = new double[7];
         public double[] LifetimeReward { get; set; } = new double[7];
-        public int[] Nontrivial { get; set; } = Enumerable.Repeat(4097,6).ToArray();
+        public int[] Nontrivial
+        {
+            get;
+            set => field=value.Length==6?[..value,4097,4097]:value;
+        } = Enumerable.Repeat(4097,8).ToArray();
         public long[] TierRecords { get; set; } = new long[7];
         public bool Promoted { get; set; }
 
@@ -117,7 +121,7 @@ internal static unsafe partial class RankGpu
 
         public double Measure(LiveDefect.Population pool)
         {
-            int i=2*(pool.P==3?0:pool.P==5?1:2)+47-pool.Rank;
+            int i=2*(pool.P switch {3=>0,5=>1,101=>2,7=>3,_=>throw new InvalidDataException()})+47-pool.Rank;
             int errors=pool.Archive.Where(e=>!e.Trap).Min(e=>(int?)e.Errors)??4097;
             int old=Nontrivial[i];
             Nontrivial[i]=Math.Min(old,errors);

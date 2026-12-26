@@ -188,7 +188,7 @@ internal static unsafe partial class RankGpu
         private static void BridgeControl()
         {
             var state = new LiveWalk();
-            foreach (int p in new[] { 3, 5 })
+            foreach (int p in new[] { 3, 5, 7 })
             {
                 var rng = new Random(p);
                 var f = FieldPoint(ExpansionControl.Value, 16, p, out _)!;
@@ -200,7 +200,7 @@ internal static unsafe partial class RankGpu
                 }
             }
             state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
-            Require(state.ToDefect.Count == 16 && state.ToDefect.Count(h => h.P == 3) == 8, "bridge capacity");
+            Require(state.ToDefect.Count == 24 && state.ToDefect.Count(h => h.P == 3) == 8, "bridge capacity");
             while (state.ToDefect.TryDequeue(out var hit))
             {
                 Verify(hit.Factors, hit.P, hit.Denominator);

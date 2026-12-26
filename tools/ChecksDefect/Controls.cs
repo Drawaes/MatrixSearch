@@ -158,7 +158,7 @@ internal static unsafe partial class RankGpu
         {
             using var file = JsonDocument.Parse(File.ReadAllText("src/RankOrbitSeeds.json"));
             var dyadic = file.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!;
-            foreach (int p in new[] { 3, 5, 101 })
+            foreach (int p in new[] { 3, 5, 7, 101 })
             {
                 int inv = Reciprocal(16 % p, p);
                 var x = dyadic.Select(v => Mod(v * inv, p)).ToArray();
@@ -199,7 +199,7 @@ internal static unsafe partial class RankGpu
             var best = pool.Archive[0];
             var legacy = JsonSerializer.Serialize(new
             {
-                Pools = Pools.Select(s => new { s.P, s.Rank, s.Steps, s.Pending, s.Archive, GpuMs = 1.25 })
+                Pools = Pools.Where(s => s.P != 7).Select(s => new { s.P, s.Rank, s.Steps, s.Pending, s.Archive, GpuMs = 1.25 })
             });
             var loaded = JsonSerializer.Deserialize<LiveDefect>(legacy)!;
             Require(loaded.KernelMs == 7.5 && loaded.Pools.All(s => s.BoxMoves == 0), "old counters");
@@ -252,7 +252,7 @@ internal static unsafe partial class RankGpu
                 return;
             }
             var d = new LiveDefect();
-            foreach (int p in new[] { 3, 5, 101 })
+            foreach (int p in new[] { 3, 5, 7, 101 })
                 for (int axis = 0; axis < 3; axis++) Moves(p, axis);
             foreach (var s in d.Pools) d.RoundTrip(s);
             JointControls(args.Contains("--bench") || args.Contains("--joint-bench"));

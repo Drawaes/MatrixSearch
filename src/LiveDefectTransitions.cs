@@ -213,7 +213,7 @@ internal static unsafe partial class RankGpu
             }
             if (winner < 0) return false;
             var term = factors.Slice(winner, Width);
-            int[] inv = Inverses[p == 3 ? 0 : p == 5 ? 1 : 2];
+            int[] inv = InverseFor(p);
             if (fiber)
             {
                 int shift = 8 - 4 * axis;

@@ -121,7 +121,7 @@ internal static unsafe partial class RankGpu
 
         private int Engine(int? solved)=>Allocation.Next(solved==47);
 
-        private static int Prime(long step)=>(step%3) switch {0=>3,1=>5,_=>101};
+        private static int Prime(long step)=>(step%4) switch {0=>3,1=>5,2=>101,_=>7};
         private static int ProposalSeed(int campaignSeed,int slot,long projection)=>
             unchecked(campaignSeed+slot*1000000007+(int)projection*1640531527)&int.MaxValue;
 
@@ -264,7 +264,7 @@ internal static unsafe partial class RankGpu
         private void FeedWalk(int seed)
         {
             foreach(var pool in Defect.Pools){
-                if(pool.P is not (3 or 5) || Walk.Offers.Any(o=>o.P==pool.P))continue;
+                if(pool.P is not (3 or 5 or 7) || Walk.Offers.Any(o=>o.P==pool.P))continue;
                 var entries=pool.Archive.Where(e=>e.Trap).ToArray();
                 for(int i=0;i<entries.Length;i++){
                     var entry=entries[(int)(((long)seed+i)%entries.Length)];

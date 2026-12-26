@@ -154,7 +154,7 @@ internal static unsafe partial class RankGpu
         {
             using var file = JsonDocument.Parse(File.ReadAllText("src/RankOrbitSeeds.json"));
             int[] raw = file.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!;
-            foreach (int p in new[] { 3, 5, 101 })
+            foreach (int p in new[] { 3, 5, 7, 101 })
             {
                 int inv = Reciprocal(16 % p, p);
                 int[] reference = raw.Select(x => Mod(x * inv, p)).ToArray();
@@ -164,7 +164,7 @@ internal static unsafe partial class RankGpu
                 CheckBridge(reference, p);
                 if (benchmark) MeasureJoint(reference, p);
             }
-            Console.WriteLine("27 planted mixed-leg joint repairs and 27 off-support negatives passed.");
+            Console.WriteLine("Planted mixed-leg joint repairs and off-support negatives passed.");
         }
 
         private static void MeasureJoint(int[] reference, int p)

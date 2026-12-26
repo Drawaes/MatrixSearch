@@ -109,7 +109,7 @@ internal static unsafe partial class RankGpu
 
         private static void ExplorationControls()
         {
-            foreach (int p in new[] { 3, 5, 101 })
+            foreach (int p in new[] { 3, 5, 7, 101 })
                 for (int n = 2; n <= 4; n++) PlantedCancellation(p, n);
             var d = new LiveDefect();
             d.Seed(File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c => c - '0').ToArray(), 3);
@@ -142,7 +142,7 @@ internal static unsafe partial class RankGpu
             d.CpuStep(3, 47, 904, 256);
             saved.ReferenceStep(3, 47, 903, 256);
             SameState(saved, d, "exploration resume");
-            Console.WriteLine($"Nine planted cancellations, novelty, checkpoint and rollback passed, F3/47 " +
+            Console.WriteLine($"Planted cancellations, novelty, checkpoint and rollback passed, F3/47 " +
                 $"{s.UphillAdmissions} climbs, {s.MultiRepairs} repairs and {s.Recombined} recombinations.");
         }
 

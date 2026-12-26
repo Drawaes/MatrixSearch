@@ -92,12 +92,70 @@ internal static unsafe partial class RankGpu
         throw new InvalidDataException("missed coupled control");
     }
 
-    private static void ReplayCoupled(string path)
+    private static void CompareShortlists(LiveScaled scaled)
+    {
+        const int count=1024,rank=47,n=rank*48;
+        for(int idx=0;idx<3;idx++){
+            int q=2<<idx;
+            var parents=scaled.Lanes[idx].Deleted.Where(e=>e.Modulus==q).ToList();
+            if(parents.Count==0)continue;
+            var lane=new LiveScaled.Lane{Deleted=parents,Turns=2};
+            int old=0,read=0,gains=0,best=4097;
+            for(int i=0;i<parents.Count*4;i++){
+                int seed=4700+i;
+                var batch=scaled.Prepare(lane,rank,idx,count,seed);
+                if(batch.CoupledIndex<0)continue;
+                var original=batch.Data.AsSpan(0,n*batch.Templates).ToArray();
+                var scores=batch.Scores;
+                bool Selected(int j)=>batch.Plan[j]==batch.CoupledIndex && scores[j]!=4097;
+                fixed(sbyte* x=batch.Data)fixed(int* plan=batch.Plan,output=scores){
+                    RequireScaled(ScaledPopulation(x,plan,output,rank,count,batch.Templates,batch.Cuts,q,3,seed,out _)==0,
+                        "legacy shortlist");
+                    if(Enumerable.Range(0,count).Any(Selected))old++;
+                    var prior=scores.ToArray();
+                    original.CopyTo(batch.Data,0);
+                    RequireScaled(ScaledPopulationCoupled(x,plan,output,rank,count,batch.Templates,batch.Cuts,q,3,seed,
+                        out _,batch.CoupledIndex)==0,"reserved shortlist");
+                    RequireScaled(Enumerable.Range(0,count).All(j=>prior[j]==4097 || scores[j]==prior[j]),
+                        "reserved slot displaced an existing winner");
+                }
+                int row=Enumerable.Range(0,count).Where(Selected).DefaultIfEmpty(-1).MinBy(j=>j<0?4097:scores[j]);
+                RequireScaled(row>=0,"missing coupled readback");
+                var f=Array.ConvertAll(batch.Data.AsSpan(row*n,n).ToArray(),v=>(int)v);
+                int errors=LiveScaled.Residual(f,q,2*q).Count(v=>v!=0);
+                RequireScaled(errors==scores[row],"wrong coupled device score");
+                if(errors<batch.ParentScore)gains++;
+                best=Math.Min(best,errors);
+                read++;
+            }
+            RequireScaled(read==lane.CoupledTemplates && read>0,"coupled coverage");
+            Console.WriteLine($"q={q} templates={lane.CoupledTemplates} old={old} reserved={read} gains={gains} best={best}");
+        }
+    }
+
+    private static void ReplayCoupled(string path,bool device=false)
     {
         using var zip=path.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)?ZipFile.OpenRead(path):null;
-        using var file=zip==null?File.OpenRead(path):zip.GetEntry("candidates.json")!.Open();
+        using var file=zip==null?File.OpenRead(path):(zip.GetEntry("candidates.json")??
+            zip.GetEntry("obstructions.json")??throw new InvalidDataException("Missing scaled fixture")).Open();
         using var doc=JsonDocument.Parse(file);
-        var scaled=doc.RootElement.GetProperty("Live").GetProperty("Scaled").Deserialize<LiveScaled>()!;
+        LiveScaled scaled;
+        if(doc.RootElement.ValueKind==JsonValueKind.Array){
+            scaled=new();
+            foreach(var row in doc.RootElement.EnumerateArray()){
+                int q=row.GetProperty("target").GetInt32();
+                if(q==1)continue;
+                int idx=q switch {2=>0,4=>1,8=>2,_=>throw new InvalidDataException("Unknown scale")};
+                byte[] data=row.GetProperty("data").GetBytesFromBase64();
+                RequireScaled(data.Length==47*48,"wrong scaled fixture size");
+                int errors=LiveScaled.Inspect(Array.ConvertAll(data,v=>(int)(sbyte)v),q,
+                    out ulong support,out int m,out long precision);
+                RequireScaled(m==q && errors==row.GetProperty("errors").GetInt32(),"scaled fixture mismatch");
+                scaled.Lanes[idx].Deleted.Add(new(data,errors,support,m){Precision=precision});
+            }
+            RequireScaled(scaled.Lanes.Take(3).All(l=>l.Deleted.Count>0),"missing deletion pools");
+        }else scaled=doc.RootElement.GetProperty("Live").GetProperty("Scaled").Deserialize<LiveScaled>()!;
+        if(device){CompareShortlists(scaled);return;}
         for(int l=0;l<6;l++){
             int q=2<<(l%3),rank=47-l/3;
             var entries=scaled.Lanes[l].Deleted.Where(e=>e.Modulus==q).ToList();

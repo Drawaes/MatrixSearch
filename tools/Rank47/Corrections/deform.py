@@ -194,9 +194,19 @@ def specialize(model, t):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--original", action="store_true")
+    parser.add_argument("--coupled", type=int, metavar="TRIALS")
+    parser.add_argument("--seed", type=int, default=47)
     args = parser.parse_args()
     best = 4097
-    for kind, key, candidate in scan(read() if args.original else read(OUTPUT)):
+    model = read() if args.original else read(OUTPUT)
+    if args.coupled is not None:
+        from coupled import coupled
+        check(args.coupled > 0, "Invalid trial count")
+        maps = [quotient(model["X"][a::3]) for a in range(3)]
+        candidates = coupled(model, maps, args.coupled, args.seed)
+    else:
+        candidates = scan(model)
+    for kind, key, candidate in candidates:
         for t in ((1, -1) if kind == "order2" else (1,)):
             rows = specialize(candidate, t) if kind == "order2" else candidate
             value = residual({"A": rows}, [0], groups=("A",))[0]

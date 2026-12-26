@@ -11,7 +11,7 @@ internal static unsafe partial class RankGpu
         // Keep the ten checkpoint slots. Route 3 also draws fresh binary
         // rank-48 starts, independent of the graph and its retained parents.
         private const int DiverseSlot = 14;
-        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 1, 7, 4, 3, 8, 0, 9];
+        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 6, 7, 4, 3, 8, 0, 9];
 
         public sealed record Parent(byte[] Data, int Changed, int? Failures);
         public sealed record Hit(int P, int Denominator, int[] Factors);
@@ -227,7 +227,7 @@ internal static unsafe partial class RankGpu
             }
             if (fresh.Count == 0) return null;
             Parent? target = ReduceSamples(route, fresh, source, observed, continuations, journal);
-            if (p is 3 or 5) Bridge(p, fresh);
+            if (p is 3 or 5 or 7) Bridge(p, fresh);
             if (journal.Independent)
             {
                 journal.Profile.Feedback48 += fresh.Count(x => x.Data.Length == 48 * Width);
@@ -343,7 +343,7 @@ internal static unsafe partial class RankGpu
                 seeds = [offer.Factors];
                 // A completion may be isolated under ordinary flips. Keep
                 // fresh exact starts beside it, preserving the common rank.
-                if (p is 3 or 5 && rank == 48 && offer.Factors.Length == 48 * Width && count > 1)
+                if (p is 3 or 5 or 7 && rank == 48 && offer.Factors.Length == 48 * Width && count > 1)
                     seeds = [offer.Factors, .. Fresh(p, rank, count - 1, visit * 2, random)];
                 CompletionStarts++;
             }
@@ -398,7 +398,7 @@ internal static unsafe partial class RankGpu
             {
                 origin = p == 2 ? "Binary47" : $"P{p}Fresh{rank}";
                 long pass = visit / 3;
-                if (p is 3 or 5 && rank == 48) pass *= 2;
+                if (p is 3 or 5 or 7 && rank == 48) pass *= 2;
                 seeds = Fresh(p, rank, count, pass, random);
             }
             bool independent = starts != null || blocks != null;
@@ -417,10 +417,11 @@ internal static unsafe partial class RankGpu
             if (starts != null) limit = plan.Ceiling;
             else if (blocks != null) limit = blocks[0].Rows == 2 ? 54 : 56;
             else if (band) limit = 51;
-            int flags = ProfileFlag | (band ? BandFlag : 0) | (plan.Delay ? DelayFlag : 0);
+            int oddFlags = p == 7 ? SevenBasis | Wide64 : 0;
+            int flags = ProfileFlag | oddFlags | (band ? BandFlag : 0) | (plan.Delay ? DelayFlag : 0);
             if (!Sources.TryGetValue(origin, out var profile)) Sources[origin] = profile = new SourceStats();
             var journal = new Journal(this, seed, route, source, count, den, limit, descent, band, seeds,
-                origin, starts, plan.Delay, profile, blocks);
+                origin, starts, plan.Delay, profile, blocks, oddFlags);
             var minima = new byte[count];
             Array.Fill(minima, (byte)n);
             double priorMs = KernelMs;
@@ -448,7 +449,7 @@ internal static unsafe partial class RankGpu
             var index = ArrayPool<int>.Shared.Rent(count + 34);
             int[] events = new int[count + 34 + ProfileWords];
             long earlyBefore = EarlyDefect;
-            sbyte[]? snapshots = p is 2 or 3 or 5 ? new sbyte[32 * 48 * Width] : null;
+            sbyte[]? snapshots = p is 2 or 3 or 5 or 7 ? new sbyte[32 * 48 * Width] : null;
             try
             {
                 List<Parent> continuations = [];
@@ -477,7 +478,7 @@ internal static unsafe partial class RankGpu
                     int counters = count + 34 + rows;
                     if (events.Length < counters + ProfileWords) events = new int[counters + ProfileWords];
                     // Leave capacity for late returns and CPU reductions.
-                    if (p is 3 or 5 && (EarlyDefect - earlyBefore >= 4 || ToDefect.Count(h => h.P == p) >= 8))
+                    if (p is 3 or 5 or 7 && (EarlyDefect - earlyBefore >= 4 || ToDefect.Count(h => h.P == p) >= 8))
                         snapshots = null;
                     int mode = segment == 0 ? 1 : winner == null ? 2 : 3;
                     int start = winner == null ? n : winner.Data.Length / Width;
@@ -510,7 +511,7 @@ internal static unsafe partial class RankGpu
                         BandResident += events[1];
                         BandBudget += 1024L * count;
                     }
-                    if (p is 3 or 5) BasisMoves += events[0];
+                    if (p is 3 or 5 or 7) BasisMoves += events[0];
                     if (snapshots != null) Capture48(p, count, seeds, snapshots, events, journal);
                     if (mode == 3) Reinforced += (count + 3) / 4;
                     if (mode == 3 && guided) Reduction.Reinforced += (count + 3) / 4;

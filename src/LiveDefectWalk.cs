@@ -14,7 +14,7 @@ internal static unsafe partial class RankGpu
         {
             lock (gate)
             {
-                if (p is not (3 or 5 or 101)) { unsupportedWalks++; return; }
+                if (p is not (3 or 5 or 7 or 101)) { unsupportedWalks++; return; }
                 var s = Pool(p, 47);
                 s.WalkSamples++;
                 if (factors is not { Length: 48 * Width } ||
@@ -132,7 +132,7 @@ internal static unsafe partial class RankGpu
         private static byte[] CanonicalProducts(byte[] factors, int p)
         {
             var f = (byte[])factors.Clone();
-            int[] inv = Inverses[p == 3 ? 0 : p == 5 ? 1 : 2];
+            int[] inv = InverseFor(p);
             for (int t = 0; t < f.Length; t += Width)
             {
                 int weight = 1;

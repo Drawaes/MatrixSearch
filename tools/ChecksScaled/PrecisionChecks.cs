@@ -142,7 +142,7 @@ internal static unsafe partial class RankGpu
     {
         // Place all three unperturbed winners inside one raw stratum.
         // Only the per-depth gather can return both higher-error rows.
-        const int count=144,q=8,n=64*48;
+        const int count=192,q=8,n=64*48;
         var data=new sbyte[count*n];
         var plan=new int[count];
         var scores=new int[count];
@@ -156,9 +156,19 @@ internal static unsafe partial class RankGpu
             }
             for(int j=0;j<n;j++)data[k*n+j]=(sbyte)(x[j]==q?-q:x[j]);
         }
+        // A dominated intact template shares its stratum and depth with row 0.
+        plan[24]=4;
+        data.AsSpan(n,n).CopyTo(data.AsSpan(4*n,n));
+        for(int j=0;j<9;j++)data[4*n+34+j]=2;
+        var templates=data.ToArray();
         fixed(sbyte* d=data)fixed(int* p=plan,s=scores)
-            RequireScaled(ScaledPopulation(d,p,s,64,count,4,count,q,0,32,out _)==0,"device shortlist");
+            RequireScaled(ScaledPopulation(d,p,s,64,count,5,count,q,0,32,out _)==0,"device shortlist");
         RequireScaled(scores.Count(v=>v!=4097)<=11,"unexpected complete readback");
+        RequireScaled(scores[24]==4097,"dominated control unexpectedly survived");
+        data=templates;
+        fixed(sbyte* d=data)fixed(int* p=plan,s=scores)
+            RequireScaled(ScaledPopulationCoupled(d,p,s,64,count,5,count,q,0,32,out _,4)==0,"coupled shortlist");
+        RequireScaled(scores[24]==10 && scores.Count(v=>v!=4097)<=12,"reserved coupled readback");
         for(int k=0;k<3;k++){
             var x=Array.ConvertAll(data.AsSpan(8*k*n,n).ToArray(),v=>(int)v);
             RequireScaled(LiveScaled.Inspect(x,q,out _,out int m)==k+1 &&

@@ -11,15 +11,29 @@ internal static unsafe partial class RankGpu
             public readonly int[] Events = new int[34 + 48 + count + ProfileWords];
             public readonly Stats[] Stats = new Stats[count];
             private readonly sbyte[] output = new sbyte[(count + 32) * 64 * Width];
+            public readonly uint[] Metrics = new uint[6];
             private readonly int[] index = new int[count + 35];
 
-            public float Run(int[] f, int p, bool band, int steps, uint random, bool verify = true,
-                int limit = 51, bool profile = false, bool delay = false, int seeds = 1)
+            public void CheckReplay(int[] f, uint random, int flags)
             {
-                int flags = (band ? BandFlag : 0) | (profile ? ProfileFlag : 0) | (delay ? DelayFlag : 0);
-                uint* metrics = stackalloc uint[6];
+                int slot = Array.FindIndex(index, 1, 32, id => id >= 0);
+                Require(slot > 0, "no deterministic sample");
+                int id = index[slot];
+                byte[] data = MemoryMarshal.AsBytes(output.AsSpan((slot-1)*64*Width, Stats[id].Rank*Width)).ToArray();
+                var trace = new GpuTransition(2, "sample", 0, 1, 6, -1, id, count, 7, 1, 51, 512, false, 0,
+                    1024, MemoryMarshal.AsBytes(Pack(f).AsSpan()).ToArray(), data, [new(random, 1, null)], null,
+                    OddFlags: flags);
+                Require(Replay(JsonSerializer.Deserialize<GpuTransition>(JsonSerializer.Serialize(trace))!).Length == 1024,
+                    "wrong replay length");
+            }
+
+            public float Run(int[] f, int p, bool band, int steps, uint random, bool verify = true,
+                int limit = 51, bool profile = false, bool delay = false, int seeds = 1, int oddFlags = 0)
+            {
+                int flags = oddFlags | (band ? BandFlag : 0) | (profile ? ProfileFlag : 0) | (delay ? DelayFlag : 0);
                 float ms;
                 fixed (sbyte* x = Pack(f), y = output, early = Early)
+                fixed (uint* metrics = Metrics)
                 fixed (Stats* z = Stats)
                 fixed (int* slots = index, events = Events)
                 fixed (ulong* known = DeviceKnown.Value)
@@ -85,12 +99,13 @@ internal static unsafe partial class RankGpu
             var wrong = record with { Output = MemoryMarshal.AsBytes(Pack(Binary48.Value[1]).AsSpan()).ToArray() };
             try { Replay(wrong); throw new Exception("replay accepted different identity"); }
             catch (InvalidDataException) { }
-            foreach (int p in new[] { 3, 5 })
+            foreach (int p in new[] { 3, 5, 7 })
             {
                 int[] f = FieldPoint(ExpansionControl.Value, 16, p, out _)!;
-                test.Run(f, p, false, 1, 23);
+                int flags = p == 7 ? SevenBasis | Wide128 : 0;
+                test.Run(f, p, false, 1, 23, oddFlags: flags);
                 var state = new LiveWalk();
-                var log = new Journal(state, 1, p == 3 ? 1 : 4, -1, count, 1, 51, 512, false, [f]);
+                var log = new Journal(state, 1, p == 3 ? 1 : p == 5 ? 4 : 6, -1, count, 1, 51, 512, false, [f], oddFlags: flags);
                 log.Begin(23, null, null);
                 state.Capture48(p, count, [f], test.Early, test.Events, log);
                 Require(state.EarlyDefect > 0 && state.ToDefect.Count == state.EarlyDefect, "early bridge");
@@ -132,6 +147,36 @@ internal static unsafe partial class RankGpu
                 Console.WriteLine($"{name} p={p} band={band} count={count} median={times.Order().ElementAt(1):F2}ms " +
                     $"peak={times.Max():F2}ms blocked={blocked} resident={resident}/{3L * count * 1024} " +
                     $"min48={visits} samples={captured}");
+            }
+        }
+
+        public static void Cadence()
+        {
+            CaptureControl();
+            BridgeControl();
+            const int count = 4097;
+            int[] f = FieldPoint(ExpansionControl.Value, 16, 7, out _)!;
+            var run = new CaptureRun(count);
+            run.Run(f, 7, false, 1024, 471, profile: true);
+            Require(run.Events[0] == 0, "legacy F7 acquired basis moves");
+            run.CheckReplay(f, 471, 0);
+            foreach (var (period, flags) in new[] { (4096, 0), (256, Wide256), (128, Wide128), (64, Wide64) })
+            {
+                run.Run(f, 7, false, 256, 23, oddFlags: SevenBasis | flags);
+                var times = new float[5];
+                long tests = 0, drops = 0, visits = 0;
+                for (int i = 0; i < times.Length; i++)
+                {
+                    times[i] = run.Run(f, 7, false, 1024, (uint)(470 + i), oddFlags: SevenBasis | flags);
+                    tests += run.Metrics[0];
+                    drops += run.Metrics[4];
+                    visits += run.Stats.Count(s => s.Minimum < 48);
+                    Require(run.Events[0] > 0, "missing F7 basis moves");
+                    Require(run.Metrics[0] == count * (1024 / Math.Min(period, 512)), "probe cadence");
+                }
+                run.CheckReplay(f, 474, SevenBasis | flags);
+                Console.WriteLine($"p=7 period={period} count={count} median={times.Order().ElementAt(2):F2}ms " +
+                    $"tests={tests} drops={drops} drops/ms={drops/times.Sum():F3} below48={visits}");
             }
         }
 

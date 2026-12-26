@@ -41,7 +41,7 @@ internal static unsafe partial class RankGpu
                 step = s.Steps;
                 partial = s.Partial;
                 this.start = start;
-                twoErrors = prime is 3 or 5 && s.Rank == 47
+                twoErrors = prime is 3 or 5 or 7 && s.Rank == 47
                     ? s.Archive.Where(e => e.Errors == 2 && !e.Trap).ToArray() : [];
                 int available = Math.Max(0, count - start);
                 windowStart = PairLimit + 3 * ((available + Group - 1) / Group) + 2;

@@ -111,6 +111,39 @@ The best point at 1,536 descended from the 4,096 Lab start through regularized G
 
 The [replay archive](../../proofs/Matrix-rank47-coplanar-run.zip) includes the measured counters, the six numerical points in the table and fixed-digit obstruction witnesses. Extract it and run `python verify.py` with Python 3.10 or later. The verifier checks the nine binary sums and all 32 rank-47 deletion parents already correct modulo their scale. The four other parents were at lower precision. Each obstruction applies only while the corresponding lower digits remain fixed.
 
+## Follow-up controls after b9b5193c
+
+These isolated tests leave the live campaign at round 39,464,072. The [field experiments](Corrections/README.md#field-controls) now preserve the three factor dimensions and the three paired-column ranks. All 64 first-order support masks received trials over F₇, F₁₁ and F₁₃. The best sparse point over F₁₁ had 44 errors, including 26 missed target entries. The [field archive](../../proofs/Matrix-rank47-field-controls.zip) includes that point, 17 other leaders, per-mask logs and a Python replay. No finite-field identity emerged.
+
+The [coupled chart](Corrections/README.md#coupled-leading-spaces) released Y, M, W, D, S and all three frame maps. At both starting points all tangent motions of the leading spaces lie in the target stabilizer action. At finite amplitude, 11 of 128 refits of the reduced formula passed exact replay with all three spaces changed. No ordinary identity or new equivalence class was established.
+
+### Walks and local uniqueness
+
+[Exact checks on the rational rank-48 source](Corrections/islands.py) locate 16 dependent triples on U forming a partition. All pairs on each leg are independent and neither V nor W has a dependent triple. The U planes are in direct sum for every union of two or three triples. All 120 two-triple unions and 224 of the 560 three-triple unions have full column rank on V or W.
+
+For example, when W is full, its contraction space is the span of the paired U,V products. A rank-one element in that space can use at most one product in each U plane. Indeed, the three V factors inside that plane are independent and any two U factors are independent. Projection to a single plane preserves the rank-at-most-one property. Using products from two planes would require their V vectors to be proportional, which the pair check excludes. Thus the original product lines are the only rank-one lines in this span. Flattening on W forces the full term count and any minimal decomposition recovers those lines and the corresponding W factors.
+
+For the remaining **336** three-triple unions, the differential has rank 414 modulo 101. This certifies a rational minor of rank 414. The two scaling freedoms per product already give an upper bound of 9 × 46 = 414. After removing scaling there is no infinitesimal motion at the original decomposition. This local check leaves other isolated decompositions open. It supplies no 24-product minimum for a general rank-preserving change.
+
+[Coplanar excursions](../../src/LiveWalkCoplanar.cs) now allow reuse of changed terms and reserve the last four steps for descent. In 100 walks of 64 steps, 6,387 verified updates produced 233 drops and 69 returns. Every return still matched the original formula up to product order and scaling. Another 100 eight-step walks gave 47 drops and two returns.
+
+The F₇ route now supports basis changes, early snapshots, defect scoring, and feedback in both directions. In [the cadence test](../../tools/ChecksWalk/Capture.cs), each period used five launches of 4,097 walks × 1,024 steps from the same rank-48 source, after warmup. On the RTX PRO 6000 the isolated results were
+
+| Full-width period | Median kernel ms | Products removed | Removals per GPU ms |
+|---:|---:|---:|---:|
+| 4,096 | 12.36 | 53 | 0.86 |
+| 256 | 14.72 | 607 | 8.17 |
+| 128 | 18.05 | 1,313 | 14.59 |
+| 64 | 25.88 | 2,511 | 19.15 |
+
+F₇ gets the 64-step period and three of 16 scheduled walk batches. The other primes retain their previous cadence. No benchmark walk reached 47. Many removals undo earlier splits. The benchmark establishes throughput on this source, with no evidence yet of better discovery rates.
+
+### Modular repairs
+
+[Matched GPU replays](../../tools/ChecksScaled/CoupledChecks.cs) used 1,024 rows per batch and the 32 saved deletion parents from the coplanar archive. The original shortlist selected no coupled descendants in these trials. A reserved twelfth slot returned all 92 templates while preserving every prior winner. Eight beat their own parent. The best counts by scale were 8, 4 and 4.
+
+[Reopening bit 1](../../src/LiveScaledImport.cs) gave changed lower-digit branches for both signs and scales. All recovered the required tensor precision before the next lift. The best reopened errors were 105 modulo 32 for 4T and 104 modulo 64 for 8T. The corresponding earlier branches gave 104 and 105. All six branches per scale hit verified fixed-digit obstructions. See the [test commands](../../docs/rank-search.md#live-route-tests).
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with
