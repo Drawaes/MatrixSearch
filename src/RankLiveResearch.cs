@@ -77,6 +77,17 @@ internal static unsafe partial class RankGpu
             Console.WriteLine($"Verified {tag} formula of rank {rank} saved in {path}");
         }
 
+        public void PromoteResearch(int round, Candidate[][] population, Progress[] history,
+            ref int? verifiedRank, ref double[]? source)
+        {
+            if (!Certificates.TryGetValue("rational", out int rank) || rank >= (verifiedRank ?? 48)) return;
+            if (rank < 34) throw new InvalidDataException("Discovery outside the portfolio");
+            var parent = ImportResearchIdentity(directory, rank);
+            verifiedRank = rank;
+            source = Promote(parent, round, population, history, true);
+            Console.WriteLine($"Promoted verified rational rank {rank} at round {round}");
+        }
+
         private void PublishBorder(string certificate,string label)
         {
             string folder=Path.Combine(directory,"certificates","formal");

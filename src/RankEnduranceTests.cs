@@ -2,14 +2,13 @@ internal static unsafe partial class RankGpu
 {
     private static void TestEndurance(double[] source, string controlPath)
     {
-        int[] control = ReadIdentity(controlPath, 48);
-        if (!Exact(control) || !HasProducts(control)) throw new InvalidOperationException("Invalid promotion control");
+        var control = LiveReconstruction.ReadIdentity(File.ReadAllBytes(controlPath), 48);
         Candidate[][] groups = PortfolioRanks.Select(_ => Array.Empty<Candidate>()).ToArray();
-        Progress[] h = PortfolioRanks.Select(_ => new Progress()).ToArray();
-        double[] parent = Promote(control, 1, groups, h, true);
-        if (h[0].PendingWave?.Seed.Rank != 47 || Loss(parent) > 1e-12)
+        Progress[] h = PortfolioRanks.Take(OrdinarySlots).Select(_ => new Progress()).ToArray();
+        var parent = Promote(control, 1, groups, h, true);
+        if (parent == null || h[0].PendingWave?.Seed.Rank != 47 || Loss(parent) > 1e-12)
             throw new InvalidOperationException("Exact seed did not propagate down");
-        foreach (int solved in PortfolioRanks.Where(rank => rank > 34))
+        foreach (int solved in PortfolioRanks.Where(rank => rank > OrdinaryFloor))
         foreach (bool uneven in new[] { false, true })
         {
             Budget schedule = new();

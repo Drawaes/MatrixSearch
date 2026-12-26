@@ -7,6 +7,11 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
+        if (args is ["--shadow"])
+        {
+            LiveWalk.ShadowControl();
+            return;
+        }
         if (args is ["--blocks", ..])
         {
             LiveWalk.BlockControl(args[1..]);

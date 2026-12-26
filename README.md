@@ -4,7 +4,7 @@
 
 The primary goal is to multiply two arbitrary 4×4 matrices using **47 or fewer bilinear products** with rational coefficients, then reduce the product count further. Each product multiplies a linear combination of entries from the first matrix by a linear combination from the second. Linear combinations of these products must give all 16 output entries. The count excludes additions and multiplication by fixed constants.
 
-- **Find an exact formula.** Search ranks 34–47 and independently verify all 4,096 tensor coefficients using exact arithmetic. The lower end of this range is a solver setting.
+- **Find an exact formula.** Search ranks 40–47 and independently verify all 4,096 tensor coefficients using exact arithmetic. [Wierenga's lower bound of 40](https://github.com/NicholasWierenga/matmul-rank-4x4-lower-40) for exact complex bilinear formulas applies over the rationals by inclusion.
 - **Prove exclusions.** Specify which coefficients, factors or symmetries a proof assumes, and record what remains open.
 - **Measure search quality.** Compare methods on matched inputs, track coefficient growth and cancellation, and distinguish new candidates from repeated starts.
 
@@ -89,7 +89,7 @@ dotnet $app rank-gpu --rank portfolio --core --rounds 1 --output results/smoke
 dotnet $app rank-gpu --resume --rounds 1 --output results/smoke
 ```
 
-The default `rank-gpu` portfolio targets 47 down to 34 products. It uses seed `20261213`, 1,024 walks and 256 sweeps by default. Individual search methods can use different batch sizes. The solver combines numerical refinement, compression, transfers between ranks and modular repairs. After verifying an improvement, the portfolio focuses on the next lower rank.
+The default `rank-gpu` portfolio targets 47 down to 40 products. It uses seed `20261213`, 1,024 walks and 256 sweeps by default. Individual search methods can use different batch sizes. The solver combines numerical refinement, compression, transfers between ranks and modular repairs. After verifying an improvement, the portfolio focuses on the next lower rank until it reaches 40.
 
 | Option | Behavior |
 |---|---|

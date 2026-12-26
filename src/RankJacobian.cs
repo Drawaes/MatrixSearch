@@ -403,8 +403,8 @@ internal static unsafe partial class RankGpu
 
     private static void ProjectLeg(Candidate seed, Refinement stats, int round, List<Candidate> results)
     {
-        if (seed.Loss <= Near || seed.Rank is < 44 or > 47) return;
-        if (seed.Loss < 1) ReframeSeed(seed, stats, round, results);
+        if (seed.Loss <= Near || seed.Rank is < OrdinaryFloor or > 47) return;
+        if (seed.Loss < 1 || seed.Rank < 44) ReframeSeed(seed, stats, round, results);
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         long index = stats.ProjectionTrials++;
         try

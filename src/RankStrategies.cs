@@ -1,7 +1,10 @@
 internal static unsafe partial class RankGpu
 {
     private static readonly int[] Shares = [40, 25, 15, 10, 10, 0];
-    private static readonly string[] Tracks = ["47", "46", "43-45", "34-42", "structural", "compression"];
+    private static readonly string[] Tracks = ["47", "46", "43-45", "40-42", "structural", "compression"];
+    // Preserve the archived 14-slot layout. Only the prefix gets new ordinary
+    // portfolio work. Explicit rank lists remain available for experiments.
+    private const int OrdinaryFloor = 40, OrdinarySlots = 48 - OrdinaryFloor;
     private static readonly int[] PortfolioRanks = Enumerable.Range(34, 14).Reverse().ToArray();
     private static readonly int[] CompressionRanks = [46, 45, 46, 44, 46, 43, 46, 42];
 
@@ -143,7 +146,7 @@ internal static unsafe partial class RankGpu
         {
             0 or 1 => track,
             2 => 2 + (int)(Batches[track] % 3),
-            3 => 5 + (int)(Batches[track] % 9),
+            3 => 5 + (int)(Batches[track] % (OrdinarySlots - 5)),
             4 => (int)(Batches[track] % 2),
             5 when pending >= 0 => pending,
             _ => throw new InvalidDataException("Invalid GPU budget track")

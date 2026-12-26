@@ -442,9 +442,11 @@ internal static unsafe partial class RankGpu
             }
         }
         int[] order = Enumerable.Range(0, settings.Ranks.Length).OrderByDescending(slot => settings.Ranks[slot]).ToArray();
+        var scheduledRanks = settings.Portfolio ? settings.Ranks[..OrdinarySlots] : settings.Ranks;
+        var scheduledHistory = settings.Portfolio ? history[..OrdinarySlots] : history;
         Candidate? Best(int slot) => population[slot].FirstOrDefault();
         int completed = checkpoint.Rounds;
-        int[]? recovered = settings.Portfolio ? RestoreIdentity(directory, checkpoint.Solved) : null;
+        double[]? recovered = settings.Portfolio ? RestoreIdentity(directory, checkpoint.Solved) : null;
         int? verifiedRank = recovered?.Length / Width;
         if (recovered != null) source = Promote(recovered, completed, population, history, verifiedRank != checkpoint.Solved);
         using StartIndex? archive = settings.Explore ? new(directory, checkpoint.Archive, settings.Ranks, history) : null;
@@ -467,7 +469,7 @@ internal static unsafe partial class RankGpu
         string stop = Path.Combine(directory, "stop");
         bool cancelled = false;
         Stopwatch timer = Stopwatch.StartNew();
-        bool Finished() => verifiedRank != null && (!settings.Portfolio || verifiedRank == 34);
+        bool Finished() => verifiedRank != null && (!settings.Portfolio || verifiedRank <= OrdinaryFloor);
         Checkpoint Snapshot() => new(settings, completed, population, checkpoint.Seconds + timer.Elapsed.TotalSeconds,
             history, settings.Portfolio ? budget : null, archive?.Mark, settings.Portfolio ? verifiedRank : null,live);
         bool verifiedControl = false;
@@ -503,7 +505,8 @@ internal static unsafe partial class RankGpu
                 }) : null,
                 allocation = order.Select(slot => new { rank = settings.Ranks[slot], history = Summary(history[slot]), populationSize = population[slot].Length }),
                 blindBenchmark = blind ? (verifiedControl ? "passed" : phase == "running" ? "running" : "unsolved") : null,
-                verifiedRank, verifiedControl, focusRank = settings.Portfolio && verifiedRank > 34 ? verifiedRank - 1 : null,
+                verifiedRank, verifiedControl, scheduledRanks,
+                focusRank = settings.Portfolio && verifiedRank > OrdinaryFloor ? verifiedRank - 1 : null,
                 indexedStarts = archive?.Mark.Rows,
                 recoveredPreviousCheckpoint=fallback, records=records?.Summary(),
                 normLimits = NormLimits, normCandidates = population.SelectMany(NormSummary),
@@ -569,6 +572,7 @@ internal static unsafe partial class RankGpu
                         source = Promote(proof, completed, population, history, true);
                         Console.WriteLine($"Verified rank {solvedRank} at round {completed}");
                     }
+                    live.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
                     completed++;
                     live.Elapsed[slot] += timer.Elapsed.TotalMilliseconds - start;
                     writer.Save(Snapshot(), final: previousRank != verifiedRank);
@@ -628,10 +632,10 @@ internal static unsafe partial class RankGpu
                     }
                     continue;
                 }
-                int pending = settings.Portfolio ? budget.Pending(history, verifiedRank ?? 48) : -1;
+                int pending = settings.Portfolio ? budget.Pending(scheduledHistory, verifiedRank ?? 48) : -1;
                 int[] weights = !settings.Portfolio ? Shares : settings.Explore
-                    ? Budget.AdaptiveWeights(history, pending >= 0) : Budget.Weights(history, pending >= 0);
-                int prioritySlot = settings.Portfolio && settings.Explore ? WaveSlot(history, completed) : -1;
+                    ? Budget.AdaptiveWeights(scheduledHistory, pending >= 0) : Budget.Weights(scheduledHistory, pending >= 0);
+                int prioritySlot = settings.Portfolio && settings.Explore ? WaveSlot(scheduledHistory, completed) : -1;
                 int track = prioritySlot >= 0 ? GroupOf(prioritySlot) : settings.Portfolio ? budget.Next(weights) : -1;
                 if (focused)
                 {
@@ -642,9 +646,9 @@ internal static unsafe partial class RankGpu
                     weights[track] = 100;
                 }
                 if (settings.Portfolio && verifiedRank is int solved)
-                    (track, prioritySlot, weights) = PromotedPlan(solved, history, budget, pending, prioritySlot);
+                    (track, prioritySlot, weights) = PromotedPlan(solved, scheduledHistory, budget, pending, prioritySlot);
                 int[] sizes = settings.Portfolio ? Enumerable.Repeat(settings.Walks, order.Length).ToArray() : Allocate(settings.Walks, history);
-                int[] active = prioritySlot >= 0 ? [prioritySlot] : settings.Portfolio ? [settings.Explore ? budget.AdaptiveSlot(track, history, pending) : budget.Slot(track, pending)] : order;
+                int[] active = prioritySlot >= 0 ? [prioritySlot] : settings.Portfolio ? [settings.Explore ? budget.AdaptiveSlot(track, scheduledHistory, pending) : budget.Slot(track, pending)] : order;
                 foreach (int slot in active)
                 {
                     int rank = settings.Ranks[slot];
@@ -784,7 +788,7 @@ internal static unsafe partial class RankGpu
                     Candidate[] survivors = population[slot] = SelectPopulation(pool, progress);
                     records?.CaptureRank(rank,completed,survivors,progress);
                     if (focused && discovery == null) continue;
-                    if (settings.Explore && rank < 48) RecordGains(history, settings.Ranks, slot, elites, survivors, completed, verifiedRank ?? 48);
+                    if (settings.Explore && rank < 48) RecordGains(scheduledHistory, scheduledRanks, slot, elites, survivors, completed, verifiedRank ?? 48);
                     if (settings.Explore && rank < 48 && !compress && track != 4)
                         CreditProgress(progress, elites, survivors, settings.Portfolio ? milliseconds : 1);
                     if (!compress && track != 4 && rank is >= 42 and <= 47)
@@ -829,6 +833,7 @@ internal static unsafe partial class RankGpu
                     verifiedRank=rank;
                     source=Promote(exact,completed,population,history,true);
                 }
+                live.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
             }
             audits.Tick(history, settings.Ranks, verifiedRank ?? 48, true);
             trial?.End(directory);

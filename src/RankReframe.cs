@@ -111,7 +111,7 @@ internal static partial class RankVariableProjection
     {
         double initial = Dot(residual, residual);
         double energy = Energy(start), peak = Peak(start);
-        if (!(initial > 1e-16 && initial < 1 && energy > 0 && peak > 0)) return start;
+        if (!(initial > 1e-16 && double.IsFinite(initial) && energy > 0 && peak > 0)) return start;
         double best = initial;
         double[] keep = start, x = new double[48];
         foreach (var (weight, slack) in new[] { (50.0, .006), (1000.0, .001) })

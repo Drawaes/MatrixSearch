@@ -18,7 +18,7 @@ internal static partial class LiveBorder
         foreach (var chart in Charts(fit.Coefficients, d))
             foreach (var (bound, tolerance) in new[] { (65536, 1e-11), (1024, 2e-8), (128, 2e-5), (32, 5e-4) })
             {
-                if (!Reconstruct(chart, d, bound, tolerance, f) || !Verify(f, d)) continue;
+                if (!Reconstruct(chart, d, bound, tolerance, f) || !Verify(f, d, out var tail)) continue;
                 string[][] Leg(int index) => Enumerable.Range(0, d + 1).Select(k => Strings(f, d, index, k)).ToArray();
                 var terms = Enumerable.Range(0, f.Den.Length / 3).Select(t => new
                 {
@@ -28,7 +28,7 @@ internal static partial class LiveBorder
                 {
                     Side = 4, Field = "Q", Kind = "FormalBorder", Degree = d, TargetOrder = d,
                     Origin = "Exact polynomial coefficients in ascending powers of epsilon",
-                    Terms = terms, Extraction = Extract(f, d)
+                    Terms = terms, Extraction = Extract(f, d, tail)
                 });
             }
         return null;
@@ -142,8 +142,10 @@ internal static partial class LiveBorder
 
     // d = 0 is the ordinary multiplication identity. For d > 0 test
     // every pole and the target coefficient. Higher powers are unrestricted.
-    private static bool Verify(RationalFactors f, int d)
+    private static bool Verify(RationalFactors f, int d, out BigInteger[] tail)
     {
+        tail = new BigInteger[2 * d];
+        int witness = -1;
         int stride = 48 * (d + 1);
         BigInteger denominator = 1;
         var products = new BigInteger[f.Den.Length / 3];
@@ -154,14 +156,14 @@ internal static partial class LiveBorder
         }
         var tensor = new BigInteger[4096];
         var x = f.X;
-        for (int k = 0; k <= d; k++)
+        for (int k = 0; k <= 3 * d; k++)
         {
             Array.Clear(tensor);
             for (int t = 0; t < products.Length; t++)
             {
                 BigInteger scale = denominator / products[t];
-                for (int i = 0; i <= k; i++)
-                    for (int j = 0; j <= k - i; j++)
+                for (int i = Math.Max(0, k - 2*d); i <= Math.Min(d, k); i++)
+                    for (int j = Math.Max(0, k - i - d); j <= Math.Min(d, k - i); j++)
                     {
                         int u = stride * t + 48 * i, v = stride * t + 48 * j + 16;
                         int w = stride * t + 48 * (k - i - j) + 32;
@@ -178,6 +180,14 @@ internal static partial class LiveBorder
                             }
                         }
                     }
+            }
+            if (k > d)
+            {
+                // Any nonzero residual coordinate contains every possible
+                // specialization among its roots. Strip epsilon^(d+1).
+                if (witness < 0) witness = Array.FindIndex(tensor, v => !v.IsZero);
+                if (witness >= 0) tail[k - d - 1] = tensor[witness];
+                continue;
             }
             for (int h = 0; h < 4096; h++)
             {
@@ -202,41 +212,48 @@ internal static partial class LiveBorder
         return values;
     }
 
-    // At epsilon = sign/h, clear h^d in each leg, then divide W by
-    // epsilon^d. A formal certificate alone never authorizes extraction.
-    private static object? Extract(RationalFactors f, int d)
+    // At epsilon = p/q clear q^d in each leg, then divide W by epsilon^d.
+    // Every candidate must pass a fresh ordinary check on all 4096 entries.
+    private static object? Extract(RationalFactors f, int d, BigInteger[] tail)
     {
-        foreach (int h in new[] { 1, 2 })
-            foreach (int sign in new[] { 1, -1 })
+        foreach (var (p, q) in RationalRoots(tail))
+        {
+            var weights = Enumerable.Range(0, d + 1)
+                .Select(k => BigInteger.Pow(p, k) * BigInteger.Pow(q, d - k)).ToArray();
+            var y = new BigInteger[16 * f.Den.Length];
+            var den = new BigInteger[f.Den.Length];
+            int kept = 0;
+            for (int t = 0; t < f.Den.Length; t += 3)
             {
-                var y = new BigInteger[16 * f.Den.Length];
-                var den = new BigInteger[f.Den.Length];
-                bool valid = true;
-                for (int leg = 0; leg < den.Length; leg++)
+                bool product = true;
+                for (int axis = 0; axis < 3; axis++)
                 {
+                    int leg = t + axis;
                     int first = Offset(leg, d);
-                    den[leg] = f.Den[leg] * (leg % 3 == 2 ? 1 : BigInteger.Pow(h, d));
+                    BigInteger divisor = axis == 2 ? weights[d] : weights[0];
+                    den[kept + axis] = f.Den[leg] * BigInteger.Abs(divisor);
                     bool nonzero = false;
                     for (int j = 0; j < 16; j++)
                     {
                         BigInteger v = 0;
                         for (int k = 0; k <= d; k++)
-                            v += f.X[first + 48 * k + j] * BigInteger.Pow(h, d - k) * BigInteger.Pow(sign, k);
-                        if (leg % 3 == 2 && d % 2 == 1) v *= sign;
-                        y[16 * leg + j] = v;
+                            v += f.X[first + 48 * k + j] * weights[k];
+                        y[16 * (kept + axis) + j] = divisor.Sign * v;
                         nonzero |= !v.IsZero;
                     }
-                    valid &= nonzero;
+                    product &= nonzero;
                 }
-                var finite = new RationalFactors(y, den);
-                if (!valid || !Verify(finite, 0)) continue;
-                var terms = Enumerable.Range(0, den.Length / 3).Select(t => new
-                {
-                    U = Strings(finite, 0, 3 * t, 0), V = Strings(finite, 0, 3 * t + 1, 0),
-                    W = Strings(finite, 0, 3 * t + 2, 0)
-                }).ToArray();
-                return new { Side = 4, Field = "Q", Origin = $"Exact polynomial evaluation at {sign}/{h}", Terms = terms };
+                if (product) kept += 3;
             }
+            var finite = new RationalFactors(y[..(16 * kept)], den[..kept]);
+            if (!Verify(finite, 0, out _)) continue;
+            var terms = Enumerable.Range(0, kept / 3).Select(t => new
+            {
+                U = Strings(finite, 0, 3 * t, 0), V = Strings(finite, 0, 3 * t + 1, 0),
+                W = Strings(finite, 0, 3 * t + 2, 0)
+            }).ToArray();
+            return new { Side = 4, Field = "Q", Origin = $"Exact polynomial evaluation at {p}/{q}", Terms = terms };
+        }
         return null;
     }
 }

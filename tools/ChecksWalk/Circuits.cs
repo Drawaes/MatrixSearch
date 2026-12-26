@@ -105,7 +105,7 @@ internal static unsafe partial class RankGpu
             Console.WriteLine("GPU circuit replays=24, segmented launches=5");
         }
 
-        private static void ShadowControl()
+        public static void ShadowControl()
         {
             var f = Baseline(0);
             var wide = ProjectShadow(f, 1);
@@ -117,7 +117,33 @@ internal static unsafe partial class RankGpu
                 wide[h] = Residue(257L * wide[h]);
                 wide[h + 16] = Residue(wide[h + 16] * (long)Invert(257));
             }
-            Require(RecoverShadow(wide) == null, "denominator outside scale");
+            Require(ShadowGrid(wide) == null && RecoverShadow(wide) != null, "reciprocal 257");
+            var source = Reconstruct(Load(DefaultSource))!;
+            foreach (int multiplier in new[] { 17, 65537 })
+            {
+                var g = ProjectShadow(source, Scale);
+                for (int h = 0; h < 16; h++)
+                {
+                    g[h] = Residue((long)multiplier * g[h]);
+                    g[h + 16] = Residue(g[h + 16] * (long)Invert(multiplier));
+                }
+                Require(ShadowGrid(g) == null && RecoverShadow(g) != null, $"reciprocal {multiplier}");
+                if (multiplier == 17)
+                {
+                    string proof = ShadowCertificate(g)!;
+                    Require(proof.Contains("/17") && LiveReconstruction.ReadIdentity(
+                        System.Text.Encoding.UTF8.GetBytes(proof), 48).Length == source.Length, "off-grid shadow");
+                }
+                // U <- A U and W <- W A^-1 with a large elementary shear.
+                for (int t = 0; t < g.Length; t += Width)
+                for (int j = 0; j < 4; j++)
+                {
+                    g[t+j] = Residue(g[t+j] + 65537L * g[t+4+j]);
+                    g[t+33+4*j] = Residue(g[t+33+4*j] - 65537L * g[t+32+4*j]);
+                }
+                Require(RecoverShadow(g, frame: false) == null && RecoverShadow(g) != null,
+                    "prime frame after shear");
+            }
             wide = ProjectShadow(f, 1);
             for (int h = 0; h < 16; h++)
             {
@@ -128,7 +154,7 @@ internal static unsafe partial class RankGpu
             Require(exact != null && exact.Max() >= Scale * 143, "wide rational recovery");
             var broken = (int[])wide.Clone();
             broken[0] = Residue(broken[0] + 1L);
-            Require(RecoverShadow(broken) == null, "corrupt shadow accepted");
+            Require(RecoverShadow(broken) == null && ShadowCertificate(broken) == null, "corrupt shadow accepted");
             for (int axis = 0; axis < 3; axis++)
             {
                 var cycle = Array.ConvertAll(Circuit(251, axis, 0, true), x => x == 250 ? -1 : x);

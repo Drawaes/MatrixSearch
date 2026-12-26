@@ -10,7 +10,8 @@ internal static unsafe partial class RankGpu
             visited.Add(PortfolioRanks[schedule.Slot(track)]);
             schedule.Record(track, Shares, 1);
         }
-        if (visited.Count != 14 || !schedule.Batches.SequenceEqual(Shares.Select(share => 2L * share)))
+        if (!visited.SetEquals(PortfolioRanks.Take(OrdinarySlots)) ||
+            !schedule.Batches.SequenceEqual(Shares.Select(share => 2L * share)))
             throw new InvalidOperationException("Incorrect GPU time shares");
 
         double[] equivalent = (double[])source.Clone();

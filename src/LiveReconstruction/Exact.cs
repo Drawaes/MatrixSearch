@@ -42,6 +42,37 @@ internal static partial class LiveReconstruction
     private static BigInteger Lcm(BigInteger a, BigInteger b) =>
         a / BigInteger.GreatestCommonDivisor(a, b) * b;
 
+    // The file is the proof. The returned doubles are only a numerical parent.
+    internal static double[] ReadIdentity(byte[] bytes, int rank)
+    {
+        using var file = JsonDocument.Parse(bytes);
+        var root = file.RootElement;
+        var terms = root.GetProperty("Terms");
+        if (root.GetProperty("Side").GetInt32() != 4 || terms.GetArrayLength() != rank ||
+            root.TryGetProperty("Radicand", out _) || root.TryGetProperty("Kind", out _) ||
+            root.TryGetProperty("Field", out var field) && field.GetString() != "Q")
+            throw new InvalidDataException("Expected an ordinary rational 4x4 identity");
+        var factors = new Number[rank * 48];
+        int pos = 0;
+        foreach (var term in terms.EnumerateArray())
+        foreach (string name in new[] { "U", "V", "W" })
+        {
+            var vector = term.GetProperty(name);
+            if (vector.GetArrayLength() != 16) throw new InvalidDataException("Invalid formula vector");
+            foreach (var entry in vector.EnumerateArray())
+            {
+                string[] parts = entry.GetString()!.Split('/');
+                BigInteger d = 1;
+                if (parts.Length > 2 || !BigInteger.TryParse(parts[0], CultureInfo.InvariantCulture, out var n) ||
+                    parts.Length == 2 && !BigInteger.TryParse(parts[1], CultureInfo.InvariantCulture, out d) || d.Sign <= 0)
+                    throw new InvalidDataException("Invalid rational coefficient");
+                factors[pos++] = Number.Create(n, 0, d);
+            }
+        }
+        if (!Exact(factors, 0)) throw new InvalidDataException("Invalid exact identity");
+        return Array.ConvertAll(factors, x => (double)x.Value.A / (double)x.Den);
+    }
+
     // Clear denominators one product at a time, then lift each product to
     // the common tensor denominator. W is the trace leg indexed by (k,i).
     private static bool Exact(Number[] f, int d)
@@ -123,6 +154,9 @@ internal static partial class LiveReconstruction
         }
         return true;
     }
+
+    internal static string? RationalCertificate((int N, int D)[] f, string route) =>
+        Certificate(Array.ConvertAll(f, x => Number.Create(x.N, 0, x.D)), 0, route);
 
     private static string? Certificate(Number[] f, int d, string route)
     {

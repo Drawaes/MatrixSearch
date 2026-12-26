@@ -196,6 +196,7 @@ internal static unsafe partial class RankGpu
                     long classes=graph.NewEndpoints;
                     if(Walk.Batches%4==1)FeedWalk(seed);
                     var x=Walk.Step(seed,16384,out int p);
+                    while(Walk.ShadowProofs.TryDequeue(out var proof))Publish(proof);
                     ms=Walk.KernelMs-before;
                     WalkMs+=watch.Elapsed.TotalMilliseconds;
                     hit=Lift(x,p,48);

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Fit = LiveBorder.Fit;
@@ -56,6 +57,87 @@ static double[] Reparameterize(double[] x, int d, double scale)
 
 static JsonElement Summary(Fit f) => JsonSerializer.SerializeToElement(LiveBorder.Summary(f));
 
+static void Rank47Controls()
+{
+    foreach (string file in new[] { "ExactBorder/border47.json", "Geometry/exact.json", "Corrections/reduced.json" })
+    {
+        var blocks = JsonSerializer.Deserialize<Dictionary<string, int[][]>>(
+            File.ReadAllBytes(Path.Combine("tools/Rank47", file)))!;
+        var x = new double[47 * 48 * 3];
+        int start = 0;
+        foreach (string group in new[] { "XYW", "MD", "S" })
+        {
+            // Absorb t or t² into U for the middle and tail blocks.
+            for (int k = 0; k < group.Length; k++)
+            {
+                var rows = blocks[group[k].ToString()];
+                for (int r = 0; r < rows.Length; r++)
+                {
+                    int power = k + (r % 3 == 0 ? 3 - group.Length : 0);
+                    int offset = (start + r / 3) * 144 + 48 * power + 16 * (r % 3);
+                    for (int j = 0; j < 16; j++) x[offset + j] = rows[r][j];
+                }
+            }
+            start += blocks[group[0].ToString()].Length / 3;
+        }
+        var cert = JsonNode.Parse(LiveBorder.Certificate(LiveBorder.Replay(x, 2))!)!;
+        Require(start == 47 && Replay.Check(cert, 2) && cert["Extraction"] == null, file);
+        Console.WriteLine($"{file} verified through degree two with no nonzero rational specialization.");
+    }
+}
+
+static void RationalRootControls()
+{
+    // (3x-1)^2 (5x-2) (x^2-2) includes a double root and two irrational roots.
+    Require(LiveBorder.RationalRoots([4, -34, 94, -73, -48, 45]).SequenceEqual([(1, 3), (2, 5)]),
+        "quintic roots");
+    BigInteger n = (BigInteger.One << 160) + 3;
+    Require(LiveBorder.RationalRoots([0, -n, -(n + 1), 0]).Single() == (-n, n + 1),
+        "large signed root with zero padding");
+
+    using var doc = JsonDocument.Parse(File.ReadAllBytes("results/orbit-rank48/best.json"));
+    foreach ((int p, int q) in new[] { (1, 3), (2, 5), (-2, 7) })
+    {
+        // Replace one weight by (1+q*x)(1-q*x/(1+p)), equal to 1 at p/q.
+        var f = new double[48 * 96];
+        int r = 0;
+        foreach (var term in doc.RootElement.GetProperty("Terms").EnumerateArray())
+        {
+            foreach (var (name, start) in new[] { ("U", 0), ("V", 16), ("W", 80) })
+            {
+                int j = r + start;
+                foreach (var entry in term.GetProperty(name).EnumerateArray())
+                {
+                    var parts = entry.GetString()!.Split('/');
+                    f[j++] = int.Parse(parts[0]) / (parts.Length == 1 ? 1d : int.Parse(parts[1]));
+                }
+            }
+            r += 96;
+        }
+        for (int i = 0; i < 16; i++)
+        {
+            f[48 + i] = q * f[i];
+            f[64 + i] = -q * f[16 + i] / (1 + p);
+        }
+        var cert = JsonNode.Parse(LiveBorder.Certificate(LiveBorder.Replay(f))!)!;
+        var found = cert["Extraction"]!;
+        Require(Replay.Check(cert, 1) && Replay.Check(found, 0) &&
+            found["Origin"]!.GetValue<string>().EndsWith($"{p}/{q}", StringComparison.Ordinal),
+            "planted rank-48 rational root");
+        // An extra product vanishes only at that root. Omit it on extraction.
+        Array.Resize(ref f, f.Length + 96);
+        f[r + 48] = f[r + 64] = 1;
+        f[r + 32] = -p;
+        f[r + 80] = q;
+        var drop = JsonNode.Parse(LiveBorder.Certificate(LiveBorder.Replay(f))!)!["Extraction"]!;
+        Require(drop["Terms"]!.AsArray().Count == 48 && Replay.Check(drop, 0), "zero product at root");
+        f[r + 32] -= 1;
+        var conflict = JsonNode.Parse(LiveBorder.Certificate(LiveBorder.Replay(f))!)!;
+        Require(conflict["Extraction"] == null, "inconsistent coordinate roots");
+    }
+    Console.WriteLine("Rational roots, vanishing products and incompatible coordinates passed.");
+}
+
 static void CheckBalanced(Fit fit)
 {
     int d = fit.Degree, stride = 48 * (d + 1);
@@ -106,6 +188,8 @@ static void ValidateGauges(Fit f)
     }
 }
 
+RationalRootControls();
+Rank47Controls();
 var old = JsonSerializer.Deserialize<Fit>(JsonSerializer.Serialize(new
 {
     Coefficients = School(1), Constant = 50, Linear = 20, Loss = 70

@@ -163,7 +163,14 @@ internal static unsafe partial class RankGpu
 
     private static void Main(string[] args)
     {
+        if (args is ["--lower", var path])
+        {
+            ReplayLowerRanks(path);
+            return;
+        }
         CheckStatus();
+        CheckOrdinarySchedule();
+        LiveState.PromotionControl();
         // Analytic polynomial in a narrow scale window, including a held-out point.
         double[] t=[1,1.01,1.018,1.04,1.05];
         var f=t.Select(x=>Enumerable.Repeat(1+2*x-3*x*x+4*x*x*x,48).ToArray()).ToArray();

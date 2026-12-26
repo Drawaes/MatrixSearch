@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
@@ -43,25 +44,82 @@ internal static unsafe partial class RankGpu
             return Array.ConvertAll(f, x => Residue(x * inv));
         }
 
-        private static int[]? RecoverShadow(int[] f)
+        private static IEnumerable<int[]> ShadowCharts(int[] f, bool frame)
+        {
+            if (!HasProducts(f)) yield break;
+            for (int pass = 0; pass < (frame ? 2 : 1); pass++)
+            {
+                if (pass == 1)
+                {
+                    var basis = PrimeFrame(Array.ConvertAll(f, x => (BigInteger)x), ShadowPrime, ShadowPrime);
+                    f = Array.ConvertAll(basis, x => (int)x);
+                }
+                yield return f;
+                for (int carrier = 0; carrier < 3; carrier++)
+                {
+                    var g = (int[])f.Clone();
+                    for (int t = 0; t < f.Length; t += Width)
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        if (axis == carrier) continue;
+                        int a = t + 16 * axis, c = t + 16 * carrier;
+                        int pivot = f[a + f.AsSpan(a, 16).IndexOfAnyExcept(0)];
+                        long inverse = Invert(pivot);
+                        for (int j = 0; j < 16; j++)
+                        {
+                            g[a + j] = Residue(f[a + j] * inverse);
+                            g[c + j] = Residue((long)g[c + j] * pivot);
+                        }
+                    }
+                    yield return g;
+                }
+            }
+        }
+
+        private static (int N, int D) ShadowFraction(int value)
+        {
+            // 2 * 32767^2 < p gives unique bounded fractions.
+            long a = ShadowPrime, b = value, d = 0, e = 1;
+            while (b > 32767)
+            {
+                long q = a / b;
+                (a, b) = (b, a - q * b);
+                (d, e) = (e, d - q * e);
+            }
+            return Math.Abs(e) > 32767 ? default : ((int)b * Math.Sign(e), (int)Math.Abs(e));
+        }
+
+        private static int[]? ShadowGrid(int[] f)
         {
             var scaled = new int[f.Length];
             for (int i = 0; i < f.Length; i++)
             {
-                // 2 * 32767^2 < p gives unique bounded fractions.
-                long a = ShadowPrime, b = f[i], d = 0, e = 1;
-                while (b > 32767)
-                {
-                    long q = a / b;
-                    (a, b) = (b, a - q * b);
-                    (d, e) = (e, d - q * e);
-                }
-                if (Math.Abs(e) > 32767 || Scale % e != 0) return null;
-                long v = b * (Scale / e);
+                var (n, d) = ShadowFraction(f[i]);
+                if (d == 0 || Scale % d != 0) return null;
+                long v = (long)n * (Scale / d);
                 if (v is <= int.MinValue or > int.MaxValue) return null;
                 scaled[i] = (int)v;
             }
             return HasProducts(scaled) && Exact(scaled) ? scaled : null;
+        }
+
+        private static int[]? RecoverShadow(int[] f, bool frame = true) =>
+            ShadowCharts(f, frame).Select(ShadowGrid).FirstOrDefault(x => x != null);
+
+        // Larger parents still use the packed grid. A discovery may lie
+        // outside it, in which case publish the exact rational proof directly.
+        internal readonly Queue<string> ShadowProofs = new();
+
+        private static string? ShadowCertificate(int[] f)
+        {
+            foreach (var chart in ShadowCharts(f, true))
+            {
+                var fractions = Array.ConvertAll(chart, ShadowFraction);
+                if (fractions.Any(x => x.D == 0)) continue;
+                var json = LiveReconstruction.RationalCertificate(fractions, "prime shadow walk");
+                if (json != null) return json;
+            }
+            return null;
         }
 
         // Change two products sharing a projective factor. If u = r*x,
@@ -204,8 +262,17 @@ internal static unsafe partial class RankGpu
 
         private void HarvestShadow(int[] f)
         {
-            if (f.Length < 2 * Width || RecoverShadow(f) is not { } result)
+            bool discovery = f.Length >= 2 * Width && f.Length <= 47 * Width;
+            if (f.Length < 2 * Width || RecoverShadow(f, frame: discovery) is not { } result)
             {
+                if (discovery && ShadowCertificate(f) is {} proof)
+                {
+                    ShadowProofs.Enqueue(proof);
+                    Minimum = Math.Min(Minimum, f.Length / Width);
+                    ShadowRecovered++;
+                    ShadowHits++;
+                    return;
+                }
                 ShadowRejected++;
                 return;
             }

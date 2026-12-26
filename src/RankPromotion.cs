@@ -1,59 +1,54 @@
-using System.Text.Json;
-
 internal static unsafe partial class RankGpu
 {
-    private static int[] ReadIdentity(string path, int rank)
+    private static string ResearchPath(string directory, int rank) =>
+        Path.Combine(directory, "certificates", "rational", rank.ToString(), $"improvement-{rank}.json");
+
+    private static double[] ImportResearchIdentity(string directory, int rank)
     {
-        using var file = JsonDocument.Parse(File.ReadAllBytes(path));
-        var terms = file.RootElement.GetProperty("Terms");
-        if (file.RootElement.GetProperty("Side").GetInt32() != 4 || terms.GetArrayLength() != rank)
-            throw new InvalidDataException("Formula size does not match its rank");
-        int[] result = new int[rank * Width];
-        int pos = 0;
-        foreach (var term in terms.EnumerateArray())
-        foreach (string name in new[] { "U", "V", "W" })
-        {
-            var vector = term.GetProperty(name);
-            if (vector.GetArrayLength() != 16) throw new InvalidDataException("Invalid formula vector");
-            foreach (var entry in vector.EnumerateArray())
-            {
-                string[] parts = entry.GetString()!.Split('/');
-                int d = parts.Length == 1 ? 1 : int.Parse(parts[1]);
-                int n = int.Parse(parts[0]);
-                if (parts.Length > 2 || d is < 1 or > 16 || Scale % d != 0 || Math.Abs((long)n) > 64L * d)
-                    throw new InvalidDataException("Invalid rational coefficient");
-                result[pos++] = n * (Scale / d);
-            }
-        }
-        if (!HasProducts(result) || !Exact(result)) throw new InvalidDataException("Invalid exact identity");
-        return result;
+        var bytes = File.ReadAllBytes(ResearchPath(directory, rank));
+        var factors = LiveReconstruction.ReadIdentity(bytes, rank);
+        string path = Path.Combine(directory, $"improvement-{rank}.json");
+        File.WriteAllBytes(path + ".tmp", bytes);
+        File.Move(path + ".tmp", path);
+        DyadicGpuSearch.Verify(directory);
+        return factors;
     }
 
-    private static int[]? RestoreIdentity(string directory, int? saved)
+    private static double[]? RestoreIdentity(string directory, int? saved, int highestRank = 47)
     {
-        int[]? best = null;
+        double[]? best = null;
         bool found = !saved.HasValue;
         foreach (string path in Directory.EnumerateFiles(directory, "improvement-*.json"))
         {
             int rank = int.Parse(Path.GetFileNameWithoutExtension(path)["improvement-".Length..]);
-            if (rank is < 34 or > 47) throw new InvalidDataException("Invalid discovery rank");
-            int[] factors = ReadIdentity(path, rank);
+            if (rank < 34 || rank > highestRank) throw new InvalidDataException("Invalid discovery rank");
+            var factors = LiveReconstruction.ReadIdentity(File.ReadAllBytes(path), rank);
             found |= saved == rank;
             if (best == null || factors.Length < best.Length) best = factors;
         }
+        // Include older live runs and a stop between publication and promotion.
+        for (int rank = 34; rank < (best?.Length / Width ?? highestRank + 1); rank++)
+            if (File.Exists(ResearchPath(directory, rank)) && (!saved.HasValue || rank <= saved))
+                return ImportResearchIdentity(directory, rank);
         if (!found) throw new InvalidDataException("Missing verified identity for this checkpoint");
         if (best != null) DyadicGpuSearch.Verify(directory);
         return best;
     }
 
-    private static double[] Promote(int[] exact, int round, Candidate[][] population, Progress[] history, bool fresh)
+    private static double[]? Promote(int[] exact, int round, Candidate[][] population, Progress[] history, bool fresh) =>
+        Promote(Array.ConvertAll(exact, x => x / (double)Scale), round, population, history, fresh);
+
+    private static double[]? Promote(double[] source, int round, Candidate[][] population, Progress[] history, bool fresh)
     {
-        int rank = exact.Length / Width, slot = 47 - rank;
-        double[] source = Array.ConvertAll(exact, x => x / (double)Scale);
-        Candidate winner = Link(new(rank, round, -1, 0, 0, Modes[0], Loss(source), source), null, "verified");
-        if (slot >= 0 && fresh) population[slot] = SelectPopulation(population[slot].Append(winner));
+        int rank = source.Length / Width, slot = 47 - rank;
         for (int i = 0; i <= slot; i++) history[i].PendingWave = null;
-        if (!fresh || rank == 34) return source;
+        // A correct identity can be unusable in floating point.
+        double loss = Loss(source);
+        if (!source.All(double.IsFinite) || !(loss <= 1e-9)) return null;
+        Candidate winner = Link(new(rank, round, -1, 0, 0, Modes[0], loss, source), null, "verified");
+        if (slot >= 0 && fresh) population[slot] = SelectPopulation(population[slot].Append(winner));
+
+        if (!fresh || rank <= OrdinaryFloor) return source;
         Progress next = history[slot + 1];
         if (rank - 1 is >= 42 and <= 46)
         {
