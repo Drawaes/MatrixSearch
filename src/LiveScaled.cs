@@ -27,6 +27,7 @@ internal static unsafe partial class RankGpu
             public List<Elite> Deleted {get;set;}=[];
             public List<Elite> Depths {get;set;}=[];
             public List<Obstruction> Failed {get;set;}=[];
+            public List<Obstruction> DeepFailed {get;set;}=[];
             public List<Node> Pending {get;set;}=[];
             public long DepthAdmissions {get;set;}
             public long PrecisionStarts {get;set;}
@@ -60,6 +61,11 @@ internal static unsafe partial class RankGpu
             public long Coordinated {get;set;}
             public long CoupledAttempts {get;set;}
             public long CoupledTemplates {get;set;}
+            public long CoupledReadbacks {get;set;}
+            public long CoupledDeviceGains {get;set;}
+            public int SeedImports {get;set;}
+            public int SeedWindows {get;set;}
+            public int SeedBest {get;set;}=4097;
             public long CoupledGains {get;set;}
             public long DigitRepairs {get;set;}
             public long Obstructions {get;set;}
@@ -73,7 +79,8 @@ internal static unsafe partial class RankGpu
         public object Summary()=>Lanes.Select((l,i)=>new{rank=47-i/3,q=2<<(i%3),l.Trials,l.Best,l.Deletions,l.DeletionBest,l.Improvements,l.Liftable,l.Digits,
             retained=l.Deleted.Count,retainedBest=l.Deleted.Count==0?(int?)null:l.Deleted[0].Errors,
             pending=l.Pending.Count,l.Reused,l.Admissions,l.Coordinated,l.DigitRepairs,l.Obstructions,
-            l.CoupledAttempts,l.CoupledTemplates,l.CoupledGains,
+            l.CoupledAttempts,l.CoupledTemplates,l.CoupledGains,l.CoupledReadbacks,l.CoupledDeviceGains,
+            l.SeedImports,l.SeedWindows,seedBest=l.SeedBest==4097?(int?)null:l.SeedBest,
             l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts,
             l.DepthAdmissions,l.PrecisionStarts,l.Redistributed,l.Guided,l.GuidedRepairs,l.Retries,l.RetryWins,
             l.MultiFailures,l.MultiCleared,l.MultiLifts,l.CompleteRepairs,l.TwoDigitBlocks,l.FrontierAttempts,l.Breakthroughs,
@@ -81,6 +88,7 @@ internal static unsafe partial class RankGpu
             l.FeedbackRounds,l.FeedbackRows,l.FeedbackLifts,l.FeedbackLimit,l.AxisAttempts,l.AxisLifts,
             frontierBest=l.FrontierBest==4097?(int?)null:l.FrontierBest,
             frontierSignatures=FrontierSignatures(l,2<<(i%3)),
+            deepWitnesses=l.DeepFailed.Count,
             witnesses=l.Failed.Select(w=>new{w.Modulus,rows=w.Rows.Length,certificates=1+w.Additional.Length}),
             depths=l.Depths.GroupBy(e=>e.Modulus).Select(g=>new{modulus=g.Key,count=g.Count(),
                 fail4=g.First().Precision>>26,fail8=i%3==0?(long?)null:(g.First().Precision>>13)&8191,
@@ -200,6 +208,7 @@ internal static unsafe partial class RankGpu
                 throw new ArgumentOutOfRangeException();
             int idx=SelectIndex(slot,visit),q=2<<idx,rank=47-slot;
             Lane lane=Lanes[slot*3+idx];
+            if(rank==47 && q>=4)ImportLift(lane,q);
             var batch=Prepare(lane,rank,idx,count,seed);
             float ms;
             fixed(sbyte* x=batch.Data)fixed(int* p=batch.Plan,s=batch.Scores){

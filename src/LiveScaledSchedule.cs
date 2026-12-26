@@ -49,8 +49,10 @@ internal static unsafe partial class RankGpu
                 a.Supports.All(rows=>b.Supports.Any(other=>rows.AsSpan().SequenceEqual(other)));
 
         internal static void RememberFailure(Lane lane,Obstruction failure)
+            =>RememberFailure(lane.Failed,failure);
+
+        private static void RememberFailure(List<Obstruction> saved,Obstruction failure)
         {
-            var saved=lane.Failed;
             saved.RemoveAll(w=>w.Modulus==failure.Modulus &&
                 (w.Data.AsSpan().SequenceEqual(failure.Data) || SameObstruction(w,failure)));
             // Compact duplicate bundles inherited from old checkpoints

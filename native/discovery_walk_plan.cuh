@@ -43,6 +43,11 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
     // Reserve room for catalogue growth without relocating the live states.
     size_t bytes=((size_t(count)*2+32)*192+64*64*3+capture)*sizeof(Form)+
         count*record+(indices+6+eventWords+traceWords)*sizeof(int)+size_t(rows)*48*sizeof(uint64_t);
+    // Odd fields only. Preserve the binary replay protocol. Pad the last
+    // chunk so each warp has private scratch for its entire probe.
+    size_t slots=metrics && p>=3 ? (count<1024?count:count>=16384?4096:((count+4095)/4096)*1024) : 0;
+    size_t wideOffset=bytes;
+    bytes+=slots*wideBytes;
     if(bytes>w.capacity){
         Form *next=nullptr;
         size_t capacity=bytes+(1<<20);
@@ -72,7 +77,8 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
         metrics?cursor:nullptr,metrics?packed:nullptr,metrics?reinterpret_cast<unsigned*>(ids+indices):nullptr,
         events?detail:nullptr,early?snapshots:nullptr,
         trace?reinterpret_cast<unsigned*>(detail+eventWords):nullptr,
-        (flags&4)?detail+34+rows+count:nullptr,logical+1};
+        (flags&4)?detail+34+rows+count:nullptr,
+        slots?reinterpret_cast<unsigned char*>(w.data)+wideOffset:nullptr,logical+1};
     if(!w.begin)PLAN_CHECK(cudaEventCreate(&w.begin));
     if(!w.end)PLAN_CHECK(cudaEventCreate(&w.end));
     PLAN_CHECK(cudaEventRecord(w.begin));
@@ -81,7 +87,7 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
         #define PLANNED(P) case P: walk<P><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);break
         if(flags&1)walk<2,true><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);
         else if(flags&2)walk<2,false,true><<<(stop-first+3)/4,128>>>(src,state,meta,rank,limit,steps,0,stop,seeds,random,mode,table,rows,nullptr,first,0,plan);
-        else switch(p){PLANNED(0);PLANNED(2);PLANNED(3);PLANNED(5);PLANNED(7);default:return -2;}
+        else switch(p){PLANNED(0);PLANNED(2);PLANNED(3);PLANNED(5);PLANNED(7);PLANNED(11);PLANNED(13);default:return -2;}
         #undef PLANNED
         PLAN_CHECK(cudaGetLastError());
     }

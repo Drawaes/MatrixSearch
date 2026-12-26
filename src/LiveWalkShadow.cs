@@ -125,7 +125,7 @@ internal static unsafe partial class RankGpu
         // Change two products sharing a projective factor. If u = r*x,
         // add t*r*v to y and subtract t*z from w. The walk can leave
         // both the signed-byte range and the dyadic grid.
-        private static bool ShadowShear(int[] f, Random random)
+        private static bool ShadowShear(int[] f, Random random, bool cancel = false)
         {
             int n = f.Length / Width;
             int start = random.Next(n), axis = random.Next(3);
@@ -145,7 +145,20 @@ internal static unsafe partial class RankGpu
                     for (; l < 16; l++)
                         if (Residue(x * f[j + a + l] - u * f[i + a + l]) != 0) break;
                     if (l != 16) continue;
-                    long t = (random.Next(2) == 0 ? -1L : 1L) * Invert(random.Next(2, 8));
+                    long t = (random.Next(2) == 0 ? -1L : 1L) * (random.Next(3) == 0 ? Invert(random.Next(2, 8)) : 1);
+                    if (cancel)
+                    {
+                        // Pick a scalar cancelling one coordinate on either
+                        // changed leg. This also allows an exact inverse move.
+                        int choices = 0;
+                        for (int h0 = 0; h0 < 16; h0++)
+                        {
+                            if (f[i+c+h0] != 0 && f[j+c+h0] != 0 && random.Next(++choices) == 0)
+                                t = Residue((long)f[j+c+h0]*Invert(f[i+c+h0]));
+                            if (f[i+b+h0] != 0 && f[j+b+h0] != 0 && random.Next(++choices) == 0)
+                                t = Residue((long)Residue(-x*f[i+b+h0])*Invert(Residue(u*f[j+b+h0])));
+                        }
+                    }
                     long tr = Residue(Residue(t * u) * (long)Invert((int)x));
                     for (l = 0; l < 16; l++)
                     {
@@ -228,30 +241,7 @@ internal static unsafe partial class RankGpu
             int[] buffer = System.Buffers.ArrayPool<int>.Shared.Rent(64 * 320);
             try
             {
-                int changes = 0;
-                for (int step = 0; step < 8 && f.Length >= 47 * Width; step++)
-                {
-                    int axis = random.Next(3);
-                    int[]? g = null;
-                    for (int h = 0; h < 3 && g == null; h++)
-                        g = ShadowCollapse(f, (axis + h) % 3, buffer);
-                    if (g != null)
-                    {
-                        ShadowDrops += (f.Length - g.Length) / Width;
-                        f = g;
-                    }
-                    else if (step < 4 && ShadowShear(f, random)) ShadowShears++;
-                    else if (step == 0 && f.Length < 64 * Width)
-                    {
-                        f = ShadowSplit(f, random);
-                        ShadowSplits++;
-                    }
-                    else break;
-                    changes++;
-                    if (!HasProducts(f)) f = f.Chunk(Width).Where(HasProducts).SelectMany(t => t).ToArray();
-                    if (f.Length <= 47 * Width || step == 0) HarvestShadow(f);
-                }
-                if (changes > 1 && f.Length > 47 * Width) HarvestShadow(f);
+                ShadowWalk(f, random, buffer, ShadowSamples % 16 == 1 ? 64 : 8);
             }
             finally
             {

@@ -22,9 +22,9 @@ internal static unsafe partial class RankGpu
                 fixed (ulong* known = DeviceKnown.Value)
                 fixed (uint* metrics = Metrics)
                     rc = circuits
-                        ? DiscoverCircuits(p, f.Length / Width, 57, steps, offset == 0 ? 1 : 2, count, 1,
+                        ? DiscoverCircuits(p, f.Length / Width, Math.Max(57,f.Length / Width), steps, offset == 0 ? 1 : 2, count, 1,
                             seed, x, y, z, out ms, slots, known, rows, offset, 437, metrics)
-                        : DiscoverPlan(p, f.Length / Width, 57, steps, offset == 0 ? 1 : 2, count, 1,
+                        : DiscoverPlan(p, f.Length / Width, Math.Max(57,f.Length / Width), steps, offset == 0 ? 1 : 2, count, 1,
                             seed, x, y, z, out ms, slots, known, rows, offset, 437);
                 Require(rc == 0, $"planned circuit launch {rc}");
                 return ms;
@@ -42,8 +42,9 @@ internal static unsafe partial class RankGpu
 
             public int[] Sample()
             {
-                Require(index[1] == 0, "missing lane zero");
-                return Expand(output.AsSpan(0, Results[0].Rank * Width));
+                int slot = Array.IndexOf(index, 0, 1, 32 + index[0]) - 1;
+                Require(slot >= 0, "missing lane zero");
+                return Expand(output.AsSpan(slot * 64 * Width, Results[0].Rank * Width));
             }
         }
 

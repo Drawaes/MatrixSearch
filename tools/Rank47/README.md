@@ -59,7 +59,7 @@ With these fixed X, Y, M and S, **24 is the minimum degree-three support** even 
 
 Allowing Y and all higher leg coefficients to vary gives a 47-product example with zero degree-three error. A [power-series check](Corrections/lift.py) shows that the same starting X, M and S cannot also cancel degree four. These results concern this particular construction. They give no general lower bound on ordinary rank.
 
-The [two-parameter check](Corrections/circuit.py) extends the obstruction to every nonzero P,Q in the [circuit](Circuit/README.md) with the Geometry pivot embeddings and the same M,S. For finite specialization, [99 compatible first-order directions](Corrections/first.py) give **885 parameters** together with the independent corrections. The [CPU experiments](Corrections/README.md#finite-parameter-probe) lowered the numerical residual at t = 1/8. Ordinary rank 47 remains open.
+The [two-parameter check](Corrections/circuit.py) extends the obstruction to every nonzero P,Q in the [circuit](Circuit/README.md) with the Geometry pivot embeddings and the same M,S. The [first-order calculation](Corrections/first.py) extends the original 99 directions to 102 by taking three sums of omitted coordinates. With the 786 independent corrections this gives **888 parameters** preserving the first three coefficients. The [CPU experiments](Corrections/README.md#finite-parameter-probe) lowered the numerical residual at t = 1/8. Ordinary rank 47 remains open.
 
 ## Live search results
 
@@ -80,7 +80,19 @@ The six closest parents each miss one complete four-term output dot product. For
 
 All three [Lab starts](../../docs/rank-search.md#rank-47-lab-starts) won their matched caps when replayed against the saved population. The [4,096 point](Lab/curve/trial-4096.json) has 0.089886% relative error, 15.94% below the final live result at that cap. All 4,096 coefficients still have nonzero residuals in exact replay of the stored floating-point factors.
 
-The [coupled repair check](../../docs/rank-search.md#live-route-tests) tried 32 deterministic starts per eligible parent. It produced 574 proposals in 1,152 rank-47 attempts, including proposals for all six four-error parents. Each corrected its selected coefficient. None reduced its parent's total error count. At rank 46, eight of 570 proposals reduced their parent's error count in 960 attempts. No proposal solved the full modular target. These figures measure CPU preparation. A GPU continuation with the new starts has yet to be measured.
+The [coupled repair check](../../docs/rank-search.md#live-route-tests) tried 32 deterministic starts per eligible parent. It produced 574 proposals in 1,152 rank-47 attempts, including proposals for all six four-error parents. Each corrected its selected coefficient. None reduced its parent's total error count. At rank 46, eight of 570 proposals reduced their parent's error count in 960 attempts. No proposal solved the full modular target. These figures measure CPU preparation. The following run measured these starts.
+
+### Lab continuation and new checks
+
+Revision `98a274cc` completed a second 30-minute run on 26 December, from round 39,385,817 to 39,428,213. At rank 47 the relative errors at caps 2,048 and 3,072 fell by 11.32% and 15.95% during the run. At 4,096 the import accounted for almost the entire improvement. The final relative error there was 0.089886%. Among 784 rank-47 coupled attempts, 412 generated templates and two improved their parents before CUDA. Neither q = 4 nor q = 8 recorded a gain. No new liftable scaled sum emerged.
+
+The following checks use the revised algorithms after that run. They have no live campaign budget.
+
+- The [coplanar walk](../../src/LiveWalkCoplanar.cs) found 150 reductions in 100 walks of 64 steps. At 54 products up to 18 original products had changed. All 42 returns to 48 recovered exact rational identities. After rescaling factors within products and ignoring product order, every return matched the starting formula modulo 2³¹−1. No 47-product identity emerged.
+- On the final retained rank-47 pools, the [relaxed two-plane repair](../../src/LiveScaledCoupled.cs) improved 22 of 288 attempts at q = 4 and 29 of 352 at q = 8. The best still had four errors. The best repair of the two 4T modulo 16 starts reduced the error count modulo 32 from 132 to 104. Doubling the first leg to target 8T gave 105 errors modulo 64 at best. Both experiments preserved every lower digit.
+- The [new algebraic searches](Corrections/README.md#leading-spaces-and-finite-fields) tested leading subspaces, nonlinear specialization and independent symmetric sums. The closest sampled finite-field sums had 46 erroneous coefficients. These counts use different fields and objectives from the scaled search.
+
+See the [walk and repair checks](../../docs/rank-search.md#live-route-tests) for the commands. The CUDA checks exercise planted dependencies only. The production search remains stopped.
 
 ## Research workflow
 

@@ -61,7 +61,7 @@ internal static unsafe partial class RankGpu
             Meta, Sampled, Scored, Segments, Reinforced, Minimum, Known, Repeats, Novel = Hits.Count, Pending = Pending.Count,
             quotient = Graph.Summary(),
             CircuitTests, Circuits, CircuitDrops, MaxCircuit, LongBatches, CompletedLanes, TerminalLanes, PeakSegmentMs,
-            ShadowSamples, ShadowShears, ShadowSplits, ShadowDrops, ShadowRecovered, ShadowRejected, ShadowHits,
+            ShadowSamples, ShadowBridges, ShadowReturns, ShadowShears, ShadowSplits, ShadowDrops, ShadowRecovered, ShadowRejected, ShadowHits,
             ShadowResumes, ShadowPending = ShadowParents.Count, ShadowMs,
             SupportSearch, Binary48Starts, Binary49Starts, Square48Starts, Independent48 = Square48.Count,
             BlockStarts, BlockSeeds, BlockFallbacks, BlockDuplicates, BlockDependent, BlockCaptures,

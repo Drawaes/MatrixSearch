@@ -72,7 +72,7 @@ internal static unsafe partial class RankGpu
         // constrain the top digit. The first leg leaves the intersection
         // with the second plane open. The second uses the modified factors.
         private static int[]? FitPlane(int[] x,int[] residual,int q,int h,int axis,int other,
-            int[]? first,Random rng)
+            int[]? first,Random rng,bool strict)
         {
             int rank=x.Length/48,c=3-axis-other;
             int stride=256>>(4*axis),step=256>>(4*other),last=256>>(4*c);
@@ -84,16 +84,20 @@ internal static unsafe partial class RankGpu
                 if(pass==1 && first!=null){
                     for(int t=0;t<rank;t++)row[t]=x[t*48+16*other+j]*x[t*48+16*c+k];
                     if(!system.Constrain(row,residual[h]))return null;
-                    // Ask for a nonzero mixed term at the anchor itself.
-                    for(int t=0;t<rank;t++)row[t]=first[t]*x[t*48+16*c+k];
-                    if(!system.Constrain(row,q))return null;
+                    if(strict){
+                        for(int t=0;t<rank;t++)row[t]=first[t]*x[t*48+16*c+k];
+                        if(!system.Constrain(row,q))return null;
+                    }
                 }
                 int start=rng.Next(256);
                 for(int index=0;index<256;index++){
                     int pair=(index+start)&255,u=pair/16,v=pair%16;
                     // Leave some freedom for the mixed term. The refit
                     // below revisits these omitted top-digit constraints.
-                    if(pass==1 && first==null && (u==j || rng.Next(3)==0))continue;
+                    if(first==null){
+                        if(u==j && (!strict || pass==1))continue;
+                        if(pass==1 && rng.Next(3)==0)continue;
+                    }
                     int at=stride*i+step*u+last*v;
                     int scale=pass==0?2:1;
                     bool active=false;
@@ -104,7 +108,7 @@ internal static unsafe partial class RankGpu
                     }
                     if(!active && residual[at]==0)continue;
                     if(!system.Constrain(row,scale*residual[at]) && pass==0)
-                        throw new InvalidDataException("Lost a satisfied lower digit");
+                        return null; // The second leg need not be able to close the intersection.
                 }
             }
             return system.Sample(rng);
@@ -139,12 +143,15 @@ internal static unsafe partial class RankGpu
             return child;
         }
 
-        internal static int[]? Coupled(int[] x,int q,int[] residual,int h,int a,int b,Random rng)
+        internal static int[]? Coupled(int[] x,int q,int[] residual,int h,int a,int b,Random rng,
+            bool strict=false,int target=0)
         {
+            if(target==0)target=q;
             int i=h>>(8-4*a)&15,j=h>>(8-4*b)&15;
-            var u=FitPlane(x,residual,q,h,a,b,null,rng)!;
+            var u=FitPlane(x,residual,q,h,a,b,null,rng,strict);
+            if(u==null)return null;
             var child=ApplyPlane(x,q,a,i,u);
-            var v=FitPlane(child,Residual(child,q,2*q),q,h,b,a,u,rng);
+            var v=FitPlane(child,Residual(child,target,2*q),q,h,b,a,u,rng,strict);
             if(v==null)return null;
             var fixedB=ApplyPlane(x,q,b,j,v);
             int[]? best=null;
@@ -153,7 +160,7 @@ internal static unsafe partial class RankGpu
             {
                 var y=ApplyPlane(fixedB,q,a,i,delta);
                 if(!HasProducts(y))return;
-                var check=Residual(y,q,2*q);
+                var check=Residual(y,target,2*q);
                 if(check[h]!=0 || check.Any(r=>r%q!=0))throw new InvalidDataException("Invalid coupled repair");
                 int errors=check.Count(r=>r!=0);
                 // The width is an exploration policy. Always keep a
@@ -163,12 +170,12 @@ internal static unsafe partial class RankGpu
             Consider(u);
             // Refit the first plane with the second now fixed. The second
             // edit alone need not preserve q, so fit its actual residual.
-            if(score!=0 && FitPlane(fixedB,Residual(fixedB,q,2*q),q,h,a,b,v,rng) is {} refined)
+            if(score!=0 && FitPlane(fixedB,Residual(fixedB,target,2*q),q,h,a,b,v,rng,strict) is {} refined)
                 Consider(refined);
             return best;
         }
 
-        internal static int[]? CoupledTemplate(Lane lane,int q,Random rng)
+        internal static int[]? CoupledTemplate(Lane lane,int q,Random rng,Batch? batch=null)
         {
             var eligible=lane.Deleted.Where(e=>e.Modulus==q).ToArray();
             if(eligible.Length==0)return null;
@@ -182,7 +189,7 @@ internal static unsafe partial class RankGpu
             int score=4097,start=rng.Next(6);
             for(int trial=0;trial<6;trial++){
                 int order=(start+trial)%6,a=order%3,b=(a+1+order/3)%3;
-                var child=Coupled(x,q,residual,h,a,b,rng);
+                var child=Coupled(x,q,residual,h,a,b,rng,strict:trial%2==1);
                 if(child==null)continue;
                 int errors=Inspect(child,q,out _,out _);
                 if(errors<score){best=child;score=errors;}
@@ -198,6 +205,7 @@ internal static unsafe partial class RankGpu
                 best=child;
                 score=errors;
             }
+            if(batch!=null)batch.ParentScore=parent.Errors;
             lane.CoupledTemplates++;
             if(score<parent.Errors)lane.CoupledGains++;
             if(score==0)Enqueue(lane,best,2*q,q);

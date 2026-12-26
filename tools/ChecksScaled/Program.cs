@@ -228,6 +228,24 @@ internal static unsafe partial class RankGpu
             CheckSimultaneous(q);
             CheckFeedback(q);
         }
+        CheckIntersection();
+        foreach(int q in new[]{4,8}){
+            var lane=new LiveScaled.Lane();
+            LiveScaled.ImportLift(lane,q);
+            lane=JsonSerializer.Deserialize<LiveScaled.Lane>(JsonSerializer.Serialize(lane))!;
+            LiveScaled.ImportLift(lane,q);
+            LiveScaled.ImportLift(lane,q);
+            RequireScaled(lane.SeedImports==2 && lane.SeedWindows is >=48 and <=288 && lane.SeedBest<132 && lane.Pending.Count>=2 &&
+                lane.HighestModulus==4*q && lane.Breakthroughs==0 && lane.Liftable==0,"seed checkpoint");
+            for(int i=0;i<12 && lane.Pending.Count>0;i++){
+                var proof=LiveScaled.Advance(lane,q,47+i);
+                RequireScaled(proof==null || Exact(proof),"invalid lift proof");
+            }
+            RequireScaled(lane.Failed.Count==0 && lane.DeepFailed.Count>0 &&
+                lane.DeepFailed.All(w=>LiveScaled.VerifyObstruction(w,q)),"deep seed witnesses");
+            Console.WriteLine($"q={q} imports={lane.SeedImports} best={lane.SeedBest} " +
+                $"obstructions={lane.Obstructions} retries={lane.Retries} digits={lane.Digits}");
+        }
         CheckScaledSchedule();
         CheckFullLower(46);
         CheckFullLower(47);

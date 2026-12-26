@@ -8,6 +8,7 @@ internal static unsafe partial class RankGpu
         public sealed record Elite(byte[] Data,int Errors,ulong Support,int Modulus)
         {
             public long Precision {get;init;}
+            internal bool? Blank {get;set;}
             internal int[]? BlockedRows {get;set;}
         }
         private const int Capacity=12;
@@ -16,7 +17,7 @@ internal static unsafe partial class RankGpu
         {
             internal readonly sbyte[] Data=new sbyte[count*n];
             internal readonly int[] Plan=new int[count],Scores=new int[count];
-            internal int Cuts,Reused,Templates;
+            internal int Cuts,Reused,Templates,CoupledIndex=-1,ParentScore;
         }
 
         private Batch? scratch;
@@ -30,6 +31,8 @@ internal static unsafe partial class RankGpu
             if(scratch==null || scratch.Plan.Length!=count || scratch.Data.Length<count*n)
                 scratch=new(count,47*48);
             var batch=scratch;
+            batch.CoupledIndex=-1;
+            TrimBlank(lane,q);
             var rng=new Random(seed);
             var sources=bank[idx];
             int cuts=count*3/4;
@@ -56,9 +59,9 @@ internal static unsafe partial class RankGpu
             // Alternate with obstruction-guided starts. Leave space for
             // RepairDigit and give the new template one intact GPU row.
             if(used+1<reuse && reuse>8 && lane.Turns%4==2 &&
-                CoupledTemplate(lane,q,rng) is {} coupled){
+                CoupledTemplate(lane,q,rng,batch) is {} coupled){
                 for(int j=0;j<n;j++)batch.Data[n*used+j]=(sbyte)coupled[j];
-                guidedIndex=used++;
+                batch.CoupledIndex=guidedIndex=used++;
             }
             if(used+1<reuse && lane.Failed.Count!=0 && lane.Turns%4==0){
                 var failure=lane.Failed[(int)(lane.Turns/4%lane.Failed.Count)];
@@ -85,11 +88,15 @@ internal static unsafe partial class RankGpu
                     if(Inspect(child,q,out _,out _)==0)Enqueue(lane,child,2*q,q);
                 }
             }
+            // Keep the count leader's intact traversal. Prefer a different
+            // parent for repeated mutations when that leader is a blank slice.
+            int favorite=0;
+            if(parents>1 && BlankSlice(lane.Deleted[0],q))favorite=1;
             for(int i=0;i<reuse;i++){
                 bool precision=(((6*i+5)/cuts)&1)!=0;
                 batch.Plan[i]=i%8==0?(i/8)%used:
                     precision && firstDepth<afterDepth && i%3==0?rng.Next(firstDepth,afterDepth):
-                    i%4==0?0:i%4==1?used-1:rng.Next(used);
+                    i%4==0?favorite:i%4==1?used-1:rng.Next(used);
             }
             // Rows divisible by eight enter CUDA without a perturbation.
             // Give the directed child a guaranteed intact traversal even
@@ -161,9 +168,39 @@ internal static unsafe partial class RankGpu
             return errors;
         }
 
+        // A blank slice accounts for all four errors only when these are
+        // precisely its four missing target entries. Keep one representative
+        // in each population, including when resuming a historical checkpoint.
+        internal static bool BlankSlice(Elite member,int q)
+        {
+            if(member.Errors!=4 || member.Modulus!=q)return false;
+            if(member.Blank is bool known)return known;
+            var r=Residual(Array.ConvertAll(member.Data,b=>(int)(sbyte)b),q,2*q);
+            int[] support=Enumerable.Range(0,4096).Where(h=>r[h]!=0).ToArray();
+            bool blank=support.Length==4 && support.All(h=>r[h]==q &&
+                (h>>8&3)==(h>>6&3) && (h>>4&3)==(h>>2&3) && (h>>10)==(h&3)) &&
+                new[]{0,4,8}.Any(shift=>support.All(h=>((h^support[0])>>shift&15)==0));
+            member.Blank=blank;
+            return blank;
+        }
+
+        internal static void TrimBlank(Lane lane,int q)
+        {
+            foreach(var pool in new[]{lane.Deleted,lane.Depths}){
+                bool seen=false;
+                for(int i=0;i<pool.Count;i++){
+                    if(!BlankSlice(pool[i],q))continue;
+                    if(seen)pool.RemoveAt(i--);
+                    seen=true;
+                }
+            }
+        }
+
         private static void Retain(Lane lane,Elite child,int q)
         {
-            RetainDepth(lane,child,q);
+            bool blank=BlankSlice(child,q);
+            if(!blank || !lane.Depths.Any(e=>BlankSlice(e,q)))RetainDepth(lane,child,q);
+            if(blank && lane.Deleted.Any(e=>BlankSlice(e,q)))return;
             var pool=lane.Deleted;
             // Limit clones with the same residual support while allowing
             // different binary derivatives on the same set of defects.
@@ -211,6 +248,10 @@ internal static unsafe partial class RankGpu
                 lane.Replayed++;
                 if(Inspect(values,q,out ulong support,out int m,out long precision)!=score)
                     throw new InvalidDataException("Scaled CUDA replay mismatch");
+                if(batch.CoupledIndex>=0 && batch.Plan[i]==batch.CoupledIndex){
+                    lane.CoupledReadbacks++;
+                    if(score<batch.ParentScore)lane.CoupledDeviceGains++;
+                }
                 bool full=HasProducts(values);
                 if(!full){
                     if(score!=0)continue;

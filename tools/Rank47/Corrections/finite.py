@@ -19,7 +19,8 @@ def tensor(rows):
     return np.einsum("ri,rj,rk->ijk", *rows.transpose(1, 0, 2), optimize=True)
 
 
-def objective(model, independent=False, first_order=False):
+def objective(model, independent=False, first_order=False, expanded=False):
+    first_order |= expanded
     independent |= first_order
     select = (lambda rows: rows) if independent else reps
     bases = select(model["X"] + model["M"])
@@ -34,7 +35,7 @@ def objective(model, independent=False, first_order=False):
         for (r, i), v in direction.items():
             directions[n, r, i] = v
     nonzeros = [(n, r, i, directions[n, r, i]) for n, r, i in zip(*directions.nonzero())]
-    active, changes = compatible(model, matrix, kernel) if first_order else ([], {})
+    active, changes = compatible(model, matrix, kernel, expanded) if first_order else ([], {})
     size = len(kernel) + len(active)
     # Y/t has the same multiplier as W at fixed nonzero t.
     y_terms = [(len(kernel)+n, r, i, float(c)) for n, direction in enumerate(active)
@@ -141,16 +142,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--independent", action="store_true", help="release cyclic symmetry")
     parser.add_argument("--first-order", action="store_true", help="also vary 99 compatible Y coordinates")
+    parser.add_argument("--expanded", action="store_true", help="vary all 102 compatible Y coordinates")
     parser.add_argument("--seed", type=int, help="start from a reproducible Gaussian perturbation")
     parser.add_argument("--iterations", type=int, default=250)
     parser.add_argument("--q", nargs="+", type=int, choices=range(1, 9), default=range(1, 9))
     args = parser.parse_args()
     rng = np.random.default_rng(args.seed)
     for name, model in (("reduced", read(OUTPUT)), ("original", read())):
-        evaluate, size = objective(model, args.independent, args.first_order)
+        evaluate, size = objective(model, args.independent, args.first_order, args.expanded)
         check_jacobian(evaluate, size)
         for q, sign in product(args.q, (1, -1)):
-            initial = rng.normal(0, 0.1, size) if args.seed is not None else None
+            initial = None
+            if args.seed is not None:
+                # Matched --first-order and --expanded runs start at the
+                # same point, including subsequent signs and models.
+                initial = np.zeros(size)
+                width = size-3 if args.expanded else size
+                initial[:width] = rng.normal(0, 0.1, width)
             z, error = fit(evaluate, size, sign/q, initial, args.iterations)
             print(f"{name}  t={sign:+d}/{q}  residual={error:.10g}  "
                   f"parameter norm={np.linalg.norm(z):.6g}", flush=True)

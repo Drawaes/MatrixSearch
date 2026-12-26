@@ -7,6 +7,21 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
+        if (args is ["--field", var input])
+        {
+            ReplayField(input);
+            return;
+        }
+        if (args is ["--wide"])
+        {
+            LiveWalk.WideControl();
+            return;
+        }
+        if (args is ["--coplanar", var trials])
+        {
+            LiveWalk.CoplanarControl(int.Parse(trials));
+            return;
+        }
         if (args is ["--shadow"])
         {
             LiveWalk.ShadowControl();

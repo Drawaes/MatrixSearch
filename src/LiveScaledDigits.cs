@@ -147,11 +147,14 @@ internal static unsafe partial class RankGpu
                 var failure=new Obstruction(m,Array.ConvertAll(x,v=>checked((byte)v)),conflicts[0]){
                     Additional=conflicts.Skip(1).ToArray()
                 };
-                failure=Combine(failure,q,lane.Failed);
+                // Deep imported failures cannot direct a modulo-2q CUDA
+                // row. Keep their certificates out of the four guided slots.
+                var archive=m>2*q?lane.DeepFailed:lane.Failed;
+                failure=Combine(failure,q,archive);
                 if(!VerifyObstruction(failure,q))throw new InvalidDataException("Scaled obstruction replay failed");
                 int count=1+failure.Additional.Length;
                 if(count>1)lane.MultiFailures++;
-                RememberFailure(lane,failure);
+                RememberFailure(archive,failure);
                 if(m==q && (!node.Retry || node.Plan!=null)){
                     if(m>=8 && !complete)lane.TwoDigitBlocks++;
                     RepairFrontier(lane,node,failure,q,seed,lower,complete);

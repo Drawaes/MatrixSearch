@@ -23,7 +23,7 @@ internal static unsafe partial class RankGpu
 
     // Independently expand each product and count actual changes and
     // mixed effects. An edit of a gauge alone must not count.
-    private static void CheckProposal(int[] x,int[] y,int q)
+    private static void CheckProposal(int[] x,int[] y,int q,bool strict=false)
     {
         int m=2*q;
         var old=LiveScaled.Residual(x,q,m);
@@ -42,7 +42,29 @@ internal static unsafe partial class RankGpu
             if(different)changed++;
         }
         RequireScaled((changed>=8 || next.All(v=>v==0)) && Enumerable.Range(0,4096).Any(h=>
-            old[h]==q && next[h]==0 && (mixed[h]&(m-1))==q),"missing coupled correction");
+            old[h]==q && next[h]==0 && (!strict || (mixed[h]&(m-1))==q)),"missing coupled correction");
+    }
+
+    private static void CheckIntersection()
+    {
+        // At h=0 replace 4 by 1+7. A and B can change this sum by 4
+        // even when changing A alone breaks a previously satisfied bit.
+        int[] x=[.. SchoolScaled(4),.. new int[48]];
+        x[32]=1;
+        x[^48]=x[^32]=1;
+        x[^16]=7;
+        var r=LiveScaled.Residual(x,4,8);
+        var random=new Random(47);
+        for(int trial=0;trial<128;trial++){
+            if(LiveScaled.Coupled(x,4,r,0,0,1,random) is not {} y)continue;
+            var intermediate=x.ToArray();
+            for(int i=0;i<x.Length;i+=48)intermediate[i]=y[i];
+            if(LiveScaled.Residual(intermediate,4,8)[0]%4==0)continue;
+            CheckProposal(x,y,4);
+            RequireScaled(LiveScaled.Residual(y,4,8)[0]==0,"intersection left open");
+            return;
+        }
+        throw new InvalidDataException("First leg never released a lower intersection bit");
     }
 
     private static void CheckCoupled(int q)
@@ -59,9 +81,9 @@ internal static unsafe partial class RankGpu
         RequireScaled(residual[0]==q,"missing coupled fixture");
         var rng=new Random(47);
         for(int trial=0;trial<64;trial++){
-            var y=LiveScaled.Coupled(x,q,residual,0,0,1,rng);
+            var y=LiveScaled.Coupled(x,q,residual,0,0,1,rng,strict:true);
             if(y==null)continue;
-            CheckProposal(x,y,q);
+            CheckProposal(x,y,q,true);
             if(LiveScaled.Inspect(y,q,out _,out _)!=0)continue;
             RequireScaled(x.SequenceEqual(original),"overwrote coupled parent");
             Console.WriteLine($"q={q} repaired eight damaged products modulo {2*q}");
@@ -81,6 +103,10 @@ internal static unsafe partial class RankGpu
             var entries=scaled.Lanes[l].Deleted.Where(e=>e.Modulus==q).ToList();
             if(entries.Count==0)continue;
             var lane=new LiveScaled.Lane{Deleted=entries};
+            int original=entries.Count;
+            LiveScaled.TrimBlank(lane,q);
+            RequireScaled(entries.Count(e=>LiveScaled.BlankSlice(e,q))<=1,"duplicate blank slices");
+            Console.WriteLine($"rank={rank} q={q} blank parents demoted={original-entries.Count}");
             int covered=0,best=4097;
             var seen=new HashSet<int>();
             for(int n=0;n<32*entries.Count;n++){
@@ -92,12 +118,20 @@ internal static unsafe partial class RankGpu
                 if(lane.CoupledTemplates==1){
                     var control=new LiveScaled.Lane{Deleted=entries,Turns=2,CoupledAttempts=n};
                     var batch=scaled.Prepare(control,rank,l%3,64,4700+n);
-                    RequireScaled(batch.Plan[0]==0 && batch.Plan[8]<batch.Templates &&
+                    RequireScaled(batch.Plan[0]==0 && batch.Plan[8]==batch.CoupledIndex &&
+                        batch.ParentScore==parent.Errors && batch.Plan[8]<batch.Templates &&
                         batch.Data.AsSpan(48*rank*batch.Plan[8],48*rank).SequenceEqual(Array.ConvertAll(y,v=>(sbyte)v)),
                         "missing intact coupled template");
                     var restored=JsonSerializer.Deserialize<LiveScaled.Lane>(JsonSerializer.Serialize(control))!;
                     RequireScaled(restored.CoupledTemplates==1 && restored.CoupledAttempts==n+1 &&
                         restored.CoupledGains==lane.CoupledGains,"lost coupled counters");
+                    // Simulate a shortlist containing only the intact coupled row.
+                    Array.Fill(batch.Scores,4097);
+                    batch.Scores[8]=LiveScaled.Inspect(y,q,out _,out _);
+                    batch.Data.AsSpan(rank*48*batch.Plan[8],rank*48).CopyTo(batch.Data.AsSpan(rank*48*8));
+                    LiveScaled.Collect(restored,rank,q,batch,4700+n);
+                    RequireScaled(restored.CoupledReadbacks==1 &&
+                        restored.CoupledDeviceGains==(batch.Scores[8]<parent.Errors?1:0),"wrong coupled attribution");
                 }
                 best=Math.Min(best,LiveScaled.Inspect(y,q,out _,out _));
                 if(parent.Errors==4 && seen.Add(index))covered++;

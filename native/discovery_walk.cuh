@@ -66,6 +66,7 @@ struct WalkPlan {
     Form *early;
     unsigned *trace;
     int *profile; // Opt-in counts of drops to 48 and delayed steps.
+    unsigned char *wide;
     int tag; // One plus the original walk ID during single-walk replay.
 };
 
@@ -205,7 +206,13 @@ template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form
                 if(!lane)atomicAdd(plan.metrics,1u);
                 freeAxis=(logical+pass+int(global==0?random%3:0))%3;
                 int start=(logical/3+pass*13)%n;
-                collapsed=circuit<P>(s,n,lane,freeAxis,start,pass&1,
+                // At most one of four IDs spaced 1024 apart can probe wide
+                // during a <=1024-step launch. The next chunk runs serially.
+                if(plan.wide && ((global+logical)&4095)==0){
+                    int slot=((id-firstId)/4096)*1024+(id-firstId)%1024;
+                    collapsed=circuit<P,true>(s,n,lane,freeAxis,start,false,
+                        plan.wide+slot*wideBytes,weight);
+                }else collapsed=circuit<P>(s,n,lane,freeAxis,start,pass&1,
                     reinterpret_cast<unsigned char*>(plan.scratch+id*192),weight);
                 move=4u|(start<<3)|((pass&1)<<9)|(freeAxis<<15)|(collapsed<<23);
             }

@@ -104,6 +104,8 @@ For even m a change x → x + mH adds m J(x,H) modulo 2m. At (2,11,4) the reduce
 
 Join two coordinates whenever their product occurs. Setting 15 coordinates to zero covers every edge. The script exhibits 15 disjoint edges, so no smaller set of coordinates suffices in this basis. The surviving 99 can vary freely. The pivot solution adds linear and quadratic functions of them to W,D, along with all 786 homogeneous directions. Substitution verifies R₀,R₁,R₂ identically in all **885** variables.
 
+There is more freedom than coordinate deletion alone reveals. Write the 24 equations as A(u)v = 0 with u in the 15 omitted coordinates and v in the other 99. For each row, span the v forms multiplying the entries of u. The rows with one-dimensional spans together contribute at most the dimension of the sum of those spans. Counting each remaining row separately gives an upper bound of 15 on the rank of A(u). A rational sample attains it. The common kernel in u has dimension three. Its basis consists of sums of the normalized directions at zero-based pairs (41,69), (33,72) and (35,75). Adding these to the 99 gives **102 + 786 = 888** independent parameters. The expansion checks every mixed monomial through degree two. These directions preserve the degeneration and leave the higher equations to solve.
+
 The three arbitrary mode maps used for normalization act on 16-dimensional spaces. Compatible changes of basis on the three 4-dimensional matrix indices fix T, so they supply no extra target parameters. With Y fixed, requiring a zero W leg in every leading product forces F(W) = 0, contradicting the finite test above even modulo primes where the test reduces and t is a unit. The unrestricted condition on ΔF(W) is cubic.
 
 ## Finite-parameter probe
@@ -127,6 +129,7 @@ python Corrections/finite.py --independent --seed 47 --iterations 120 --q 8 1 2 
 python Corrections/finite.py --first-order --seed 47 --iterations 120 --q 8 1 4
 $env:OPENBLAS_NUM_THREADS = '3'
 python Corrections/finite.py --first-order --seed 47 --q 8
+python Corrections/finite.py --expanded --seed 47 --q 8
 ```
 
 | Parameters | Runs | Iteration limit | Smallest observed norm | Starting formula and t |
@@ -134,5 +137,34 @@ python Corrections/finite.py --first-order --seed 47 --q 8
 | 786 | 32 | 120 | 0.318663 | Reduced, −1/8 |
 | 885 | 12 | 120 | 0.296262 | Reduced, 1/8 |
 | 885 | 4 | 250 | 0.286657 | Reduced, 1/8 |
+| 888 | 4 | 250 | 0.299761 | Reduced, 1/8 |
 
-The 885-parameter runs sample the same t values for comparison. The bound q ≤ 8 used fixed Y and ternary W. It gives no exhaustive list for the enlarged family. These local fits have different starts and budgets. None is an exact identity.
+The 888-parameter runs start with the same 885 coordinates and three zeros. The larger family contains the smaller one, even when a local solver ends with a larger residual. The bound q ≤ 8 used fixed Y and ternary W. It gives no exhaustive list for the enlarged family. These local fits have different starts and budgets. None is an exact identity.
+
+## Leading spaces and finite fields
+
+Run these from the repository root. Only the last two Python searches use NumPy. The default field budget is two trials with two sweeps and seed 47. Use `--trials`, `--sweeps`, `--prime` and `--seed` to vary it. The explicit output folders below keep the two sets of results separate.
+
+```powershell
+python tools/Rank47/Corrections/deform.py
+python tools/Rank47/Corrections/deform.py --original
+python tools/Rank47/Corrections/prime.py --save tmp/Rank47/prime
+python tools/Rank47/Corrections/symmetry.py --save tmp/Rank47/groups
+dotnet run --project tools/ChecksWalk -c Release -- --field tmp/Rank47/prime/p7.json
+```
+
+[Leading spaces](deform.py) computes exact action ranks of 721 on T and 528 on X. The 47-dimensional infinitesimal stabilizer of T acts with rank 47 on X. The difference 528 − 47 = 481 counts tangent directions in that quotient. It does not establish 481 independent extra parameters for a finite specialization.
+
+For a shear G in one mode, the script pulls T back through G⁻¹. Projecting two modes modulo their leading spans kills J(X,Y). For an order-one construction with 14 tail products the resulting matrix rank must be at most 14. The three original ranks were all seven. All 210 unit shears changing a leading subspace passed this necessary test. None solved the order-one coefficient equation with the inherited 14 tail products allowed to change one common leg. The order-two scan releases W,D and one common leg of S. It also checks single-mode combinations from the linear kernel, testing invertibility and a change of leading space. There were no solutions in these trials. More general changes of Y, the tail factors and multiple modes remain open.
+
+[Nonlinear specialization](prime.py) samples u, solves for v, reconstructs W,D and rechecks degrees zero through two modulo p. It evaluates every nonzero t, skips zero legs and varies the ambient coordinates on alternating trials. Subsequent steps release all 47 products, including all tail coordinates. Each mode gives a 256 × 47 linear system with 16 right hand sides. Consistent solves are replayed as a whole. For inconsistent systems, independent subsystems propose changes, followed by coordinate votes. Each field also runs a planted recovery check on all three modes of school multiplication.
+
+[Symmetric sums](symmetry.py) generate whole orbits by permuting the contracted indices of the trace. The D₄ partition is 5×8 + 4 + 2 + 1. A₄ uses 3×12 + 6 + 3 + 1 + 1. S₃ × C₂ uses 3×12 + 6 + 3 + 2. Stabilizer orbits tie the entries of each representative. Every scalar update is linear on one leg across its orbit. The search checks closure, 47 distinct nonzero products and the sum of matrix ranks on each leg. It targets sums of at least 65 on all three legs and retains any exact identity.
+
+| Prime | Full nonlinear starts | Fewest errors | D₄ | A₄ | S₃ × C₂ |
+|---:|---:|---:|---:|---:|---:|
+| 7 | 11 | 54 | 92 | 2,184 | 124 |
+| 11 | 20 | 46 | 76 | 196 | 184 |
+| 13 | 23 | 46 | 164 | 2,284 | 100 |
+
+Each error count is the number of nonzero residual entries among 4,096. The two symmetry trials use dense and sparse starts respectively. Python replays the best points with integer arithmetic. The C# `--field` check independently reproduced all twelve scores. Only a zero residual enters field lifting, both directly and after a compatible basis change. A rational result needs exact tensor verification. The table describes a small sample and gives no lower bound on rank.
