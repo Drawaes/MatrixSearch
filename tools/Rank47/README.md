@@ -4,10 +4,10 @@
 
 ## Verify the result
 
-From this directory with .NET 10, the following command verifies both certificates on CPU. No numerical library, search data or GPU is needed. A successful verification returns exit code 0.
+From this directory with .NET 10, the following command verifies both original certificates and the [reduced correction](Corrections/reduced.json) on CPU. No numerical library, search data or GPU is needed. A successful limit verification returns exit code 0.
 
 ```powershell
-dotnet run --project Certificate -c Release -- ExactBorder/border47.json Geometry/exact.json
+dotnet run --project Certificate -c Release -- ExactBorder/border47.json Geometry/exact.json Corrections/reduced.json
 ```
 
 The [independent verifier](Certificate/README.md) reads consecutive triples of length-16 rows. It computes all Laurent coefficients with arbitrary-precision integers and compares direct multiplication with the expansion at eleven dyadic parameters. The supplied certificates contain only small integers. The [cyclic generator](ExactBorder/Program.cs) also performs checked integer arithmetic. Regenerate and check it from this directory with
@@ -46,6 +46,19 @@ Thus t⁻²P(t) tends coefficientwise to T. This proves the bound, including ove
 
 [Exact output](ExactBorder/verified.txt) gives 45, 225, 0 and 174 nonzero residual entries at Laurent powers 1 through 4. At zero-based tensor coordinate (2,3,12), the residual of the cyclic formula is exactly −t. No finite nonzero t gives an ordinary algorithm in that formula. Coefficient extraction and interpolation have additional arithmetic costs.
 
+## Higher-order corrections
+
+The [exact correction search](Corrections/README.md) varies W and D over all 262 cyclic free dimensions. The new [ternary formula](Corrections/reduced.json) preserves X, Y, M and S. The table counts nonzero coordinates in P(t) − t²T before dividing by t².
+
+| Formula | Degree 3 | Degree 4 | Degree 5 | Degree 6 |
+|---|---:|---:|---:|---:|
+| Original cyclic | 45 | 225 | 0 | 174 |
+| Reduced | 24 | 96 | 0 | 0 |
+
+With these fixed X, Y, M and S, **24 is the minimum degree-three support** even when the rotations vary independently across all 786 free dimensions. The degree-four minimum of 96 applies only to the narrower search described in [Corrections](Corrections/README.md). If degree six vanishes, two coordinates of the residual differ by −t⁴, ruling out every nonzero specialization in that case.
+
+Allowing Y and all higher leg coefficients to vary gives a 47-product example with zero degree-three error. A [power-series check](Corrections/lift.py) shows that the same starting X, M and S cannot also cancel degree four. These results concern this particular construction. They give no general lower bound on ordinary rank.
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with
@@ -62,7 +75,7 @@ dotnet build Rank47.slnx -c Release -m:1 -p:UseSharedCompilation=false -p:Enforc
 
 ## Open work
 
-- For the cyclic support, write the solution of the degree-two equation as a particular correction plus its 262-dimensional homogeneous space. Test the degree-three through degree-six equations on that space. An exact solution annihilating all four powers would yield a finite 47-product algorithm. Failure within this restriction says nothing about other supports.
+- For an isolated nonzero specialization with fixed X, Y, M and S, keep degree six. Its coefficient at (4,14,5) minus that at (0,14,4) must equal 1/t². Check the combined residual at all 4,096 coordinates with exact arithmetic. For coefficientwise cancellation through degree four, change at least one of X, M or S or change the order pattern.
 - Examine the other stationary configurations for distinct integer supports. Check exact coefficient identities before reporting rank claims. Matching numerical fits or term counts do not establish equivalence.
 - For smaller border rank, look for an explicit rank reduction or a new degeneration using at most 46 terms. Removing any single leading triple without changing the others breaks the connected cancellation.
 
