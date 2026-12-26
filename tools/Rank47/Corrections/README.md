@@ -9,6 +9,9 @@ Run from `tools/Rank47` with Python 3.10+ and .NET 10. The exact checks use dict
 ```powershell
 python Corrections/search.py
 python Corrections/lift.py
+python Corrections/circuit.py
+python Corrections/first.py
+python Corrections/scaled.py
 dotnet run --project Certificate -c Release -- ExactBorder/border47.json Corrections/reduced.json
 ```
 
@@ -76,6 +79,33 @@ F(X + tY′ + t²W′ + t³Z + t⁴H)
 
 This excludes a power-series identity through degree four with those starting factors. It leaves open an isolated nonzero parameter when the degree-six term is retained, as well as constructions with different initial factors.
 
+## Varying the leading circuit
+
+[circuit.py](circuit.py) embeds each basis vector of the [33-term circuit](../Circuit/circuit.json) as the corresponding pivot leg in [Geometry](../Geometry/exact.json). Each frame has rank 11. At P = Q = 1 the embedded X agrees entrywise with Geometry. Its X, M and S blocks agree with the cyclic starting blocks as multisets of individual simple tensors.
+
+Keep these three embeddings, M and S fixed. The first-order equation holds after setting Y[75,2] = −1/P and Y[79,2] = −1/Q in Geometry row order. Solving for W,D and expanding all coordinates gives R₀ = R₁ = R₂ = 0. Repeating the formal-series proof above gives the same degree-four difference **−1** after the cubic conditions, with middle row 17 in this ordering. The calculation works in ℚ[P,P⁻¹,Q,Q⁻¹]. Every division uses a nonzero rational times a monomial. Thus the result includes the diagonal P = Q and every other nonzero pair, with no exceptional pivot values.
+
+This excludes formal cancellation through degree four in that embedding. Other embeddings, changes to M,S and isolated finite specializations remain possible. The projected numerical parameters alone do not determine the embeddings.
+
+## Scaled starts
+
+[scaled.py](scaled.py) absorbs the outer t and t² into the first leg of each middle and tail product. It evaluates the 47 integer products at t = ±2 and counts entries differing from 4T. Both signs give the same counts.
+
+| Start | mod 8 | mod 16 | mod 32 |
+|---|---:|---:|---:|
+| Reduced | 0 | 24 | 117 |
+| Cubic-clearing example | 0 | 0 | 132 |
+
+For even m a change x → x + mH adds m J(x,H) modulo 2m. At (2,11,4) the reduced start has error 8 modulo 16 and every partial derivative is even. The fixed cubic coefficient +1 forces the same obstruction for **every integral W,D** satisfying the degree-two equation with these X,Y,M,S. For the cubic-clearing example the difference at (2,8,13) and (1,4,13) is 16 modulo 32 and both derivatives vanish modulo two. In each check fewer than two initial legs per product are odd at the tested coordinate, even before assigning the outer powers. The obstruction therefore survives every placement of those powers. A scaled search must revisit lower bits to advance these starts.
+
+## Compatible first-order directions
+
+[first.py](first.py) keeps the consistency equations dropped in the obstruction proof. Eliminating W,D for the 114 first-order coordinates leaves 36 tensor entries spanning **24 linearly independent homogeneous quadratics** with 110 distinct monomials. This counts polynomials, without assuming the equations cut the dimension by 24.
+
+Join two coordinates whenever their product occurs. Setting 15 coordinates to zero covers every edge. The script exhibits 15 disjoint edges, so no smaller set of coordinates suffices in this basis. The surviving 99 can vary freely. The pivot solution adds linear and quadratic functions of them to W,D, along with all 786 homogeneous directions. Substitution verifies R₀,R₁,R₂ identically in all **885** variables.
+
+The three arbitrary mode maps used for normalization act on 16-dimensional spaces. Compatible changes of basis on the three 4-dimensional matrix indices fix T, so they supply no extra target parameters. With Y fixed, requiring a zero W leg in every leading product forces F(W) = 0, contradicting the finite test above even modulo primes where the test reduces and t is a unit. The unrestricted condition on ΔF(W) is cubic.
+
 ## Finite-parameter probe
 
 The [optional numerical search](finite.py) uses NumPy on CPU. From `tools/Rank47` run
@@ -88,3 +118,21 @@ python Corrections/finite.py
 The probe starts separately from the original and reduced formulas at each of the 16 values ±1/q above. It minimizes ‖t⁻²P(t) − T‖ using damped least squares with up to 250 iterations. All 262 real parameters are free, including directions that restore degree six. The iterates need not remain integral or ternary. The solver checks its analytic Jacobian against directional differences and weights each cyclic orbit by its multiplicity.
 
 None of the 32 runs reached zero. The smallest observed residual norm was about 0.308814 at t = 1/8 from both starts, using NumPy 2.5.5 and two OpenBLAS threads. Numerical fits cannot exclude solutions elsewhere in the same family.
+
+For the larger searches the solver uses all 4,096 entries and a separate derivative for each leg. The Jacobian check uses three central differences at a nonzero point, cancelling the quadratic and quartic errors. A seed requests independent Gaussian starting coordinates of standard deviation 0.1. These commands reproduce the tested configurations with NumPy 2.5.5.
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = '4'
+python Corrections/finite.py --independent --seed 47 --iterations 120 --q 8 1 2 3 4 5 6 7
+python Corrections/finite.py --first-order --seed 47 --iterations 120 --q 8 1 4
+$env:OPENBLAS_NUM_THREADS = '3'
+python Corrections/finite.py --first-order --seed 47 --q 8
+```
+
+| Parameters | Runs | Iteration limit | Smallest observed norm | Starting formula and t |
+|---:|---:|---:|---:|---|
+| 786 | 32 | 120 | 0.318663 | Reduced, −1/8 |
+| 885 | 12 | 120 | 0.296262 | Reduced, 1/8 |
+| 885 | 4 | 250 | 0.286657 | Reduced, 1/8 |
+
+The 885-parameter runs sample the same t values for comparison. The bound q ≤ 8 used fixed Y and ternary W. It gives no exhaustive list for the enlarged family. These local fits have different starts and budgets. None is an exact identity.

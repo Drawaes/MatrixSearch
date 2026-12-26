@@ -10,6 +10,10 @@ The input is the folded large group of the [numerical decomposition](../Lab/next
 - Divide each entry by its chosen sign. Each pair imposes equality of two products of three nonzero variables. The 45 exponent rows have rank 44. Integral row operations with unit pivots give a Laurent monomial solution with 99 free nonzero variables. Every substitution is checked by evaluating the original exponent rows exactly.
 - Per triple, fix the first occupied coordinate in each of the first two modes by redistributing scalar factors without changing the product. Fix one more entry by an overall scaling. In each mode a spanning tree on the 11 coordinates uses 10 relative coordinate scales. Set the two entries defining each edge equal after sign removal. The tree construction and the individual row normalizations can be performed in that order. These 97 normalizations leave two parameters. This describes the selected support up to those scalings. We have no classification under arbitrary basis changes or across other supports.
 
+## Fixed pivot embeddings
+
+[The symbolic check](../Corrections/circuit.py) embeds the three pivot bases using the corresponding vectors of [Geometry](../Geometry/exact.json). For every nonzero P and Q it solves the first two correction equations with the same M and S. The [degree-four obstruction](../Corrections/README.md#varying-the-leading-circuit) persists throughout this family. Changing the pivot embeddings or the initial middle and tail products remains open.
+
 ## Relation to the finite data
 
 The measured factors have finite nonzero residuals. For each sample, project the logs of absolute coordinate magnitudes onto the nullspace of the 45 equality rows. Check the signs separately, embed back into the numerical basis and compute the linear and higher-order parts of the difference. In [results.txt](results.txt), maxDelta is the largest relative movement of an individual leg. At norm 24,414 it is 0.00055966. The parameters of the projected sample in this convention are approximately 1.044055 and 1.008252. Their exact limiting values are unknown.

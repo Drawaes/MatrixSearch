@@ -148,7 +148,7 @@ def quadratic_target(linear, pos):
     return result
 
 
-def obstruction(model):
+def obstruction(model, middle_row=23):
     series = general_series(model)
     groups = ("XYWZH", "MDEF", "SUV")
     cubic = residual(series, [3], groups, positions=CUBIC)[3]
@@ -160,7 +160,7 @@ def obstruction(model):
     quartic = residual(series, [4], groups, positions=PAIR)[4]
     delta = difference(quartic, *PAIR)
     expected = {(): -1}
-    multiply_into(expected, {(): 1}, p, series["D"][23][13])
+    multiply_into(expected, {(): 1}, p, series["D"][middle_row][13])
     check(delta == expected, "Fourth-order product difference mismatch")
     linear = possible_changes()
     check(quadratic_target(linear, PAIR[0]) == quadratic_target(linear, PAIR[1]),

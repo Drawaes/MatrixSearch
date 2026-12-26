@@ -55,7 +55,12 @@ class Elimination:
             return coeff
         h = min(reduced)
         x = reduced[h]
-        scale = x if abs(x) == 1 else Fraction(1, x)
+        # A symbolic pivot must supply its own exact inverse. In particular,
+        # circuit.py only permits Laurent units, never a generic division.
+        if isinstance(x, (int, Fraction)):
+            scale = x if abs(x) == 1 else Fraction(1, x)
+        else:
+            scale = x.inverse()
         self.pivots[h] = ({k: v*scale for k, v in reduced.items()},
                           {k: v*scale for k, v in coeff.items()})
         return None
@@ -80,7 +85,7 @@ def repeat_orbits(rows):
 
 # A row maps a coordinate to a polynomial. Each monomial is a sorted
 # tuple of parameter indices. The empty tuple is the constant monomial.
-def read(path=HERE.parent / "ExactBorder" / "border47.json"):
+def read(path=HERE.parent / "ExactBorder" / "border47.json", *, cyclic=True):
     doc = json.loads(path.read_bytes())
     model = {}
     for name, count in zip("XYWMDS", (99, 99, 99, 27, 27, 15)):
@@ -88,7 +93,7 @@ def read(path=HERE.parent / "ExactBorder" / "border47.json"):
         check(len(rows) == count and all(len(r) == 16 and all(type(v) is int for v in r)
                                          for r in rows), f"Invalid {name}")
         model[name] = [{i: {(): v} for i, v in enumerate(row) if v} for row in rows]
-        if name != "S":
+        if cyclic and name != "S":
             check(repeat_orbits(reps(model[name])) == model[name], f"Noncyclic {name}")
     return model
 
