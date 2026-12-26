@@ -92,7 +92,24 @@ The following checks use the revised algorithms after that run. They have no liv
 - On the final retained rank-47 pools, the [relaxed two-plane repair](../../src/LiveScaledCoupled.cs) improved 22 of 288 attempts at q = 4 and 29 of 352 at q = 8. The best still had four errors. The best repair of the two 4T modulo 16 starts reduced the error count modulo 32 from 132 to 104. Doubling the first leg to target 8T gave 105 errors modulo 64 at best. Both experiments preserved every lower digit.
 - The [new algebraic searches](Corrections/README.md#leading-spaces-and-finite-fields) tested leading subspaces, nonlinear specialization and independent symmetric sums. The closest sampled finite-field sums had 46 erroneous coefficients. These counts use different fields and objectives from the scaled search.
 
-See the [walk and repair checks](../../docs/rank-search.md#live-route-tests) for the commands. The CUDA checks exercise planted dependencies only. The production search remains stopped.
+See the [walk and repair checks](../../docs/rank-search.md#live-route-tests) for the commands. These CUDA controls exercise planted dependencies. The next run measured the detector in live walks.
+
+### Coplanar continuation
+
+Revision `977d8627` ran the rank-47 and rank-46 portfolio for 30 minutes on 26 December 2026, starting from a copy of the Lab checkpoint. It completed 35,859 rounds, from 39,428,213 to 39,464,072. The worker exited cleanly with all rounds saved. **No ordinary rank-47 formula or new border certificate was found.**
+
+| Rank 47 norm cap | Initial relative error | Final relative error | Relative reduction |
+|---:|---:|---:|---:|
+| 1,536 | 0.272693% | 0.247723% | 9.16% |
+| 2,048 | 0.201448% | 0.199230% | 1.10% |
+| 4,096 | 0.089886% | 0.089886% | 0% |
+
+The best point at 1,536 descended from the 4,096 Lab start through regularized GPU L-BFGS. Its achieved norm was 1,528.66. The unrestricted leaders at both ranks held. Exact dyadic replay of all 32 final numerical leaders found nonzero residuals at all 4,096 entries in each.
+
+- **Walks.** The detector removed 3,050,864 products in 193,593,344 dependency checks across 5,947,392 walks. The largest circuit grew from 10 to 33 products. Removals per 1,000 checks rose from 5.27 to 15.76, while walk count fell by 5.71% across the two runs. The adaptive schedules differed. The CPU shadow walks applied 983 bridges in 276 samples with 90 product reductions and no returns to 48. The binary archive still has five rank-47 classes. The nine additional binary representations all have obstructions modulo four.
+- **Coupled repairs.** At rank 47, 684 attempts produced 465 templates. Before CUDA, 35 improved their own parents, up from two in 784 attempts in the Lab run. Only three rows derived from these templates reached the device shortlist. One beat its original parent. The best retained error counts stayed at 7, 4 and 4 for scales 2, 4 and 8. The imported seeds reached their expected precision, with 104 and 105 errors at best on the next digit. No lift succeeded.
+
+The [replay archive](../../proofs/Matrix-rank47-coplanar-run.zip) includes the measured counters, the six numerical points in the table and fixed-digit obstruction witnesses. Extract it and run `python verify.py` with Python 3.10 or later. The verifier checks the nine binary sums and all 32 rank-47 deletion parents already correct modulo their scale. The four other parents were at lower precision. Each obstruction applies only while the corresponding lower digits remain fixed.
 
 ## Research workflow
 
