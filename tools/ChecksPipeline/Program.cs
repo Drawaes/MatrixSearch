@@ -168,6 +168,12 @@ internal static unsafe partial class RankGpu
             ReplayLowerRanks(path);
             return;
         }
+        if (args is ["--lab", var checkpoint])
+        {
+            LiveState.LabControl(checkpoint);
+            return;
+        }
+        LiveState.LabControl();
         CheckStatus();
         CheckOrdinarySchedule();
         LiveState.PromotionControl();

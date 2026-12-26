@@ -1,0 +1,111 @@
+using System.IO.Compression;
+using System.Text.Json;
+
+internal static unsafe partial class RankGpu
+{
+    private static void CheckWindow(int q)
+    {
+        int m=2*q;
+        var rng=new Random(q);
+        for(int trial=0;trial<100;trial++){
+            var system=new LiveScaled.WindowSystem(2,q);
+            var solutions=Enumerable.Range(0,m*m).ToHashSet();
+            for(int i=0;i<10;i++){
+                int a=rng.Next(m),b=rng.Next(m),rhs=rng.Next(m);
+                var keep=solutions.Where(t=>(a*(t/m)+b*(t%m))%m==rhs).ToHashSet();
+                RequireScaled(system.Constrain([a,b],rhs)==(keep.Count>0),"wrong modular consistency");
+                if(keep.Count>0)solutions=keep;
+                var sample=system.Sample(rng);
+                RequireScaled(solutions.Contains(m*sample[0]+sample[1]),"broken affine sample");
+            }
+        }
+    }
+
+    // Independently expand each product and count actual changes and
+    // mixed effects. An edit of a gauge alone must not count.
+    private static void CheckProposal(int[] x,int[] y,int q)
+    {
+        int m=2*q;
+        var old=LiveScaled.Residual(x,q,m);
+        var next=LiveScaled.Residual(y,q,m);
+        RequireScaled(HasProducts(y) && next.All(v=>v%q==0),"lost lower digit");
+        int changed=0;
+        var mixed=new int[4096];
+        for(int t=0;t<x.Length;t+=48){
+            bool different=false;
+            for(int h=0;h<4096;h++){
+                int a=t+h/256,b=t+16+h/16%16,c=t+32+h%16;
+                int d=y[a]*y[b]*y[c]-x[a]*x[b]*x[c];
+                different|=d%m!=0;
+                mixed[h]+=d-(y[a]-x[a])*x[b]*x[c]-x[a]*(y[b]-x[b])*x[c]-x[a]*x[b]*(y[c]-x[c]);
+            }
+            if(different)changed++;
+        }
+        RequireScaled((changed>=8 || next.All(v=>v==0)) && Enumerable.Range(0,4096).Any(h=>
+            old[h]==q && next[h]==0 && (mixed[h]&(m-1))==q),"missing coupled correction");
+    }
+
+    private static void CheckCoupled(int q)
+    {
+        // Corrupt A[0] and B[0] in eight distinct school products. The
+        // intersection at (0,0,0) needs the product of the two changes.
+        var x=SchoolScaled(q);
+        for(int i=0;i<4;i++)for(int k=0;k<2;k++){
+            int t=48*(16*i+4+k);
+            x[t]=x[t+16]=1;
+        }
+        var original=x.ToArray();
+        var residual=LiveScaled.Residual(x,q,2*q);
+        RequireScaled(residual[0]==q,"missing coupled fixture");
+        var rng=new Random(47);
+        for(int trial=0;trial<64;trial++){
+            var y=LiveScaled.Coupled(x,q,residual,0,0,1,rng);
+            if(y==null)continue;
+            CheckProposal(x,y,q);
+            if(LiveScaled.Inspect(y,q,out _,out _)!=0)continue;
+            RequireScaled(x.SequenceEqual(original),"overwrote coupled parent");
+            Console.WriteLine($"q={q} repaired eight damaged products modulo {2*q}");
+            return;
+        }
+        throw new InvalidDataException("missed coupled control");
+    }
+
+    private static void ReplayCoupled(string path)
+    {
+        using var zip=path.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)?ZipFile.OpenRead(path):null;
+        using var file=zip==null?File.OpenRead(path):zip.GetEntry("candidates.json")!.Open();
+        using var doc=JsonDocument.Parse(file);
+        var scaled=doc.RootElement.GetProperty("Live").GetProperty("Scaled").Deserialize<LiveScaled>()!;
+        for(int l=0;l<6;l++){
+            int q=2<<(l%3),rank=47-l/3;
+            var entries=scaled.Lanes[l].Deleted.Where(e=>e.Modulus==q).ToList();
+            if(entries.Count==0)continue;
+            var lane=new LiveScaled.Lane{Deleted=entries};
+            int covered=0,best=4097;
+            var seen=new HashSet<int>();
+            for(int n=0;n<32*entries.Count;n++){
+                int index=n%entries.Count;
+                var parent=entries[index];
+                var y=LiveScaled.CoupledTemplate(lane,q,new Random(4700+n));
+                if(y==null)continue;
+                CheckProposal(Array.ConvertAll(parent.Data,b=>(int)(sbyte)b),y,q);
+                if(lane.CoupledTemplates==1){
+                    var control=new LiveScaled.Lane{Deleted=entries,Turns=2,CoupledAttempts=n};
+                    var batch=scaled.Prepare(control,rank,l%3,64,4700+n);
+                    RequireScaled(batch.Plan[0]==0 && batch.Plan[8]<batch.Templates &&
+                        batch.Data.AsSpan(48*rank*batch.Plan[8],48*rank).SequenceEqual(Array.ConvertAll(y,v=>(sbyte)v)),
+                        "missing intact coupled template");
+                    var restored=JsonSerializer.Deserialize<LiveScaled.Lane>(JsonSerializer.Serialize(control))!;
+                    RequireScaled(restored.CoupledTemplates==1 && restored.CoupledAttempts==n+1 &&
+                        restored.CoupledGains==lane.CoupledGains,"lost coupled counters");
+                }
+                best=Math.Min(best,LiveScaled.Inspect(y,q,out _,out _));
+                if(parent.Errors==4 && seen.Add(index))covered++;
+            }
+            if(zip!=null)RequireScaled(lane.CoupledTemplates>0 && covered==entries.Count(e=>e.Errors==4),
+                "lost a four-error parent in the fixture");
+            Console.WriteLine($"rank={rank} q={q} templates={lane.CoupledTemplates}/{lane.CoupledAttempts} " +
+                $"gains={lane.CoupledGains} best={best} four-error parents reached={covered}/{entries.Count(e=>e.Errors==4)}");
+        }
+    }
+}

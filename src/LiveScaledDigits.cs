@@ -18,7 +18,7 @@ internal static unsafe partial class RankGpu
         internal static int[]? RepairDigit(int[] x,int q,int axis,Random rng)
             =>RepairDigit(x,q,axis,rng,-1);
 
-        private static int[]? RepairDigit(int[] x,int q,int axis,Random rng,int anchor)
+        private static int[]? RepairDigit(int[] x,int q,int axis,Random rng,int anchor,int frozen=-1)
         {
             int errors=Inspect(x,q,out _,out int m);
             if(errors==0)return null;
@@ -68,7 +68,13 @@ internal static unsafe partial class RankGpu
                 inconsistent|=right;
             }
             int solve=active & ~inconsistent;
-            if(solve==0)solve=1<<((start>>(8-4*axis))&15);
+            if(frozen>=0){
+                // Keep a coupled correction intact. Only use fibres that
+                // can be repaired completely without touching its entry.
+                solve&=~(1<<((frozen>>(8-4*axis))&15));
+                if(solve==0)return null;
+            }
+            else if(solve==0)solve=1<<((start>>(8-4*axis))&15);
             int[] child=x.ToArray();
             for(int col=rank-1;col>=0;col--){
                 ulong tail=pivots[col] & ~(1UL<<col);

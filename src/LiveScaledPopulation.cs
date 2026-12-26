@@ -53,6 +53,13 @@ internal static unsafe partial class RankGpu
                 MemoryMarshal.Cast<byte,sbyte>(member.Data.AsSpan()).CopyTo(batch.Data.AsSpan(n*used++,n));
             }
             int afterDepth=used,guidedIndex=-1;
+            // Alternate with obstruction-guided starts. Leave space for
+            // RepairDigit and give the new template one intact GPU row.
+            if(used+1<reuse && reuse>8 && lane.Turns%4==2 &&
+                CoupledTemplate(lane,q,rng) is {} coupled){
+                for(int j=0;j<n;j++)batch.Data[n*used+j]=(sbyte)coupled[j];
+                guidedIndex=used++;
+            }
             if(used+1<reuse && lane.Failed.Count!=0 && lane.Turns%4==0){
                 var failure=lane.Failed[(int)(lane.Turns/4%lane.Failed.Count)];
                 if(failure.Data.Length==n && failure.Modulus<2*q && GuidedTemplate(failure,q,rng,lane) is {} directed){

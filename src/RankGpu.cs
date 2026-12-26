@@ -465,7 +465,7 @@ internal static unsafe partial class RankGpu
                 records.CaptureRank(r,completed,population[slot],history[slot]);
             }
         using CheckpointWriter writer = new(checkpointPath, completed);
-        live?.Initialize(population,completed,directory);
+        live?.Initialize(population,completed,directory,verifiedRank);
         string stop = Path.Combine(directory, "stop");
         bool cancelled = false;
         Stopwatch timer = Stopwatch.StartNew();

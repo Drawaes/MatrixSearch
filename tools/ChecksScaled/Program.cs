@@ -215,7 +215,13 @@ internal static unsafe partial class RankGpu
 
     private static void Main(string[] args)
     {
+        if(args is ["--coupled",var path]){
+            ReplayCoupled(path);
+            return;
+        }
         foreach(int q in new[]{2,4,8}){
+            CheckWindow(q);
+            CheckCoupled(q);
             CheckDigits(q);
             CheckRedistribution(q);
             CheckObstructions(q);

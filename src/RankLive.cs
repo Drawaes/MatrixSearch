@@ -13,6 +13,7 @@ internal static unsafe partial class RankGpu
         public Dictionary<string,Stream> Streams {get;set;}=[];
         public int FirstRound {get;set;}
         public bool Seeded {get;set;}
+        public bool LabSeeded {get;set;}
         public long[] Visits {get;set;}=new long[2];
         public double[] Elapsed {get;set;}=new double[2];
         public long[] Polished {get;set;}=new long[2];
@@ -66,16 +67,47 @@ internal static unsafe partial class RankGpu
             usage=usage?.Sample(Device.Sum(),TimeSpan.FromTicks(solvers.Sum(s=>s.CpuTime.Ticks))),
             research=ResearchSummary(),scheduler=ScheduleSummary(),complex=ComplexSummary(),modularOrbits=Modular.Summary(),FirstRound,Imported,rankOrder=new[]{47,46},Visits,Elapsed,Polished,Improvements,PolishMs,
             Iterations,Starts,ScheduleTrials,ScheduleGains,GaugeTrials,Projections,WalkMs,DefectMs,Lifts,ModularHits,
-            SatRuns,SatGains,SatFailures,SatBest,NumericalFailures,LastFailure,Records,OrbitBatches,OrbitMs,CatalogImports,
+            SatRuns,SatGains,SatFailures,SatBest,NumericalFailures,LastFailure,Records,OrbitBatches,OrbitMs,CatalogImports,LabSeeded,
             orbitRelative=OrbitLeaders.ToDictionary(k=>k.Key,k=>Math.Sqrt(Loss(k.Value))/8),
             bestRelative=RankBest.Select(x=>x==double.MaxValue?(double?)null:Math.Sqrt(x)/8),
             streams=Streams.ToDictionary(x=>x.Key,x=>new{x.Value.Relative,x.Value.Ridge}),
             defects=Defect.Summary(),walk=Walk.Summary()
         };
 
-        public void Initialize(Candidate[][] population,int round,string path){
+        public void Initialize(Candidate[][] population,int round,string path,int? verifiedRank=null){
             InitializeState(population,round,path);
+            if(verifiedRank==null)SeedLab(population,round);
             usage=new RankLiveUsage(Device.Sum());
+        }
+
+        // Independent of Seeded so that established live runs get the same
+        // starting points once. Validate the entire set before changing state.
+        private void SeedLab(Candidate[][] population,int round){
+            if(LabSeeded)return;
+            var seeds=new List<Candidate>();
+            foreach(int cap in new[]{3300,3900,4096}){
+                string path=$"tools/Rank47/Lab/curve/trial-{cap}.json";
+                using var doc=JsonDocument.Parse(File.ReadAllBytes(path));
+                seeds.Add(LabCandidate(doc.RootElement,cap,round));
+            }
+            // SelectPopulation may drop close points. Offer each one to the
+            // matched cap and trajectory tables before discarding any.
+            Remember(0,seeds);
+            population[0]=SelectPopulation(population[0].Concat(seeds));
+            Imported+=seeds.Count;
+            LabSeeded=true;
+        }
+
+        private static Candidate LabCandidate(JsonElement trial,int cap,int round){
+            var factors=trial.GetProperty("corrected").Deserialize<double[]>();
+            if(trial.GetProperty("cap").GetInt32()!=cap || factors?.Length!=47*Width ||
+                !(NormRatio(factors)<=cap))
+                throw new InvalidDataException($"Invalid rank-47 Lab factors at cap {cap}");
+            var point=Make(factors,round,null,$"Rank47 Lab curve trial-{cap}");
+            double expected=trial.GetProperty("error").GetDouble();
+            if(!(expected>0 && point.Loss>0 && Math.Abs(Math.Sqrt(point.Loss)/8-expected)<=1e-12))
+                throw new InvalidDataException($"Rank-47 Lab error mismatch at cap {cap}");
+            return point;
         }
 
         private void InitializeState(Candidate[][] population,int round,string path){

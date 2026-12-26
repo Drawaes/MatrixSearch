@@ -30,6 +30,12 @@ Copy-Item -LiteralPath results/deployment-20261219 -Destination $dest -Recurse
 & bin/Release/net10.0/MatrixSearch.exe rank-campaign --live --resume --days 1 --output $dest
 ```
 
+### Rank-47 Lab starts
+
+The [live worker](../src/RankLive.cs) reads the corrected factors from the tracked [Lab curve](../tools/Rank47/Lab/curve) trials at norm limits 3,300, 3,900 and 4,096. It checks the factor count, norm and relative error of all three before updating the population. It offers every point to the applicable leader tables before population selection can discard nearby points. Inspect the first two limits in `live.research.trajectories` and the last in `live.scheduler.leaders`.
+
+The import runs once on a new live search or on the first resume of an older live checkpoint with no verified rank. The checkpoint stores `Live.LabSeeded` separately from the earlier discovery imports. Check `live.LabSeeded` in status. The imported points count toward `live.Imported` and can set numerical records at startup. Take the post-import readings as the baseline when measuring subsequent solver gains. Ordinary verification remains independent of the numerical tables.
+
 ### Scheduling and recovery
 
 The [live scheduler](../src/RankLiveScheduler.cs) gives the next batch to the engine with the largest deficit in elapsed batch milliseconds. The [allocation policy](../src/LiveAllocation.cs) integrates each target while it applies. A change of target affects future work. The scheduler aims for 60% rank 47 and 40% rank 46 within each engine. Walk batches rotate their own starting ranks and coefficient domains. Their rank slot accounts for time and concurrent CPU work.
@@ -188,7 +194,28 @@ Read `campaign.json` for the supervisor, `status.json` for progress and `checkpo
 
 For a stop, create an empty file named `stop` in the run directory. The worker finishes its current batch, drains outstanding work and writes a final checkpoint. To interrupt a running campaign and retain its deadline, remove the stop marker after the supervisor exits and invoke `rank-campaign --resume --keep-deadline --output DIR`. After a crash use `rank-campaign --recover --output DIR` without a new duration. The worker preserves a previous checkpoint and the SQLite start index. Store these together with the records and the source formula.
 
+### Coupled modular repairs
+
+The [scaled population](../src/LiveScaledPopulation.cs) tries a [two-factor repair](../src/LiveScaledCoupled.cs) once every four visits to a rank and scale when space and eligible parents are available. It rotates among retained deletion candidates that already satisfy qT modulo q and have errors modulo 2q. Existing single-factor and obstruction-guided searches continue on their own schedules.
+
+1. Choose a failed coefficient uniformly and try the six ordered pairs of factors. In each edited factor, vary that coordinate across the whole rank. For example, changing A and B affects two intersecting planes in the residual tensor.
+2. Solve linear congruences modulo 2q. Rows multiplied by two preserve the solution modulo q. The first plane leaves part of the top digit free. The second uses the updated first factor and requires a mixed contribution of q at the chosen coefficient. Non-unit pivots retain the free multiples of their solution period.
+3. Refit the first plane, replay the full tensor and try further fibre repairs with the selected coordinates frozen. A nonzero proposal must correct the chosen coefficient, preserve the lower digits and change at least eight individual product tensors. The [eight-product bound](../tools/Rank47/README.md#live-search-results) applies to six specific parents. Elsewhere the width is an exploration choice. A modular zero of any width enters the lifting queue.
+4. The best valid proposal gets an unperturbed start in CUDA row 8. Its total error count can exceed its parent's. The usual shortlist, CPU replay and retention checks govern admission.
+
+For each lane in `live.scheduler.scaled`, `CoupledAttempts` counts parents tried, `CoupledTemplates` counts proposals sent to the device and `CoupledGains` counts those with fewer errors than their parent before CUDA refinement. Compare these with `retainedBest`, `Liftable` and `HighestModulus` to see whether progress survives selection and lifting.
+
 ### Live route tests
+
+The following checks run from the repository root on CPU with .NET 10. The last command uses the archived deletion pools and checks the batch plan, checkpoint counters, actual changed products and mixed term. To compare the Lab points with an existing stopped live population, append `-- --lab PATH_TO_CHECKPOINT` to the first command. Neither replay writes the source checkpoint.
+
+```powershell
+dotnet run -c Release --project tools/ChecksPipeline
+dotnet run -c Release --project tools/ChecksScaled
+dotnet run -c Release --project tools/ChecksScaled -- --coupled proofs/Matrix-rank47-scaled-repairs.zip
+```
+
+#### Full route suite
 
 Run `build.cmd` first. From the repository root in PowerShell, use the same CUDA library and SAT executable as the production worker. The tests use the pinned submodules and discovery inputs. The SAT tests create and terminate isolated worker processes.
 

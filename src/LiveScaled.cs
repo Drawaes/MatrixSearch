@@ -58,6 +58,9 @@ internal static unsafe partial class RankGpu
             public long Reused {get;set;}
             public long Admissions {get;set;}
             public long Coordinated {get;set;}
+            public long CoupledAttempts {get;set;}
+            public long CoupledTemplates {get;set;}
+            public long CoupledGains {get;set;}
             public long DigitRepairs {get;set;}
             public long Obstructions {get;set;}
             public long Branches {get;set;}
@@ -70,6 +73,7 @@ internal static unsafe partial class RankGpu
         public object Summary()=>Lanes.Select((l,i)=>new{rank=47-i/3,q=2<<(i%3),l.Trials,l.Best,l.Deletions,l.DeletionBest,l.Improvements,l.Liftable,l.Digits,
             retained=l.Deleted.Count,retainedBest=l.Deleted.Count==0?(int?)null:l.Deleted[0].Errors,
             pending=l.Pending.Count,l.Reused,l.Admissions,l.Coordinated,l.DigitRepairs,l.Obstructions,
+            l.CoupledAttempts,l.CoupledTemplates,l.CoupledGains,
             l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts,
             l.DepthAdmissions,l.PrecisionStarts,l.Redistributed,l.Guided,l.GuidedRepairs,l.Retries,l.RetryWins,
             l.MultiFailures,l.MultiCleared,l.MultiLifts,l.CompleteRepairs,l.TwoDigitBlocks,l.FrontierAttempts,l.Breakthroughs,

@@ -61,6 +61,27 @@ Allowing Y and all higher leg coefficients to vary gives a 47-product example wi
 
 The [two-parameter check](Corrections/circuit.py) extends the obstruction to every nonzero P,Q in the [circuit](Circuit/README.md) with the Geometry pivot embeddings and the same M,S. For finite specialization, [99 compatible first-order directions](Corrections/first.py) give **885 parameters** together with the independent corrections. The [CPU experiments](Corrections/README.md#finite-parameter-probe) lowered the numerical residual at t = 1/8. Ordinary rank 47 remains open.
 
+## Live search results
+
+On 26 December 2026, revision `1ea106ee` ran the live rank-47 and rank-46 portfolio for 30 minutes on a copy of the stopped checkpoint. It advanced from round 39,342,833 to 39,385,817. The worker recorded 6,668,288 walks, 241,180,672 modular repair proposals and zero new modular hits. Both unrestricted numerical records held. No ordinary formula or new border certificate was found.
+
+| Rank | Norm cap | Initial relative error | Final relative error | Relative reduction |
+| ---: | ---: | ---: | ---: | ---: |
+| 47 | 1,536 | 0.303435% | 0.272709% | 10.13% |
+| 47 | 3,072 | 0.145377% | 0.143230% | 1.48% |
+| 47 | 4,096 | 0.107182% | 0.106932% | 0.23% |
+| 46 | 4,096 | 0.887974% | 0.830844% | 6.43% |
+
+The [repair replay archive](../../proofs/Matrix-rank47-scaled-repairs.zip) contains the final retained deletion pools, verification code, instructions and expected results. At each scale q the target is qT modulo 2q. For each of the 36 retained rank-47 parents a row combination annihilates every derivative and pairs nontrivially with the residual. Changing at most one factor of each product gives exactly the linearized change, so those edits cannot repair these parents.
+
+The six closest parents each miss one complete four-term output dot product. For each seven-product subset, the replacements must sum to those seven old products plus the residual. Matrix flattenings excluded all but 142 of the 377,348,994 subsets across the six parents. Projected skew block matrices excluded the remaining 142. A smaller repair could leave some of the seven products unchanged. Thus **each of these six parents needs at least eight changed products**. This gives no general lower bound on ordinary rank.
+
+### CPU replay after the search changes
+
+All three [Lab starts](../../docs/rank-search.md#rank-47-lab-starts) won their matched caps when replayed against the saved population. The [4,096 point](Lab/curve/trial-4096.json) has 0.089886% relative error, 15.94% below the final live result at that cap. All 4,096 coefficients still have nonzero residuals in exact replay of the stored floating-point factors.
+
+The [coupled repair check](../../docs/rank-search.md#live-route-tests) tried 32 deterministic starts per eligible parent. It produced 574 proposals in 1,152 rank-47 attempts, including proposals for all six four-error parents. Each corrected its selected coefficient. None reduced its parent's total error count. At rank 46, eight of 570 proposals reduced their parent's error count in 960 attempts. No proposal solved the full modular target. These figures measure CPU preparation. A GPU continuation with the new starts has yet to be measured.
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with
