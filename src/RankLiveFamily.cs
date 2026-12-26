@@ -22,7 +22,7 @@ internal static unsafe partial class RankGpu
             public LiveFamily.Report?[] Best {get;set;}=new LiveFamily.Report?[3];
         }
 
-        private sealed record Work(Candidate[] Parents,LiveFamily.Model? Model,
+        private sealed record Work(Candidate[] Parents,LiveFamily.Model? Model,ExpansionWork Expansion,
             LiveSharedResidual.Result? Shared,string? FiniteCertificate,PathPlan? Plan,LiveBranch.Result? Branch,PathResult? Path);
 
         public FamilyProgress[] Analysis {get;set;}=[new(),new()];
@@ -41,12 +41,16 @@ internal static unsafe partial class RankGpu
             // Rotate each horizon across every contiguous scale window.
             int window=(int)(turn/3%int.MaxValue),carrier=(int)((2+turn/21)%3);
             var plan=PlanTrajectory(slot,leaders);
+            var input=CaptureExpansion(slot,leaders,turn);
             analysisJobs[slot]=Task.Run(()=>{
+                var expansion=AnalyzeExpansion(input,seed);
                 var samples=leaders.Select(c=>c.Factors.ToArray()).ToArray();
                 var model=LiveFamily.Search(samples,seed,degree,window,carrier);
                 var shared=LiveSharedResidual.Search(samples,seed);
                 string? exact=null;
-                if(model!=null)exact=LiveReconstruction.Recover(model.Finite,null);
+                if(expansion.Model?.Finite is {} bounded)exact=LiveReconstruction.Recover(bounded,null);
+                if(exact==null && expansion.Pair is {} pair)exact=LiveReconstruction.Recover(pair.Factors,null);
+                if(exact==null && model!=null)exact=LiveReconstruction.Recover(model.Finite,null);
                 if(exact==null && shared!=null)exact=LiveReconstruction.Recover(shared.Factors,null);
                 LiveBranch.Result? branch=null;
                 PathResult? path=null;
@@ -61,7 +65,7 @@ internal static unsafe partial class RankGpu
                     foreach(var (_,f) in Proposals(branch))
                         if(exact==null)exact=LiveReconstruction.Recover(f,null);
                 }
-                return new Work(leaders,model,shared,exact,plan,branch,path);
+                return new Work(leaders,model,expansion,shared,exact,plan,branch,path);
             });
         }
 
@@ -75,6 +79,7 @@ internal static unsafe partial class RankGpu
             try{job=task.GetAwaiter().GetResult();}
             catch(ArithmeticException e){stats.Skipped++;Failure(e);return;}
             if(job.FiniteCertificate!=null)Publish(job.FiniteCertificate);
+            RecordExpansion(slot,round,job.Expansion,candidates);
             if(job.Branch!=null){
                 RecordBranch(slot,round,job.Plan!.Path.Parent,job.Branch,candidates);
                 RecordPath(slot,round,job.Plan,job.Branch,job.Path!,candidates);
@@ -122,13 +127,15 @@ internal static unsafe partial class RankGpu
 
         private Candidate[] PolishParents(int slot,Candidate[] ordinary)
         {
-            var added=AnalysisStarts.Skip(2*slot).Take(2).OfType<Candidate>().ToArray();
+            var added=ExpansionStarts.Skip(2*slot).Take(2).Concat(AnalysisStarts.Skip(2*slot).Take(2))
+                .OfType<Candidate>().ToArray();
             var branch=BranchStarts.Skip(5*slot).Take(5).OfType<Candidate>().ToArray();
             var paths=Portfolios[slot].Pending.OfType<Candidate>().ToArray();
             Array.Clear(Portfolios[slot].Pending);
             if(added.Length==0 && branch.Length==0 && paths.Length==0)return ordinary;
             Analysis[slot].GpuParents+=added.Length;
             Array.Clear(AnalysisStarts,2*slot,2);
+            Array.Clear(ExpansionStarts,2*slot,2);
             return branch.Concat(paths).Concat(added).Concat(ordinary).DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
         }
     }

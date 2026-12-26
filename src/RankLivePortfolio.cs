@@ -9,6 +9,8 @@ internal static unsafe partial class RankGpu
 
         public sealed class Trajectory
         {
+            private double[]? residual;
+            internal double[] Residual=>residual??=Direction(Parent);
             public required Candidate Parent {get;init;}
             public required string Key {get;init;}
             public required string Root {get;init;}
@@ -22,7 +24,7 @@ internal static unsafe partial class RankGpu
             public Candidate? BestPoint {get;set;}
         }
 
-        public sealed class Portfolio
+        public sealed partial class Portfolio
         {
             public List<Trajectory> Entries {get;set;}=[];
             public Candidate?[] Champions {get;set;}=new Candidate?[CrossingCaps.Length];
@@ -76,14 +78,21 @@ internal static unsafe partial class RankGpu
                 // Adjacent generations of the same solution must not
                 // continually replace a trajectory before it has moved.
                 bool leader=protect.Contains(id);
-                if(!leader && same.Any(e=>Math.Abs(Math.Log(norm/e.Norm))<.04))return;
+                bool adjacent=!leader && same.Any(e=>Math.Abs(Math.Log(norm/e.Norm))<.04);
+                if(adjacent && Entries.Count<PoolSize)return;
                 if(Entries.Count>=PoolSize){
                     var victim=Entries.Where(e=>!protect.Contains(e.Key) && !ActivePaths.Contains(e.Key) &&
                             Selected-e.Last>=6 && (e.Visits>0 || leader && Entries.Count(t=>t.Root==e.Root)>1))
                         .OrderByDescending(e=>Entries.Count(t=>t.Root==e.Root)>1)
                         .ThenBy(e=>e.Last).ThenByDescending(e=>e.Parent.Loss).FirstOrDefault();
-                    if(victim==null || !leader && (Selected-victim.Last<PoolSize ||
-                        same.Length>=3 || c.Loss>=victim.Parent.Loss))return;
+                    if(victim==null)return;
+                    if(!leader && (adjacent || Selected-victim.Last<PoolSize ||
+                        same.Length>=3 || c.Loss>=victim.Parent.Loss)){
+                        if(same.Length>=3)return;
+                        victim=DiversityVictim(c,protect);
+                        if(victim==null)return;
+                        Diversity.Replacements++;
+                    }
                     Entries.Remove(victim);
                     Evicted++;
                 }
@@ -97,6 +106,7 @@ internal static unsafe partial class RankGpu
             // the selected anchors stable as the numerical leaders change.
             public Trajectory Choose()
             {
+                probesLeft=4;
                 long turn=Selected++;
                 int phase=(int)(turn%5);
                 int lane=phase%2;
@@ -117,7 +127,18 @@ internal static unsafe partial class RankGpu
                                 .ThenByDescending(e=>e.Root!=other?.Root)
                                 .ThenBy(e=>e.Visits).ThenBy(e=>e.Last).ThenBy(e=>e.Parent.Loss).FirstOrDefault();
                         path??=least.First();
+                        if(lane==1 && other!=null && path!=other){
+                            var baseline=path;
+                            path=pool.Where(e=>(e.Norm>=2000)==(baseline.Norm>=2000) &&
+                                    e.Parent.Loss<=1.25*baseline.Parent.Loss &&
+                                    Alignment(e.Residual,other.Residual)<=DistinctLimit)
+                                .OrderByDescending(e=>e.Root!=other.Root)
+                                .ThenBy(e=>e.Visits).ThenBy(e=>e.Last).ThenBy(e=>e.Parent.Loss)
+                                .FirstOrDefault()??baseline;
+                            if(path!=baseline)Diversity.SecondPaths++;
+                        }
                         ActivePaths[lane]=path.Key;
+                        Diversity.PathCosine=other==null || other==path ? null : Alignment(path.Residual,other.Residual);
                     }
                 }
                 path.Last=Selected;
@@ -131,7 +152,7 @@ internal static unsafe partial class RankGpu
         private object TrajectorySummary()=>Portfolios.Select((p,slot)=>new{
             rank=47-slot,count=p.Entries.Count,origins=p.Entries.Select(e=>e.Root).Distinct().Count(),
             p.Selected,p.Admitted,p.Evicted,p.ArcSteps,p.ArcAccepted,p.RepeatedSteps,p.DeepestArc,p.ActivePaths,p.Turns,p.Crossings,p.CrossTrials,
-            p.TangentExchanges,p.CrossingChoices,p.CrossWins,p.CrossRecords,p.Similarity,p.TangentCosine,p.Rejected,p.Device,
+            p.TangentExchanges,p.CrossingChoices,p.CrossWins,p.CrossRecords,p.Similarity,p.TangentCosine,p.Rejected,p.Device,p.Diversity,
             leaders=p.Champions.Select((c,i)=>new{cap=CrossingCaps[i],relative=c==null?(double?)null:Math.Sqrt(c.Loss)/8,
                 norm=c==null?(double?)null:NormRatio(c.Factors),origin=c==null?null:RootOf(c)}),
             paths=p.Entries.Select(e=>new{e.Root,e.Key,e.Norm,e.Visits,e.Last,steps=e.Track.Accepted,

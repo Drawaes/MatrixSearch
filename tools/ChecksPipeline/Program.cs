@@ -9,6 +9,44 @@ internal static unsafe partial class RankGpu
 
     private sealed partial class LiveState
     {
+        public static void ExpansionControl(JsonElement snapshot,Candidate[] leaders,int slot,bool gpu)
+        {
+            using var state=new LiveState();
+            var bank=snapshot.Deserialize<Portfolio>()!;
+            state.Portfolios[slot]=bank;
+            var saved=bank.Champions.OfType<Candidate>().ToArray();
+            if(saved.Length<5 || saved.Select(RootOf).Distinct().Count()!=1)return;
+            var input=state.CaptureExpansion(slot,leaders,0);
+            CheckPipeline(input.Family.Length==5 && state.CaptureExpansion(slot,leaders,1).Family.Length==(slot==0?5:0),
+                "incorrect reconstruction priority");
+            var job=AnalyzeExpansion(input,735);
+            List<Candidate> fresh=[];
+            state.RecordExpansion(slot,1,job,fresh);
+            CheckPipeline(state.Expansions[slot] is {Models:1,Fits:>=3,Skipped:0,PairSearches:1} &&
+                fresh.All(c=>c.Rank==47-slot && NormRatio(c.Factors)<=4096 && c.Loss==Loss(c.Factors)),
+                "expansion replay");
+            using var resumed=state.Freeze();
+            var model=resumed.ExpansionModels[slot]!;
+            CheckPipeline(model.Leading.Length==4096 && model.Leading.SequenceEqual(job.Model!.Leading)
+                && model.Report.Orders.SequenceEqual(LiveBorder.FamilyOrders(model.Fit)),"expansion restart");
+            var next=resumed.CaptureExpansion(slot,leaders,2);
+            CheckPipeline(next.MinLeadingCosine is >=-1.000001 and <=1.000001 && next.Pairs.Length<=20,
+                "saved leading tensor missing from donor selection");
+            var seeds=resumed.PolishParents(slot,leaders);
+            CheckPipeline(fresh.All(c=>seeds.Any(x=>Id(x)==Id(c))) && resumed.ExpansionStarts.All(c=>c==null),
+                "expansion seed lost or repeated");
+            Console.WriteLine($"rank {47-slot} persisted {model.Report.Fits} fits, {fresh.Count} bounded seeds, {state.Expansions[slot].PairWins} pair wins");
+            if(gpu && fresh.Count>0){
+                var selected=seeds.Where(c=>fresh.Any(s=>Id(c)==Id(s))).ToArray();
+                List<Candidate> polished=[];
+                resumed.Batches[4+slot]=1;
+                double ms=resumed.Polish(slot,2,735,selected,polished);
+                CheckPipeline(ms>0 && polished.Count>0 && polished.All(c=>c.Rank==47-slot &&
+                    NormRatio(c.Factors)<=4096 && c.Loss==Loss(c.Factors)),"CUDA expansion polishing");
+                Console.WriteLine($"rank {47-slot} expansion-only CUDA polishing replayed {polished.Count} winners");
+            }
+        }
+
         public static void ReplayPortfolio(JsonElement snapshot)
         {
             var bank=snapshot.Deserialize<Portfolio>()!;
@@ -138,7 +176,10 @@ internal static unsafe partial class RankGpu
         if(doc.RootElement.GetProperty("Live").TryGetProperty("Portfolios",out var saved))
             foreach(var bank in saved.EnumerateArray())LiveState.ReplayPortfolio(bank);
         var all=doc.RootElement.GetProperty("Live").GetProperty("Leaders").Deserialize<Candidate?[]>()!;
-        foreach(int slot in new[]{0,1})
-            LiveState.PipelineControl(all.OfType<Candidate>().Where(c=>c.Rank==47-slot).ToArray(),slot,args.Contains("--gpu"));
+        foreach(int slot in new[]{0,1}){
+            var leaders=all.OfType<Candidate>().Where(c=>c.Rank==47-slot).ToArray();
+            if(saved.ValueKind==JsonValueKind.Array)LiveState.ExpansionControl(saved[slot],leaders,slot,args.Contains("--gpu"));
+            LiveState.PipelineControl(leaders,slot,args.Contains("--gpu"));
+        }
     }
 }

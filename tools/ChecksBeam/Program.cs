@@ -260,8 +260,104 @@ internal static unsafe partial class RankGpu
             return string.Join("|", routes);
         }
 
+        private static void CheckRemote(ulong[] root, int[][] classes)
+        {
+            using var graph = new LiveQuotient();
+            graph.Initialize(classes);
+            graph.Open(BeamFolder());
+            graph.SeedBeam(root);
+            long first = graph.resolved;
+            var seed = RankBinary.Pack(classes[0]);
+            var split = PairCircuit.Apply(seed, new("split", 0, 0, Mask: (ushort)seed[0] == 1 ? 2UL : 1UL));
+            graph.SeedBeam(split);
+            long second = graph.resolved;
+            double Distance(ulong[] x)
+            {
+                byte[] data = new byte[LiveSpan.Size];
+                LiveSpan.Describe(x, data);
+                return graph.EndpointProfiles().Min(p => LiveSpan.Distance(data, p));
+            }
+            double a = Distance(root), b = Distance(split);
+            Require(a != b && first != second, "Expected distinct structural distances");
+            var (far, near) = a > b ? (first, second) : (second, first);
+            BeamInput Pick() => graph.PrepareBeam(12) ?? throw new Exception("Missing remote start");
+            var initial = Pick();
+            Require(initial.State.Root == far && initial.State.RemoteCandidates == 2 &&
+                initial.State.LastRemoteStart?.MinSpanDistance == Math.Max(a, b), "Ignored structural distance");
+            void Execute(string sql)
+            {
+                using var cmd = graph.Query(sql);
+                cmd.ExecuteNonQuery();
+            }
+            var keys = graph.Nodes.Take(5).Select(n => n.Key).ToArray();
+            long five = keys[4];
+            Execute($"""
+                INSERT INTO edges VALUES({near},{five},1);
+                INSERT INTO paths VALUES({near},{five},0,'');
+                INSERT INTO witnesses VALUES({keys[0]},{far},1,1,X'01',X'02');
+                """);
+            var chosen = Pick();
+            Require(chosen.State.Root == near && chosen.State.NoKnownSeedReturnStarts == 1 &&
+                chosen.State.LastRemoteStart is { HasWitnessedSeedReturn: false }, "Missed inverse return to seed one alone");
+            Execute($"INSERT INTO witnesses VALUES({near},{five},0,1,X'01',X'')");
+            Require(Pick().State.LastRemoteStart is { HasWitnessedSeedReturn: true, Root: var winner } &&
+                winner == far, "Missed forward witness");
+            var result = AdvanceBeam(chosen);
+            Require(result.State.Frontier.Length > 0, "Missing targeted frontier");
+            foreach (var node in result.State.Frontier) ReplayBeam(chosen.Root, node, BeamSlice, false);
+            graph.SaveBeam(result, []);
+            graph.OpenBeam();
+            Require(graph.beam!.RemoteStarts == 1 && graph.beam.LastRemoteStart == chosen.State.LastRemoteStart,
+                "Lost targeting evidence on resume");
+            Execute($"""
+                DELETE FROM witnesses;
+                UPDATE beam_queue SET tier=1,visits=0;
+                INSERT INTO exact_paths VALUES({far},{keys[0]},1,'');
+                INSERT INTO wide_exits VALUES({near},10000,0,0,0,'');
+                """);
+            BeamState few = new() { Selections = 5 };
+            Require(graph.BeamParent(new Random(7), few, graph.BeamDestinations()) == near &&
+                few.FewQuotaHits == 1 && few.NoKnownSeedReturnStarts == 1, "Ignored exact return to seed one alone");
+            Execute($"""
+                INSERT INTO beam_paths VALUES({near},{five},8,'');
+                """);
+            few = new() { Selections = 5 };
+            Require(graph.BeamParent(new Random(7), few, graph.BeamDestinations()) == far &&
+                few.LastRemoteStart is { HasWitnessedSeedReturn: true }, "Ignored beam return in few quota");
+            Execute($"""
+                DELETE FROM beam_paths;
+                UPDATE wide_exits SET b={keys[2]} WHERE a={near};
+                """);
+            few = new() { Selections = 5 };
+            Require(graph.BeamParent(new Random(7), few, graph.BeamDestinations()) == far &&
+                few.LastRemoteStart is { HasWitnessedSeedReturn: true }, "Ignored wide return to seed three");
+            using (var probe = graph.Query("EXPLAIN QUERY PLAN " + graph.BeamReturnSql(), near, five))
+            using (var rows = probe.ExecuteReader())
+            {
+                int lookups = 0;
+                while (rows.Read())
+                {
+                    string detail = rows.GetString(3);
+                    if (detail.StartsWith("SEARCH ")) lookups++;
+                    Require(!detail.StartsWith("SCAN ") || detail == "SCAN CONSTANT ROW", "Witness scan");
+                }
+                Require(lookups == 5, "Expected indexed witness and exit probes");
+            }
+            using var plan = graph.Query("EXPLAIN QUERY PLAN " + BeamFreshSeek, 0, 100, 6);
+            using var reader = plan.ExecuteReader();
+            int seeks = 0;
+            while (reader.Read())
+            {
+                string detail = reader.GetString(3);
+                if (detail.Contains("SEARCH beam_queue USING COVERING INDEX beam_pending") && detail.Contains("id")) seeks++;
+                Require(!detail.Contains("SCAN ") && !detail.Contains("TEMP B-TREE"), "Unbounded remote sample");
+            }
+            Require(seeks == 2, "Expected two remote index seeks");
+        }
+
         public static void CheckReturns(ulong[] root, int[][] classes)
         {
+            CheckRemote(root, classes);
             string folder = BeamFolder();
             Queue<LiveWalk.Hit> pending = [];
             using var graph = new LiveQuotient();
@@ -369,7 +465,7 @@ internal static unsafe partial class RankGpu
         }
 
         private static string BeamFolder() => Directory.CreateDirectory(
-            Path.Combine("tmp", "R12beam", Guid.NewGuid().ToString("N"))).FullName;
+            Path.Combine("tmp", "analysis26", "ChecksBeam", Guid.NewGuid().ToString("N"))).FullName;
     }
 
     private static void Main(string[] args)

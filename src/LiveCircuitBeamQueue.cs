@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveQuotient
@@ -9,6 +11,26 @@ internal static unsafe partial class RankGpu
             """;
 
         private static int BeamTier(int coverage) => coverage switch { 0 => 0, <= 2 => 1, < 5 => 2, _ => 3 };
+
+        private sealed record BeamEvidence(long Root, long Visits, double MinSpanDistance,
+            bool HasWitnessedSeedReturn);
+
+        // Probe all five seeds independently of the capped coverage sample.
+        // A miss leaves indirect paths and undiscovered returns open.
+        // Reverse scans store the verified inverse in back.
+        private string BeamReturnSql() => """
+            SELECT EXISTS(SELECT 1 FROM witnesses WHERE a=$p0 AND b=$p1 AND reverse=0)
+                OR EXISTS(SELECT 1 FROM witnesses WHERE a=$p1 AND b=$p0 AND reverse=1 AND length(back)>0)
+            """ + " OR " + string.Join(" OR ", BeamLedgers().Select(table =>
+                $"EXISTS(SELECT 1 FROM {table} WHERE a=$p0 AND b=$p1)"));
+
+        private const string BeamFreshSeek = """
+            SELECT id,visits,ready FROM beam_queue INDEXED BY beam_pending
+            WHERE tier=$p0 AND ready=0 AND visits=0 AND id>=$p1
+            UNION ALL
+            SELECT id,visits,ready FROM beam_queue INDEXED BY beam_pending
+            WHERE tier=$p0 AND ready=0 AND visits=0 AND id<$p1 LIMIT $p2
+            """;
 
         // The exact cache can grow behind the migration cursor. Capture new
         // rows immediately and walk the old cache by primary key, including
@@ -77,11 +99,20 @@ internal static unsafe partial class RankGpu
             int slot = (int)(state.Selections++ % 8);
             int target = slot < 5 ? 0 : 1;
             bool free = slot == 7;
+            // Spread two quota samples across the archive instead of always
+            // comparing adjacent early ids. Other slots retain FIFO diversity.
+            long[] seeds = slot is 0 or 5
+                ? Nodes.Where(n => n.Rank == 47 && n.Obstructed).Take(5).Select(n => n.Key).ToArray() : [];
+            bool remote = seeds.Length == 5 && seeds.All(id => id > 0);
+            using var path = remote ? Query(BeamReturnSql(), 0L, 0L) : null;
+            using var factors = remote ? Query("SELECT f FROM vertices WHERE id=$p0 AND r=48", 0L) : null;
+            BeamEvidence? selected = null;
             using var count = Query($"SELECT count(*) FROM ({destinations})", 0L);
             using var read = Query("SELECT supports,exits FROM exact_roots WHERE id=$p0", 0L);
             long winner = 0;
             bool released = false;
-            (int Tier, long Visits, int Coverage, double Tie) best = (int.MaxValue, 0, 0, 0);
+            (int Tier, bool Known, long Visits, int Coverage, double Distance, double Tie) best =
+                (int.MaxValue, false, 0, 0, 0, 0);
             HashSet<long> seen = [];
             void Consider(long id, long visits, long ready, int tier)
             {
@@ -110,11 +141,31 @@ internal static unsafe partial class RankGpu
                     using var refresh = Query("UPDATE beam_queue SET tier=$p1 WHERE id=$p0", id, actual);
                     refresh.ExecuteNonQuery();
                 }
-                var score = (actual == target ? -1 : actual, visits, coverage,
+                BeamEvidence? evidence = null;
+                if (remote && actual == target)
+                {
+                    factors!.Parameters[0].Value = id;
+                    if (factors.ExecuteScalar() is not byte[] bytes || bytes.Length != 48 * sizeof(ulong))
+                        throw new InvalidDataException("Missing remote beam root");
+                    byte[] profile = new byte[LiveSpan.Size];
+                    LiveSpan.Describe(MemoryMarshal.Cast<byte, ulong>(bytes).ToArray(), profile);
+                    double distance = (diversityEndpoints ??= EndpointProfiles()).Min(p => LiveSpan.Distance(profile, p));
+                    path!.Parameters[0].Value = id;
+                    bool known = seeds.Any(source =>
+                    {
+                        path.Parameters[1].Value = source;
+                        return (long)path.ExecuteScalar()! != 0;
+                    });
+                    evidence = new(id, visits, distance, known);
+                    state.RemoteCandidates++;
+                }
+                var score = (actual == target ? -1 : actual, evidence?.HasWitnessedSeedReturn ?? false,
+                    visits, coverage, -(evidence?.MinSpanDistance ?? 0),
                     -rng.NextDouble() - .05 * Math.Min(10, Math.Log2(1.0 + supports)));
                 if (score.CompareTo(best) < 0)
                 {
                     (winner, best, state.Destinations) = (id, score, coverage);
+                    selected = evidence;
                     released = ready != 0;
                 }
             }
@@ -138,17 +189,35 @@ internal static unsafe partial class RankGpu
                 free = false;
                 foreach (int tier in new[] { target, 1 - target, 2, 3 })
                 {
-                    using var seek = Query(BeamSeek, tier, state.Selections, BeamSample / 4);
-                    using var rows = seek.ExecuteReader();
                     List<(long Id, long Visits, long Ready)> batch = [];
-                    while (rows.Read()) batch.Add((rows.GetInt64(0), rows.GetInt64(1), rows.GetInt64(2)));
-                    rows.Close();
+                    if (remote && tier == target)
+                    {
+                        long last = Scalar("SELECT coalesce(max(id),0) FROM beam_queue");
+                        if (last > 0)
+                        {
+                            using var fresh = Query(BeamFreshSeek, tier, 1 + rng.NextInt64(last), BeamSample / 4);
+                            using var rows = fresh.ExecuteReader();
+                            while (rows.Read()) batch.Add((rows.GetInt64(0), 0, 0));
+                        }
+                    }
+                    if (batch.Count == 0)
+                    {
+                        using var seek = Query(BeamSeek, tier, state.Selections, BeamSample / 4);
+                        using var rows = seek.ExecuteReader();
+                        while (rows.Read()) batch.Add((rows.GetInt64(0), rows.GetInt64(1), rows.GetInt64(2)));
+                    }
                     foreach (var item in batch) Consider(item.Id, item.Visits, item.Ready, tier);
                     if (best.Tier == -1) break;
                 }
             }
             tx.Commit();
             if (winner == 0) return 0;
+            if (selected != null)
+            {
+                state.RemoteStarts++;
+                state.LastRemoteStart = selected;
+                if (!selected.HasWitnessedSeedReturn) state.NoKnownSeedReturnStarts++;
+            }
             if (free) state.UnrestrictedStarts++;
             else if (slot == 7 || best.Tier != -1) state.FallbackStarts++;
             else if (target == 0) state.ZeroQuotaHits++;

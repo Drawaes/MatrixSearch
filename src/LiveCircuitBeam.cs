@@ -32,6 +32,10 @@ internal static unsafe partial class RankGpu
             public long QueueCursor { get; set; }
             public long Scanned { get; set; }
             public long Selections { get; set; }
+            public long RemoteCandidates { get; set; }
+            public long RemoteStarts { get; set; }
+            public long NoKnownSeedReturnStarts { get; set; }
+            public BeamEvidence? LastRemoteStart { get; set; }
             public long FirstStarts { get; set; }
             public long ZeroQuotaHits { get; set; }
             public long FewQuotaHits { get; set; }
@@ -76,6 +80,7 @@ internal static unsafe partial class RankGpu
                 s.TripleAttempts, s.TripleMoves, s.TripleWitnesses, s.QuadAttempts, s.QuadMoves, s.QuadWitnesses,
                 page = BeamPage, quarantine = BeamQuarantine, quotas = new { zero = 5, few = 2, unrestricted = 1 },
                 s.QueueCursor, s.Scanned, s.Selections, s.FirstStarts, s.ZeroQuotaHits, s.FewQuotaHits,
+                s.RemoteCandidates, s.RemoteStarts, s.NoKnownSeedReturnStarts, s.LastRemoteStart,
                 s.UnrestrictedStarts, s.FallbackStarts, s.Quarantines, s.ReleasedStarts, s.IdleSelections,
                 s.Root, s.Depth, frontier = s.Frontier.Length, s.Runs, s.Slices, s.Exchanges,
                 s.Ascents, s.Reductions, s.PeakRank, s.Penalized, s.KnownReturns, s.At8, s.At16, s.At32,
@@ -101,7 +106,7 @@ internal static unsafe partial class RankGpu
 
         // Each ledger is ordered by (a,b,...). Different depths and ledgers
         // can certify the same destination. Older archives may lack a ledger.
-        private string BeamDestinations()
+        private string[] BeamLedgers()
         {
             using var tables = Query("""
                 SELECT name FROM sqlite_master WHERE type='table'
@@ -109,10 +114,12 @@ internal static unsafe partial class RankGpu
                 """);
             using var rows = tables.ExecuteReader();
             List<string> sources = [];
-            while (rows.Read())
-                sources.Add($"SELECT b FROM (SELECT DISTINCT b FROM {rows.GetString(0)} WHERE a=$p0 ORDER BY b LIMIT 5)");
-            return string.Join(" UNION ", sources) + " LIMIT 5";
+            while (rows.Read()) sources.Add(rows.GetString(0));
+            return sources.ToArray();
         }
+
+        private string BeamDestinations() => string.Join(" UNION ", BeamLedgers().Select(table =>
+            $"SELECT b FROM (SELECT DISTINCT b FROM {table} WHERE a=$p0 ORDER BY b LIMIT 5)")) + " LIMIT 5";
 
         private BeamInput? PrepareBeam(long round)
         {

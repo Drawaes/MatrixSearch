@@ -286,9 +286,14 @@ internal static unsafe partial class RankGpu
             int rank=47-slot,n=rank*Width;
             var random=new Random(seed);
             Batch batch=Batch.Create(count,rank);
+            var portfolio=Portfolios[slot];
+            var diverse=portfolio.DiverseParent();
             for(int i=0;i<count;i++){
                 var f=batch.Factors.AsSpan(i*n,n);
                 Candidate? parent=i%3==0 || parents.Length==0?null:parents[random.Next(parents.Length)];
+                // Reserve eight seeded starts without consuming random restarts.
+                bool reserved=diverse!=null && i%60==59;
+                if(reserved)parent=diverse;
                 while(true){
                     f.Clear();
                     Scatter(f,parent,random,parent==null?.6:i%2==0?.025:.002);
@@ -301,6 +306,7 @@ internal static unsafe partial class RankGpu
                     parent=null;
                 }
                 batch.Parents[i]=parent;
+                if(reserved && parent!=null)portfolio.Diversity.ParentUses++;
                 batch.Families[i]=parent==null?1:4;
                 batch.Operations[i]="live ALS seed";
             }

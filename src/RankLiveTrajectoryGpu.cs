@@ -60,9 +60,14 @@ internal static unsafe partial class RankGpu
             var random=new Random(seed);
             int phase=(int)(stats.Batches%100003);
             ulong all=(1UL<<rank)-1;
+            var diverse=p.DiverseParent();
             for(int i=0;i<lanes;i++){
                 int kind=i<64?0:i<96?1:2;
                 Candidate parent=kind==0?high[(i/7+phase)%high.Length]:sources[(i+phase)%sources.Length];
+                if(kind==1 && i%8==7 && diverse!=null){
+                    parent=diverse;
+                    p.Diversity.ProjectedUses++;
+                }
                 if(kind==2 && groups.Length>0 && (i&3)==0)
                     parent=groups[(i/4+phase)%groups.Length].Parent;
                 var key=Id(parent);

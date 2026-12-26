@@ -17,7 +17,7 @@ internal static unsafe partial class RankGpu
         public long[] DegreeVisits {get;set;}=new long[2];
         public Dictionary<string,string> BorderProofs {get;set;}=[];
         private object ResearchSummary()=>new{
-            Analysis,branches=BranchSummary(),trajectories=TrajectorySummary(),BinaryVariants,ReconstructionTrials,Certificates,BorderTrials,
+            Analysis,Expansions,branches=BranchSummary(),trajectories=TrajectorySummary(),BinaryVariants,ReconstructionTrials,Certificates,BorderTrials,
             BorderProofs,border=Border.Select(f=>f==null?null:LiveBorder.Summary(f))
         };
 
