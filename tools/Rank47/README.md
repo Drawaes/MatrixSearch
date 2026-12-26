@@ -144,6 +144,36 @@ F₇ gets the 64-step period and three of 16 scheduled walk batches. The other p
 
 [Reopening bit 1](../../src/LiveScaledImport.cs) gave changed lower-digit branches for both signs and scales. All recovered the required tensor precision before the next lift. The best reopened errors were 105 modulo 32 for 4T and 104 modulo 64 for 8T. The corresponding earlier branches gave 104 and 105. All six branches per scale hit verified fixed-digit obstructions. See the [test commands](../../docs/rank-search.md#live-route-tests).
 
+## Two-hour field run
+
+Revision `8678f13f` resumed a copy of the coplanar checkpoint on 26 December 2026 at 20:55:04 UTC. The 120-minute run finished saving at 22:55:07 UTC. Rounds 39,464,073 through 39,645,131 gave **181,059 completed rounds**, including 103,237 at rank 47. The worker exited successfully with the checkpoint at the final round. No lift succeeded and no ordinary rank-47 identity was verified.
+
+### Numerical results
+
+| Rank-47 norm cap | Before | After | Relative improvement |
+|---:|---:|---:|---:|
+| 256 | 1.531893% | 1.474701% | 3.73% |
+| 768 | 0.513578% | 0.512093% | 0.29% |
+| 1,024 | 0.411452% | 0.374150% | 9.07% |
+| 1,536 | 0.247723% | 0.245497% | 0.90% |
+| 2,048 | 0.199230% | 0.182377% | 8.46% |
+| 4,096 | 0.089886% | 0.089886% | 0.00% |
+
+At caps 1,024 and 2,048 the winning lineages both switched to the [Lab trial at 4,096](Lab/curve/trial-4096.json). At the higher cap the final norm was 2,047.999730. Multiplying the norm by relative error gives 3.73508, consistent with the existing degeneration. All 32 final numerical leaders checked across both ranks still had 4,096 nonzero residual entries in exact dyadic arithmetic.
+
+### Walks and lifting
+
+- The worker ran **17,104,896 walks**. It found 18 additional binary rank-47 sums and no new rank-47 quotient class. The five archived classes remained. Each new representation has a mod-4 obstruction at fixed binary factors. The witnesses use 402 to 686 tensor entries.
+- The largest detected dependency rose from 33 to 38 products. There were 15,836,937 removals in 1,723,334,652 checks. Compared with the preceding run, removals per 1,000 walks rose from 513 to 926, while removals per 1,000 checks fell from 15.76 to 9.19. Removals per GPU millisecond rose from 18.06 to 19.26 across the walk engine. Some removals undo splits. The 26 coplanar returns yielded no rank-47 hit.
+- F₇ accounted for 3,211,264 walks, 18.8% of all walks and 49.3% of recorded walk kernel time. No F₇ walk reached 47. The rank-47 defect worker received 996 F₇ samples and tested 150,781,952 proposals. All eight retained two-error candidates have rank-one residuals. The four three-error candidates have residual flattening ranks (2, 1, 2). For each of the 19 retained candidates, appending the residual fibres to the paired-product span increases its dimension on every mode. Changing a single factor matrix cannot solve any of these candidates. A coupled change remains open.
+- At rank 47, 3,059 coupled attempts produced 2,020 templates. There were 150 improvements before CUDA and 175 rows beating the parent among 2,022 readbacks. Multiple descendants of one template can survive. The best retained counts stayed at 7, 4 and 4 for scales 2, 4 and 8. Both signs reopened at both higher scales. Each of the 36 retained deletion parents and the eight retained deeper branches has a fixed-digit obstruction.
+
+**The next useful comparison** is to alternate F₇ probe periods of 64 and 128 on matched sources and measure new rank-47 endpoints per GPU second. The two-hour run used one period and cannot separate the cost of the cadence from the changed starting populations. On the repair side, the four three-error F₇ candidates provide small residuals for testing joint changes to two legs.
+
+### Replay the run
+
+Extract [Matrix-rank47-field-run.zip](../../proofs/Matrix-rank47-field-run.zip) and run `python -B verify.py` with Python 3.10 or newer. It checks all ten capped rank-47 leaders before and after, all 19 retained rank-47 F₇ candidates and 62 parity witnesses. The archive also includes the round counters, progress samples and GPU telemetry. The local continuation state is in `results/live-20261226-field-2h`. Preserve its checkpoint and both SQLite databases together.
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with
