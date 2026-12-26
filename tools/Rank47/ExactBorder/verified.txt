@@ -1,0 +1,39 @@
+border47.json SHA256=D15B6E5600B3124DEF1B19FC4871817F2A29F761133861FDB877F8C4A3F2F6EB
+t^-2     nonzero=0 norm=0 max=0 at (0,0,0)
+         signed=0*2^-0 normSquared=0*2^-0
+t^-1     nonzero=0 norm=0 max=0 at (0,0,0)
+         signed=0*2^-0 normSquared=0*2^-0
+t^0      nonzero=0 norm=0 max=0 at (0,0,0)
+         signed=0*2^-0 normSquared=0*2^-0
+t^1      nonzero=45 norm=6.7082039325 max=1 at (2,3,12)
+         signed=-1*2^-0 normSquared=45*2^-0
+t^2      nonzero=225 norm=17.4928556845 max=2 at (0,5,4)
+         signed=-2*2^-0 normSquared=306*2^-0
+t^3      nonzero=0 norm=0 max=0 at (0,0,0)
+         signed=0*2^-0 normSquared=0*2^-0
+t^4      nonzero=174 norm=16.6132477258 max=3 at (4,10,14)
+         signed=3*2^-0 normSquared=276*2^-0
+Exact limit equals target: True
+t=2^-4   nonzero=420 norm=0.423071617898 max=0.0625 at (2,3,12)
+         signed=-4096*2^-16 normSquared=768754452*2^-32
+t=2^-8   nonzero=420 norm=0.0261984565644 max=0.00390625 at (2,3,12)
+         signed=-16777216*2^-32 normSquared=12661091146531092*2^-64
+t=2^-12  nonzero=420 norm=0.00163771877639 max=0.000244140625 at (2,3,12)
+         signed=-68719476736*2^-48 normSquared=212499660331450374291732*2^-96
+t=2^-16  nonzero=420 norm=0.00010235896475 max=1.52587890625E-05 at (2,3,12)
+         signed=-281474976710656*2^-64 normSquared=3565260065231681190773020164372*2^-128
+t=2^-17  nonzero=420 norm=5.1179508376E-05 max=7.62939453125E-06 at (2,3,12)
+         signed=-2251799813685248*2^-68 normSquared=228176876017639185246620869460244*2^-136
+t=2^-18  nonzero=420 norm=2.5589760692E-05 max=3.81469726562E-06 at (2,3,12)
+         signed=-18014398509481984*2^-72 normSquared=14603327488434011136723018452042004*2^-144
+t=2^-19  nonzero=420 norm=1.27948819725E-05 max=1.90734863281E-06 at (2,3,12)
+         signed=-144115188075855872*2^-76 normSquared=934613196874902136642624483535880468*2^-152
+t=2^-20  nonzero=420 norm=6.39744139292E-06 max=9.53674316406E-07 at (2,3,12)
+         signed=-1152921504606846976*2^-80 normSquared=59815252204787544212097057827623797012*2^-160
+t=2^-24  nonzero=420 norm=3.99840110889E-07 max=5.96046447754E-08 at (2,3,12)
+         signed=-4722366482869645213696*2^-96 normSquared=1003533525958534310477341449752214878998757652*2^-192
+t=2^-28  nonzero=420 norm=2.49900070236E-08 max=3.72529029846E-09 at (2,3,12)
+         signed=-19342813113834066795298816*2^-112 normSquared=16836498853689223757100304306472945120326290574934292*2^-224
+t=2^-32  nonzero=420 norm=1.56187543934E-09 max=2.32830643654E-10 at (2,3,12)
+         signed=-79228162514264337593543950336*2^-128 normSquared=282469578083631624652751510812930049549318411865931860934932*2^-256
+Direct products agree with Laurent evaluation at all 11 x 4096 entries.

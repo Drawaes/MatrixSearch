@@ -10,6 +10,8 @@ The primary goal is to multiply two arbitrary 4×4 matrices using **47 or fewer 
 
 **The lowest product count verified here for general 4×4 multiplication over the rationals is 48.** The [one-parameter family](proofs/Matrix-exact-48-family.zip) works for every nonzero rational parameter. The search leaves open whether a smaller formula exists.
 
+**The verified border-rank upper bound here is 47.** The [integer certificate](tools/Rank47/ExactBorder/border47.json) uses 47 parameter-dependent products. The coefficient of the second power of the parameter recovers the target, with all lower coefficients zero. Higher powers prevent direct evaluation as an exact 47-product formula. See the [proof, verification commands and research handoff](tools/Rank47/README.md). Verification uses .NET 10 on CPU and leaves the search checkpoint untouched.
+
 ## Results and proof archives
 
 The [discovery benchmarks](results/discovery-audit/Report.md) cover exact GPU walks, finite-field projection, numerical optimization, symmetry, solver and learned-search tests. The [reproduction guide](tools/Discovery/README.md) lists their controls and limits.

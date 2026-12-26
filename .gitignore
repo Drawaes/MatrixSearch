@@ -1,5 +1,7 @@
 bin/
 obj/
+node_modules/
+test-results/
 native/*.obj
 native/*.lib
 native/*.exp

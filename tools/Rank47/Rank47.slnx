@@ -1,0 +1,14 @@
+<Solution>
+  <Project Path="Branches/Branches.csproj" />
+  <Project Path="Certificate/Certificate.csproj" />
+  <Project Path="Circuit/Circuit.csproj" />
+  <Project Path="ExactBorder/ExactBorder.csproj" />
+  <Project Path="Geometry/Geometry.csproj" />
+  <Project Path="Lab/next/branch/Branch.csproj" />
+  <Project Path="Lab/next/free/Free.csproj" />
+  <Project Path="Lab/next/jets/Jets.csproj" />
+  <Project Path="Lab/next/limit/Limit.csproj" />
+  <Project Path="Lab/next/sym/Sym.csproj" />
+  <Project Path="Lab/next/verify/Audit.csproj" />
+  <Project Path="Remainder/Remainder.csproj" />
+</Solution>

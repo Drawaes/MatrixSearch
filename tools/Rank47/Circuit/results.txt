@@ -1,0 +1,11 @@
+support=143 pairs=45 connected=33 exponentRank=44 parameters=99 normalized=2
+p=0.99992879 q=0.99865926 branch/point-4096.json maxDelta=0.0033757 logShift=0.0013095 zero=1.099E-11 linear=7.44313 higher=0.0145323 error=0.0016893
+p=0.999948268 q=0.998931166 branch/point-5120.json maxDelta=0.0026936 logShift=0.0010466 zero=1.229E-11 linear=7.44256 higher=0.0115951 error=0.001347599
+p=0.999962176 q=0.999147494 branch/point-6400.json maxDelta=0.0021499 logShift=0.0008365 zero=1.595E-11 linear=7.44205 higher=0.00925377 error=0.001075286
+p=0.974840568 q=0.969133232 escape/point-6400.json maxDelta=0.0021535 logShift=0.00083413 zero=1.219E-11 linear=7.47283 higher=0.00927538 error=0.001078161
+p=1.03767423 q=1.00608466 branch/point-8000.json maxDelta=0.0017202 logShift=0.00066778 zero=1.77E-11 linear=7.48573 higher=0.00740539 error=0.0008606674
+p=1.04059706 q=1.00701535 lower/point-10000.json maxDelta=0.0013739 logShift=0.00053358 zero=3.059E-11 linear=7.49185 higher=0.00591627 error=0.0006875621
+p=1.04219056 q=1.0075604 lower/point-12500.json maxDelta=0.0010974 logShift=0.00042638 zero=2.538E-11 linear=7.49528 higher=0.00472656 error=0.0005492625
+p=1.04312785 q=1.00789759 lower/point-15625.json maxDelta=0.00087669 logShift=0.00034074 zero=5.07E-11 linear=7.4973 higher=0.0037763 error=0.0004388046
+p=1.04369939 q=1.00811241 lower/point-19531.json maxDelta=0.00070044 logShift=0.00027231 zero=5.054E-11 linear=7.49851 higher=0.00301737 error=0.0003505927
+p=1.04405464 q=1.00825232 lower/point-24414.json maxDelta=0.00055966 logShift=0.00021764 zero=7.373E-11 linear=7.49924 higher=0.00241111 error=0.0002801327

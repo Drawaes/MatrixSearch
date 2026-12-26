@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="next/branch/Branch.csproj" />
+  <Project Path="next/free/Free.csproj" />
+  <Project Path="next/jets/Jets.csproj" />
+  <Project Path="next/limit/Limit.csproj" />
+  <Project Path="next/sym/Sym.csproj" />
+  <Project Path="next/verify/Audit.csproj" />
+</Solution>
