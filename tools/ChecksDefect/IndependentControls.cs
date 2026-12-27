@@ -20,7 +20,7 @@ internal static unsafe partial class RankGpu
             state.InitializePrimes();
             var rng = new Random(443);
             var walk = state.Walk;
-            int regular = 0, singular = 0;
+            int regular = 0, singular = 0, movingRegular = 0, movingSingular = 0;
             foreach (var lane in state.PrimeLanes.Where(l => l.Origin == "trace"))
             {
                 var traces = LiveState.TraceProfile(Array.ConvertAll(lane.Best, x => (double)x));
@@ -28,7 +28,7 @@ internal static unsafe partial class RankGpu
             }
             foreach (int p in new[] { 3, 5, 7, 11, 13 })
             {
-                Require(LiveWalk.PathCount == 16, "missing rational paths");
+                Require(LiveWalk.PathCount == 16 && LiveWalk.MovingPathCount == 12, "missing rational paths");
                 for (int i = 0; i < LiveWalk.PathCount; i++)
                     for (int v = 0; v <= p; v++)
                         if (LiveWalk.SpecializePath(i, v, p) is { } y)
@@ -39,6 +39,16 @@ internal static unsafe partial class RankGpu
                             if (reduced.Length < 48 * Width) Console.WriteLine($"Drop F{p} path {i} at {v}");
                         }
                         else singular++;
+                for (int i = 0; i < LiveWalk.MovingPathCount; i++)
+                    for (int v = 0; v <= p; v++)
+                        if (LiveWalk.SpecializeMovingPath(i, v, p) is { } my)
+                        {
+                            movingRegular++;
+                            var reduced = LiveWalk.ReduceAffine(my, p);
+                            Require(FieldResidual(reduced, p).All(z => z == 0), "moving-U rational path replay");
+                            if (reduced.Length < 48 * Width) Console.WriteLine($"Drop F{p} moving-U path {i} at {v}");
+                        }
+                        else movingSingular++;
                 var starts = walk.AffineStarts(p, 12, rng);
                 Require(starts.Length == 12 && starts.All(x => FieldResidual(x, p).All(v => v == 0)), "affine replay");
                 foreach (int a in new[] { 0, 1, 2 })
@@ -84,6 +94,13 @@ internal static unsafe partial class RankGpu
                 Require(result.Length == 46 * 48 && FieldResidual(result, p).Count(v => v != 0) <=
                     FieldResidual(start, p).Count(v => v != 0), "rank 46 SAT");
             }
+            foreach (var (p, lowerRank) in new[] { (7, 44), (11, 45), (13, 43) })
+            {
+                int[] start = walk.AffineStarts(p, 1, rng)[0][..(lowerRank * 48)];
+                var result = sat.Repair(start, p, 51 + lowerRank, 250);
+                Require(result.Length == lowerRank * 48 && FieldResidual(result, p).Count(v => v != 0) <=
+                    FieldResidual(start, p).Count(v => v != 0), $"rank {lowerRank} F{p} SAT");
+            }
             d.Prefetch(3, 47, 53, 256);
             d.Prefetch46(7, 54, 256);
             d.Step(3, 47, 53, 256);
@@ -102,7 +119,8 @@ internal static unsafe partial class RankGpu
                 FieldResidual(Expand(t.Leader.Factors), t.P).Count(v => v != 0) == t.Leader.Errors), "partial repairs");
             Console.WriteLine($"Partial targets, {state.Defect.Targets.Sum(t => t.Solves)} solves, " +
                 $"errors {string.Join(",", state.Defect.Targets.Select(t => t.Leader.Errors))}");
-            Require(regular == 574 && singular == 130, "rational specialization counts");
+            Require(regular == 574 && singular == 130 && movingRegular == 344 && movingSingular == 184,
+                "rational specialization counts");
             var signed = state.SignedLanes[0];
             signed.Visits = 24;
             state.SignedStep(22, 64);
@@ -116,7 +134,7 @@ internal static unsafe partial class RankGpu
             resumed.Dispose();
             for (int i = 0; i < 3; i++) walk.Step(rng.Next(), 128, out _, true);
             Require(walk.AffineBatches == 3, "affine GPU route");
-            Console.WriteLine($"Independent controls passed, {regular} rational specializations, {singular} poles, {d.JointSolves} joint solves, {walk.AffineSamples} affine samples");
+            Console.WriteLine($"Independent controls passed, {regular} rational specializations, {singular} poles, {movingRegular} moving-U specializations, {movingSingular} moving-U poles, {d.JointSolves} joint solves, {walk.AffineSamples} affine samples");
         }
     }
 }

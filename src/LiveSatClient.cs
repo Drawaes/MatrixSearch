@@ -44,9 +44,10 @@ internal sealed class LiveSatClient : IDisposable
     // One caller owns the pipes until the entire reply has been checked.
     internal int[] Repair(int[] original, int p, int seed, int milliseconds)
     {
-        if (p is not (2 or 3 or 5 or 7)) throw new ArgumentOutOfRangeException(nameof(p));
+        if (p is not (2 or 3 or 5 or 7 or 11 or 13)) throw new ArgumentOutOfRangeException(nameof(p));
         if (milliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(milliseconds));
-        if ((original.Length != Length && (p == 2 || original.Length != 46 * 48)) || original.Any(v => (uint)v >= p))
+        int rank = original.Length / 48;
+        if (original.Length % 48 != 0 || rank is < 40 or > 47 || (p == 2 && rank != 47) || original.Any(v => (uint)v >= p))
             throw new ArgumentException("Expected canonical residues for a supported rank", nameof(original));
 
         lock (gate)
@@ -106,7 +107,9 @@ internal sealed class LiveSatClient : IDisposable
     private static (int[], int[][]) Exchange(Stream input, Stream output, int[] original, int p, int seed, int milliseconds)
     {
         using var writer = new BinaryWriter(input, System.Text.Encoding.UTF8, leaveOpen: true);
-        writer.Write(p == 2 ? -2 : original.Length == Length ? p : -p);
+        int rank = original.Length / 48;
+        int wire = p == 2 ? -2 : rank == 47 && p <= 7 ? p : rank == 46 && p <= 7 ? -p : -(100 * rank + p);
+        writer.Write(wire);
         writer.Write(seed);
         writer.Write(milliseconds);
         writer.Write(Array.ConvertAll(original, v => (byte)v));

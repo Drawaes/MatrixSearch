@@ -228,7 +228,9 @@ internal static unsafe partial class RankGpu
             // engine once and keep the population slot chosen by NextSlot.
             if(engine==1){
                 PrefetchDefect(settings.Seed,verified);
-                if(Defect.Preparing(Prime(Projections[slot]),rank,8192))
+                long nextStep=Projections[slot];
+                int nextPrime=Prime(nextStep);
+                if(Defect.Preparing(nextPrime,rank,8192,2*slot+(int)(nextStep&1),ProposalSeed(settings.Seed,slot,nextStep)))
                     engine=Allocation.ReadyAlternative();
             }
             int index=2*engine+slot;
@@ -284,7 +286,7 @@ internal static unsafe partial class RankGpu
                     break;
                 }
                 case 1:{
-                    if(Batches[index]%3!=0){
+                    if(Batches[index]%4==0){
                         long gains=Defect.JointGains;
                         var joint=Defect.JointRepair(rank,seed);
                         if(joint.Ms>0 || joint.Hit!=null){
@@ -320,7 +322,7 @@ internal static unsafe partial class RankGpu
                     break;
                 case 8:
                     ms=0;
-                    for(int i=0;i<6 && hit==null;i++){
+                    for(int i=0;i<14 && hit==null;i++){
                         int draw=unchecked(seed+i*1000000007)&int.MaxValue;
                         var next=i switch {0=>SignedStep(draw),1=>TiedStep(draw),_=>LoopStep(draw)};
                         ms+=next.Ms;

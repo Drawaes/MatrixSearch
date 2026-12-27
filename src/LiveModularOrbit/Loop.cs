@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveModularOrbit
@@ -9,13 +11,19 @@ internal static unsafe partial class RankGpu
             public string Name { get; set; } = "";
             public int[] Sectors { get; set; } = [];
             public int[] Current { get; set; } = [];
+            public int[] TrajBest { get; set; } = [];
             public int[] Best { get; set; } = [];
             public int Errors { get; set; } = 4097;
+            public int TrajErrors { get; set; } = 4097;
+            public int CurrentErrors { get; set; } = 4097;
             public int TensorErrors { get; set; } = 4097;
             public int MinTensor { get; set; } = 4097;
             public int[] TensorBest { get; set; } = [];
             public long Visits { get; set; }
+            public int LocalStall { get; set; }
+            public int TrajStall { get; set; }
             public long Gains { get; set; }
+            public long Escapes { get; set; }
             public long Restarts { get; set; }
             public long Warm { get; set; }
             public double Ms { get; set; }
@@ -175,7 +183,17 @@ internal static unsafe partial class RankGpu
                         warm++;
                         break;
                     }
-                    if (!matched) Dual(z, b, rng);
+                    if (!matched)
+                    {
+                        for (int dup = 0; dup < 8; dup++)
+                        {
+                            Dual(z, b, rng);
+                            int[] block = ExpandBlock(z, b);
+                            var key = Convert.ToBase64String(LiveDefect.CanonicalProducts(
+                                Array.ConvertAll(block, v => (byte)v), p));
+                            if (seen.Add(key)) break;
+                        }
+                    }
                 }
                 return z;
             }
@@ -271,16 +289,173 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            // Compute only the d_b x d_b diagonal block of orbit b.
+            private void DiagonalBlock(int[] z, int b, Span<int> block)
+            {
+                int i0 = starts[b], d = size[i0];
+                Span<int> f = stackalloc int[6 * 2 * 4];
+                for (int a = 0; a < 6; a++)
+                    for (int q = 0; q < d; q++)
+                    {
+                        var v = Vector(z, a, i0 + q);
+                        for (int k = 0; k < 4; k++) f[(a * 2 + q) * 4 + k] = v[k];
+                    }
+                static int Dot(ReadOnlySpan<int> buf, int mod, int a1, int q1, int a2, int q2)
+                {
+                    int o1 = (a1 * 2 + q1) * 4, o2 = (a2 * 2 + q2) * 4;
+                    return (buf[o1] * buf[o2] + buf[o1 + 1] * buf[o2 + 1] + buf[o1 + 2] * buf[o2 + 2] + buf[o1 + 3] * buf[o2 + 3]) % mod;
+                }
+                for (int r = 0; r < d; r++)
+                    for (int c = 0; c < d; c++)
+                    {
+                        int val = 0;
+                        for (int k = 0; k < d; k++)
+                            for (int m = 0; m < d; m++)
+                                val += Dot(f, p, 1, r, 2, k) * Dot(f, p, 3, k, 4, m) * Dot(f, p, 5, m, 0, c);
+                        block[r * d + c] = val % p;
+                    }
+            }
+
+            // Guided 4D (left, right) Grassmannian tunnel on a defective orbit:
+            // sample rank-preserving (L, R) re-dualizations outside the frozen
+            // 1-layer Kernel while keeping the d_b x d_b diagonal block equal to I_{d_b},
+            // and accept the lowest-error distinct state.
+            internal int[] Escape(int[] z, Random rng)
+            {
+                int[] mat = Matrix(z);
+                Span<int> bad = stackalloc int[ids.Length];
+                Span<int> badErr = stackalloc int[ids.Length];
+                int badCount = 0;
+                for (int b = 0; b < ids.Length; b++)
+                {
+                    int i0 = starts[b], d = size[i0], err = 0;
+                    for (int q = 0; q < d; q++)
+                        for (int c = 0; c < 64; c++)
+                        {
+                            if (mat[64 * (i0 + q) + c] != Target(64 * (i0 + q) + c)) err++;
+                            if (mat[64 * c + i0 + q] != Target(64 * c + i0 + q)) err++;
+                        }
+                    if (err > 0)
+                    {
+                        int pos = badCount++;
+                        while (pos > 0 && badErr[pos - 1] < err)
+                        {
+                            bad[pos] = bad[pos - 1];
+                            badErr[pos] = badErr[pos - 1];
+                            pos--;
+                        }
+                        bad[pos] = b;
+                        badErr[pos] = err;
+                    }
+                }
+                if (badCount == 0) return z;
+
+                int[] best = z;
+                int bestErrors = int.MaxValue;
+                int[] trial = new int[z.Length];
+                Span<int> diag = stackalloc int[4];
+                Span<int> sys = stackalloc int[4 * 5];
+                Span<int> pivCol = stackalloc int[4];
+                Span<int> sol = stackalloc int[4];
+                Span<bool> isPiv = stackalloc bool[4];
+
+                for (int sample = 0; sample < 16; sample++)
+                {
+                    int b = sample % 3 != 2 ? bad[sample % Math.Min(badCount, 2)] : bad[rng.Next(badCount)];
+                    int i0 = starts[b], d = size[i0], eqs = d * d;
+                    int vertex = (sample + rng.Next(3)) % 3;
+                    int left = 24 * b + 8 * vertex, right = 24 * b + 4 * ((2 * vertex + 5) % 6);
+                    Array.Copy(z, trial, z.Length);
+                    bool built = false;
+                    for (int attempt = 0; attempt < 16; attempt++)
+                    {
+                        Array.Copy(z, 24 * b, trial, 24 * b, 24);
+                        for (int k = 0; k < 4; k++)
+                            trial[left + k] = attempt < 6
+                                ? (trial[left + k] + (rng.Next(2) == 0 ? rng.Next(p) : 0)) % p
+                                : rng.Next(p);
+                        if (trial.AsSpan(left, 4).IndexOfAnyExcept(0) < 0) continue;
+
+                        sys.Clear();
+                        for (int k = 0; k < 4; k++)
+                        {
+                            Array.Clear(trial, right, 4);
+                            trial[right + k] = 1;
+                            DiagonalBlock(trial, b, diag);
+                            for (int r = 0; r < eqs; r++) sys[r * 5 + k] = diag[r];
+                        }
+                        for (int r = 0; r < d; r++) sys[(r * d + r) * 5 + 4] = 1;
+
+                        int rk = 0;
+                        pivCol.Fill(-1);
+                        for (int col = 0; col < 4 && rk < eqs; col++)
+                        {
+                            int piv = rk;
+                            while (piv < eqs && sys[piv * 5 + col] == 0) piv++;
+                            if (piv == eqs) continue;
+                            int inv = field.Inv[sys[piv * 5 + col]];
+                            for (int c = col; c <= 4; c++)
+                            {
+                                int tmp = sys[piv * 5 + c];
+                                sys[piv * 5 + c] = sys[rk * 5 + c];
+                                sys[rk * 5 + c] = tmp * inv % p;
+                            }
+                            for (int r = 0; r < eqs; r++)
+                            {
+                                if (r == rk || sys[r * 5 + col] == 0) continue;
+                                int factor = sys[r * 5 + col];
+                                for (int c = col; c <= 4; c++)
+                                    sys[r * 5 + c] = Mod(sys[r * 5 + c] - factor * sys[rk * 5 + c], p);
+                            }
+                            pivCol[rk++] = col;
+                        }
+                        bool consistent = true;
+                        for (int r = rk; r < eqs; r++)
+                            if (sys[r * 5 + 4] != 0) { consistent = false; break; }
+                        if (!consistent) continue;
+
+                        sol.Clear();
+                        isPiv.Clear();
+                        for (int r = 0; r < rk; r++) isPiv[pivCol[r]] = true;
+                        for (int c = 0; c < 4; c++) if (!isPiv[c]) sol[c] = rng.Next(p);
+                        for (int r = 0; r < rk; r++)
+                        {
+                            int val = sys[r * 5 + 4];
+                            for (int c = pivCol[r] + 1; c < 4; c++)
+                                if (!isPiv[c]) val = Mod(val - sys[r * 5 + c] * sol[c], p);
+                            sol[pivCol[r]] = val;
+                        }
+                        for (int k = 0; k < 4; k++) trial[right + k] = sol[k];
+                        if (trial.AsSpan(24 * b, 24).SequenceEqual(z.AsSpan(24 * b, 24))) continue;
+                        DiagonalBlock(trial, b, diag);
+                        bool ok = true;
+                        for (int r = 0; r < d; r++)
+                            for (int c = 0; c < d; c++)
+                                if (diag[r * d + c] != (r == c ? 1 : 0)) ok = false;
+                        if (ok) { built = true; break; }
+                    }
+                    if (!built) continue;
+                    int score = Errors(trial);
+                    if (score < bestErrors)
+                    {
+                        bestErrors = score;
+                        best = (int[])trial.Clone();
+                    }
+                }
+                CheckDiagonal(Matrix(best));
+                return best;
+            }
+
+            // Within a single layer every cell of BA belongs to exactly one orbit,
+            // and G-equivariance replicates the representative d_b rows/columns
+            // across all cosets. Exhaustively evaluate F_p^{dim ker} (<= 49..2197
+            // points) per orbit for the exact decoupled global optimum.
             internal (int[] Z, int Errors, float Ms) Solve(int[] z, int layer, Random rng, int trials)
             {
+                _ = trials;
+                long tick = Stopwatch.GetTimestamp();
                 int[] value = Matrix(z);
                 CheckDiagonal(value);
-                byte[] rhs = new byte[4096];
-                for (int h = 0; h < 4096; h++) rhs[h] = (byte)Mod(Target(h) - value[h], p);
-                List<(int Offset, int[] Direction)> vars = [];
-                List<int> terms = [], offsets = [0];
-                // A cell depends on exactly one orbit at the chosen layer.
-                // Four evaluations give every Jacobian column in this layer.
                 var columns = new int[4][];
                 for (int k = 0; k < 4; k++)
                 {
@@ -290,53 +465,151 @@ internal static unsafe partial class RankGpu
                     columns[k] = Matrix(direction);
                 }
                 bool byRow = layer is 1 or 4 or 5;
-                for (int b = 0; b < ids.Length; b++)
-                    foreach (var dir in Kernel(columns, starts[b]))
-                    {
-                        vars.Add((24 * b + 4 * layer, dir));
-                        for (int h = 0; h < 4096; h++)
-                        {
-                            if (owner[byRow ? h / 64 : h % 64] != b) continue;
-                            int v = 0;
-                            for (int k = 0; k < 4; k++) v += columns[k][h] * dir[k];
-                            v %= p;
-                            if (v != 0) terms.Add((h << 8) | (v << 4) | field.Inv[v]);
-                        }
-                        offsets.Add(terms.Count);
-                    }
-                if (terms.Count == 0) return (z, rhs.Count(v => v != 0), 0);
-                int n = vars.Count;
-                int[] scores = new int[trials];
-                byte[] delta = new byte[n * trials];
-                float ms;
-                fixed (int* off = offsets.ToArray(), nz = terms.ToArray(), costs = scores)
-                fixed (byte* target = rhs, d = delta)
-                {
-                    int rc = FieldModes(p, 4096, n, 1, trials, 2, (uint)rng.Next(), off, nz, target, d, costs, out ms);
-                    if (rc != 0) throw new InvalidOperationException($"CUDA loop solve failed ({rc})");
-                }
-                int best = Array.IndexOf(scores, scores.Min());
                 int[] y = z.ToArray();
-                for (int j = 0; j < n; j++)
-                    for (int k = 0; k < 4; k++)
+                int expectedTotal = 0;
+                Span<byte> baseRem = stackalloc byte[128];
+                Span<byte> d0 = stackalloc byte[128], d1 = stackalloc byte[128], d2 = stackalloc byte[128];
+                Span<byte> cur2 = stackalloc byte[128], cur1 = stackalloc byte[128], cur0 = stackalloc byte[128];
+
+                for (int b = 0; b < ids.Length; b++)
+                {
+                    int i0 = starts[b], end = b + 1 < ids.Length ? starts[b + 1] : 64;
+                    int d = size[i0], reps = (end - i0) / d, mCells = 64 * d;
+                    var dirs = Kernel(columns, i0).ToArray();
+                    int kb = dirs.Length;
+
+                    int zeroErr = 0;
+                    for (int m = 0; m < mCells; m++)
                     {
-                        int pos = vars[j].Offset + k;
-                        y[pos] = (y[pos] + delta[n * best + j] * vars[j].Direction[k]) % p;
+                        int idx = i0 + m / 64, other = m % 64;
+                        int h = byRow ? 64 * idx + other : 64 * other + idx;
+                        byte rem = (byte)Mod(value[h] - Target(h), p);
+                        baseRem[m] = rem;
+                        if (rem != 0) zeroErr++;
+                        if (kb >= 1) d0[m] = (byte)((columns[0][h] * dirs[0][0] + columns[1][h] * dirs[0][1] + columns[2][h] * dirs[0][2] + columns[3][h] * dirs[0][3]) % p);
+                        if (kb >= 2) d1[m] = (byte)((columns[0][h] * dirs[1][0] + columns[1][h] * dirs[1][1] + columns[2][h] * dirs[1][2] + columns[3][h] * dirs[1][3]) % p);
+                        if (kb >= 3) d2[m] = (byte)((columns[0][h] * dirs[2][0] + columns[1][h] * dirs[2][1] + columns[2][h] * dirs[2][2] + columns[3][h] * dirs[2][3]) % p);
                     }
+
+                    // Never disturb an orbit block whose rows/columns already match I_64.
+                    if (kb == 0 || zeroErr == 0)
+                    {
+                        expectedTotal += zeroErr * reps;
+                        continue;
+                    }
+
+                    int bestErr = zeroErr, best0 = 0, best1 = 0, best2 = 0;
+                    int strictTies = 0;
+                    int lim2 = kb >= 3 ? p : 1, lim1 = kb >= 2 ? p : 1;
+
+                    for (int c2 = 0; c2 < lim2; c2++)
+                    {
+                        if (c2 == 0) baseRem[..mCells].CopyTo(cur2);
+                        else for (int m = 0; m < mCells; m++)
+                        {
+                            int v = cur2[m] + d2[m];
+                            cur2[m] = (byte)(v >= p ? v - p : v);
+                        }
+
+                        for (int c1 = 0; c1 < lim1; c1++)
+                        {
+                            if (c1 == 0) cur2[..mCells].CopyTo(cur1);
+                            else for (int m = 0; m < mCells; m++)
+                            {
+                                int v = cur1[m] + d1[m];
+                                cur1[m] = (byte)(v >= p ? v - p : v);
+                            }
+
+                            for (int c0 = 0; c0 < p; c0++)
+                            {
+                                int err = 0;
+                                if (c0 == 0)
+                                {
+                                    for (int m = 0; m < mCells; m++)
+                                    {
+                                        byte v = cur1[m];
+                                        cur0[m] = v;
+                                        if (v != 0) err++;
+                                    }
+                                }
+                                else
+                                {
+                                    for (int m = 0; m < mCells; m++)
+                                    {
+                                        int v = cur0[m] + d0[m];
+                                        if (v >= p) v -= p;
+                                        cur0[m] = (byte)v;
+                                        if (v != 0) err++;
+                                    }
+                                }
+
+                                if ((c0 | c1 | c2) == 0) continue;
+                                if (err < bestErr)
+                                {
+                                    bestErr = err;
+                                    best0 = c0; best1 = c1; best2 = c2;
+                                    strictTies = 1;
+                                }
+                                else if (err == bestErr && bestErr < zeroErr && rng.Next(++strictTies) == 0)
+                                {
+                                    best0 = c0; best1 = c1; best2 = c2;
+                                }
+                            }
+                        }
+                    }
+
+                    expectedTotal += bestErr * reps;
+                    int offset = 24 * b + 4 * layer;
+                    if (best0 != 0) for (int k = 0; k < 4; k++) y[offset + k] = (y[offset + k] + best0 * dirs[0][k]) % p;
+                    if (best1 != 0) for (int k = 0; k < 4; k++) y[offset + k] = (y[offset + k] + best1 * dirs[1][k]) % p;
+                    if (best2 != 0) for (int k = 0; k < 4; k++) y[offset + k] = (y[offset + k] + best2 * dirs[2][k]) % p;
+                }
+
                 var check = Matrix(y);
                 CheckDiagonal(check);
-                if (check.Where((v, i) => v != Target(i)).Count() != scores[best]) throw new InvalidDataException("Factored loop replay");
-                return (y, scores[best], ms);
+                int actual = check.Where((v, i) => v != Target(i)).Count();
+                if (actual != expectedTotal) throw new InvalidDataException("Factored loop replay");
+                float elapsed = (float)Math.Max(1e-4, Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
+                return (y, actual, elapsed);
             }
         }
 
-        internal static int[] Layout(string name, int rank, Random rng)
+        internal static int[] Layout(string name, int rank, Random rng, bool useSeed = true, long restart = 0)
         {
             int order = int.Parse(name[1..]);
             int free = (2 * rank - 64) / order, paired = 2 * (64 - rank) / order;
             if (free * order + paired * order / 2 != rank) throw new InvalidDataException("Loop rank");
-            return [..new int[free],..Enumerable.Range(0,paired).Select(i=>
-                i%4==3?rng.Next(1,order==4?5:9):order>4 && i%2==1?6:1)];
+            int maxSector = order == 4 ? 4 : 8;
+            // Sixteenths has four stabilized sector-1 orbits under H4,
+            // two each of sectors 1 and 6 under H8, and one each under H16.
+            // Start with target-compatible Pauli sectors {1, 6} on the first
+            // seeded layout, then stratify across all stabilizer sectors.
+            int[] seedPrefix = !useSeed ? [] : order switch
+            {
+                4 => [1, 1, 1, 1],
+                8 => [1, 6, 1, 6],
+                _ => [1, 6],
+            };
+            var chosen = new int[paired];
+            int prefix = Math.Min(paired, seedPrefix.Length);
+            Array.Copy(seedPrefix, chosen, prefix);
+            if (useSeed && restart == 0)
+            {
+                int[] pauli = order == 4 ? [1] : [1, 6];
+                for (int i = prefix; i < paired; i++)
+                    chosen[i] = pauli[(i - prefix + rng.Next(pauli.Length)) % pauli.Length];
+            }
+            else
+            {
+                int[] bag = Enumerable.Range(1, maxSector).ToArray();
+                for (int i = prefix; i < paired; i++)
+                {
+                    int slot = (i - prefix) % bag.Length;
+                    if (slot == 0) rng.Shuffle(bag);
+                    chosen[i] = bag[slot];
+                }
+            }
+            return [.. new int[free], .. chosen];
         }
     }
 
@@ -363,15 +636,30 @@ internal static unsafe partial class RankGpu
             var lane = Loops[(int)(LoopVisits++ % Loops.Count)];
             var rng = new Random(seed);
             int p = lane.P;
-            bool fresh = lane.Current.Length == 0 || lane.Visits % 36 == 0;
-            if (fresh) lane.Sectors = LiveModularOrbit.Layout(lane.Name, lane.Rank, rng);
+            bool fresh = lane.Current.Length == 0 || lane.Visits % 72 == 0 ||
+                (lane.TrajStall >= 12 && lane.Visits % 36 == 0);
+            bool useSeed = (lane.Restarts % 3) != 2;
+            if (fresh) lane.Sectors = LiveModularOrbit.Layout(lane.Name, lane.Rank, rng, useSeed, lane.Restarts);
             if (fresh || !loopPlans.TryGetValue(lane, out var plan))
                 loopPlans[lane] = plan = new LiveModularOrbit.LoopPlan(lane.Name, p, lane.Sectors);
             if (fresh)
             {
-                lane.Current = plan.Draw(rng, out int warm, lane.Restarts % 3 != 2);
+                lane.Current = plan.Draw(rng, out int warm, useSeed);
+                lane.TrajBest = (int[])lane.Current.Clone();
+                lane.TrajErrors = 4097;
+                lane.CurrentErrors = 4097;
+                lane.LocalStall = 0;
+                lane.TrajStall = 0;
                 lane.Warm += warm;
                 lane.Restarts++;
+            }
+            else if (lane.LocalStall >= 6)
+            {
+                var anchor = lane.TrajBest.Length == lane.Current.Length ? lane.TrajBest : lane.Current;
+                lane.Current = plan.Escape(anchor, rng);
+                lane.CurrentErrors = 4097;
+                lane.LocalStall = 0;
+                lane.Escapes++;
             }
             // The best is stored as expanded factors, independent of any
             // subsequent change in stabilizer sector.
@@ -379,6 +667,20 @@ internal static unsafe partial class RankGpu
             var (z, errors, ms) = plan.Solve(lane.Current, axis, rng, trials);
             lane.Ms += ms;
             lane.Current = z;
+            if (errors < lane.CurrentErrors) lane.LocalStall = 0;
+            else lane.LocalStall++;
+            lane.CurrentErrors = errors;
+            if (errors < lane.TrajErrors)
+            {
+                lane.TrajErrors = errors;
+                lane.TrajBest = (int[])z.Clone();
+                lane.TrajStall = 0;
+            }
+            else
+            {
+                if (errors == lane.TrajErrors) lane.TrajBest = (int[])z.Clone();
+                lane.TrajStall++;
+            }
             int[] x = plan.Expand(z);
             int full = FieldResidual(x, p).Count(v => v != 0);
             if ((full == 0) != (errors == 0) || x.Length != lane.Rank * Width || !HasProducts(x))

@@ -114,18 +114,31 @@ internal static unsafe partial class RankGpu
             discarded++;
         }
 
-        internal bool Preparing(int p, int rank, int count)
+        internal bool Preparing(int p, int rank, int count, int stageId = -1, int seed = 0)
         {
             lock (gate)
+            {
+                var s = pools.Single(s => s.P == p && s.Rank == rank);
+                if (s == scoring || s == selecting?.Pool && !selecting.Work.IsCompleted)
+                {
+                    deferred++;
+                    return true;
+                }
+                if (s == selecting?.Pool) FinishSelection();
+                bool ready, inFlight;
                 lock (queueLock)
                 {
-                    var s = pools.Single(s => s.P == p && s.Rank == rank);
-                    bool busy = selecting is { Work.IsCompleted: false } ||
-                        forecast?.Matches(s, count) == true && producer != null ||
+                    bool forecastMatch = forecast?.Matches(s, count) == true;
+                    ready = forecastMatch && producer == null ||
+                        ahead.Any(stage => stage.Job?.Matches(s, count) == true && stage.Writer is { IsCompleted: true });
+                    inFlight = forecastMatch && producer != null ||
                         ahead.Any(stage => stage.Job?.Matches(s, count) == true && stage.Writer is { IsCompleted: false });
-                    if (busy) deferred++;
-                    return busy;
                 }
+                if (ready) return false;
+                if (!inFlight && stageId >= 0) StageBatch(stageId, p, rank, seed, count);
+                deferred++;
+                return true;
+            }
         }
 
         // Invoked synchronously on the Step caller after the buffer handoff.

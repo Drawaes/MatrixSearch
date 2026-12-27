@@ -59,7 +59,7 @@ internal static unsafe partial class RankGpu
         private const int Steps=768;
         private sealed record RefinementResult(string Key,Stream Value,Candidate? Parent,int[]? Proof);
         private sealed record Recovery(double[] Refined,Candidate Parent,int[]? Exact);
-        private sealed record SatResult(int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island);
+        private sealed record SatResult(int Slot,int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island,string? PrimeOrigin=null);
 
         public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         private RankLiveUsage? usage;
@@ -253,9 +253,10 @@ internal static unsafe partial class RankGpu
                     SatFailures++;Failure(e);continue;
                 }
                 SatRuns++;
-                int index=Array.IndexOf(Primes,result.P);
+                int index=result.Slot;
                 Repairs[index]++;
                 if(result.Values.Length==46*Width)Sat46++;
+                if(result.Values.Length<47*Width)SatLower++;
                 if(result.P!=2 || result.Changed)RepairBest[index]=Math.Min(result.Errors,RepairBest[index]);
                 if(result.P==3)SatBest=Math.Min(result.Errors,SatBest??4097);
                 foreach(var variant in result.Variants){
@@ -270,9 +271,14 @@ internal static unsafe partial class RankGpu
                     continue;
                 }
                 if(result.P!=2 && HasProducts(result.Values)){
-                    if(result.Island>=0)Defect.ReturnStart(result.Island,result.Values,result.Errors);
-                    Defect.Seed(result.Values,result.P);
-                    if(result.Errors==1 && !Walk.Offers.Any(o=>o.P==result.P))Walk.Offer(result.P,result.Values);
+                    if(result.PrimeOrigin!=null){
+                        if(result.Errors<=20)OfferOrbit(result.P,result.PrimeOrigin,result.Values,result.Errors);
+                        else AddPrime(result.P,result.PrimeOrigin,result.Values,result.Errors);
+                    }else{
+                        if(result.Island>=0)Defect.ReturnStart(result.Island,result.Values,result.Errors);
+                        Defect.Seed(result.Values,result.P);
+                        if(result.Errors==1 && !Walk.Offers.Any(o=>o.P==result.P))Walk.Offer(result.P,result.Values);
+                    }
                 }
             }
             return null;
@@ -284,12 +290,23 @@ internal static unsafe partial class RankGpu
         private static long[] UpgradeRepairs(long[] counts)=>counts.Length==3?[..counts,0]:counts;
 
         public long Sat46 {get;set;}
+        public long SatLower {get;set;}
         public long BinaryVariants {get;set;}
         private void RepairWindow(int seed,int index,bool lowerOnly){
             int prime=Primes[index],island=-1;
+            string? primeOrigin=null;
             int[] x;
             if(prime==2){
                 x=Walk.Graph.RepairParent(seed);
+            }else if(index==3 && Repairs[index]%3==2 && PrimeLanes.Any(l=>
+                l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) && l.P is 7 or 11 or 13 && l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width)){
+                var eligible=PrimeLanes.Where(l=>
+                    l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) && l.P is 7 or 11 or 13 && l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width)
+                    .OrderBy(l=>l.Rank<=46?0:1).ThenBy(l=>l.Errors).Take(8).ToArray();
+                var pick=eligible[seed%eligible.Length];
+                prime=pick.P;
+                primeOrigin=pick.Origin;
+                x=pick.Best.ToArray();
             }else{
                 var banks=Defect.Pools.Where(s=>s.P==prime &&
                     (s.Archive.Length+s.Pending.Count+s.Starts.Length)>0).ToArray();
@@ -306,7 +323,7 @@ internal static unsafe partial class RankGpu
                 var entry=island>=0?pool.Starts[island]:
                     traps.Length>0 && Repairs[index]%5==0?traps[seed%traps.Length]:
                     diverse.Length==0 || Repairs[index]%5==2?all[seed%all.Length]:diverse[seed%diverse.Length];
-                if(entry.Trap)TrapRepairs[Array.IndexOf(Primes,prime)]++;
+                if(entry.Trap)TrapRepairs[index]++;
                 x=Array.ConvertAll(entry.Factors,b=>(int)b);
             }
             RepairRequests++;
@@ -317,7 +334,7 @@ internal static unsafe partial class RankGpu
                 var y=solver.Repair(x,prime,seed,3000);
                 bool changed=!x.AsSpan().SequenceEqual(y);
                 int after=changed?FieldResidual(y,m).Count(v=>v!=0):errors;
-                return new SatResult(prime,y,errors,after,changed,solver.TakeBinaryVariants(),island);
+                return new SatResult(index,prime,y,errors,after,changed,solver.TakeBinaryVariants(),island,primeOrigin);
             });
         }
 

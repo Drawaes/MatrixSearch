@@ -354,6 +354,102 @@ def paths(mat, directions, second, degree):
     return result
 
 
+def exact_moving_curves(degree):
+    """Extract and test exact non-gauge moving-U rational curves on Fixed-V and Fixed-W."""
+    from itertools import combinations
+    from jets import gauge_basis, moving_axis
+
+    g_rows, g_rk = gauge_basis()
+    verified = []
+    if degree >= 14:
+        for fixed_ax in (1, 2):
+            _, mv = moving_axis(fixed_ax, degree, g_rows, g_rk)
+            verified.extend(mv)
+        assert len(verified) == 12
+    else:
+        for fixed_ax in (1, 2):
+            _, mv = moving_axis(fixed_ax, 16, g_rows, g_rk)
+            verified.extend(mv)
+        assert len(verified) == 12
+
+    def eval_curve(path, val, p):
+        fixed_ax = path["Fixed"]
+        a0 = 0
+        a1 = 2 if fixed_ax == 1 else 1
+        den_c = path["Den"]
+        num_c = path["Num"]
+        n = len(den_c)
+        weights = [[0] * n for _ in range(n)]
+        if val == p:
+            for k in range(n):
+                weights[k][n - 1 - k] = 1
+        else:
+            weights[0][0] = 1
+            for k in range(1, n):
+                for h in range(k + 1):
+                    weights[h][k] = (weights[h][k - 1] * val + (0 if h == 0 else weights[h - 1][k - 1])) % p
+        order = 0
+        den = 0
+        while order < n:
+            den = sum(weights[order][k] * den_c[k] for k in range(n)) % p
+            if den:
+                break
+            order += 1
+        if not den:
+            return None
+        inv = pow(den, -1, p)
+        out = [[[0] * 16 for _ in range(48)] for _ in range(3)]
+        for t in range(48):
+            for i in range(16):
+                x = base[fixed_ax][t][i]
+                out[fixed_ax][t][i] = x.numerator * pow(x.denominator, -1, p) % p
+            val_ord = -2 * order
+            for aa, leg_ax in enumerate((a0, a1)):
+                h = 0
+                leg = [0] * 16
+                while h < n:
+                    leg = [
+                        sum(weights[h][k] * num_c[k][aa][t][i] for k in range(n) if weights[h][k]) % p
+                        for i in range(16)
+                    ]
+                    if any(leg):
+                        break
+                    h += 1
+                if h == n:
+                    val_ord = 1
+                    break
+                out[leg_ax][t] = [z * inv % p for z in leg]
+                val_ord += h
+            if val_ord < 0:
+                return None
+            if val_ord > 0:
+                for leg_ax in range(3):
+                    out[leg_ax][t] = [0] * 16
+        return out
+
+    for p in (3, 5, 7, 11, 13):
+        ref = [[x.numerator * pow(x.denominator, -1, p) % p for x in row] for row in U]
+        blocks = [b for b in combinations(range(48), 3) if rank([ref[i] for i in b], p) == 2]
+        pairs = list(combinations(blocks, 2))
+        reg = poles = u_changed = u_drops = 0
+        for path in verified:
+            for v in range(p + 1):
+                pt = eval_curve(path, v, p)
+                if pt is None:
+                    poles += 1
+                    continue
+                reg += 1
+                assert exact(pt, p), f"Exact moving-U curve failed mod {p}"
+                if pt[0] != ref:
+                    u_changed += 1
+                for a, b in pairs:
+                    active = [pt[0][i] for i in a + b if any(pt[0][i])]
+                    if len(active) == 6 and rank(active, p) < 4:
+                        u_drops += 1
+        print(f"exact moving-U F{p}: regular={reg} poles={poles} moved_U={u_changed} U_pair_rank<4={u_drops}", flush=True)
+    return verified
+
+
 if __name__ == "__main__":
     import argparse
     import json
@@ -371,5 +467,6 @@ if __name__ == "__main__":
     mat, directions = geometry()
     second = obstructions(mat, directions)
     curves = paths(mat, directions, second, opts.degree)
+    moving = exact_moving_curves(opts.degree)
     if opts.export:
-        opts.export.write_bytes(json.dumps(curves, separators=(",", ":")).encode() + b"\n")
+        opts.export.write_bytes(json.dumps(curves + moving, separators=(",", ":")).encode() + b"\n")

@@ -4,24 +4,29 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveWalk
     {
-        private sealed record RationalPath(int[] Den, int[][][][] Num);
-        private sealed record AffineData(int[][][] Base, int[][][][][] Charts, RationalPath[] Curves);
+        private sealed record RationalPath(int[] Den, int[][][][] Num, int Fixed = 0);
+        private sealed record MovingChart(int Fixed, int[][][][] Directions);
+        private sealed record AffineData(int[][][] Base, int[][][][][] Charts, RationalPath[] Curves,
+            MovingChart[]? MovingCharts = null, RationalPath[]? MovingCurves = null);
         private static readonly Lazy<AffineData> Affine = new(() =>
             JsonSerializer.Deserialize<AffineData>(File.ReadAllBytes("src/RankAffine.json"))!);
         public long AffineBatches { get; set; }
         public long AffineSamples { get; set; }
         public long AffineDrops { get; set; }
         public long CurveSamples { get; set; }
+        public long MovingCurveSamples { get; set; }
         public long CurvePoles { get; set; }
 
         internal static int PathCount => Affine.Value.Curves.Length;
-        internal static int[]? SpecializePath(int index, int value, int p)
+        internal static int MovingPathCount => Affine.Value.MovingCurves?.Length ?? 0;
+
+        private static int[]? EvaluatePath(AffineData data, RationalPath path, int value, int p)
         {
-            var data = Affine.Value;
-            var path = data.Curves[index];
             // Evaluate homogeneous polynomials at value + h, or at
             // (1 : h) when value == p. Track the first nonzero coefficient
             // of EACH leg. Opposite valuations cancel product by product.
+            int fixedAxis = path.Fixed;
+            int a0 = fixedAxis == 0 ? 1 : 0, a1 = fixedAxis == 2 ? 1 : 2;
             int n = path.Den.Length;
             int[] weights = new int[n * n];
             if (value == p)
@@ -43,11 +48,12 @@ internal static unsafe partial class RankGpu
             int[] x = new int[48 * Width];
             for (int t = 0; t < 48; t++)
             {
-                for (int i = 0; i < 16; i++) x[t * Width + i] = Mod(data.Base[0][t][i] * scale, p);
+                for (int i = 0; i < 16; i++) x[t * Width + 16 * fixedAxis + i] = Mod(data.Base[fixedAxis][t][i] * scale, p);
                 int valuation = -2 * order;
                 for (int a = 0; a < 2; a++)
                 {
-                    var leg = x.AsSpan(t * Width + 16 * (a + 1), 16);
+                    int legAxis = a == 0 ? a0 : a1;
+                    var leg = x.AsSpan(t * Width + 16 * legAxis, 16);
                     int h = 0;
                     for (; h < n; h++)
                     {
@@ -65,6 +71,12 @@ internal static unsafe partial class RankGpu
             }
             return x;
         }
+
+        internal static int[]? SpecializePath(int index, int value, int p) =>
+            EvaluatePath(Affine.Value, Affine.Value.Curves[index], value, p);
+
+        internal static int[]? SpecializeMovingPath(int index, int value, int p) =>
+            EvaluatePath(Affine.Value, Affine.Value.MovingCurves![index], value, p);
 
         // Search the entire 48-column paired matrix in each orientation,
         // including relations between different coplanar blocks.
@@ -87,11 +99,37 @@ internal static unsafe partial class RankGpu
             for (int attempt = 0; bank.Count < Math.Min(12, count) && attempt < 48; attempt++)
             {
                 int[] x;
-                if (attempt % 3 == 2 && PathCount > 0)
+                int mode = attempt % 4;
+                if (mode == 1 && MovingPathCount > 0)
+                {
+                    var sample = SpecializeMovingPath((int)(MovingCurveSamples++ % MovingPathCount), rng.Next(1, p + 1), p);
+                    if (sample == null) { CurvePoles++; continue; }
+                    x = sample;
+                }
+                else if (mode == 2 && PathCount > 0)
                 {
                     var sample = SpecializePath((int)(CurveSamples++ % PathCount), rng.Next(1, p + 1), p);
                     if (sample == null) { CurvePoles++; continue; }
                     x = sample;
+                }
+                else if (mode == 3 && data.MovingCharts is { Length: > 0 } mCharts)
+                {
+                    var mc = mCharts[AffineSamples++ % mCharts.Length];
+                    int a0 = mc.Fixed == 0 ? 1 : 0, a1 = mc.Fixed == 2 ? 1 : 2;
+                    int[] point = mc.Directions.Select(_ => rng.Next(p)).ToArray();
+                    x = new int[48 * Width];
+                    for (int t = 0; t < 48; t++)
+                        for (int j = 0; j < Width; j++)
+                        {
+                            int a = j / 16, i = j % 16;
+                            int v = data.Base[a][t][i] * inv;
+                            if (a != mc.Fixed)
+                            {
+                                int slot = a == a0 ? 0 : 1;
+                                for (int k = 0; k < point.Length; k++) v += point[k] * mc.Directions[k][slot][t][i];
+                            }
+                            x[Width * t + j] = Mod(v, p);
+                        }
                 }
                 else
                 {
