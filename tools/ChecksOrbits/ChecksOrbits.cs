@@ -5,7 +5,13 @@ using System.Text.Json;
 // Run from the repository root so the signed catalog and controls are available.
 internal static class ChecksOrbits
 {
-    public static void Main() => RankGpu.CheckModularOrbits();
+    public static void Main(string[] args)
+    {
+        if (args.Length == 0) RankGpu.CheckModularOrbits();
+        else if (args.Length == 3 && args[0] == "--lower")
+            RankGpu.CheckLowerOrbits(args[1], int.Parse(args[2]));
+        else throw new ArgumentException("Usage: ChecksOrbits [--lower output.json trials]");
+    }
 }
 
 internal static unsafe partial class RankGpu

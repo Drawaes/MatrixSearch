@@ -276,6 +276,22 @@ dotnet run -c Release --no-build --project tools/ChecksDefect -- --prime
 dotnet run -c Release --no-build --project tools/ChecksDefect -- --resume-field results/live-20261227-diverse-1h/checkpoint.json
 ```
 
+## Direct symmetry controls at ranks 40 through 47
+
+[ChecksOrbits](../ChecksOrbits/Lower.cs) can start directly at each of these eight product counts. It draws whole signed orbits independently of any saved 47-product formula. The first layout takes as many free orbits as fit and fills the remainder with smaller ones. The second replaces one free orbit with smaller orbits. Each pair shares the initial free-orbit prefix and the search seed. The control uses up to twelve sweeps and verifies every result against all matrix units. The live worker keeps its time limit.
+
+From the repository root, choose a new output filename and run the CPU comparison with eight trials per layout.
+
+```powershell
+dotnet run -c Release --project tools/ChecksOrbits -- --lower results/lower-orbits.json 8
+```
+
+The 1,920 trials covered five actions over F7, F11 and F13. In 288 pairs where the free orbit size divided the rank, the all-free layout won 228 times on residual support, tied 26 times and lost 34 times. SplitS3 went against the aggregate with 6 wins and 13 losses in 24 pairs. This comparison measures a short search with these initializations. It does not estimate the existence of formulas by rank.
+
+Only one trial beat the error count of retaining the same number of schoolbook products. At rank 43 over F13, seven size-six SkewS3 orbits and one fixed product left 20 errors. Of the 240 retained leaders, 211 were missing entries of the target with no other errors. The smallest value of the product count plus the largest residual flattening rank was 52. None of these leaders can reach 47 by appending products alone.
+
+An exact formula with fewer terms can be padded to 47 by splitting terms. A prescribed symmetry can forbid the split, which is why the control tests smaller orbit layouts directly. The primality of 47 alone imposes no obstruction to an unrestricted sum or to a mixture of orbit sizes.
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with

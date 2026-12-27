@@ -321,10 +321,12 @@ internal static unsafe partial class RankGpu
                     }
             }
 
-            internal void Run(long start)
+            // The live worker has a time budget. CPU controls pass null
+            // to run the same twelve sweeps independent of machine load.
+            internal void Run(long? start)
             {
                 int[] slots = Enumerable.Range(0, B.Length).ToArray();
-                bool Expired() => Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 43;
+                bool Expired() => start is long t && Stopwatch.GetElapsedTime(t).TotalMilliseconds >= 43;
                 for (int r = 0; r < 12 && Errors > 0 && !Expired(); r++)
                 {
                     rng.Shuffle(slots);
