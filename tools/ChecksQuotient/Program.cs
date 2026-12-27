@@ -4,6 +4,10 @@ internal static unsafe partial class RankGpu
 {
     private static void Main(string[] args)
     {
+        if(args.Contains("--allocation")){
+            CheckAllocation();
+            return;
+        }
         if(args.Contains("--bridge")){
             CheckHub();
             LiveQuotient.CheckBridges();
@@ -171,6 +175,15 @@ internal static unsafe partial class RankGpu
         var scaled=new LiveScaled();
         for(int i=0;i<12;i++)scaled.Step(i%2,i,42+i,64);
         Console.WriteLine("Scaled target controls passed "+JsonSerializer.Serialize(scaled.Summary()));
+        CheckAllocation();
+    }
+
+    private static void CheckAllocation()
+    {
+        static void Check(bool ok,string why)
+        {
+            if(!ok)throw new InvalidDataException(why);
+        }
         var budget=new LiveAllocation();
         double[] durations=[80,5,128,100,55,36,27,26];
         int[] count=new int[8];
@@ -189,6 +202,26 @@ internal static unsafe partial class RankGpu
             resume.Charge(k,durations[k],durations[k],0);
         }
         Check(Math.Abs(resume.Targets.Sum()-100)<1e-8 && resume.Targets[0]==0,"promoted budget");
+        var loaded=JsonSerializer.Deserialize<LiveAllocation>(
+            """{"Windows":9848,"Credit":[-71376,17324,7323,7149,2415,7189,12657,17319]}""")!;
+        Check(loaded.Credit.All(c=>c==0) && loaded.Windows==9848,"stale graph deficit");
+        loaded.ChargeGraph(0,100,0);
+        Check(loaded.Credit.All(c=>c==0) && loaded.Host[0]==100,"CPU-only graph charge");
+        loaded.ChargeGraph(.125,30,.5);
+        Check(Math.Abs(loaded.Credit[0]+.0875)<1e-9 && loaded.GraphWallMs==130 &&
+            loaded.GraphKernelMs==.125 && loaded.LifetimeReward[0]==.5,"graph kernel accounting");
+        // Small kernels with 2.4 ms of unconditionally scheduled graph work
+        // per round used to dispatch just prime and defect after warmup.
+        double[] kernel=[80,3.3,128,100,55,36,5,.49];
+        double[] host=[95,12.3,142,104,60,40,7,1.15];
+        Array.Clear(count);
+        for(int i=0;i<30000;i++){
+            int k=loaded.Next(false);
+            loaded.ChargeGraph(.003,2.4,0);
+            loaded.Charge(k,kernel[k],host[k],0);
+            if(i>=15000)count[k]++;
+        }
+        Check(count.All(n=>n>0) && loaded.Credit.All(c=>Math.Abs(c)<300),"graph starved regular dispatch");
         Console.WriteLine("Adaptive allocation controls passed including simulated unequal kernels, promotion and resume.");
     }
 }

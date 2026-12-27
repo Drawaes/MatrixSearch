@@ -6,6 +6,9 @@ internal static unsafe partial class RankGpu
     private sealed class LiveAllocation : System.Text.Json.Serialization.IJsonOnDeserialized
     {
         private const int ScaledEngine=6,BoostWindows=6;
+        private const double WindowDurationMs=8000;
+        public double GraphWallMs {get;set;}
+        public double GraphKernelMs {get;set;}
         private static readonly double[] Baseline=[30,30,3,3,1,3,5,25];
         private static readonly double[] Floors=[18,16,1,1,.5,1,0,14];
         public int? FirstRound { get; set; }
@@ -49,6 +52,10 @@ internal static unsafe partial class RankGpu
                 Assisted=Grow(Assisted);
                 TierRecords=Grow(TierRecords);
             }
+            // Older checkpoints could owe the walk engine many windows of
+            // CPU-only graph work. Discard that deficit, keeping the history.
+            if(Credit.Length==Baseline.Length && Credit[0] < -WindowDurationMs)
+                Array.Clear(Credit);
             if(Targets.Length==Baseline.Length)Rebalance();
         }
 
@@ -83,12 +90,24 @@ internal static unsafe partial class RankGpu
         }
 
         public void Charge(int engine,double ms,double wall,double reward)
+            => Account(engine,ms,wall,reward,false);
+
+        // These tasks run alongside every engine. Their CPU time remains in
+        // the throughput ledger but cannot spend the regular walk GPU quota.
+        public void ChargeGraph(double ms,double wall,double reward)
+        {
+            Account(0,ms,wall,reward,true);
+            GraphWallMs+=wall;
+            GraphKernelMs+=ms;
+        }
+
+        private void Account(int engine,double ms,double wall,double reward,bool graph)
         {
             if (!double.IsFinite(ms+wall+reward) || ms<0 || wall<0 || reward<0)
                 throw new InvalidDataException("Invalid allocation sample");
             // Limit CPU preparation charges, retaining the full wall time
             // for throughput estimates and the kernel/wall diagnostics.
-            double cost=engine==1 && ms>0 ? Math.Clamp(wall,ms,1.35*ms) : Math.Max(wall,ms);
+            double cost=graph ? ms : engine==1 && ms>0 ? Math.Clamp(wall,ms,1.35*ms) : Math.Max(wall,ms);
             for (int i=0;i<Baseline.Length;i++) Credit[i]+=cost*Targets[i]/100;
             Credit[engine]-=cost;
             Work[engine]+=ms;
@@ -103,7 +122,7 @@ internal static unsafe partial class RankGpu
                 ScaledUntilWindow=Windows+BoostWindows;
                 Rebalance();
             }
-            if (WindowMs.Sum()<8000) return;
+            if (WindowMs.Sum()<WindowDurationMs) return;
             for (int i=0;i<Baseline.Length;i++)
             {
                 // Saturate rewards. A flood of small steps must not starve
@@ -162,7 +181,8 @@ internal static unsafe partial class RankGpu
 
         public object Summary(string[] engines)=>new
         {
-            FirstRound,Windows,ScaledUntilWindow,CpuRecords,Promoted,Nontrivial,fieldNeighborhoods=FieldNeighborhoods.Count,
+            FirstRound,Windows,ScaledUntilWindow,CpuRecords,Promoted,Nontrivial,GraphWallMs,GraphKernelMs,
+            fieldNeighborhoods=FieldNeighborhoods.Count,
             engines=engines.Select((name,i)=>new
             {
                 name,targetPercent=Targets[i],actualPercent=100*Work[i]/Math.Max(1e-9,Work.Sum()),

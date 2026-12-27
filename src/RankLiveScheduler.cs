@@ -229,7 +229,7 @@ internal static unsafe partial class RankGpu
                     Device[0]+=wide.Ms;
                     Wall[0]+=wide.Wall;
                     WalkMs+=wide.Wall;
-                    Allocation.Charge(0,wide.Ms,wide.Wall,wide.Reward);
+                    Allocation.ChargeGraph(wide.Ms,wide.Wall,wide.Reward);
                 }
                 long bridges=Walk.Graph.Connections;
                 Walk.Graph.Survey(round,false,Walk.Pending);
@@ -294,7 +294,18 @@ internal static unsafe partial class RankGpu
                     break;
                 case 7:
                     StartModular(slot,seed);
-                    (hit,ms,reward)=PrimeStep(rank,seed);
+                    // Amortize per-round graph and worker maintenance across
+                    // the short mode solves. Each step still selects a lane.
+                    ms=0;
+                    for(int i=0;i<16;i++){
+                        var next=PrimeStep(rank,unchecked(seed+i*1000000007)&int.MaxValue);
+                        ms+=next.Ms;
+                        reward+=next.Reward;
+                        if(next.Hit!=null){
+                            hit=next.Hit;
+                            break;
+                        }
+                    }
                     break;
                 case 6:
                     (ms,hit,reward)=Scaled.Step(slot,Batches[index],seed);
