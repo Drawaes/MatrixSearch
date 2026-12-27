@@ -9,7 +9,7 @@ from pathlib import Path
 from exact import Elimination, check, columns
 
 
-SOURCE = Path(__file__).resolve().parents[3]/"results"/"orbit-rank48"/"best.json"
+SOURCE = Path(__file__).resolve().parents[3]/"fixtures"/"rank48.json"
 
 
 def rank(rows):

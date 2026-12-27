@@ -8,7 +8,7 @@ internal static unsafe partial class RankGpu
         private static readonly Lazy<int[][]> Binary = new(() =>
         {
             var original = RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47);
-            using var file = JsonDocument.Parse(File.ReadAllBytes("results/discovery-audit/Segre/binary.json"));
+            using var file = JsonDocument.Parse(File.ReadAllBytes("fixtures/binary47.json"));
             int[][] family = [original, .. file.RootElement.GetProperty("seeds").Deserialize<int[][]>()!];
             if (family.Length != 48) throw new InvalidDataException("Expected 47 binary exchanges");
             foreach (var f in family)
@@ -75,7 +75,7 @@ internal static unsafe partial class RankGpu
         }
 
         private static readonly Lazy<int[][][]> Seven = new(() =>
-            JsonSerializer.Deserialize<Scheme[]>(File.ReadAllBytes("results/rank-seven.json"))!
+            JsonSerializer.Deserialize<Scheme[]>(File.ReadAllBytes("fixtures/rank7.json"))!
                 .Select(s => s.Terms.Select(t => t.U.Concat(t.V).Concat(t.W).ToArray()).ToArray()).ToArray());
 
         // Each outer product computes a separate 2x2 multiplication. Its

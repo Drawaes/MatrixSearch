@@ -217,7 +217,7 @@ static void Verify(int[] proof, int length)
 
 static double[] Source()
 {
-    using var doc = JsonDocument.Parse(File.ReadAllBytes("results/orbit-rank48/best.json"));
+    using var doc = JsonDocument.Parse(File.ReadAllBytes("fixtures/rank48.json"));
     return doc.RootElement.GetProperty("Terms").EnumerateArray().SelectMany(t =>
         new[] { "U", "V", "W" }.SelectMany(k => t.GetProperty(k).EnumerateArray().Select(v =>
         {
@@ -228,7 +228,7 @@ static double[] Source()
 
 static (double[] Real, double[] Imaginary) Family(Complex parameter)
 {
-    using var doc = JsonDocument.Parse(File.ReadAllBytes("results/upgrade-85/rational-48.json"));
+    using var doc = JsonDocument.Parse(File.ReadAllBytes("fixtures/laurent48.json"));
     int[] Read(string key) => doc.RootElement.GetProperty(key).Deserialize<int[]>()!;
     int[] minus = Read("Minus"), plus = Read("Plus");
     var x = Read("Constant").Select((c, i) => (minus[i] / parameter + c + parameter * plus[i]) / 4).ToArray();

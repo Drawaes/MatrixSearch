@@ -37,7 +37,7 @@ string? Check(string name, Complex[] f, int? expected, int denominator = 1, bool
 
 static Complex[] Family(Complex s)
 {
-    using var doc = JsonDocument.Parse(File.ReadAllBytes("results/upgrade-85/rational-48.json"));
+    using var doc = JsonDocument.Parse(File.ReadAllBytes("fixtures/laurent48.json"));
     int[] Read(string key) => doc.RootElement.GetProperty(key).Deserialize<int[]>()!;
     int[] minus = Read("Minus"), plus = Read("Plus");
     return Read("Constant").Select((c, i) => (minus[i] / s + c + s * plus[i]) / 4).ToArray();

@@ -112,7 +112,7 @@ CheckComplexIdentity();
 
 static void CheckComplexIdentity()
 {
-    using var file = JsonDocument.Parse(File.ReadAllBytes("results/upgrade-85/rational-48.json"));
+    using var file = JsonDocument.Parse(File.ReadAllBytes("fixtures/laurent48.json"));
     int[] Read(string name) => file.RootElement.GetProperty(name).Deserialize<int[]>()!;
     var re = Read("Constant").Select(v => v / 4d).ToArray();
     var im = Read("Plus").Zip(Read("Minus"), (a,b) => (a-b) / 4d).ToArray();

@@ -192,7 +192,7 @@ internal static unsafe partial class RankGpu
         using var proof = JsonDocument.Parse(File.ReadAllBytes("proofs/binary-circuit-3-4.json"));
         var classes = Enumerable.Range(1, 5).Select(i =>
             proof.RootElement.GetProperty($"Class{i}").Deserialize<ulong[]>()!).ToArray();
-        using var catalog = JsonDocument.Parse(File.ReadAllBytes("results/discovery-audit/Segre/binary.json"));
+        using var catalog = JsonDocument.Parse(File.ReadAllBytes("fixtures/binary47.json"));
         var seeds = catalog.RootElement.GetProperty("seeds").Deserialize<int[][]>()!.Select(Pack).ToArray();
         foreach (var seed in seeds) Exact(seed);
         var catalogKeys = seeds.Select(LiveSpan.Profile).ToHashSet();

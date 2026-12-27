@@ -9,7 +9,7 @@ import argparse
 import json
 import random
 
-X=json.loads(Path('results/orbit-rank48/best.json').read_bytes())['Terms']
+X=json.loads(Path('fixtures/rank48.json').read_bytes())['Terms']
 U,V,W=[[[F(z) for z in t[k]] for t in X]for k in 'UVW']
 def step(A):
     M=[{} for _ in range(4096)]

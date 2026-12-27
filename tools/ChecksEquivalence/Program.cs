@@ -75,7 +75,7 @@ static void Positive(int[] f, Random rng, string label)
     }
 }
 
-using var catalog = JsonDocument.Parse(File.ReadAllBytes("results/discovery-audit/Segre/binary.json"));
+using var catalog = JsonDocument.Parse(File.ReadAllBytes("fixtures/binary47.json"));
 var seeds = catalog.RootElement.GetProperty("seeds").Deserialize<int[][]>()!
     .Append(RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47)).ToArray();
 Require(seeds.Length == 48 && seeds.All(x => RankBinary.Exact(x, 4)), "Binary seeds");

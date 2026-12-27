@@ -115,7 +115,8 @@ internal static unsafe partial class RankGpu
             InitializeSchedule(population,round);
             Defect.ImportStarts();
             ImportOrbits();
-            if(!CatalogSeeded){
+            // A new checkout has no historical orbit or GPU populations.
+            if(!CatalogSeeded && Directory.Exists(AuditRoot+"/ModularCatalog")){
                 foreach(string filename in Directory.EnumerateFiles(AuditRoot+"/ModularCatalog","*.json").Order(StringComparer.Ordinal)){
                     using var doc=JsonDocument.Parse(File.ReadAllBytes(filename));
                     var e=doc.RootElement;
@@ -139,6 +140,7 @@ internal static unsafe partial class RankGpu
                 var imported=new List<Candidate>();
                 foreach(int group in new[]{2,3}){
                     string input=$"{AuditRoot}/Gpu/long-cross/best-{rank}-1-{group}.json";
+                    if(!File.Exists(input))continue;
                     using var j=JsonDocument.Parse(File.ReadAllBytes(input));
                     double[] f=j.RootElement.GetProperty("factors").Deserialize<double[]>()!;
                     if(f.Length!=48*rank||!double.IsFinite(Loss(f))||Math.Abs(Loss(f)-j.RootElement.GetProperty("loss").GetDouble())>1e-9)
@@ -151,7 +153,9 @@ internal static unsafe partial class RankGpu
                 foreach(int p in new[]{3,5,101}){
                     foreach(string tag in new[]{"confirm","extra-9422","extra-9423"})
                     foreach(bool projection in new[]{true,false}){
-                        using var json=JsonDocument.Parse(File.ReadAllBytes($"{AuditRoot}/Gpu/{tag}/search-{p}-{rank}-{projection}.json"));
+                        string input=$"{AuditRoot}/Gpu/{tag}/search-{p}-{rank}-{projection}.json";
+                        if(!File.Exists(input))continue;
+                        using var json=JsonDocument.Parse(File.ReadAllBytes(input));
                         var parents=json.RootElement.GetProperty("parents").Deserialize<int[][]>()!;
                         var final=json.RootElement.GetProperty("final").Deserialize<int[]>()!;
                         foreach(int i in Enumerable.Range(0,parents.Length).OrderBy(j=>final[j]/32).Take(2).Append(0).Distinct()){

@@ -95,7 +95,7 @@ static void RationalRootControls()
     Require(LiveBorder.RationalRoots([0, -n, -(n + 1), 0]).Single() == (-n, n + 1),
         "large signed root with zero padding");
 
-    using var doc = JsonDocument.Parse(File.ReadAllBytes("results/orbit-rank48/best.json"));
+    using var doc = JsonDocument.Parse(File.ReadAllBytes("fixtures/rank48.json"));
     foreach ((int p, int q) in new[] { (1, 3), (2, 5), (-2, 7) })
     {
         // Replace one weight by (1+q*x)(1-q*x/(1+p)), equal to 1 at p/q.

@@ -6,7 +6,7 @@ using System.Runtime.Intrinsics;
 internal static unsafe partial class RankGpu
 {
     private const int Width = 48;
-    private const string DefaultSource = "results/orbit-rank48/best.json";
+    private const string DefaultSource = "fixtures/rank48.json";
     private static readonly string[] Modes = ["deletion", "random", "paired", "reduction", "rebuild", "orbit4", "expand", "compression", "augment", "shear", "sparse", "cyclic", "jacobian", "exchange", "dense", "dyadic", "blocks", "merged", "orbit-fit"];
 
     [LibraryImport("matrix_rank", EntryPoint = "rank_refine")]

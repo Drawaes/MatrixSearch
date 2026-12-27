@@ -13,7 +13,7 @@ internal static unsafe partial class RankGpu
                 if(!condition)throw new InvalidDataException(why);
             }
             var original=RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz",4,47);
-            using var seeds=JsonDocument.Parse(File.ReadAllBytes("results/discovery-audit/Segre/binary.json"));
+            using var seeds=JsonDocument.Parse(File.ReadAllBytes("fixtures/binary47.json"));
             LiveEquivalence eq=new(original);
             var other=seeds.RootElement.GetProperty("seeds").EnumerateArray()
                 .Select(s=>s.Deserialize<int[]>()!).First(f=>!eq.Equivalent(new(f)));

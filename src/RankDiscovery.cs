@@ -70,7 +70,7 @@ internal static unsafe partial class RankGpu
             }
             return y;
         }
-        using var seven=JsonDocument.Parse(File.ReadAllText("results/rank-seven.json"));
+        using var seven=JsonDocument.Parse(File.ReadAllText("fixtures/rank7.json"));
         var terms=seven.RootElement[0].GetProperty("Terms").EnumerateArray().Select(t=>
             new[]{"U","V","W"}.SelectMany(k=>t.GetProperty(k).Deserialize<int[]>()!).ToArray()).ToArray();
         var school=Enumerable.Range(0,8).Select(i=>{
