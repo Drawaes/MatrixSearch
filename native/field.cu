@@ -1,7 +1,9 @@
-// Independent restarts of a finite-field linear mode subproblem. A block
-// owns one RHS. Each caller checks the full tensor and rank conditions.
+// Independent restarts of finite-field linear mode subproblems. A block
+// owns one RHS. Persistent thread-local device and pinned host buffers
+// avoid per-call WDDM cudaMalloc/cudaFree stalls and batch multiple systems.
 #include <cuda_runtime.h>
 #include <cstdint>
+#include <cstring>
 
 namespace {
 using byte = unsigned char;
@@ -156,66 +158,143 @@ __global__ void votes(const int *offset,const int *terms,const byte *rhs,
     if(!lane)scores[id]=sum;
 }
 
-struct Workspace {
-    byte *mem=nullptr;
+#define TRY(x) do {auto rc=(x); if(rc!=cudaSuccess)return int(rc);} while(0)
+
+// Grow-only thread-local buffers. Avoid calling CUDA teardown APIs during
+// Windows DLL_PROCESS_DETACH when the driver may already be unloading.
+struct PersistentWorkspace {
+    byte *d_mem=nullptr;
+    size_t d_cap=0;
+    byte *h_pin=nullptr;
+    size_t h_cap=0;
     cudaEvent_t start=nullptr, stop=nullptr;
-    ~Workspace(){
-        if(start)cudaEventDestroy(start);
-        if(stop)cudaEventDestroy(stop);
-        if(mem)cudaFree(mem);
+
+    int ensure(size_t devBytes, size_t hostBytes, bool needEvents){
+        if(devBytes > d_cap){
+            size_t next = devBytes < (16ULL<<20) ? (16ULL<<20) : devBytes + (devBytes>>2);
+            if(d_mem){ cudaFree(d_mem); d_mem=nullptr; d_cap=0; }
+            TRY(cudaMalloc(&d_mem, next));
+            d_cap = next;
+        }
+        if(hostBytes > h_cap){
+            size_t next = hostBytes < (16ULL<<20) ? (16ULL<<20) : hostBytes + (hostBytes>>2);
+            if(h_pin){ cudaFreeHost(h_pin); h_pin=nullptr; h_cap=0; }
+            TRY(cudaMallocHost(&h_pin, next));
+            h_cap = next;
+        }
+        if(needEvents && !start){
+            TRY(cudaEventCreate(&start));
+            TRY(cudaEventCreate(&stop));
+        }
+        return 0;
     }
 };
+
+thread_local PersistentWorkspace tlsWorkspace;
 }
 
-#define TRY(x) do {auto rc=(x); if(rc!=cudaSuccess)return int(rc);} while(0)
+extern "C" __declspec(dllexport) int field_modes_batch(
+        int count,const int *primes,const int *rowsArr,const int *colsArr,
+        const int *sidesArr,const int *trialsArr,const int *passesArr,const unsigned *seeds,
+        const int *allOffsets,const int *allTerms,const byte *allRhs,
+        byte *allDelta,int *allScores,float *ms){
+    if(count<1 || count>64 || !primes || !rowsArr || !colsArr || !sidesArr ||
+       !trialsArr || !passesArr || !seeds || !allOffsets || !allTerms ||
+       !allRhs || !allDelta || !allScores)return -1;
+
+    size_t totalOffInts=0, totalTermInts=0, totalRhsBytes=0;
+    size_t totalScoreInts=0, totalDeltaBytes=0;
+    for(int s=0;s<count;s++){
+        int prime=primes[s], rows=rowsArr[s], cols=colsArr[s], sides=sidesArr[s];
+        int trials=trialsArr[s], passes=passesArr[s];
+        if(rows<1 || rows>4096 || cols<1 || cols>384 || sides<1 || sides>16 ||
+           trials<1 || trials>131072 || passes<1 || passes>16 ||
+           (prime!=7 && prime!=11 && prime!=13))return -1;
+        const int *offset=allOffsets+totalOffInts;
+        const int *terms=allTerms+totalTermInts;
+        if(offset[0]!=0)return -1;
+        for(int i=0;i<cols;i++){
+            if(offset[i+1]<offset[i] || offset[i+1]-offset[i]>rows)return -1;
+            int last=-1;
+            for(int k=offset[i];k<offset[i+1];k++){
+                int h=terms[k];
+                if((h>>8)<=last || (h>>8)>=rows || (h&15)*((h>>4)&15)%prime!=1)return -1;
+                last=h>>8;
+            }
+        }
+        totalOffInts += size_t(cols)+1;
+        totalTermInts += size_t(offset[cols]);
+        totalRhsBytes += size_t(rows)*size_t(sides);
+        size_t blocks = size_t(trials)*size_t(sides);
+        totalScoreInts += blocks;
+        totalDeltaBytes += blocks*size_t(cols);
+    }
+
+    size_t offBytes = totalOffInts*sizeof(int);
+    size_t termBytes = totalTermInts*sizeof(int);
+    size_t uploadBytes = offBytes + termBytes + totalRhsBytes;
+    size_t alignedUpload = (uploadBytes + 15ULL) & ~15ULL;
+    size_t scoreBytes = totalScoreInts*sizeof(int);
+    size_t downloadBytes = scoreBytes + totalDeltaBytes;
+    size_t totalDevBytes = alignedUpload + downloadBytes;
+    size_t stageBytes = uploadBytes > downloadBytes ? uploadBytes : downloadBytes;
+
+    int rc = tlsWorkspace.ensure(totalDevBytes, stageBytes, ms!=nullptr);
+    if(rc!=0)return rc;
+
+    std::memcpy(tlsWorkspace.h_pin, allOffsets, offBytes);
+    if(termBytes)std::memcpy(tlsWorkspace.h_pin + offBytes, allTerms, termBytes);
+    std::memcpy(tlsWorkspace.h_pin + offBytes + termBytes, allRhs, totalRhsBytes);
+    TRY(cudaMemcpy(tlsWorkspace.d_mem, tlsWorkspace.h_pin, uploadBytes, cudaMemcpyHostToDevice));
+
+    if(ms)TRY(cudaEventRecord(tlsWorkspace.start));
+
+    auto d_offBase = reinterpret_cast<const int*>(tlsWorkspace.d_mem);
+    auto d_termBase = reinterpret_cast<const int*>(tlsWorkspace.d_mem + offBytes);
+    auto d_rhsBase = tlsWorkspace.d_mem + offBytes + termBytes;
+    auto d_scoreBase = reinterpret_cast<int*>(tlsWorkspace.d_mem + alignedUpload);
+    auto d_deltaBase = tlsWorkspace.d_mem + alignedUpload + scoreBytes;
+
+    size_t offCur=0, termCur=0, rhsCur=0, scoreCur=0, deltaCur=0;
+    for(int s=0;s<count;s++){
+        int prime=primes[s], rows=rowsArr[s], cols=colsArr[s], sides=sidesArr[s];
+        int trials=trialsArr[s], passes=passesArr[s];
+        unsigned seed=seeds[s];
+        const int *off = d_offBase + offCur;
+        const int *nz = d_termBase + termCur;
+        const byte *b = d_rhsBase + rhsCur;
+        int *result = d_scoreBase + scoreCur;
+        byte *x = d_deltaBase + deltaCur;
+        int nnz = allOffsets[offCur + cols];
+        int blocks = trials * sides;
+        for(int i=0;i<blocks;i+=32768){
+            int n=blocks-i<32768?blocks-i:32768;
+            #define RUN(P) case P: votes<P><<<n,128>>>(off,nz,b,rows,cols,sides,passes,seed,x,result,i);break
+            switch(prime){RUN(7);RUN(11);RUN(13);}
+            #undef RUN
+            TRY(cudaGetLastError());
+        }
+        offCur += size_t(cols)+1;
+        termCur += size_t(nnz);
+        rhsCur += size_t(rows)*size_t(sides);
+        scoreCur += size_t(blocks);
+        deltaCur += size_t(blocks)*size_t(cols);
+    }
+
+    if(ms){
+        TRY(cudaEventRecord(tlsWorkspace.stop));
+        TRY(cudaEventSynchronize(tlsWorkspace.stop));
+        TRY(cudaEventElapsedTime(ms, tlsWorkspace.start, tlsWorkspace.stop));
+    }
+    TRY(cudaMemcpy(tlsWorkspace.h_pin, tlsWorkspace.d_mem + alignedUpload, downloadBytes, cudaMemcpyDeviceToHost));
+    std::memcpy(allScores, tlsWorkspace.h_pin, scoreBytes);
+    std::memcpy(allDelta, tlsWorkspace.h_pin + scoreBytes, totalDeltaBytes);
+    return 0;
+}
 
 extern "C" __declspec(dllexport) int field_modes_timed(int prime,int rows,int cols,int sides,int trials,
         int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores,float *ms){
-    if(rows<1 || rows>4096 || cols<1 || cols>384 || sides<1 || sides>16 ||
-       trials<1 || trials>131072 || passes<1 || passes>16 || !offset || !terms || !rhs ||
-       !delta || !scores || offset[0]!=0 || (prime!=7 && prime!=11 && prime!=13))return -1;
-    for(int i=0;i<cols;i++){
-        if(offset[i+1]<offset[i] || offset[i+1]-offset[i]>rows)return -1;
-        int last=-1;
-        for(int k=offset[i];k<offset[i+1];k++){
-            int h=terms[k];
-            if((h>>8)<=last || (h>>8)>=rows || (h&15)*((h>>4)&15)%prime!=1)return -1;
-            last=h>>8;
-        }
-    }
-    Workspace w;
-    int blocks=trials*sides;
-    size_t bytes=sizeof(int)*(cols+1+offset[cols]+blocks)+rows*sides+blocks*cols;
-    TRY(cudaMalloc(&w.mem,bytes));
-    auto off=reinterpret_cast<int*>(w.mem);
-    auto nz=off+cols+1;
-    auto result=nz+offset[cols];
-    auto b=reinterpret_cast<byte*>(result+blocks);
-    auto x=b+rows*sides;
-    TRY(cudaMemcpy(off,offset,(cols+1)*sizeof(int),cudaMemcpyHostToDevice));
-    TRY(cudaMemcpy(nz,terms,offset[cols]*sizeof(int),cudaMemcpyHostToDevice));
-    TRY(cudaMemcpy(b,rhs,rows*sides,cudaMemcpyHostToDevice));
-    if(ms){
-        TRY(cudaEventCreate(&w.start));
-        TRY(cudaEventCreate(&w.stop));
-        TRY(cudaEventRecord(w.start));
-    }
-    // Bound each invocation on a display device.
-    for(int i=0;i<blocks;i+=8192){
-        int n=blocks-i<8192?blocks-i:8192;
-        #define RUN(P) case P: votes<P><<<n,128>>>(off,nz,b,rows,cols,sides,passes,seed,x,result,i);break
-        switch(prime){RUN(7);RUN(11);RUN(13);}
-        #undef RUN
-        TRY(cudaGetLastError());
-    }
-    if(ms){
-        TRY(cudaEventRecord(w.stop));
-        TRY(cudaEventSynchronize(w.stop));
-        TRY(cudaEventElapsedTime(ms,w.start,w.stop));
-    }
-    TRY(cudaMemcpy(delta,x,blocks*cols,cudaMemcpyDeviceToHost));
-    TRY(cudaMemcpy(scores,result,blocks*sizeof(int),cudaMemcpyDeviceToHost));
-    return 0;
+    return field_modes_batch(1,&prime,&rows,&cols,&sides,&trials,&passes,&seed,offset,terms,rhs,delta,scores,ms);
 }
 
 // Preserve the original entry point for the standalone Python controls.

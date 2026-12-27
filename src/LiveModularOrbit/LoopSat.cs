@@ -95,13 +95,18 @@ internal static unsafe partial class RankGpu
                     if (pair < 9)
                         targets.Add((i, lane, lane.BestZ, lane.BestSectors, lane.Best, lane.Errors, lane.TensorErrors, key, pair));
                 }
-                if (lane.MinTensor is > 0 and <= 256 && lane.TensorBestLoop is > 0 and <= 240 &&
-                    lane.TensorBestZ.Length > 0 && !lane.TensorBestZ.AsSpan().SequenceEqual(lane.BestZ))
+                int[] tZ = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleTensorBestZ : lane.TensorBestZ;
+                int[] tSec = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleTensorBestSectors : lane.TensorBestSectors;
+                int[] tFac = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleTensorBest : lane.TensorBest;
+                int tLoop = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleTensorBestLoop : lane.TensorBestLoop;
+                int tErr = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleMinTensor : lane.MinTensor;
+                if (tErr is > 0 and <= 320 && tLoop is > 0 and <= 256 &&
+                    tZ.Length > 0 && !tZ.AsSpan().SequenceEqual(lane.BestZ))
                 {
-                    string key = LoopCandidateKey(lane.Name, lane.Rank, lane.P, lane.TensorBestSectors, lane.TensorBestZ);
+                    string key = LoopCandidateKey(lane.Name, lane.Rank, lane.P, tSec, tZ);
                     int pair = LoopSatAttempts.GetValueOrDefault(key);
                     if (pair < 9)
-                        targets.Add((i, lane, lane.TensorBestZ, lane.TensorBestSectors, lane.TensorBest, lane.TensorBestLoop, lane.MinTensor, key, pair));
+                        targets.Add((i, lane, tZ, tSec, tFac, tLoop, tErr, key, pair));
                 }
             }
             var chosen = targets.OrderBy(t => t.Pair).ThenBy(t => Math.Min(t.LoopErr, t.TensorErr)).FirstOrDefault();

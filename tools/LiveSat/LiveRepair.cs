@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using Google.OrTools.Sat;
 
 internal static class LiveRepair
@@ -99,13 +100,16 @@ internal static class LiveRepair
                 var random = new Random(seeds[lane]);
                 var y = current;
                 var d = residual;
-                int count = score, axis = lane;
+                int count = score, axis = lane, sliceTurn = 0;
+                int[] sliceWidths = [16, 20, 24];
                 while (count > 1 && Volatile.Read(ref done) == 0 && watch.ElapsedMilliseconds + 15 < budget / 2)
                 {
                     var cells = Enumerable.Range(0, d.Length).Where(u => d[u] != 0).ToArray();
                     random.Shuffle(cells);
                     int slice = axis * 16 + (cells[0] >> (8 - 4 * axis) & 15);
-                    var patch = Window(y, d, p, cells[0], cells, random.Next(8, 13), random, slice);
+                    int width = Math.Min(y.Length / 48, sliceWidths[(sliceTurn + lane) % sliceWidths.Length]);
+                    var patch = Window(y, d, p, cells[0], cells, width, random, slice,
+                        useQuotient: (sliceTurn++ & 1) == 0);
                     axis = (axis + random.Next(1, 3)) % 3;
                     long limit = Math.Min(budget / 2, watch.ElapsedMilliseconds + 300);
                     var trial = Solve(patch, random.Next(), watch, limit, out _);
@@ -121,16 +125,25 @@ internal static class LiveRepair
             (current, residual, score) = results.MinBy(r => r.Score);
             if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid slice result");
         }
-        while (score > 1 && watch.ElapsedMilliseconds + 15 < budget)
+        int[] coupledWidths = [16, 20, 24, 12];
+        for (int round = 0; score > 1 && watch.ElapsedMilliseconds + 15 < budget; round++)
         {
             var errors = Enumerable.Range(0, 4096).Where(u => residual[u] != 0).ToArray();
             rng.Shuffle(errors);
             int focus = errors[0];
-            int size = rng.Next(8, 13);
-            var patch = Window(current, residual, p, focus, errors, size, rng, -1);
             long remaining = budget - watch.ElapsedMilliseconds;
+            int size = remaining >= 450
+                ? coupledWidths[round % coupledWidths.Length]
+                : (round & 1) == 0 ? 12 : 16;
+            size = Math.Min(size, current.Length / 48);
+            bool useQuotient = round % 3 != 2;
+            var patch = Window(current, residual, p, focus, errors, size, rng, -1,
+                useQuotient: useQuotient, escalateToCover: remaining >= 600);
             int workers = Math.Min(capacity, remaining >= 900 ? 4 : remaining >= 350 ? 2 : 1);
-            var candidate = Solve(patch, rng.Next(), watch, budget, out _, workers);
+            long deadline = remaining >= 900
+                ? Math.Min(budget, watch.ElapsedMilliseconds + Math.Max(550, remaining / 2))
+                : budget;
+            var candidate = Solve(patch, rng.Next(), watch, deadline, out _, workers);
             if (candidate == null) continue;
             var next = Residual(candidate, p);
             int count = next.Count(d => d != 0);
@@ -184,18 +197,267 @@ internal static class LiveRepair
     private sealed record Patch(Template Model, int[] Parent, int[] Terms, int Slice, int Score,
         bool[]? Editable, int Focus);
 
-    private static Patch Window(int[] x, int[] residual, int p, int focus, int[] errors, int size, Random rng,
-        int slice, bool move = false)
+    private static int ModP(int v, int p)
     {
-        int[] order = Enumerable.Range(0, x.Length / 48).Select(t => t * 48).ToArray();
-        rng.Shuffle(order);
+        int r = v % p;
+        return r < 0 ? r + p : r;
+    }
+
+    private static int InvP(int v, int p)
+    {
+        v = ModP(v, p);
+        for (int i = 1; i < p; i++) if (v * i % p == 1) return i;
+        throw new InvalidDataException("No modular inverse");
+    }
+
+    private static int IndexMode(int mode, int i, int h) => mode switch
+    {
+        0 => (i << 8) | h,
+        1 => ((h & 15) << 8) | (i << 4) | (h >> 4),
+        _ => (h << 4) | i,
+    };
+
+    // Select product offsets (48 * t) via 3-mode paired-span quotient cocircuits
+    // (M_a mod T_a) and residual flattening projections so kept products preserve
+    // target slice coverage while freeing missing directions across all three legs.
+    private static int[] SelectQuotientTerms(int[] x, int[] residual, int p, int desiredSize,
+        int focus, Random rng, bool escalateToCover)
+    {
+        int n = x.Length / 48;
+        int width = Math.Clamp(desiredSize, 1, n);
+        int[] touch = new int[n];
+        int[] resProj = new int[n];
+        for (int t = 0; t < n; t++)
+        {
+            int fMatch = Math.Sign(x[48 * t + (focus >> 8)]) +
+                Math.Sign(x[48 * t + 16 + (focus >> 4 & 15)]) +
+                Math.Sign(x[48 * t + 32 + (focus & 15)]);
+            touch[t] = 4 * fMatch;
+        }
+        for (int u = 0; u < 4096; u++)
+        {
+            if (residual[u] == 0) continue;
+            int u0 = u >> 8, u1 = u >> 4 & 15, u2 = u & 15;
+            for (int t = 0; t < n; t++)
+            {
+                int m = (x[48 * t + u0] != 0 ? 1 : 0) +
+                    (x[48 * t + 16 + u1] != 0 ? 1 : 0) +
+                    (x[48 * t + 32 + u2] != 0 ? 1 : 0);
+                if (m >= 2) touch[t] += m == 3 ? 3 : 1;
+            }
+        }
+
+        int inv4 = InvP(4 % p, p);
+        int stride = n + 16;
+        int[][] quotBase = [new int[256 * n], new int[256 * n], new int[256 * n]];
+        int[] needDrop = new int[3];
+        int[] aug = new int[256 * stride];
+        Span<int> supp = stackalloc int[4];
+
+        for (int a = 0; a < 3; a++)
+        {
+            int b = (a + 1) % 3, c = (a + 2) % 3;
+            var qm = quotBase[a];
+            Array.Clear(aug);
+            for (int t = 0; t < n; t++)
+                for (int j = 0; j < 16; j++)
+                {
+                    int bj = x[48 * t + 16 * b + j];
+                    if (bj == 0) continue;
+                    for (int k = 0; k < 16; k++)
+                    {
+                        int v = bj * x[48 * t + 16 * c + k] % p;
+                        qm[(16 * j + k) * n + t] = v;
+                        aug[(16 * j + k) * stride + t] = v;
+                    }
+                }
+            for (int h = 0; h < 256; h++)
+                for (int i = 0; i < 16; i++)
+                    aug[h * stride + n + i] = residual[IndexMode(a, i, h)];
+
+            for (int i = 0; i < 16; i++)
+            {
+                int sc = 0;
+                for (int h = 0; h < 256; h++)
+                    if (Target[IndexMode(a, i, h)] != 0) supp[sc++] = h;
+                for (int t = 0; t < n; t++)
+                {
+                    int dot = (qm[supp[0] * n + t] + qm[supp[1] * n + t] + qm[supp[2] * n + t] + qm[supp[3] * n + t]) * inv4 % p;
+                    if (dot == 0) continue;
+                    for (int q = 0; q < 4; q++)
+                        qm[supp[q] * n + t] = ModP(qm[supp[q] * n + t] - dot, p);
+                }
+            }
+
+            int rkM = 0;
+            int[] pivProd = new int[n];
+            for (int col = 0; col < n && rkM < 256; col++)
+            {
+                int piv = rkM;
+                while (piv < 256 && aug[piv * stride + col] == 0) piv++;
+                if (piv == 256) continue;
+                if (piv != rkM)
+                    for (int j = col; j < stride; j++) (aug[rkM * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkM * stride + j]);
+                int inv = InvP(aug[rkM * stride + col], p);
+                for (int j = col; j < stride; j++) aug[rkM * stride + j] = aug[rkM * stride + j] * inv % p;
+                for (int i = 0; i < 256; i++)
+                {
+                    if (i == rkM || aug[i * stride + col] == 0) continue;
+                    int f = aug[i * stride + col];
+                    for (int j = col; j < stride; j++) aug[i * stride + j] = ModP(aug[i * stride + j] - f * aug[rkM * stride + j], p);
+                }
+                pivProd[rkM++] = col;
+            }
+            for (int r = 0; r < rkM; r++)
+            {
+                int nz = 0;
+                for (int i = 0; i < 16; i++) if (aug[r * stride + n + i] != 0) nz++;
+                if (nz > 0) resProj[pivProd[r]] += nz;
+            }
+
+            var qCopy = (int[])qm.Clone();
+            int rkQ = 0;
+            for (int col = 0; col < n && rkQ < 256; col++)
+            {
+                int piv = rkQ;
+                while (piv < 256 && qCopy[piv * n + col] == 0) piv++;
+                if (piv == 256) continue;
+                if (piv != rkQ)
+                    for (int j = col; j < n; j++) (qCopy[rkQ * n + j], qCopy[piv * n + j]) = (qCopy[piv * n + j], qCopy[rkQ * n + j]);
+                int inv = InvP(qCopy[rkQ * n + col], p);
+                for (int j = col; j < n; j++) qCopy[rkQ * n + j] = qCopy[rkQ * n + j] * inv % p;
+                for (int i = rkQ + 1; i < 256; i++)
+                {
+                    int f = qCopy[i * n + col];
+                    if (f == 0) continue;
+                    for (int j = col; j < n; j++) qCopy[i * n + j] = ModP(qCopy[i * n + j] - f * qCopy[rkQ * n + j], p);
+                }
+                rkQ++;
+            }
+            needDrop[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
+        }
+
+        ulong bestCover = 0;
+        int bestCoverSize = n + 1;
+        int[] work = new int[256 * n];
+        int[] perm = new int[n];
+        ulong[] cocircuits = new ulong[n];
+        bool[] usedRow = new bool[n];
+        int[] modeOrder = [0, 1, 2];
+        Array.Sort(modeOrder, (u, v) => needDrop[v].CompareTo(needDrop[u]));
+
+        for (int trial = 0; trial < 4; trial++)
+        {
+            for (int t = 0; t < n; t++) perm[t] = t;
+            if (trial == 0)
+                Array.Sort(perm, (u, v) => (2 * resProj[u] + touch[u]).CompareTo(2 * resProj[v] + touch[v]));
+            else
+                rng.Shuffle(perm);
+
+            ulong cover = 0;
+            foreach (int a in modeOrder)
+            {
+                int drop = needDrop[a];
+                if (drop == 0) continue;
+                var qm = quotBase[a];
+                for (int h = 0; h < 256; h++)
+                    for (int col = 0; col < n; col++)
+                        work[h * n + col] = qm[h * n + perm[col]];
+
+                int rk = 0;
+                for (int col = 0; col < n && rk < 256; col++)
+                {
+                    int piv = rk;
+                    while (piv < 256 && work[piv * n + col] == 0) piv++;
+                    if (piv == 256) continue;
+                    if (piv != rk)
+                        for (int j = col; j < n; j++) (work[rk * n + j], work[piv * n + j]) = (work[piv * n + j], work[rk * n + j]);
+                    int inv = InvP(work[rk * n + col], p);
+                    for (int j = col; j < n; j++) work[rk * n + j] = work[rk * n + j] * inv % p;
+                    for (int i = 0; i < 256; i++)
+                    {
+                        if (i == rk || work[i * n + col] == 0) continue;
+                        int f = work[i * n + col];
+                        for (int j = col; j < n; j++) work[i * n + j] = ModP(work[i * n + j] - f * work[rk * n + j], p);
+                    }
+                    rk++;
+                }
+
+                Array.Clear(usedRow, 0, rk);
+                for (int r = 0; r < rk; r++)
+                {
+                    ulong mask = 0;
+                    for (int col = 0; col < n; col++)
+                        if (work[r * n + col] != 0) mask |= 1UL << perm[col];
+                    cocircuits[r] = mask;
+                }
+
+                for (int step = 0; step < drop && step < rk; step++)
+                {
+                    int bestRow = -1, bestAdd = int.MaxValue, bestWeight = int.MinValue;
+                    for (int r = 0; r < rk; r++)
+                    {
+                        if (usedRow[r]) continue;
+                        int add = BitOperations.PopCount(cocircuits[r] & ~cover);
+                        int w = 0;
+                        for (ulong bits = cocircuits[r]; bits != 0; bits &= bits - 1)
+                        {
+                            int t = BitOperations.TrailingZeroCount(bits);
+                            w += 4 * resProj[t] + touch[t];
+                        }
+                        if (add < bestAdd || (add == bestAdd && w > bestWeight))
+                        {
+                            bestAdd = add;
+                            bestWeight = w;
+                            bestRow = r;
+                        }
+                    }
+                    if (bestRow < 0) break;
+                    usedRow[bestRow] = true;
+                    cover |= cocircuits[bestRow];
+                }
+            }
+
+            int sz = BitOperations.PopCount(cover);
+            if (sz < bestCoverSize)
+            {
+                bestCoverSize = sz;
+                bestCover = cover;
+            }
+        }
+
+        if (escalateToCover && bestCoverSize <= n && bestCoverSize > width)
+            width = Math.Min(Math.Min(24, n), bestCoverSize);
+
+        return Enumerable.Range(0, n)
+            .OrderByDescending(t => ((bestCover & (1UL << t)) != 0 ? 1_000_000 : 0) +
+                64 * resProj[t] + 4 * touch[t] + rng.Next(4))
+            .Take(width)
+            .Select(t => 48 * t)
+            .ToArray();
+    }
+
+    private static Patch Window(int[] x, int[] residual, int p, int focus, int[] errors, int size, Random rng,
+        int slice, bool move = false, bool useQuotient = false, bool escalateToCover = false)
+    {
         int Match(int t, int u) => Math.Sign(x[t + (u >> 8)]) +
             Math.Sign(x[t + 16 + (u >> 4 & 15)]) + Math.Sign(x[t + 32 + (u & 15)]);
-        // Prefer products already covering two or three coordinates. Include
-        // unrelated terms as well, especially for a single-cell deletion.
-        int[] terms = order.OrderByDescending(t => Match(t, focus) + rng.NextDouble() * 1.5)
-            .Take(size - 2).ToArray();
-        terms = terms.Concat(order.Except(terms).Take(2)).ToArray();
+        int[] terms;
+        if (useQuotient && !move)
+        {
+            terms = SelectQuotientTerms(x, residual, p, size, focus, rng, escalateToCover);
+            size = terms.Length;
+        }
+        else
+        {
+            int[] order = Enumerable.Range(0, x.Length / 48).Select(t => t * 48).ToArray();
+            rng.Shuffle(order);
+            // Prefer products already covering two or three coordinates. Include
+            // unrelated terms as well, especially for a single-cell deletion.
+            terms = order.OrderByDescending(t => Match(t, focus) + rng.NextDouble() * 1.5)
+                .Take(Math.Max(1, size - 2)).ToArray();
+            terms = terms.Concat(order.Except(terms).Take(size - terms.Length)).ToArray();
+        }
         int[] start = terms.SelectMany(t => x[t..(t + 48)]).ToArray();
         bool[] mask = Array.ConvertAll(start, v => v != 0);
         bool[]? editable = move ? new bool[start.Length] : null;
@@ -203,6 +465,7 @@ internal static class LiveRepair
         {
             mask[t + (u >> 8)] = mask[t + 16 + (u >> 4 & 15)] = mask[t + 32 + (u & 15)] = true;
         }
+        int secondaryTake = size >= 20 ? 8 : size >= 16 ? 12 : 16;
         for (int i = 0; i < size; i++)
         {
             if (slice >= 0)
@@ -211,9 +474,9 @@ internal static class LiveRepair
                 mask[48 * i + slice] = true;
                 continue;
             }
-            Open(48 * i, focus);
             if (editable != null)
             {
+                Open(48 * i, focus);
                 // Couple neighboring products by opening a common support in
                 // each leg, including both insertions and possible erasures.
                 for (int leg = 0; leg < 3; leg++)
@@ -229,10 +492,19 @@ internal static class LiveRepair
                 }
                 continue;
             }
-            foreach (int u in errors.Skip(1).Take(16))
+            if (size < 16 || i < 10 || Match(terms[i], focus) >= 2)
+                Open(48 * i, focus);
+            foreach (int u in errors.Skip(1).Take(secondaryTake))
                 if (Match(terms[i], u) >= 2) Open(48 * i, u);
             for (int leg = 0; leg < 3; leg++)
-                if (rng.Next(2) == 0) mask[i * 48 + leg * 16 + rng.Next(16)] = true;
+            {
+                int legBase = i * 48 + leg * 16;
+                int active = 0;
+                for (int c = 0; c < 16; c++) if (mask[legBase + c]) active++;
+                int prob = size >= 20 ? 4 : size >= 16 ? 3 : 2;
+                if ((size < 16 || active <= 2) && rng.Next(prob) == 0)
+                    mask[legBase + rng.Next(16)] = true;
+            }
         }
         int[] target = (int[])residual.Clone();
         int score = 0;

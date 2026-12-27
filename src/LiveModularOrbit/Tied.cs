@@ -86,6 +86,13 @@ internal static unsafe partial class RankGpu
                 int[] axes = blocks.Select(_ => rng.Next(3)).ToArray();
                 return JointStep(x, p, starts[..^1], axes, null, seed, trials, blocks, Eligible);
             }
+
+            internal JointPrepared Prepare(int[] x, int seed, int trials)
+            {
+                var rng = new Random(seed);
+                int[] axes = blocks.Select(_ => rng.Next(3)).ToArray();
+                return PrepareJoint(x, p, starts[..^1], axes, null, seed, trials, blocks, Eligible);
+            }
         }
     }
 

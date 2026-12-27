@@ -78,6 +78,15 @@ internal static unsafe partial class RankGpu
             using var restored = state.Freeze();
             Require(restored.PrimeLanes.Count == state.PrimeLanes.Count && restored.PrimeLanes.Sum(l => l.Visits) == 204, "prime checkpoint");
             Require(state.PrimeLanes.All(l => LiveState.FullStructure(l.Best, l.P)), "prime structure lost");
+            Require(state.PrimeLanes.All(l => l.FeasibleBest.Length == l.Rank * Width &&
+                LiveState.FullFeasible(l.FeasibleBest, l.P) &&
+                FieldResidual(l.FeasibleBest, l.P).Count(v => v != 0) == l.FeasibleErrors), "prime feasible matrix-rank sums lost");
+            var batchTest = state.PrimeBatchStep(47, 1551, 8, 64);
+            Require(batchTest.Ms > 0 && state.PrimeLanes.Sum(l => l.Visits) == 212, "batched prime dispatch");
+            var split47 = state.PrimeLanes.Single(l => l.P == 7 && l.Rank == 47 && l.Origin == "orbit/Split");
+            Require(LiveState.CrossFlatteningRanks(split47.Best, 7) is [61, 61, 61], "cross-flattening control");
+            int[] qWin = LiveState.SelectQuotientWindow(split47.FeasibleBest, FieldResidual(split47.FeasibleBest, 7), 7, 16, new Random(19), out int cBound);
+            Require(qWin.Length == 16 && qWin.Distinct().Count() == 16 && cBound >= 1, "quotient window selection");
             state.InitializeLoops();
             for (int i = 0; i < 150; i++)
             {
@@ -87,10 +96,11 @@ internal static unsafe partial class RankGpu
             var loopBridged = state.PrimeLanes.Where(l => l.Origin.StartsWith("loop/", StringComparison.Ordinal)).ToList();
             Require(loopBridged.Count >= 10, "no loop candidates bridged");
             for (int i = 0; i < 24; i++) state.PrimeStep(46, 1700 + i, 128);
-            Require(loopBridged.All(l => LiveState.FullStructure(l.Best, l.P)) &&
+            Require(loopBridged.All(l => LiveState.FullStructure(l.Best, l.P) &&
+                l.FeasibleBest.Length == l.Rank * Width && LiveState.FullFeasible(l.FeasibleBest, l.P)) &&
                 loopBridged.Any(l => l.Visits >= 6 && l.PendingBurst == 0), "loop GPU burst structure");
-            Console.WriteLine($"{state.PrimeLanes.Count} prime lanes ({loopBridged.Count} loop-bridged, all 16x16x16 & full paired rank), " +
-                $"{state.PrimeLanes.Sum(l => l.Gains)} gains, {state.PrimeLanes.Sum(l => l.Absorptions)} absorptions, {state.PrimeLanes.Sum(l => l.KernelMs):F2} ms CUDA");
+            Console.WriteLine($"{state.PrimeLanes.Count} prime lanes ({loopBridged.Count} loop-bridged, 100% FullFeasible >=64 rank sums), " +
+                $"{state.PrimeLanes.Sum(l => l.FeasibleGains)} feasible gains, {state.PrimeLanes.Sum(l => l.Absorptions)} absorptions, {state.PrimeLanes.Sum(l => l.KernelMs):F2} ms CUDA");
         }
     }
 }

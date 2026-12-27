@@ -60,9 +60,9 @@ internal static unsafe partial class RankGpu
             partialTargets=Defect.Targets.Select(t=>new{t.Id,t.P,t.Visits,t.Solves,t.Leader.Errors}),
             Defect.JointTried,Defect.JointEscapes,Defect.JointScreened,Defect.JointSolves,Defect.JointGains,Defect.JointMs,
             TiedVisits,tied=TiedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Errors,l.Visits,l.Gains,l.Reseeds,l.KernelMs}),
-            LoopVisits,LoopBatches,LoopBusy,loops=Loops.Select(l=>new{l.P,l.Rank,l.Name,l.Sectors,l.BestSectors,l.TensorBestSectors,l.Errors,l.TensorErrors,l.MinTensor,l.TensorBestLoop,l.Visits,l.Gains,l.LoopSatGains,l.TensorSatGains,l.Restarts,l.Revisits,l.Escapes,l.Warm,cpuWallMs=l.Ms}),
-            signedLanes=SignedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Reseeds,l.Errors,l.KernelMs}),
-            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.SatRequests,l.Gains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,l.Absorptions,l.PendingBurst,spans=l.Best.Length>0?LegSpans(l.Best,l.P):[],paired=l.Best.Length>0?PairedRanks(l.Best,l.P):[],l.KernelMs}),
+            LoopVisits,LoopBatches,LoopBusy,loops=Loops.Select(l=>new{l.P,l.Rank,l.Name,l.Sectors,l.BestSectors,l.TensorBestSectors,l.FeasibleTensorBestSectors,l.Errors,l.TensorErrors,l.MinTensor,feasibleMinTensor=l.FeasibleMinTensor>4096?(int?)null:l.FeasibleMinTensor,l.TensorBestLoop,l.Visits,l.Gains,l.LoopSatGains,l.TensorSatGains,l.Restarts,l.Revisits,l.Escapes,l.Warm,cpuWallMs=l.Ms}),
+            signedLanes=SignedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.FeasibleGains,l.Reseeds,l.Errors,feasibleErrors=l.FeasibleErrors>4096?(int?)null:l.FeasibleErrors,l.KernelMs}),
+            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.SatRequests,l.JointVisits,l.Gains,l.FeasibleGains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,feasibleErrors=l.FeasibleErrors>4096?(int?)null:l.FeasibleErrors,feasibleCrossFloor=l.FeasibleBest.Length>0?(int?)l.FeasibleCrossFloor:null,minRepairBound=l.MinRepairBound>=48?(int?)null:l.MinRepairBound,l.Absorptions,l.PendingBurst,spans=l.Best.Length>0?LegSpans(l.Best,l.P):[],paired=l.Best.Length>0?PairedRanks(l.Best,l.P):[],rankSums=l.Best.Length>0?MatrixRankSums(l.Best,l.P):[],feasibleRankSums=l.FeasibleBest.Length>0?MatrixRankSums(l.FeasibleBest,l.P):[],feasibleCrossRanks=l.FeasibleBest.Length>0?CrossFlatteningRanks(l.FeasibleBest,l.P):[],l.KernelMs}),
             alternateErrors=Alternate.Select(c=>c==null?(double?)null:Math.Sqrt(c.Loss)/8),
             scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
             engines=Engines.Select((name,i)=>new{
@@ -236,7 +236,7 @@ internal static unsafe partial class RankGpu
             int index=2*engine+slot;
             Visits[slot]++;
             double circuitMs=0;
-            if(verified==null){
+            if(verified==null && (engine==0 || (round&63)==0)){
                 var wide=Walk.Graph.WideTick(round,false,Walk.Pending);
                 var beam=Walk.Graph.BeamTick(round,false,Walk.Pending);
                 wide.Wall+=beam.Wall;
@@ -286,9 +286,9 @@ internal static unsafe partial class RankGpu
                     break;
                 }
                 case 1:{
-                    if(Batches[index]%4==0){
+                    if(Batches[index]%8==0){
                         long gains=Defect.JointGains;
-                        var joint=Defect.JointRepair(rank,seed);
+                        var joint=Defect.JointRepairBatch(rank,seed,batchSize:4,feasibleLanes:PrimeLanes);
                         if(joint.Ms>0 || joint.Hit!=null){
                             ms=joint.Ms;
                             reward=Defect.JointGains-gains;
@@ -320,32 +320,24 @@ internal static unsafe partial class RankGpu
                 case 3:
                     ms=OrbitStep(slot,round,seed,fresh,out reward);
                     break;
-                case 8:
-                    ms=0;
+                case 8:{
                     StartLoops(Enumerable.Range(4,12).Select(i=>unchecked(seed+i*1000000007)&int.MaxValue).ToArray());
-                    for(int i=0;i<4 && hit==null;i++){
-                        int draw=unchecked(seed+i*1000000007)&int.MaxValue;
-                        var next=(i&1)==0?SignedStep(draw):TiedStep(draw);
-                        ms+=next.Ms;
-                        reward+=next.Reward;
-                        hit=next.Hit;
-                    }
+                    var batch8=SignedAndTiedBatchStep(seed,pairs:4,signedTrials:2048,tiedTrials:2048);
+                    ms=batch8.Ms;
+                    reward+=batch8.Reward;
+                    hit=batch8.Hit;
                     break;
-                case 7:
+                }
+                case 7:{
                     StartModular(slot,seed);
-                    // Amortize per-round graph and worker maintenance across
-                    // the short mode solves. Each step still selects a lane.
-                    ms=0;
-                    for(int i=0;i<16;i++){
-                        var next=PrimeStep(rank,unchecked(seed+i*1000000007)&int.MaxValue);
-                        ms+=next.Ms;
-                        reward+=next.Reward;
-                        if(next.Hit!=null){
-                            hit=next.Hit;
-                            break;
-                        }
-                    }
+                    // Dispatch one batched 16-lane GPU field wave (1024 restarts per fibre)
+                    // with parallel host preparation and rank-preserving post-processing.
+                    var next7=PrimeBatchStep(rank,seed,16,trials:1024);
+                    ms=next7.Ms;
+                    reward+=next7.Reward;
+                    hit=next7.Hit;
                     break;
+                }
                 case 6:
                     (ms,hit,reward)=Scaled.Step(slot,Batches[index],seed);
                     break;

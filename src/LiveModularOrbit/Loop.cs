@@ -22,6 +22,11 @@ internal static unsafe partial class RankGpu
             public int[] TensorBestZ { get; set; } = [];
             public int[] TensorBestSectors { get; set; } = [];
             public int TensorBestLoop { get; set; } = 4097;
+            public int FeasibleMinTensor { get; set; } = 4097;
+            public int[] FeasibleTensorBest { get; set; } = [];
+            public int[] FeasibleTensorBestZ { get; set; } = [];
+            public int[] FeasibleTensorBestSectors { get; set; } = [];
+            public int FeasibleTensorBestLoop { get; set; } = 4097;
             public long Visits { get; set; }
             public int LocalStall { get; set; }
             public int TrajStall { get; set; }
@@ -197,11 +202,20 @@ internal static unsafe partial class RankGpu
                 return false;
             }
 
+            internal bool FullLegSpans(int[] z)
+            {
+                int[] x = Expand(z);
+                return LiveState.LegRank(x, 0, p) == 16 &&
+                    LiveState.LegRank(x, 1, p) == 16 &&
+                    LiveState.LegRank(x, 2, p) == 16;
+            }
+
             internal int[] Draw(Random rng, out int warm, bool useSeed = true)
             {
                 var z = new int[24 * ids.Length];
                 warm = 0;
                 var seen = new HashSet<string>();
+                bool[] wasMatched = new bool[ids.Length];
                 for (int b = 0; b < ids.Length; b++)
                 {
                     int[] terms = Enumerable.Range(0, 48).ToArray();
@@ -216,6 +230,7 @@ internal static unsafe partial class RankGpu
                             Array.ConvertAll(block, v => (byte)v), p));
                         if (!seen.Add(key)) continue;
                         matched = true;
+                        wasMatched[b] = true;
                         warm++;
                         break;
                     }
@@ -229,6 +244,20 @@ internal static unsafe partial class RankGpu
                             var key = Convert.ToBase64String(LiveDefect.CanonicalProducts(
                                 Array.ConvertAll(block, v => (byte)v), p));
                             if (seen.Add(key)) break;
+                        }
+                    }
+                }
+                if (!useSeed && warm == 0 && !FullLegSpans(z))
+                {
+                    int[] candidate = (int[])z.Clone();
+                    for (int retry = 0; retry < 8; retry++)
+                    {
+                        for (int b = 0; b < ids.Length; b++)
+                            if (!wasMatched[b]) Dual(candidate, b, rng);
+                        if (FullLegSpans(candidate))
+                        {
+                            z = candidate;
+                            break;
                         }
                     }
                 }
@@ -353,42 +382,56 @@ internal static unsafe partial class RankGpu
                     }
             }
 
-            // Guided 4D (left, right) Grassmannian tunnel on a defective orbit:
-            // sample rank-preserving (L, R) re-dualizations outside the frozen
-            // 1-layer Kernel while keeping the d_b x d_b diagonal block equal to I_{d_b},
-            // and accept the lowest-error distinct state.
+            // Guided 4D (left, right) Grassmannian tunnel + 3-vertex de-cloning:
+            // break singular 2x2 orbit-clone minors (M_{ij} M_{ji} == 1) by
+            // re-dualizing all three vertices of cloned orbits simultaneously,
+            // and sample rank-preserving single-vertex re-dualizations while
+            // preferring full (16, 16, 16) leg spans.
             internal int[] Escape(int[] z, Random rng)
             {
                 int[] mat = Matrix(z);
                 Span<int> bad = stackalloc int[ids.Length];
                 Span<int> badErr = stackalloc int[ids.Length];
+                Span<bool> cloned = stackalloc bool[ids.Length];
                 int badCount = 0;
+                var canonSeen = new HashSet<string>();
                 for (int b = 0; b < ids.Length; b++)
                 {
-                    int i0 = starts[b], d = size[i0], err = 0;
+                    int[] block = ExpandBlock(z, b);
+                    string key = Convert.ToBase64String(LiveDefect.CanonicalProducts(
+                        Array.ConvertAll(block, v => (byte)v), p));
+                    bool dupOrbit = !canonSeen.Add(key);
+                    int i0 = starts[b], d = size[i0], err = 0, cloneHits = 0;
                     for (int q = 0; q < d; q++)
+                    {
+                        int rIdx = i0 + q;
                         for (int c = 0; c < 64; c++)
                         {
-                            if (mat[64 * (i0 + q) + c] != Target(64 * (i0 + q) + c)) err++;
-                            if (mat[64 * c + i0 + q] != Target(64 * c + i0 + q)) err++;
+                            int rc = mat[64 * rIdx + c], cr = mat[64 * c + rIdx];
+                            if (rc != Target(64 * rIdx + c)) err++;
+                            if (cr != Target(64 * c + rIdx)) err++;
+                            if ((c < i0 || c >= i0 + d) && rc != 0 && rc * cr % p == 1) cloneHits++;
                         }
-                    if (err > 0)
+                    }
+                    cloned[b] = dupOrbit || cloneHits > 0;
+                    if (err > 0 || dupOrbit)
                     {
+                        int weight = err + (cloned[b] ? 256 : 0);
                         int pos = badCount++;
-                        while (pos > 0 && badErr[pos - 1] < err)
+                        while (pos > 0 && badErr[pos - 1] < weight)
                         {
                             bad[pos] = bad[pos - 1];
                             badErr[pos] = badErr[pos - 1];
                             pos--;
                         }
                         bad[pos] = b;
-                        badErr[pos] = err;
+                        badErr[pos] = weight;
                     }
                 }
                 if (badCount == 0) return z;
 
                 int[] best = z;
-                int bestErrors = int.MaxValue;
+                int bestComposite = int.MaxValue;
                 int[] trial = new int[z.Length];
                 Span<int> diag = stackalloc int[4];
                 Span<int> sys = stackalloc int[4 * 5];
@@ -399,6 +442,26 @@ internal static unsafe partial class RankGpu
                 for (int sample = 0; sample < 16; sample++)
                 {
                     int b = sample % 3 != 2 ? bad[sample % Math.Min(badCount, 2)] : bad[rng.Next(badCount)];
+                    // Full 3-vertex de-cloning whenever orbit b is cloned (and on 4 periodic samples)
+                    // so untouched vertices cannot pull the orbit straight back onto the clone.
+                    if ((cloned[b] && sample < 8) || sample is 12 or 15)
+                    {
+                        Array.Copy(z, trial, z.Length);
+                        Dual(trial, b, rng);
+                        if (!trial.AsSpan(24 * b, 24).SequenceEqual(z.AsSpan(24 * b, 24)))
+                        {
+                            int rawErr = Errors(trial);
+                            int spanPenalty = FullLegSpans(trial) ? 0 : 64;
+                            int composite = rawErr + spanPenalty;
+                            if (composite < bestComposite)
+                            {
+                                bestComposite = composite;
+                                best = (int[])trial.Clone();
+                            }
+                        }
+                        continue;
+                    }
+
                     int i0 = starts[b], d = size[i0], eqs = d * d;
                     int vertex = (sample + rng.Next(3)) % 3;
                     int left = 24 * b + 8 * vertex, right = 24 * b + 4 * ((2 * vertex + 5) % 6);
@@ -472,10 +535,10 @@ internal static unsafe partial class RankGpu
                         if (ok) { built = true; break; }
                     }
                     if (!built) continue;
-                    int score = Errors(trial);
-                    if (score < bestErrors)
+                    int score = Errors(trial) + (FullLegSpans(trial) ? 0 : 64);
+                    if (score < bestComposite)
                     {
-                        bestErrors = score;
+                        bestComposite = score;
                         best = (int[])trial.Clone();
                     }
                 }
@@ -486,7 +549,8 @@ internal static unsafe partial class RankGpu
             // Within a single layer every cell of BA belongs to exactly one orbit,
             // and G-equivariance replicates the representative d_b rows/columns
             // across all cosets. Exhaustively evaluate F_p^{dim ker} (<= 49..2197
-            // points) per orbit for the exact decoupled global optimum.
+            // points) per orbit while penalizing singular 2x2 orbit-clone minors
+            // (1 - M_{ij} M_{ji} == 0 mod p) without ever increasing loop errors.
             internal (int[] Z, int Errors) Solve(int[] z, int layer, Random rng)
             {
                 int[] value = Matrix(z);
@@ -502,7 +566,7 @@ internal static unsafe partial class RankGpu
                 bool byRow = layer is 1 or 4 or 5;
                 int[] y = z.ToArray();
                 int expectedTotal = 0;
-                Span<byte> baseRem = stackalloc byte[128];
+                Span<byte> baseRem = stackalloc byte[128], oppVal = stackalloc byte[128];
                 Span<byte> d0 = stackalloc byte[128], d1 = stackalloc byte[128], d2 = stackalloc byte[128];
                 Span<byte> cur2 = stackalloc byte[128], cur1 = stackalloc byte[128], cur0 = stackalloc byte[128];
 
@@ -513,14 +577,21 @@ internal static unsafe partial class RankGpu
                     var dirs = Kernel(columns, i0).ToArray();
                     int kb = dirs.Length;
 
-                    int zeroErr = 0;
+                    int zeroErr = 0, zeroClones = 0;
                     for (int m = 0; m < mCells; m++)
                     {
                         int idx = i0 + m / 64, other = m % 64;
                         int h = byRow ? 64 * idx + other : 64 * other + idx;
+                        int hOpp = byRow ? 64 * other + idx : 64 * idx + other;
                         byte rem = (byte)Mod(value[h] - Target(h), p);
+                        byte opp = (byte)((other < i0 || other >= end) ? value[hOpp] : 0);
                         baseRem[m] = rem;
-                        if (rem != 0) zeroErr++;
+                        oppVal[m] = opp;
+                        if (rem != 0)
+                        {
+                            zeroErr++;
+                            if (opp != 0 && rem * opp % p == 1) zeroClones++;
+                        }
                         if (kb >= 1) d0[m] = (byte)((columns[0][h] * dirs[0][0] + columns[1][h] * dirs[0][1] + columns[2][h] * dirs[0][2] + columns[3][h] * dirs[0][3]) % p);
                         if (kb >= 2) d1[m] = (byte)((columns[0][h] * dirs[1][0] + columns[1][h] * dirs[1][1] + columns[2][h] * dirs[1][2] + columns[3][h] * dirs[1][3]) % p);
                         if (kb >= 3) d2[m] = (byte)((columns[0][h] * dirs[2][0] + columns[1][h] * dirs[2][1] + columns[2][h] * dirs[2][2] + columns[3][h] * dirs[2][3]) % p);
@@ -533,7 +604,8 @@ internal static unsafe partial class RankGpu
                         continue;
                     }
 
-                    int bestErr = zeroErr, best0 = 0, best1 = 0, best2 = 0;
+                    int bestErr = zeroErr, bestCost = zeroErr + 2 * zeroClones;
+                    int best0 = 0, best1 = 0, best2 = 0;
                     int strictTies = 0;
                     int lim2 = kb >= 3 ? p : 1, lim1 = kb >= 2 ? p : 1;
 
@@ -557,14 +629,19 @@ internal static unsafe partial class RankGpu
 
                             for (int c0 = 0; c0 < p; c0++)
                             {
-                                int err = 0;
+                                int err = 0, clones = 0;
                                 if (c0 == 0)
                                 {
                                     for (int m = 0; m < mCells; m++)
                                     {
                                         byte v = cur1[m];
                                         cur0[m] = v;
-                                        if (v != 0) err++;
+                                        if (v != 0)
+                                        {
+                                            err++;
+                                            byte opp = oppVal[m];
+                                            if (opp != 0 && v * opp % p == 1) clones++;
+                                        }
                                     }
                                 }
                                 else
@@ -574,18 +651,26 @@ internal static unsafe partial class RankGpu
                                         int v = cur0[m] + d0[m];
                                         if (v >= p) v -= p;
                                         cur0[m] = (byte)v;
-                                        if (v != 0) err++;
+                                        if (v != 0)
+                                        {
+                                            err++;
+                                            byte opp = oppVal[m];
+                                            if (opp != 0 && v * opp % p == 1) clones++;
+                                        }
                                     }
                                 }
 
-                                if ((c0 | c1 | c2) == 0) continue;
-                                if (err < bestErr)
+                                if ((c0 | c1 | c2) == 0 || err > zeroErr) continue;
+                                int cost = err + 2 * clones;
+                                if (cost < bestCost || (cost == bestCost && err < bestErr))
                                 {
+                                    bestCost = cost;
                                     bestErr = err;
                                     best0 = c0; best1 = c1; best2 = c2;
                                     strictTies = 1;
                                 }
-                                else if (err == bestErr && bestErr < zeroErr && rng.Next(++strictTies) == 0)
+                                else if (cost == bestCost && err == bestErr &&
+                                    (err < zeroErr || clones < zeroClones) && rng.Next(++strictTies) == 0)
                                 {
                                     best0 = c0; best1 = c1; best2 = c2;
                                 }
@@ -666,6 +751,19 @@ internal static unsafe partial class RankGpu
                 foreach (var (name, rank) in new[] { ("H4", 46), ("H8", 44), ("H4", 42), ("H8", 40), ("H16", 40) })
                     if (!Loops.Any(l => l.P == p && l.Name == name && l.Rank == rank))
                         Loops.Add(new() { P = p, Name = name, Rank = rank });
+            foreach (var l in Loops)
+            {
+                if (l.FeasibleTensorBestZ.Length == 0 && l.TensorBest.Length == l.Rank * Width &&
+                    l.TensorBestZ.Length > 0 && LegRank(l.TensorBest, 0, l.P) == 16 &&
+                    LegRank(l.TensorBest, 1, l.P) == 16 && LegRank(l.TensorBest, 2, l.P) == 16)
+                {
+                    l.FeasibleMinTensor = l.MinTensor;
+                    l.FeasibleTensorBest = l.TensorBest;
+                    l.FeasibleTensorBestZ = l.TensorBestZ;
+                    l.FeasibleTensorBestSectors = l.TensorBestSectors;
+                    l.FeasibleTensorBestLoop = l.TensorBestLoop;
+                }
+            }
         }
 
         private static double AdvanceLoop(LiveModularOrbit.LoopLane lane, int seed)
@@ -680,15 +778,18 @@ internal static unsafe partial class RankGpu
             bool extended = (lane.Restarts > 0 && (lane.Restarts - 1) % 4 == 3) || lane.TrajErrors <= 32;
             bool fresh = lane.Current.Length == 0 || lane.CurrentErrors == 0 || age >= (extended ? 324 : 72) ||
                 (!extended && lane.TrajStall >= 12 && age >= 36 && age % 6 == 0);
+            int[] revTensorZ = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleTensorBestZ : lane.TensorBestZ;
+            int[] revTensorSectors = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleTensorBestSectors : lane.TensorBestSectors;
+            int revTensorLoop = lane.FeasibleTensorBestZ.Length > 0 ? lane.FeasibleTensorBestLoop : lane.TensorBestLoop;
             bool revisit = fresh && lane.Errors > 0 && lane.Restarts % 4 == 3 &&
-                (lane.BestZ.Length > 0 || lane.TensorBestZ.Length > 0);
-            bool useTensorRevisit = revisit && lane.TensorBestZ.Length > 0 &&
-                (lane.BestZ.Length == 0 || (lane.Revisits & 1) == 1 && !lane.TensorBestZ.AsSpan().SequenceEqual(lane.BestZ));
+                (lane.BestZ.Length > 0 || revTensorZ.Length > 0);
+            bool useTensorRevisit = revisit && revTensorZ.Length > 0 &&
+                (lane.BestZ.Length == 0 || (lane.Revisits & 1) == 1 && !revTensorZ.AsSpan().SequenceEqual(lane.BestZ));
             bool useSeed = lane.Restarts % 3 != 2;
             if (fresh)
             {
                 lane.Sectors = revisit
-                    ? (useTensorRevisit ? lane.TensorBestSectors : lane.BestSectors)
+                    ? (useTensorRevisit ? revTensorSectors : lane.BestSectors)
                     : LiveModularOrbit.Layout(lane.Name, lane.Rank, rng, useSeed, lane.Restarts);
                 lane.Plan = null;
                 lane.TrajectoryStart = lane.Visits;
@@ -697,8 +798,8 @@ internal static unsafe partial class RankGpu
             if (fresh)
             {
                 int warm = 0;
-                int revErrors = useTensorRevisit ? lane.TensorBestLoop : lane.Errors;
-                lane.Current = revisit ? (useTensorRevisit ? lane.TensorBestZ : lane.BestZ) : plan.Draw(rng, out warm, useSeed);
+                int revErrors = useTensorRevisit ? revTensorLoop : lane.Errors;
+                lane.Current = revisit ? (useTensorRevisit ? revTensorZ : lane.BestZ) : plan.Draw(rng, out warm, useSeed);
                 if (revisit) lane.Revisits++;
                 lane.TrajBest = (int[])lane.Current.Clone();
                 lane.TrajErrors = revisit ? revErrors : 4097;
@@ -741,15 +842,27 @@ internal static unsafe partial class RankGpu
             int full = FieldResidual(x, p).Count(v => v != 0);
             if ((full == 0) != (errors == 0) || x.Length != lane.Rank * Width || !HasProducts(x))
                 throw new InvalidDataException("Loop and tensor disagree");
+            bool fullSpans = LegRank(x, 0, p) == 16 && LegRank(x, 1, p) == 16 && LegRank(x, 2, p) == 16;
             lane.Ms += Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
             // Sparse violations of BA = I_64 need not imply a sparse tensor
-            // residual AB - I_64 = A(BA - I_64)A^(-1). Retain and reward
-            // loop and tensor records independently.
+            // residual AB - I_64 = A(BA - I_64)A^(-1). Reward genuine full-span
+            // tensor improvements directly and heavily discount reverse-loop-only gains.
             double tensorReward = 0, loopReward = 0;
+            if (fullSpans && (full < lane.FeasibleMinTensor ||
+                full == lane.FeasibleMinTensor && errors < lane.FeasibleTensorBestLoop))
+            {
+                if (full < lane.FeasibleMinTensor && lane.FeasibleMinTensor < 4097)
+                    tensorReward = Math.Log((lane.FeasibleMinTensor + 1.0) / (full + 1));
+                lane.FeasibleMinTensor = full;
+                lane.FeasibleTensorBest = x;
+                lane.FeasibleTensorBestZ = z;
+                lane.FeasibleTensorBestSectors = lane.Sectors;
+                lane.FeasibleTensorBestLoop = errors;
+            }
             if (full < lane.MinTensor || full == lane.MinTensor && errors < lane.TensorBestLoop)
             {
                 if (full < lane.MinTensor && lane.MinTensor < 4097)
-                    tensorReward = Math.Log((lane.MinTensor + 1.0) / (full + 1));
+                    tensorReward = Math.Max(tensorReward, (fullSpans ? 1.0 : 0.35) * Math.Log((lane.MinTensor + 1.0) / (full + 1)));
                 lane.MinTensor = full;
                 lane.TensorBest = x;
                 lane.TensorBestZ = z;
@@ -759,7 +872,7 @@ internal static unsafe partial class RankGpu
             if (errors < lane.Errors || errors == lane.Errors && full < lane.TensorErrors)
             {
                 if (errors < lane.Errors && lane.Errors < 4097)
-                    loopReward = 0.5 * Math.Log((lane.Errors + 1.0) / (errors + 1));
+                    loopReward = 0.05 * Math.Log((lane.Errors + 1.0) / (errors + 1));
                 lane.Errors = errors;
                 lane.TensorErrors = full;
                 lane.Best = x;

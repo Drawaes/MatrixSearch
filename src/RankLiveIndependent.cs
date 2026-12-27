@@ -108,21 +108,34 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private PrimeLane ChoosePrime(int rank)
+        private PrimeLane ChoosePrime(int rank, HashSet<PrimeLane>? exclude = null)
         {
-            var urgent = PrimeLanes.Where(l => l.PendingBurst > 0 && l.Rank <= rank && (rank - l.Rank) % 2 == 0)
+            var urgent = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
+                l.PendingBurst > 0 && l.Rank <= rank && (rank - l.Rank) % 2 == 0)
                 .OrderBy(l => l.Errors).ThenBy(l => l.Visits).FirstOrDefault();
             if (urgent != null) return urgent;
             // Retire stagnant donors from the fast rotation. A periodic
             // revisit reseeds their trajectory without losing any record.
             long turn = PrimeDispatches++;
-            if ((turn & 3) < 2)
+            if ((turn & 7) == 0)
             {
-                int r = rank - ((turn & 1) == 0 ? 0 : 2);
-                return PrimeLanes.Where(l => l.Origin == "trace" && l.Rank == r).MinBy(l => l.Visits)!;
+                int r = rank - (((turn >> 3) & 1) == 0 ? 0 : 2);
+                var traceLane = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
+                    l.Origin == "trace" && l.Rank == r).MinBy(l => l.Visits);
+                if (traceLane != null) return traceLane;
             }
-            var pool = PrimeLanes.Where(l => l.Origin != "trace" && (l.Rank <= rank && (rank - l.Rank) % 2 == 0)).ToArray();
-            if (pool.Length == 0) return PrimeLanes.First(l => l.Rank == rank);
+            var pool = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
+                l.Origin != "trace" && l.Rank <= rank && (rank - l.Rank) % 2 == 0).ToArray();
+            if (pool.Length == 0)
+                return PrimeLanes.Where(l => exclude == null || !exclude.Contains(l)).MinBy(l => l.Visits)
+                    ?? PrimeLanes.First(l => l.Rank == rank);
+            if (pool.FirstOrDefault(l => l.Visits == 0) is { } unvisited) return unvisited;
+            if ((turn & 7) is 1 or 2)
+            {
+                var feasibleFocus = pool.Where(l => l.P is 7 or 11 && l.FeasibleBest.Length > 0 && l.FeasibleErrors <= 36)
+                    .MinBy(l => (l.Visits / 4, l.FeasibleErrors + l.FeasibleCrossFloor, l.Visits));
+                if (feasibleFocus != null) return feasibleFocus;
+            }
             var active = pool.Where(l => l.Visits - l.LastGain < 48 || l.Visits - l.LastReseed < 12).ToArray();
             if ((turn & 15) == 15 && active.Length < pool.Length) pool = pool.Except(active).ToArray();
             else if (active.Length > 0) pool = active;
@@ -134,23 +147,30 @@ internal static unsafe partial class RankGpu
             int[][] images = LiveModularOrbit.SignedColumns(name, p);
             int rank = name == "H2" ? 46 : 44;
             int[] x = new int[rank * Width];
-            // Draw sparse products through a random target cell. A second
-            // coefficient in a leg breaks the matrix-unit deletion pattern.
-            for (int t = 0; t < x.Length; t += images[0].Length)
+            for (int attempt = 0; attempt < 24; attempt++)
             {
-                int i = rng.Next(4), j = rng.Next(4), k = rng.Next(4);
-                foreach (int c in new[] { 4 * i + j, 16 + 4 * j + k, 32 + 4 * k + i })
+                Array.Clear(x);
+                // Draw sparse products through a random target cell. A second
+                // coefficient in a leg breaks the matrix-unit deletion pattern.
+                for (int t = 0; t < x.Length; t += images[0].Length)
                 {
-                    int other = c / 16 * 16 + (c + 1 + rng.Next(15)) % 16;
-                    int scale = rng.Next(3) == 0 ? rng.Next(1, p) : 0;
-                    for (int h = 0; h < images[c].Length; h++)
-                        x[t + h] = (x[t + h] + images[c][h] + scale * images[other][h]) % p;
+                    int i = rng.Next(4), j = rng.Next(4), k = rng.Next(4);
+                    foreach (int c in new[] { 4 * i + j, 16 + 4 * j + k, 32 + 4 * k + i })
+                    {
+                        int other = c / 16 * 16 + (c + 1 + rng.Next(15)) % 16;
+                        int scale = attempt == 0
+                            ? (rng.Next(3) == 0 ? rng.Next(1, p) : 0)
+                            : (rng.Next(2) == 0 ? 1 : 0);
+                        for (int h = 0; h < images[c].Length; h++)
+                            x[t + h] = (x[t + h] + images[c][h] + scale * images[other][h]) % p;
+                    }
                 }
+                if (HasProducts(x) && MinMatrixRankSum(x, p) >= 64) return x;
             }
             return x;
         }
 
-        internal (int[]? Hit, double Ms, double Reward) SignedStep(int seed, int trials = 2048)
+        private (PrimeLane Lane, int[] Input, int[][] Images, int[] Terms, int[] Axes, int MinSum) AdvanceSignedInput(int seed)
         {
             var lane = SignedLanes[(int)(SignedDispatches++ % SignedLanes.Count)];
             int p = lane.P;
@@ -162,25 +182,146 @@ internal static unsafe partial class RankGpu
                 lane.Reseeds++;
                 lane.LastReseed = lane.Visits;
             }
-            else if (age == 12) lane.Current = lane.Best;
+            else if (age == 12)
+            {
+                lane.Current = lane.FeasibleBest.Length > 0 ? lane.FeasibleBest : lane.Best;
+            }
             int[][] images = LiveModularOrbit.SignedColumns(lane.Origin, p);
             int n = lane.Current.Length / images[0].Length;
             var terms = Enumerable.Range(0, n).Select(i => i * images[0].Length).ToArray();
             int axis = (int)(lane.Visits++ % 3);
             var axes = terms.Select(_ => rng.Next(3) == 0 ? rng.Next(3) : axis).ToArray();
-            var (x, errors, ms) = JointStep(lane.Current, p, terms, axes, images, seed, trials);
+            int floor = Math.Min(64, MinMatrixRankSum(lane.Current, p));
+            return (lane, lane.Current, images, terms, axes, floor);
+        }
+
+        private (int[]? Hit, double Reward) CommitSignedResult(PrimeLane lane, int[] x, int errors, float ms)
+        {
+            int p = lane.P;
             lane.KernelMs += ms;
-            if (errors == 0) return (Lift(CompactHit(x), p, 48), ms, 4);
-            if (!HasProducts(x)) return (null, ms, 0);
+            if (errors == 0) return (Lift(CompactHit(x), p, 48), 4);
+            if (!HasProducts(x)) return (null, 0);
             lane.Current = x;
-            if (errors >= lane.Errors) return (null, ms, 0);
-            double reward = Math.Log((lane.Errors + 1.0) / (errors + 1));
-            lane.Errors = errors;
-            lane.Best = x;
-            lane.LastGain = lane.Visits;
-            lane.Gains++;
-            OfferOrbit(p, "orbit/" + lane.Origin, x, errors);
-            return (null, ms, reward);
+            double reward = 0;
+            if (FullFeasible(x, p))
+            {
+                int cfFloor = Math.Max(0, 64 - CrossFlatteningRanks(x, p).Min());
+                if (lane.FeasibleBest.Length == 0 ||
+                    2 * errors + cfFloor < 2 * lane.FeasibleErrors + lane.FeasibleCrossFloor ||
+                    (2 * errors + cfFloor == 2 * lane.FeasibleErrors + lane.FeasibleCrossFloor && errors < lane.FeasibleErrors))
+                {
+                    if (lane.FeasibleErrors < 4097 && errors < lane.FeasibleErrors)
+                        reward += Math.Log((lane.FeasibleErrors + 1.0) / (errors + 1));
+                    lane.FeasibleBest = x;
+                    lane.FeasibleErrors = errors;
+                    lane.FeasibleCrossFloor = cfFloor;
+                    lane.FeasibleGains++;
+                    lane.LastGain = lane.Visits;
+                    if (errors <= 128 && OfferOrbit(p, "orbit/" + lane.Origin, x, errors) is { } bridged)
+                        return (bridged, 4);
+                }
+            }
+            if (errors < lane.Errors)
+            {
+                reward = Math.Max(reward, Math.Log((lane.Errors + 1.0) / (errors + 1)));
+                lane.Errors = errors;
+                lane.Best = x;
+                lane.LastGain = lane.Visits;
+                lane.Gains++;
+                if (OfferOrbit(p, "orbit/" + lane.Origin, x, errors) is { } bridged)
+                    return (bridged, 4);
+            }
+            return (null, reward);
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) SignedStep(int seed, int trials = 2048)
+        {
+            var (lane, input, images, terms, axes, floor) = AdvanceSignedInput(seed);
+            int p = lane.P;
+            var (x, errors, ms) = JointStep(input, p, terms, axes, images, seed, trials,
+                accept: y => MinMatrixRankSum(y, p) >= floor);
+            var (hit, reward) = CommitSignedResult(lane, x, errors, ms);
+            return (hit, ms, reward);
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) SignedAndTiedBatchStep(int seed, int pairs = 4, int signedTrials = 2048, int tiedTrials = 2048)
+        {
+            int pairCount = Math.Clamp(pairs, 1, 6);
+            int total = 2 * pairCount;
+            var signedItems = new (PrimeLane Lane, int[] Input, int[][] Images, int[] Terms, int[] Axes, int Floor, int Seed)[pairCount];
+            var tiedItems = new (PrimeLane Lane, LiveModularOrbit.TiedPlan Plan, int[] Input, int Seed)[pairCount];
+            for (int k = 0; k < pairCount; k++)
+            {
+                int sSeed = unchecked(seed + (2 * k) * 1000000007) & int.MaxValue;
+                var s = AdvanceSignedInput(sSeed);
+                signedItems[k] = (s.Lane, s.Input, s.Images, s.Terms, s.Axes, s.MinSum, sSeed);
+
+                int tSeed = unchecked(seed + (2 * k + 1) * 1000000007) & int.MaxValue;
+                var tLane = TiedLanes[(int)(TiedVisits++ % TiedLanes.Count)];
+                var tPlan = new LiveModularOrbit.TiedPlan(tLane.Origin, tLane.P);
+                if (tLane.Visits++ % 18 == 0)
+                {
+                    tLane.Current = tPlan.Draw(new Random(tSeed));
+                    tLane.Reseeds++;
+                }
+                tiedItems[k] = (tLane, tPlan, tLane.Current, tSeed);
+            }
+
+            var preps = new JointPrepared[total];
+            Parallel.For(0, total, idx =>
+            {
+                if ((idx & 1) == 0)
+                {
+                    var s = signedItems[idx / 2];
+                    int p = s.Lane.P, floor = s.Floor;
+                    preps[idx] = PrepareJoint(s.Input, p, s.Terms, s.Axes, s.Images, s.Seed, signedTrials,
+                        accept: y => MinMatrixRankSum(y, p) >= floor);
+                }
+                else
+                {
+                    var t = tiedItems[idx / 2];
+                    preps[idx] = t.Plan.Prepare(t.Input, t.Seed, tiedTrials);
+                }
+            });
+
+            var solved = JointBatchStep(preps);
+            double totalMs = 0, totalReward = 0;
+            int[]? hit = null;
+            for (int idx = 0; idx < total; idx++)
+            {
+                var (x, errors, ms) = solved[idx];
+                totalMs += ms;
+                if ((idx & 1) == 0)
+                {
+                    var (sHit, sRew) = CommitSignedResult(signedItems[idx / 2].Lane, x, errors, ms);
+                    totalReward += sRew;
+                    hit ??= sHit;
+                }
+                else
+                {
+                    var lane = tiedItems[idx / 2].Lane;
+                    lane.KernelMs += ms;
+                    if (errors == 0)
+                    {
+                        hit ??= Lift(CompactHit(x), lane.P, 48);
+                        totalReward += 4;
+                        continue;
+                    }
+                    lane.Current = x;
+                    if (errors >= lane.Errors) continue;
+                    double reward = lane.Errors == 4097 ? 0 : Math.Log((lane.Errors + 1.0) / (errors + 1));
+                    lane.Errors = errors;
+                    lane.Best = x;
+                    lane.Gains++;
+                    totalReward += reward;
+                    if (errors <= 256 && OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors) is { } bridged)
+                    {
+                        hit ??= bridged;
+                        totalReward += 4;
+                    }
+                }
+            }
+            return (hit, totalMs, totalReward);
         }
     }
 }

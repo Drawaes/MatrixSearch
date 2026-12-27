@@ -2,11 +2,12 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    // One leg per distinct product or signed orbit. Holding the other
-    // two fixed makes this an exact linear system even for mixed modes.
-    // Each column collects all coincident images before reducing modulo p.
-    private static (int[] X, int Errors, float Ms) JointStep(int[] x, int p, int[] starts,
-        int[] axes, int[][]? images, int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null)
+    internal sealed record JointPrepared(int[] X, int P, int[] Starts, int[] Axes, int[][]? Images,
+        int[][][]? Blocks, int Cols, int Trials, uint Seed, int[] Offsets, int[] Terms, byte[] Rhs,
+        Func<int[], bool>? Accept);
+
+    internal static JointPrepared PrepareJoint(int[] x, int p, int[] starts, int[] axes, int[][]? images,
+        int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null)
     {
         int n = 16 * starts.Length;
         int[] offsets = new int[n + 1], sum = new int[4096], touched = new int[4096];
@@ -41,37 +42,135 @@ internal static unsafe partial class RankGpu
             }
             offsets[j + 1] = nz.Count;
         }
-        byte[] rhs = Array.ConvertAll(FieldResidual(x, p), v => (byte)v), delta = new byte[n * trials];
-        int[] scores = new int[trials];
-        float ms;
-        if (nz.Count == 0) return (x, rhs.Count(v => v != 0), 0);
-        fixed (int* off = offsets, terms = nz.ToArray(), costs = scores)
-        fixed (byte* target = rhs, d = delta)
+        byte[] rhs = Array.ConvertAll(FieldResidual(x, p), v => (byte)v);
+        return new(x, p, starts, axes, images, blocks, n, trials, (uint)seed, offsets, [.. nz], rhs, accept);
+    }
+
+    internal static (int[] X, int Errors) ReplayJoint(JointPrepared prep, ReadOnlySpan<byte> delta, ReadOnlySpan<int> scores)
+    {
+        int n = prep.Cols, p = prep.P, trials = prep.Trials;
+        int initErrors = prep.Rhs.Count(v => v != 0);
+        int[] order = Enumerable.Range(0, trials).ToArray();
+        var keys = scores[..trials].ToArray();
+        Array.Sort(keys, order);
+        var y = new int[prep.X.Length];
+        // Bound expensive structural acceptance checks to the top 24 distinct proposals;
+        // exact zero-error hits always sit at the very front of the sorted list.
+        int maxChecks = prep.Accept == null ? trials : Math.Min(trials, 24);
+        int checkedCount = 0;
+        foreach (int i in order)
         {
-            int rc = MatrixMath.FieldKernels.FieldModes(p, 4096, n, 1, trials, 2, (uint)seed, off, terms, target, d, costs, out ms);
-            if (rc != 0) throw new InvalidOperationException($"CUDA joint field solve failed ({rc})");
-        }
-        var y = new int[x.Length];
-        foreach (int i in Enumerable.Range(0, trials).OrderBy(i => scores[i]))
-        {
-            x.CopyTo(y, 0);
+            if (scores[i] > 0 && prep.Accept != null && ++checkedCount > maxChecks) break;
+            prep.X.CopyTo(y, 0);
+            int baseOff = n * i;
             for (int j = 0; j < n; j++)
             {
-                int v = delta[n * i + j];
+                int v = delta[baseOff + j];
                 if (v == 0) continue;
-                int start = starts[j / 16], col = axes[j / 16] * 16 + j % 16;
-                int[]? image = (blocks?[j / 16] ?? images)?[col];
+                int start = prep.Starts[j / 16], col = prep.Axes[j / 16] * 16 + j % 16;
+                int[]? image = (prep.Blocks?[j / 16] ?? prep.Images)?[col];
                 if (image == null) y[start + col] = (y[start + col] + v) % p;
                 else for (int u = 0; u < image.Length; u++)
                     y[start + u] = (y[start + u] + v * image[u]) % p;
             }
-            if (scores[i] != 0 && (!HasProducts(y) || accept?.Invoke(y) == false)) continue;
+            if (scores[i] != 0 && (!HasProducts(y) || prep.Accept?.Invoke(y) == false)) continue;
             if (FieldResidual(y, p).Count(v => v != 0) != scores[i])
                 throw new InvalidDataException("Joint field replay");
-            return (y, scores[i], ms);
+            return (y, scores[i]);
         }
-        return (x, rhs.Count(v => v != 0), ms);
+        return (prep.X, initErrors);
     }
+
+    internal static (int[] X, int Errors, float Ms)[] JointBatchStep(JointPrepared[] systems)
+    {
+        var results = new (int[] X, int Errors, float Ms)[systems.Length];
+        var active = new List<int>(systems.Length);
+        int totalOff = 0, totalTerms = 0, totalRhs = 0, totalScores = 0, totalDelta = 0;
+        for (int s = 0; s < systems.Length; s++)
+        {
+            var sys = systems[s];
+            if (sys.Terms.Length == 0)
+            {
+                results[s] = (sys.X, sys.Rhs.Count(v => v != 0), 0);
+                continue;
+            }
+            active.Add(s);
+            totalOff += sys.Cols + 1;
+            totalTerms += sys.Terms.Length;
+            totalRhs += 4096;
+            totalScores += sys.Trials;
+            totalDelta += sys.Cols * sys.Trials;
+        }
+        if (active.Count == 0) return results;
+
+        int m = active.Count;
+        int[] primes = new int[m], rows = new int[m], cols = new int[m], sides = new int[m], trials = new int[m], passes = new int[m];
+        uint[] seeds = new uint[m];
+        int[] allOff = new int[totalOff], allTerms = new int[totalTerms], allScores = new int[totalScores];
+        byte[] allRhs = new byte[totalRhs], allDelta = new byte[totalDelta];
+        int[] scoreStarts = new int[m], deltaStarts = new int[m];
+        int offCur = 0, termCur = 0, rhsCur = 0, scoreCur = 0, deltaCur = 0;
+        for (int k = 0; k < m; k++)
+        {
+            var sys = systems[active[k]];
+            primes[k] = sys.P;
+            rows[k] = 4096;
+            cols[k] = sys.Cols;
+            sides[k] = 1;
+            trials[k] = sys.Trials;
+            passes[k] = 2;
+            seeds[k] = sys.Seed;
+            sys.Offsets.CopyTo(allOff, offCur);
+            sys.Terms.CopyTo(allTerms, termCur);
+            sys.Rhs.CopyTo(allRhs, rhsCur);
+            scoreStarts[k] = scoreCur;
+            deltaStarts[k] = deltaCur;
+            offCur += sys.Cols + 1;
+            termCur += sys.Terms.Length;
+            rhsCur += 4096;
+            scoreCur += sys.Trials;
+            deltaCur += sys.Cols * sys.Trials;
+        }
+
+        float batchMs;
+        fixed (int* pPrimes = primes, pRows = rows, pCols = cols, pSides = sides, pTrials = trials, pPasses = passes)
+        fixed (uint* pSeeds = seeds)
+        fixed (int* pOff = allOff, pTerms = allTerms, pScores = allScores)
+        fixed (byte* pRhs = allRhs, pDelta = allDelta)
+        {
+            int rc = MatrixMath.FieldKernels.FieldModesBatch(m, pPrimes, pRows, pCols, pSides, pTrials, pPasses,
+                pSeeds, pOff, pTerms, pRhs, pDelta, pScores, out batchMs);
+            if (rc != 0) throw new InvalidOperationException($"CUDA joint batch solve failed ({rc})");
+        }
+        float perMs = batchMs / m;
+        if (m == 1)
+        {
+            int idx = active[0];
+            var sys = systems[idx];
+            var (y, err) = ReplayJoint(sys, allDelta.AsSpan(0, sys.Cols * sys.Trials), allScores.AsSpan(0, sys.Trials));
+            results[idx] = (y, err, perMs);
+        }
+        else
+        {
+            Parallel.For(0, m, k =>
+            {
+                int idx = active[k];
+                var sys = systems[idx];
+                var (y, err) = ReplayJoint(sys,
+                    allDelta.AsSpan(deltaStarts[k], sys.Cols * sys.Trials),
+                    allScores.AsSpan(scoreStarts[k], sys.Trials));
+                results[idx] = (y, err, perMs);
+            });
+        }
+        return results;
+    }
+
+    // One leg per distinct product or signed orbit. Holding the other
+    // two fixed makes this an exact linear system even for mixed modes.
+    // Each column collects all coincident images before reducing modulo p.
+    private static (int[] X, int Errors, float Ms) JointStep(int[] x, int p, int[] starts,
+        int[] axes, int[][]? images, int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null) =>
+        JointBatchStep([PrepareJoint(x, p, starts, axes, images, seed, trials, blocks, accept)])[0];
 
     private sealed partial class LiveDefect
     {
@@ -114,88 +213,214 @@ internal static unsafe partial class RankGpu
                 Targets[index] = t with { Leader = Inspect(Pack(x), errors, [], t.P) };
         }
 
-        internal (int[]? Hit, double Ms, int P) JointRepair(int rank, int seed, int trials = 2048)
+        internal (int[]? Hit, double Ms, int P) JointRepair(int rank, int seed, int trials = 2048,
+            IReadOnlyList<LiveState.PrimeLane>? feasibleLanes = null) =>
+            JointRepairBatch(rank, seed, 1, trials, feasibleLanes);
+
+        internal (int[]? Hit, double Ms, int P) JointRepairBatch(int rank, int seed, int batchSize = 4, int trials = 2048,
+            IReadOnlyList<LiveState.PrimeLane>? feasibleLanes = null)
         {
-            var rng = new Random(seed);
-            int target = -1, p = 7;
-            long turn = JointTried++;
-            Entry parent;
-            if (rank == 47 && Targets.Length > 0 && Joint47++ % 2 == 0)
+            int count = Math.Clamp(batchSize, 1, 8);
+            var pickedLanes = count > 1 && feasibleLanes != null ? new HashSet<LiveState.PrimeLane>(count) : null;
+            var pickedTargets = count > 1 ? new HashSet<int>(count) : null;
+            var jobs = new List<(int Target, int P, int ParentRank, long Turn, Entry Parent, LiveState.PrimeLane? PrimeLane, int Seed)>(count);
+
+            for (int s = 0; s < count; s++)
             {
-                long visit = Joint47 / 2;
-                target = (int)(visit % Targets.Length);
-                var lane = Targets[target];
-                parent = lane.Leader;
-                p = lane.P;
-                turn = lane.Visits + target;
-                Targets[target] = lane with { Visits = lane.Visits + 1 };
-            }
-            else
-            {
-                var pool = Pool(7, rank);
-                var parents = pool.Archive.Concat(pool.Starts).Where(e => e.Errors is > 0 and <= 64).ToArray();
-                if (parents.Length == 0) return (null, 0, p);
-                parent = parents[rng.Next(parents.Length)];
-            }
-            int width = 12 + 4 * (int)(turn % 4);
-            int[] order = Enumerable.Range(0, rank).ToArray();
-            rng.Shuffle(order);
-            // Bias half the window toward terms touching the residual.
-            int cell = parent.Support[rng.Next(parent.Errors)] >> 8;
-            int Touch(int t) => Enumerable.Range(0, 3).Count(a =>
-                parent.Factors[Width * t + 16 * a + ((cell >> (8 - 4 * a)) & 15)] != 0);
-            var ids = order.OrderByDescending(Touch).Take(width / 2).Concat(order).Distinct().Take(width).ToArray();
-            ulong mask = ids.Aggregate(0UL, (m, t) => m | (1UL << t));
-            // One quarter are deliberately intermediate moves. A bound on
-            // an exact replacement says nothing about an uphill trajectory.
-            if ((turn / 4 + turn % 4) % 4 == 0) JointEscapes++;
-            else if (Screen(parent, p, mask, out _)) { JointScreened++; return (null, 0, p); }
-            int[] starts = ids.Select(t => t * Width).ToArray(), x = Array.ConvertAll(parent.Factors, v => (int)v);
-            var axes = ids.Select(_ => rng.Next(3)).ToArray();
-            // Open the two held legs at a missing cell. These edits can
-            // increase the score, so keep the unmodified parent as the bar.
-            if ((turn & 1) == 1)
-                for (int i = 0; i < 2; i++)
-                    for (int a = 0; a < 3; a++) if (a != axes[i])
+                int itemSeed = s == 0 ? seed : unchecked(seed + s * 1000000007) & int.MaxValue;
+                var rng = new Random(itemSeed);
+                int target = -1, p = 7, parentRank = rank;
+                long turn = JointTried++;
+                Entry parent;
+                LiveState.PrimeLane? primeLane = null;
+                if (rank == 47 && Targets.Length > 0 && Joint47++ % 2 == 0)
+                {
+                    long visit = Joint47 / 2;
+                    target = (int)(visit % Targets.Length);
+                    if (pickedTargets != null && !pickedTargets.Add(target))
+                        target = Enumerable.Range(0, Targets.Length).FirstOrDefault(t => pickedTargets.Add(t), target);
+                    var lane = Targets[target];
+                    parent = lane.Leader;
+                    p = lane.P;
+                    turn = lane.Visits + target;
+                    Targets[target] = lane with { Visits = lane.Visits + 1 };
+                }
+                else if (feasibleLanes != null && (turn & 1) == 1)
+                {
+                    primeLane = feasibleLanes
+                        .Where(l => (pickedLanes == null || !pickedLanes.Contains(l)) &&
+                            l.Rank <= rank && (rank - l.Rank) % 2 == 0 &&
+                            l.FeasibleBest.Length == l.Rank * Width && l.FeasibleErrors is > 0 and <= 36)
+                        .MinBy(l => (l.JointVisits, l.P == 13 ? 1 : 0, l.FeasibleErrors + l.FeasibleCrossFloor));
+                    if (primeLane != null)
                     {
-                        int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
-                        if (x[pos] == 0) x[pos] = rng.Next(1, p);
+                        pickedLanes?.Add(primeLane);
+                        primeLane.JointVisits++;
+                        parentRank = primeLane.Rank;
+                        p = primeLane.P;
+                        parent = Inspect(Pack(primeLane.FeasibleBest), primeLane.FeasibleErrors, [], p);
                     }
-            double ms = 0;
-            int best = parent.Errors;
-            int[]? winner = null;
-            // Permit an uphill first move and refit all three legs in turn.
+                    else
+                    {
+                        var pool = Pool(7, rank);
+                        var all = pool.Archive.Concat(pool.Starts).Where(e => e.Errors > 0).ToArray();
+                        var parents = all.Where(e => e.Errors <= 64).ToArray();
+                        if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
+                        if (parents.Length == 0) continue;
+                        parent = parents[rng.Next(parents.Length)];
+                    }
+                }
+                else
+                {
+                    var pool = Pool(7, rank);
+                    var all = pool.Archive.Concat(pool.Starts).Where(e => e.Errors > 0).ToArray();
+                    var parents = all.Where(e => e.Errors <= 64).ToArray();
+                    if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
+                    if (parents.Length == 0) continue;
+                    parent = parents[rng.Next(parents.Length)];
+                }
+                jobs.Add((target, p, parentRank, turn, parent, primeLane, itemSeed));
+            }
+            if (jobs.Count == 0) return (null, 0, 7);
+
+            int m = jobs.Count;
+            var activeStates = new (int JobIdx, int P, int ParentRank, Entry Parent, LiveState.PrimeLane? PrimeLane,
+                int[] X, int[] Starts, int[] Axes, Func<int[], bool>? Accept, Random Rng, int Best, int[]? Winner)[m];
+            bool[] alive = new bool[m];
+            bool[] escaped = new bool[m];
+            bool[] screened = new bool[m];
+
+            void PrepareJob(int k)
+            {
+                var job = jobs[k];
+                var rng = new Random(job.Seed ^ 0x5bd1e995);
+                int p = job.P, parentRank = job.ParentRank;
+                long turn = job.Turn;
+                var parent = job.Parent;
+                var primeLane = job.PrimeLane;
+                int desiredWidth = 12 + 4 * (int)(turn % 4);
+                int[] x = Array.ConvertAll(parent.Factors, v => (int)v);
+                int cell = parent.Support[rng.Next(parent.Errors)] >> 8;
+                int[] ids;
+                if (primeLane != null || (turn & 1) == 0)
+                {
+                    int[] res = FieldResidual(x, p);
+                    ids = LiveState.SelectQuotientWindow(x, res, p, desiredWidth, rng, out int coverBound);
+                    if (primeLane != null && coverBound > ids.Length && coverBound <= Math.Min(24, parentRank))
+                        ids = LiveState.SelectQuotientWindow(x, res, p, Math.Min(24, coverBound), rng, out _);
+                }
+                else
+                {
+                    int width = Math.Min(desiredWidth, parentRank);
+                    int[] order = Enumerable.Range(0, parentRank).ToArray();
+                    rng.Shuffle(order);
+                    int Touch(int t) => Enumerable.Range(0, 3).Count(a =>
+                        parent.Factors[Width * t + 16 * a + ((cell >> (8 - 4 * a)) & 15)] != 0);
+                    ids = order.OrderByDescending(Touch).Take(width / 2).Concat(order).Distinct().Take(width).ToArray();
+                }
+                ulong mask = ids.Aggregate(0UL, ( bits, t) => bits | (1UL << t));
+                if (primeLane == null)
+                {
+                    if ((turn / 4 + turn % 4) % 4 == 0) escaped[k] = true;
+                    else if (Screen(parent, p, mask, out _)) { screened[k] = true; return; }
+                }
+                int[] starts = ids.Select(t => t * Width).ToArray();
+                var axes = ids.Select(_ => rng.Next(3)).ToArray();
+                if ((turn & 1) == 1)
+                    for (int i = 0; i < Math.Min(2, starts.Length); i++)
+                        for (int a = 0; a < 3; a++) if (a != axes[i])
+                        {
+                            int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
+                            if (x[pos] == 0) x[pos] = rng.Next(1, p);
+                        }
+                Func<int[], bool>? accept = primeLane != null ? y => LiveState.FullFeasible(y, p) : null;
+                activeStates[k] = (k, p, parentRank, parent, primeLane, x, starts, axes, accept, rng, parent.Errors, null);
+                alive[k] = true;
+            }
+
+            if (m == 1) PrepareJob(0);
+            else Parallel.For(0, m, PrepareJob);
+
+            int liveCount = 0;
+            for (int k = 0; k < m; k++)
+            {
+                if (escaped[k]) JointEscapes++;
+                if (screened[k]) JointScreened++;
+                if (alive[k]) liveCount++;
+            }
+            if (liveCount == 0) return (null, 0, jobs[0].P);
+
+            int[] liveMap = Enumerable.Range(0, m).Where(k => alive[k]).ToArray();
+            double totalMs = 0;
             for (int pass = 0; pass < 3; pass++)
             {
-                var result = JointStep(x, p, starts, axes, null, rng.Next(), trials);
-                JointSolves++;
-                JointMs += result.Ms;
-                ms += result.Ms;
-                x = result.X;
-                if (result.Errors == 0) return (x.Chunk(Width).Where(t => HasProducts(t)).SelectMany(t => t).ToArray(), ms, p);
-                if (result.Errors < best) { best = result.Errors; winner = x; }
-                for (int i = 0; i < axes.Length; i++) axes[i] = (axes[i] + 1) % 3;
-            }
-            if (target >= 0)
-            {
-                var lane = Targets[target];
-                Targets[target] = lane with
+                var preps = new JointPrepared[liveCount];
+                int[] passSeeds = new int[liveCount];
+                for (int idx = 0; idx < liveCount; idx++)
+                    passSeeds[idx] = activeStates[liveMap[idx]].Rng.Next();
+
+                if (liveCount == 1)
                 {
-                    Solves = lane.Solves + 3,
-                    Leader = winner == null ? parent : Inspect(Pack(winner), best, [], p)
-                };
-            }
-            if (winner != null)
-            {
-                JointGains++;
-                if (p == 7)
+                    var st = activeStates[liveMap[0]];
+                    preps[0] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[0], trials, accept: st.Accept);
+                }
+                else
                 {
-                    int island = Array.IndexOf(Pool(p, rank).Starts, parent);
-                    if (island >= 0) ReturnStart(island, winner, best);
-                    Seed(winner, p);
+                    Parallel.For(0, liveCount, idx =>
+                    {
+                        var st = activeStates[liveMap[idx]];
+                        preps[idx] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[idx], trials, accept: st.Accept);
+                    });
+                }
+
+                var solved = JointBatchStep(preps);
+                JointSolves += liveCount;
+                for (int idx = 0; idx < liveCount; idx++)
+                {
+                    int k = liveMap[idx];
+                    var st = activeStates[k];
+                    var res = solved[idx];
+                    JointMs += res.Ms;
+                    totalMs += res.Ms;
+                    st.X = res.X;
+                    if (res.Errors == 0)
+                    {
+                        int[] hit = st.X.Chunk(Width).Where(t => HasProducts(t)).SelectMany(t => t).ToArray();
+                        return (hit, totalMs, st.P);
+                    }
+                    if (res.Errors < st.Best) { st.Best = res.Errors; st.Winner = st.X; }
+                    for (int i = 0; i < st.Axes.Length; i++) st.Axes[i] = (st.Axes[i] + 1) % 3;
+                    activeStates[k] = st;
                 }
             }
-            return (null, ms, p);
+
+            foreach (int k in liveMap)
+            {
+                var st = activeStates[k];
+                int target = jobs[k].Target;
+                if (target >= 0)
+                {
+                    var lane = Targets[target];
+                    Targets[target] = lane with
+                    {
+                        Solves = lane.Solves + 3,
+                        Leader = st.Winner == null ? st.Parent : Inspect(Pack(st.Winner), st.Best, [], st.P)
+                    };
+                }
+                if (st.Winner != null)
+                {
+                    JointGains++;
+                    if (st.PrimeLane != null)
+                        LiveState.AcceptJointFeasible(st.PrimeLane, st.Winner, st.Best);
+                    if (st.P == 7 && st.ParentRank >= 46)
+                    {
+                        int island = Array.IndexOf(Pool(st.P, st.ParentRank).Starts, st.Parent);
+                        if (island >= 0) ReturnStart(island, st.Winner, st.Best);
+                        Seed(st.Winner, st.P);
+                    }
+                }
+            }
+            return (null, totalMs, jobs[liveMap[0]].P);
         }
     }
 }

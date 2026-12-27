@@ -449,6 +449,36 @@ A 10-minute instrumented live GPU pilot (`results/live-20261227-pilot-10m`) comp
 
 No exact rational identity of rank `≤ 47` emerged in the 10-minute pilot. Subsequent `PrimeStep` visits now also heal dimension-deficient imported baselines automatically on their first GPU step (`101 / 101` prime lanes passing `FullStructure` in `ChecksDefect -- --prime`).
 
+### Matrix-rank feasibility, quotient repair windows, and batched GPU pilot
+
+A subsequent 30-minute run (`120,481` rounds, `1,556,480` walks, `354,672` loop visits, `6,129` CP-SAT runs, `30.2%` mean GPU utilization / `27.0%` timed CUDA share) retained full factor dimensions and paired-column ranks on `119 / 119` prime lanes, but exposed four deeper bottlenecks:
+
+1. **Rank-one monomial collapse (`2 / 119` prime lanes feasible):** Per-fibre GPU voting and unit-pair refills reduced $4 \times 4$ factor ranks from $2 \to 1$, dropping $\min_a \sum_{r=1}^R \operatorname{rk}_{4 \times 4}(L_r^{(a)}) < 64$ on `117 / 119` prime leaders (`48` pinned at their resulting error floor, and bridged lower-rank lanes converging to `64 − R` truncated schoolbook subsets). Even the two surviving $\ge 64$-rank-sum leaders (`orbit/SkewS3 R47 F₇` at `21` errors, sums `67, 66, 67`; `allgpu R46 F₁₁` at `22` errors, sums `77, 68, 67`) had collapsed $64 \times 64$ cross-flattening ranks `(46, 46, 46)` and `(43, 43, 43)` (error floors `18` and `21`).
+2. **Repair-window size obstruction:** Holding untouched products fixed, exact single-step closure required at least `14` replacements on `orbit/SkewS3 R47 F₇` and `13` on `allgpu R46 F₁₁` (excluding `8–12`-product windows on at least `68 / 119` archived leaders), whereas `LiveRepair.cs` selected only `8–12` products.
+3. **Loop span mismatch and orbit-cloning trap:** All `15 / 15` loop tensor leaders preserved matrix-rank sums `(64, 64, 64)` while losing at least one factor dimension, and the `16`-error `H8/R44` (`cfRk = 56`) and `32`-error `H8,H16/R40` (`cfRk = 48`) loop records arose from singular $2 \times 2$ orbit-clone minors ($1 - M_{ij} M_{ji} \equiv 0 \pmod p$) corresponding to `1,136–1,344` tensor errors.
+4. **Host/driver serialization:** `field.cu` executed `389,944` per-call `cudaMalloc`/`cudaFree` and event allocations, per-round binary graph ticks consumed `304.5 s` wall for `0.27 s` CUDA, and `"trace"` consumed `50.0%` of prime visits (`10 / 12` stuck at their error floor).
+
+Upgrading `native/field.cu` to a persistent thread-local device/pinned workspace with multi-system `field_modes_batch` launches (`16`-lane prime batches at `1,024` restarts/fibre, `8`-solve signed/tied batches at `2,048` restarts, and 4-way batched `JointRepairBatch` with top-24 structural replay), gating non-walk graph ticks to every 64th round, cutting `"trace"` to `12.5%` while dedicating `25%` to feasible F₇/F₁₁ lanes, enforcing multi-objective `FeasibleBest` ($\ge 64$ matrix-rank sums restored via non-pivot rank-$1 \to 2$ lifts, $64 \times 64$ cross-flattening scoring, and `MinRepairBound`), tracking full-span `(16, 16, 16)` de-cloned loop tensor leaders with 10× discounted loop-only rewards, and selecting `16, 20, 24`-product paired-span quotient cocircuit windows in `LiveRepair.cs` and `JointRepairBatch` produced the following results in a 5-minute instrumented continuation (`results/live-20261227-feasible-pilot-5m`, `21,779` rounds = `130,674` equiv./30m, `360,448` walks = `2.16M` equiv./30m, `950` CP-SAT runs, `12,129` GPU `JointSolves`, `0` failures):
+
+- **GPU throughput:** Steady-state mean GPU utilization rose from **`30.2%` to `47.5%`** (`p75 = 50.0%`, `228.2 W` mean power), timed CUDA kernel share rose from **`27.0%` to `43.2%`** (`129.6 s / 300 s`), `GraphWallMs` fell **11×** (`50.8 s/5m` equiv. to `4.58 s/5m`), and kernel-to-wall ratios rose on `walk` (`20.7% → 76.2%`), `signed` (`22.1% → 44.5%`), `prime` (`35.9% → 48.2%`, `+77.5%` CUDA compute/min), and `defect` (`61.1%` with **40×** more `JointSolves`/min).
+- **Universal structural preservation:** **`119 / 119` (`100%`)** of prime lanes now maintain verified `FullFeasible` champions (`spans = (16,16,16)`, `paired = (R,R,R)`, **and** `rankSums ≥ (64,64,64)`), up from `2 / 119` (`1,292` `FeasibleGains`, `"trace"` share `12.5%`, non-trace F₇/F₁₁ share `65.4%`), and **`15 / 15` (`100%`)** of loop lanes retain `(16, 16, 16)` full-span + `(64, 64, 64)` rank-sum `FeasibleMinTensor` champions.
+- **Feasible error records well below schoolbook baselines:** Across fully structurally feasible candidates ($\ge 64$ matrix-rank sums on all three modes), errors dropped from the previous `21` (rank 47) and `22` (rank 46) records to **`9` errors at rank 47** and **`10` errors at rank 46** (`6–8` errors below the `17`- and `18`-error truncated schoolbook baselines, with local replacement bounds `minRep ≥ 6–8` inside the `12–24`-product repair windows):
+
+| Structurally feasible prime champion | Rank | Field | Feasible errors | Raw lane best | Matrix-rank sums | $64 \times 64$ cross-flattening ranks | Local replacement bound |
+|---|---:|---|---:|---:|---|---|---:|
+| `orbit/Split` | 47 | F₇ | **9** | 3 | `(65, 65, 65)` | `(61, 61, 61)` | $\ge 8$ |
+| `orbit/Skew` | 46 | F₇ | **10** | 4 | `(64, 64, 64)` | `(59, 59, 59)` | $\ge 6$ |
+| `orbit/Split` *(6m pilot)* | 46 | F₁₁ | **10** | 4 | `(66, 64, 64)` | `(58, 58, 58)` | $\ge 6$ |
+| `orbit/Split` | 47 | F₁₁ | **11** | 3 | `(64, 64, 64)` | `(59, 59, 59)` | $\ge 6$ |
+| `orbit/Skew` | 47 | F₇ | **11** | 3 | `(64, 64, 65)` | `(58, 58, 58)` | $\ge 7$ |
+| `orbit/Split` | 46 | F₇ | **12** | 4 | `(65, 65, 64)` | `(60, 60, 60)` | $\ge 6$ |
+| `orbit/Skew` | 46 | F₁₁ | **12** | 4 | `(65, 64, 64)` | `(58, 58, 58)` | $\ge 7$ |
+| `allgpu` | 47 | F₁₁ | **17** *(16 in 6m)* | 15 | `(64, 64, 64)` | `(49, 49, 49)` | $\ge 11$ |
+| `orbit/SkewS3` | 47 | F₇ | **21** | 21 | `(67, 66, 67)` | `(46, 46, 46)` | $\ge 13$ |
+| `allgpu` *(improved 22 → 21)* | 46 | F₁₁ | **21** | 21 | `(70, 66, 65)` | `(44, 44, 44)` | $\ge 12$ |
+
+No exact rational identity of rank `≤ 47` was found in the short pilots.
+
 ### Repair and scheduling controls
 
 The four integer partial formulas have separate repair records over each of F₇, F₁₁ and F₁₃, while live joint repairs take one quarter of scheduled defect turns and persistent CP-SAT repair now accepts ranks 40 through 47 over F₇, F₁₁ and F₁₃ alongside the existing F₂, F₃, F₅ and F₇ banks. In the isolated check each partial record received 16 attempts with 12, 16, 20 or 24 products (246 CUDA solves across 384 calls; all twelve records stayed at three errors), and lower-rank CP-SAT controls verified nonincreasing residuals at `(F₇, 44)`, `(F₁₁, 45)` and `(F₁₃, 43)`. Six GPU solves per signed lane retained the 18-error H2 and 20-error H4 records. No ordinary rank improvement was verified.

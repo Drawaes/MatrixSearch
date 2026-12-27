@@ -30,13 +30,29 @@ internal static unsafe partial class RankGpu
         {
             if ((uint)index >= (uint)Loops.Count) return null;
             var lane = Loops[index];
+            int p = lane.P;
+            bool fullSpans = LegRank(expanded, 0, p) == 16 && LegRank(expanded, 1, p) == 16 && LegRank(expanded, 2, p) == 16;
             double tensorReward = 0, loopReward = 0;
             int[]? proof = null;
+            if (fullSpans && (tensorErrors < lane.FeasibleMinTensor ||
+                tensorErrors == lane.FeasibleMinTensor && loopErrors < lane.FeasibleTensorBestLoop))
+            {
+                bool strictFeasible = tensorErrors < lane.FeasibleMinTensor;
+                if (strictFeasible && lane.FeasibleMinTensor < 4097)
+                    tensorReward = Math.Log((lane.FeasibleMinTensor + 1.0) / (tensorErrors + 1));
+                lane.FeasibleMinTensor = tensorErrors;
+                lane.FeasibleTensorBest = expanded;
+                lane.FeasibleTensorBestZ = z;
+                lane.FeasibleTensorBestSectors = sectors;
+                lane.FeasibleTensorBestLoop = loopErrors;
+                if (strictFeasible && tensorErrors is > 0 and <= 512)
+                    proof = OfferOrbit(p, "loop/" + lane.Name, expanded, tensorErrors);
+            }
             if (tensorErrors < lane.MinTensor || tensorErrors == lane.MinTensor && loopErrors < lane.TensorBestLoop)
             {
                 bool strict = tensorErrors < lane.MinTensor;
                 if (strict && lane.MinTensor < 4097)
-                    tensorReward = Math.Log((lane.MinTensor + 1.0) / (tensorErrors + 1));
+                    tensorReward = Math.Max(tensorReward, (fullSpans ? 1.0 : 0.35) * Math.Log((lane.MinTensor + 1.0) / (tensorErrors + 1)));
                 lane.MinTensor = tensorErrors;
                 lane.TensorBest = expanded;
                 lane.TensorBestZ = z;
@@ -45,14 +61,14 @@ internal static unsafe partial class RankGpu
                 if (strict)
                 {
                     lane.TensorSatGains++;
-                    if (tensorErrors is > 0 and <= 512)
-                        proof = OfferOrbit(lane.P, "loop/" + lane.Name, expanded, tensorErrors);
+                    if (proof == null && tensorErrors is > 0 and <= 512)
+                        proof = OfferOrbit(p, "loop/" + lane.Name, expanded, tensorErrors);
                 }
             }
             if (loopErrors < lane.Errors || loopErrors == lane.Errors && tensorErrors < lane.TensorErrors)
             {
                 if (loopErrors < lane.Errors && lane.Errors < 4097)
-                    loopReward = 0.5 * Math.Log((lane.Errors + 1.0) / (loopErrors + 1));
+                    loopReward = 0.05 * Math.Log((lane.Errors + 1.0) / (loopErrors + 1));
                 lane.Errors = loopErrors;
                 lane.TensorErrors = tensorErrors;
                 lane.Best = expanded;
@@ -79,7 +95,17 @@ internal static unsafe partial class RankGpu
                 LoopVisits++;
                 var lane = result.Lane;
                 var prior = Loops[result.Index];
+                bool newFeasibleTensor = lane.FeasibleMinTensor is > 0 and <= 512 && lane.FeasibleMinTensor < prior.FeasibleMinTensor;
                 bool newMinTensor = lane.MinTensor is > 0 and <= 512 && lane.MinTensor < prior.MinTensor;
+                if (prior.FeasibleMinTensor < lane.FeasibleMinTensor ||
+                    prior.FeasibleMinTensor == lane.FeasibleMinTensor && prior.FeasibleTensorBestZ.Length > 0 && prior.FeasibleTensorBestLoop < lane.FeasibleTensorBestLoop)
+                {
+                    lane.FeasibleMinTensor = prior.FeasibleMinTensor;
+                    lane.FeasibleTensorBest = prior.FeasibleTensorBest;
+                    lane.FeasibleTensorBestZ = prior.FeasibleTensorBestZ;
+                    lane.FeasibleTensorBestSectors = prior.FeasibleTensorBestSectors;
+                    lane.FeasibleTensorBestLoop = prior.FeasibleTensorBestLoop;
+                }
                 if (prior.MinTensor < lane.MinTensor ||
                     prior.MinTensor == lane.MinTensor && prior.TensorBestZ.Length > 0 && prior.TensorBestLoop < lane.TensorBestLoop)
                 {
@@ -105,6 +131,11 @@ internal static unsafe partial class RankGpu
                     // A different exact endpoint still deserves a lift after an earlier obstruction.
                     var hit = Lift(lane.Plan!.Expand(lane.Current), lane.P, 48);
                     if (hit != null && (proof == null || hit.Length < proof.Length)) proof = hit;
+                }
+                else if (newFeasibleTensor)
+                {
+                    var bridged = OfferOrbit(lane.P, "loop/" + lane.Name, lane.FeasibleTensorBest, lane.FeasibleMinTensor);
+                    if (bridged != null && (proof == null || bridged.Length < proof.Length)) proof = bridged;
                 }
                 else if (newMinTensor)
                 {

@@ -309,7 +309,8 @@ internal static unsafe partial class RankGpu
         public long PartialRequests {get;set;}
 
         // Bound partial-identity work separately. Within the prime pool
-        // every eligible origin gets a turn, including rarer lower ranks.
+        // every eligible origin gets a turn, preferring structurally feasible
+        // champions while ensuring every <=24-error lane receives coverage.
         internal (int P,int[] X,string? Origin,int Partial)? NextExtra(bool lowerOnly)
         {
             long request=ExtraRequests++;
@@ -320,21 +321,26 @@ internal static unsafe partial class RankGpu
                 return (t.P,Array.ConvertAll(t.Leader.Factors,v=>(int)v),null,k);
             }
             var lane=PrimeLanes.Where(l=>l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) &&
-                l.P is 7 or 11 or 13 && l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width)
-                .MinBy(l=>(l.SatRequests,l.Errors,l.Rank,l.P));
+                l.P is 7 or 11 or 13 &&
+                ((l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width) ||
+                 (l.FeasibleErrors is >0 and <=32 && l.FeasibleBest.Length==l.Rank*Width)))
+                .MinBy(l=>(l.SatRequests,l.Errors is >0 and <=24?0:1,l.FeasibleBest.Length>0?0:1,
+                    l.FeasibleBest.Length>0?l.FeasibleErrors:l.Errors,l.Rank,l.P));
             if(lane==null)return null;
-            lane.SatRequests++;
-            return (lane.P,lane.Best.ToArray(),lane.Origin,-1);
+            long req=lane.SatRequests++;
+            bool useFeasible=lane.FeasibleBest.Length==lane.Rank*Width &&
+                (lane.FeasibleErrors<=32 && (lane.Errors>24 || (req&3)!=3));
+            return (lane.P,(useFeasible?lane.FeasibleBest:lane.Best).ToArray(),lane.Origin,-1);
         }
         public long BinaryVariants {get;set;}
         private void RepairWindow(int seed,int index,bool lowerOnly){
-            if(index==3 && Repairs[index]%6==2 && StartLoopRepair(index,seed))return;
+            if((index==3 && Repairs[index]%6==2 || index is 0 or 1 && Repairs[index]%8==5) && StartLoopRepair(index,seed))return;
             int prime=Primes[index],island=-1,partial=-1;
             string? primeOrigin=null;
             int[] x;
             if(prime==2){
                 x=Walk.Graph.RepairParent(seed);
-            }else if(index==3 && Repairs[index]%3==2 && NextExtra(lowerOnly) is {} extra){
+            }else if((index==3 && Repairs[index]%3==2 || index is 0 or 1 && Repairs[index]%8==3) && NextExtra(lowerOnly) is {} extra){
                 (prime,x,primeOrigin,partial)=extra;
             }else{
                 var banks=Defect.Pools.Where(s=>s.P==prime &&
