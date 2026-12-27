@@ -129,6 +129,10 @@ internal static unsafe partial class RankGpu
             failure=Combine(failure,q,lane.Failed);
             lane.Guided++;
             var selected=ChangeDigit(failure,q,rng);
+            if(selected==null && failure.Modulus==q){
+                selected=FiberRepair(failure,q,rng.Next(3),rng);
+                if(selected!=null)lane.FiberCleared++;
+            }
             var x=selected??Array.ConvertAll(failure.Data,b=>(int)b);
             if(selected==null){
                 var row=Array.ConvertAll(x,v=>(sbyte)(((v+q)&(2*q-1))-q));

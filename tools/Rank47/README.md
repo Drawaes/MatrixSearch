@@ -136,7 +136,7 @@ The F₇ route now supports basis changes, early snapshots, defect scoring, and 
 | 128 | 18.05 | 1,313 | 14.59 |
 | 64 | 25.88 | 2,511 | 19.15 |
 
-F₇ gets the 64-step period and three of 16 scheduled walk batches. The other primes retain their previous cadence. No benchmark walk reached 47. Many removals undo earlier splits. The benchmark establishes throughput on this source, with no evidence yet of better discovery rates.
+The two-hour experiment used the 64-step period for F₇ and three of 16 scheduled walk batches. The other primes retain their previous cadence. No benchmark walk reached 47. Many removals undo earlier splits. The benchmark establishes throughput on this source, with no evidence yet of better discovery rates.
 
 ### Modular repairs
 
@@ -168,11 +168,41 @@ At caps 1,024 and 2,048 the winning lineages both switched to the [Lab trial at 
 - F₇ accounted for 3,211,264 walks, 18.8% of all walks and 49.3% of recorded walk kernel time. No F₇ walk reached 47. The rank-47 defect worker received 996 F₇ samples and tested 150,781,952 proposals. All eight retained two-error candidates have rank-one residuals. The four three-error candidates have residual flattening ranks (2, 1, 2). For each of the 19 retained candidates, appending the residual fibres to the paired-product span increases its dimension on every mode. Changing a single factor matrix cannot solve any of these candidates. A coupled change remains open.
 - At rank 47, 3,059 coupled attempts produced 2,020 templates. There were 150 improvements before CUDA and 175 rows beating the parent among 2,022 readbacks. Multiple descendants of one template can survive. The best retained counts stayed at 7, 4 and 4 for scales 2, 4 and 8. Both signs reopened at both higher scales. Each of the 36 retained deletion parents and the eight retained deeper branches has a fixed-digit obstruction.
 
-**The next useful comparison** is to alternate F₇ probe periods of 64 and 128 on matched sources and measure new rank-47 endpoints per GPU second. The two-hour run used one period and cannot separate the cost of the cadence from the changed starting populations. On the repair side, the four three-error F₇ candidates provide small residuals for testing joint changes to two legs.
+The two-hour run used one period and cannot separate the cost of the cadence from the changed starting populations. The follow-up below uses matched sources.
 
 ### Replay the run
 
 Extract [Matrix-rank47-field-run.zip](../../proofs/Matrix-rank47-field-run.zip) and run `python -B verify.py` with Python 3.10 or newer. It checks all ten capped rank-47 leaders before and after, all 19 retained rank-47 F₇ candidates and 62 parity witnesses. The archive also includes the round counters, progress samples and GPU telemetry. The local continuation state is in `results/live-20261226-field-2h`. Preserve its checkpoint and both SQLite databases together.
+
+## Follow-up to the field run
+
+[Replaying the 19 F₇ finalists](../../tools/ChecksDefect/FieldControls.cs) after making the first two legs monic, absorbing their scales in the third leg and sorting the 47 products leaves **nine** distinct formulas. The eight two-error rows have one common representative. The four three-error rows have another, sharing 46 products with the first.
+
+| Residual support size | Rank of J | Rank of [J, r] |
+|---:|---:|---:|
+| 2 | 2,125 | 2,126 |
+| 3 | 2,127 | 2,128 |
+
+Here J is the full 4,096 × 2,256 derivative over F₇ and r is target minus current tensor. For each parent the replay verifies a left-null vector against all columns and a nonzero pairing with r. Changing at most one leg per term makes the tensor increment exactly linear, even if different terms use different legs. No such single step can solve either parent. Coupled edits and sequences through other parents remain open.
+
+The [new repair](../../src/LiveDefectNonlinear.cs) changes two or three legs on a term, clears a selected linear obstruction over F₇ and tries a linear correction on 16 other terms. The planted test recovers a damaged 64-product identity. On the two archived parents, 48 of 96 trial edits cleared the selected equation. Neither parent yielded an identity. The worker retains one finalist per signed residual support and gives structurally different parents extra mutation opportunities. A thin residual still qualifies for window repair. It no longer earns the best coupled-error reward.
+
+A four-batch replay on an in-memory copy of the last checkpoint exercised all four independent F₇ seeds. It generated 2,044 mutations from those starts, ran 32 repair windows including four on the imported formulas and left 24 distinct finalists. The [scaled replay](../../src/LiveScaledRevisit.cs) tried 16 reopenings each at q = 4 and q = 8. Neither kernel sampling nor the targeted fibre solver cleared a complete saved bundle in those trials. The planted fibre and nonlinear controls pass. Clearing individual obstructions remains a weaker test than a successful lift.
+
+The [live schedule](../../docs/rank-search.md) starts walks and defects at 35% and 27% of charged time, with polishing and variable projection at 12% each. These are starting allocations. All ten saved numerical leaders fit a heuristic based on the 33 + 9 + 5 weight pattern. Alternate donors and random starts now receive a quarter of the constrained and variable-projection samples. The classifier does not establish uniqueness.
+
+F₇ completions already included fresh neighbors in the previous code. The new cap of one completion visit per four prevents offers from taking every rank-48 batch. Matched triplets compare 64, 128 and 256 steps between wide probes. Small replay controls verified the same launch randomness across checkpoint reloads. None of the isolated cadence controls reached rank 47. The short controls cannot establish that the new schedule improves the long-run discovery rate.
+
+Run the following checks from the repository root after building. The first uses the committed archives. The optional last check reads a local copy of the two-hour checkpoint in memory and leaves its databases closed.
+
+```powershell
+dotnet run -c Release --project tools/ChecksDefect -- --field
+dotnet build -c Release tools/ChecksWalk
+Copy-Item bin/Release/net10.0/matrix_discovery.dll tools/ChecksWalk/bin/Release/net10.0
+dotnet run -c Release --project tools/ChecksWalk -- --cadence
+Copy-Item bin/Release/net10.0/matrix_discovery.dll tmp/R9Defect/checks/bin/Release/net10.0
+dotnet run -c Release --project tools/ChecksDefect -- --resume-field results/live-20261226-field-2h/checkpoint.json
+```
 
 ## Research workflow
 

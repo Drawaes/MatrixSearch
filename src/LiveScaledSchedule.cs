@@ -70,8 +70,19 @@ internal static unsafe partial class RankGpu
 
         internal static Elite SelectParent(Lane lane,long turn,int q)
         {
-            // Three of four trials go to the highest surviving precision.
-            // Rotate through that group and still revisit count leaders.
+            // On one turn in four, compare the number of surviving
+            // contradictions before using raw precision to break ties.
+            if(turn%4==0 && lane.Failed.Count!=0){
+                var bank=lane.Depths.Concat(lane.Deleted).Where(e=>e.Modulus<=q);
+                var ranked=bank.OrderByDescending(e=>e.Modulus)
+                    .ThenBy(e=>WitnessCost(e,lane,q)).ThenBy(e=>e.Precision);
+                if(ranked.FirstOrDefault() is {} chosen){
+                    lane.WitnessSelections++;
+                    return chosen;
+                }
+            }
+            // Other trials rotate through the highest surviving precision.
+            // Every fourth trial still revisits the count leaders.
             int start=lane.Depths.FindIndex(e=>e.Modulus<=q);
             if(start<0 || turn%4==3)
                 return lane.Deleted[(int)((start<0?turn:turn/4)%lane.Deleted.Count)];

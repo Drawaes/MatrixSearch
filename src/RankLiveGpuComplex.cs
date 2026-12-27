@@ -33,6 +33,7 @@ internal static unsafe partial class RankGpu
             // are immutable, but collection can replace leaders during seeding.
             int first=slot*Caps.Length;
             var leaders=Leaders.AsSpan(first,Caps.Length).ToArray();
+            var alternate=Alternate.ToArray();
             var streams=GpuCapBest.AsSpan(first,Caps.Length).ToArray();
             var continuation=wide?WideFits[slot]??ComplexBest[slot]:ComplexBest[slot];
             double continuationNorm=continuation==null?double.PositiveInfinity:CombinedNorm(continuation);
@@ -48,9 +49,10 @@ internal static unsafe partial class RankGpu
                     int index=Array.IndexOf(Caps,wide?4096:cap);
                     var stream=wide?continuation:streams[index]??(continuationNorm<=cap?continuation:null);
                     // Rotate within each tier, so every cap gets continuations.
-                    bool useStream=!tier && sample%3==0 && stream!=null &&
+                    bool diversify=slot==0 && sample%4==3;
+                    bool useStream=!diversify && !tier && sample%3==0 && stream!=null &&
                         (!real || stream.Imaginary==null || !stream.Imaginary.AsSpan().ContainsAnyExcept(0d));
-                    var parent=useStream?null:leaders[index]??(parents.Length==0?null:parents[i%parents.Length]);
+                    var parent=diversify?alternate[index]:useStream?null:leaders[index]??(parents.Length==0?null:parents[i%parents.Length]);
                     donors[i]=parent;
                     var source=useStream?stream!.Real:parent?.Factors;
                     if(source==null){

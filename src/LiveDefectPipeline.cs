@@ -12,6 +12,7 @@ internal static unsafe partial class RankGpu
             internal readonly Population Bank = new(source.P, source.Rank)
             {
                 Steps = source.Steps,
+                Starts = source.Starts,
                 Transitions = source.Transitions,
                 Scouts = source.Scouts,
                 Partial = source.Partial,
@@ -337,6 +338,10 @@ internal static unsafe partial class RankGpu
         private static void Credit(Population s, Population delta)
         {
             s.Seeds += delta.Seeds;
+            s.GaugeDuplicates += delta.GaugeDuplicates;
+            s.RepeatedSupports += delta.RepeatedSupports;
+            s.IndependentTrials += delta.IndependentTrials;
+            s.IndependentWindows += delta.IndependentWindows;
             s.Checks += delta.Checks;
             s.Recodes += delta.Recodes;
             s.JointTrials += delta.JointTrials;
@@ -358,6 +363,11 @@ internal static unsafe partial class RankGpu
             s.Recombined += delta.Recombined;
             s.CrossMixes += delta.CrossMixes;
             s.Canceled += delta.Canceled;
+            s.Witnesses += delta.Witnesses;
+            s.NonlinearTrials += delta.NonlinearTrials;
+            s.WitnessCleared += delta.WitnessCleared;
+            s.NonlinearGains += delta.NonlinearGains;
+            s.NonlinearEscapes += delta.NonlinearEscapes;
             s.WindowTrials += delta.WindowTrials;
             s.WindowBridges += delta.WindowBridges;
             s.WindowPasses += delta.WindowPasses;

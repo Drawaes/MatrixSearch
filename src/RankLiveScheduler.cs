@@ -25,14 +25,20 @@ internal static unsafe partial class RankGpu
     {
         private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex","scaled"];
         public LiveScaled Scaled {get;set;}=new();
+        // Keep a second donor at each cap outside the known Lab weight
+        // profile. This is a scheduling heuristic, never a rejection test.
+        public Candidate?[] Alternate {get;set;}=new Candidate?[Caps.Length];
+        public bool CoupledBaseline {get;set;}
+        public long LabRecords {get;set;}
+        public long AlternateRecords {get;set;}
         public LiveAllocation Allocation {get;set;}=new();
         private static readonly int[] Caps=[..NormLimits,4096];
         public int? ScheduleRound {get;set;}
         public double[] Device {get;set;}=new double[14];
         public double[] Wall {get;set;}=new double[7];
         public long[] Batches {get;set;}=new long[14];
-        public long[] Repairs {get;set;}=new long[3];
-        public int[] RepairBest {get;set;}=[4097,4097,4097];
+        public long[] Repairs {get;set=>field=UpgradeRepairs(value);}=new long[4];
+        public int[] RepairBest {get;set=>field=value.Length==3?[..value,4097]:value;}=[4097,4097,4097,4097];
         public long RepairRequests {get;set;}
         public long Mod4Obstructed {get;set;}
         public int[] LaneAges {get;set;}=new int[10];
@@ -47,7 +53,9 @@ internal static unsafe partial class RankGpu
 
         private double Spent(int i)=>Device[2*i]+Device[2*i+1];
         private object ScheduleSummary()=>new{
-            ScheduleRound,scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
+            ScheduleRound,LabRecords,AlternateRecords,
+            alternateErrors=Alternate.Select(c=>c==null?(double?)null:Math.Sqrt(c.Loss)/8),
+            scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
             engines=Engines.Select((name,i)=>new{
                 name,targetPercent=Allocation.Targets[i],kernelMs=Spent(i),wallMs=Wall[i],
                 actualPercent=100*Spent(i)/Math.Max(1e-9,Device.Sum()),
@@ -75,10 +83,15 @@ internal static unsafe partial class RankGpu
                 Wall=[..Wall,..new double[7-n]];
                 Allocation=new();
             }
+            if(!CoupledBaseline){
+                // The older minimum included split deletion residuals.
+                Array.Fill(Allocation.Nontrivial,4097);
+                foreach(var pool in Defect.Pools)Allocation.Measure(pool);
+                CoupledBaseline=true;
+            }
             if(Allocation.FirstRound==null){
                 Allocation.FirstRound=round;
                 if(RepairBest[2]!=0)RepairBest[2]=4097;
-                foreach(var pool in Defect.Pools)Allocation.Measure(pool);
             }
             if(ScheduleRound==null){
                 ScheduleRound=round;
@@ -94,6 +107,16 @@ internal static unsafe partial class RankGpu
             for(int slot=0;slot<2;slot++)Remember(slot,population[slot]);
         }
 
+        internal static bool LabProfile(Candidate c,double norm)
+        {
+            if(c.Rank!=47 || norm<50 || norm*Math.Sqrt(c.Loss)/8<3.5)return false;
+            Span<double> weights=stackalloc double[47];
+            for(int i=0;i<47;i++)weights[i]=LiveFamily.Weight(c.Factors,i*Width);
+            weights.Sort();
+            return weights[0]>=1.8 && weights[2]<=2.3 && weights[3]>=2.7 && weights[4]<=3.1 &&
+                weights[5]>1.5*weights[4] && weights[14]>1.2*weights[13];
+        }
+
         private double Remember(int slot,IEnumerable<Candidate> fresh,int engine=-1){
             double improvement=0;
             Candidate? winner=null;
@@ -101,12 +124,18 @@ internal static unsafe partial class RankGpu
                 double ratio=NormRatio(c.Factors);
                 if(!double.IsFinite(c.Loss)||!(ratio<=4096))continue;
                 Portfolios[slot].RememberPoint(c);
+                bool lab=slot==0 && LabProfile(c,ratio);
                 for(int i=0;i<Caps.Length;i++){
                     int k=Caps.Length*slot+i;
+                    if(slot==0 && !lab && ratio<=Caps[i] && c.Loss<(Alternate[i]?.Loss??double.MaxValue)){
+                        Alternate[i]=c;
+                        AlternateRecords++;
+                    }
                     if(ratio<=Caps[i] && c.Loss<(Leaders[k]?.Loss??double.MaxValue)){
                         if(Leaders[k] is {} old && old.Loss>0){
                             double gain=1-c.Loss/old.Loss;
                             if(engine>=0 && gain>=1e-6)Allocation.TierRecords[engine]++;
+                            if(lab){LabRecords++;gain*=.1;}
                             if(gain>improvement){improvement=gain;winner=c;}
                         }
                         Leaders[k]=c;
@@ -121,7 +150,7 @@ internal static unsafe partial class RankGpu
 
         private int Engine(int? solved)=>Allocation.Next(solved==47);
 
-        private static int Prime(long step)=>(step%4) switch {0=>3,1=>5,2=>101,_=>7};
+        private static int Prime(long step)=>(step%5) switch {0=>3,1=>5,3=>101,_=>7};
         private static int ProposalSeed(int campaignSeed,int slot,long projection)=>
             unchecked(campaignSeed+slot*1000000007+(int)projection*1640531527)&int.MaxValue;
 
@@ -143,7 +172,8 @@ internal static unsafe partial class RankGpu
         }
 
         private Candidate[] Parents(int slot,Candidate[] population)=>
-            Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>()
+            (slot==0?Alternate.OfType<Candidate>():Enumerable.Empty<Candidate>())
+                .Concat(Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>())
                 .Concat(Portfolios[slot].Champions.OfType<Candidate>()).Concat(Recent[slot]).Concat(new[]{ExploreParents[slot],Released[slot]}.OfType<Candidate>())
                 .Concat(population.Where(c=>NormRatio(c.Factors)<=4096).Take(4))
                 .DistinctBy(c=>Fingerprint(c.Factors)).ToArray();

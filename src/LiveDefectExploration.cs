@@ -28,7 +28,8 @@ internal static unsafe partial class RankGpu
             private readonly Dictionary<Structure, int> occupancy = [];
             private readonly Complement[] pairs;
             private readonly Choice?[] choices;
-            private readonly Entry[] twoErrors;
+            private readonly Entry[] windowParents;
+            private readonly Entry? independent;
             private readonly int windowStart;
             private readonly bool[] windows;
             private readonly WindowStats[] repairs;
@@ -41,11 +42,13 @@ internal static unsafe partial class RankGpu
                 step = s.Steps;
                 partial = s.Partial;
                 this.start = start;
-                twoErrors = prime is 3 or 5 or 7 && s.Rank == 47
-                    ? s.Archive.Where(e => e.Errors == 2 && !e.Trap).ToArray() : [];
+                windowParents = prime is 3 or 5 or 7 && s.Rank == 47
+                    ? s.Archive.Where(e => e.Errors is >= 2 and <= 6 && !e.Trap).ToArray() : [];
+                if (s.Starts.Length > 0) independent = s.Starts[step % s.Starts.Length];
                 int available = Math.Max(0, count - start);
                 windowStart = PairLimit + 3 * ((available + Group - 1) / Group) + 2;
-                int slots = twoErrors.Length == 0 ? 0 : (available + 1023) / 1024;
+                int slots = (available + 1023) / 1024;
+                if (windowParents.Length == 0) slots = independent == null ? 0 : Math.Min(1, slots);
                 choices = new Choice?[windowStart + slots];
                 windows = new bool[slots];
                 repairs = new WindowStats[slots];
@@ -85,7 +88,7 @@ internal static unsafe partial class RankGpu
                 if (local < PairLimit) return local;
                 local -= PairLimit;
                 if (local is 3 or 4) return windowStart - 5 + local;
-                if (windows.Length != 0 && local % 1024 == 5) return windowStart + local / 1024;
+                if (local % 1024 == 5 && local / 1024 < windows.Length) return windowStart + local / 1024;
                 int lane = local % Group;
                 return lane < 3 ? PairLimit + 3 * (local / Group) + lane : -1;
             }
@@ -97,8 +100,9 @@ internal static unsafe partial class RankGpu
                 if (slot >= windowStart)
                 {
                     int k = slot - windowStart;
-                    bool resume = partial != null && ((step + k) & 3) == 1;
-                    var parent = resume ? partial!.State : twoErrors[rng.Next(twoErrors.Length)];
+                    bool external = k == 0 && independent != null;
+                    bool resume = !external && partial != null && ((step + k) & 3) == 1;
+                    var parent = external ? independent! : resume ? partial!.State : windowParents[rng.Next(windowParents.Length)];
                     int[] locked = resume ? partial!.Locked : [];
                     windows[k] = true;
                     if (!RepairWindow(parent, prime, dst, rng, out var residual, out repairs[k], locked)) return false;
@@ -226,6 +230,7 @@ internal static unsafe partial class RankGpu
 
                 var candidates = new List<Choice>();
                 s.WindowTrials += windows.AsSpan().Count(true);
+                if (independent != null && windows.Length > 0 && windows[0]) s.IndependentWindows++;
                 if (now - s.Partial?.Born >= Lifetime) s.Partial = null;
                 foreach (var repair in repairs)
                 {

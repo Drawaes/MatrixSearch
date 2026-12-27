@@ -86,8 +86,34 @@ internal static unsafe partial class RankGpu
         RequireScaled(r[0]==r[1],"witness parity unchanged");
     }
 
+    private static void CheckWitnessSelection()
+    {
+        // Products with weights (2,2,1) have zero binary derivative.
+        var x=SchoolScaled(4);
+        for(int t=0;t<x.Length;t+=48)
+            for(int j=0;j<48;j++)x[t+j]=j<32?2*x[t+j]:x[t+j]/4;
+        x[15]=2;
+        var y=x.ToArray();
+        y[15]=0;
+        y[13]=y[14]=2;
+        var blocked=new LiveScaled.Elite(Array.ConvertAll(x,v=>(byte)v),1,0,4);
+        var open=new LiveScaled.Elite(Array.ConvertAll(y,v=>(byte)v),2,0,4){Precision=2};
+        var failure=new LiveScaled.Obstruction(4,blocked.Data,[15*256]);
+        var lane=new LiveScaled.Lane{Depths=[blocked,open],Failed=[failure]};
+        for(int a=0;a<3;a++){
+            var repair=LiveScaled.FiberRepair(failure,4,a,new Random(123));
+            if(a==0)RequireScaled(repair!=null,"missing planted fibre direction");
+            if(repair!=null)RequireScaled(LiveScaled.Residual(repair,4,8)[15*256]==0 &&
+                LiveScaled.Residual(repair,4,4).All(v=>v==0),"invalid fibre repair");
+        }
+        RequireScaled(LiveScaled.VerifyObstruction(failure,4) && LiveScaled.WitnessCost(blocked,lane,4)==1 &&
+            LiveScaled.WitnessCost(open,lane,4)==0 && LiveScaled.SelectParent(lane,0,4)==open,
+            "active witness should outweigh a one-error advantage");
+    }
+
     private static void CheckPrecision()
     {
+        CheckWitnessSelection();
         const int q=8,n=64*48;
         var diverse=new LiveScaled.Lane();
         LiveScaled.Elite MakeElite(int factor,int other=-1)

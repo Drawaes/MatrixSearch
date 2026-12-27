@@ -151,7 +151,7 @@ internal static unsafe partial class RankGpu
         private static int Tighten(Span<byte> factors, Span<int> support, int n, ReadOnlySpan<int> required, int p)
         {
             var inverse = InverseFor(p);
-            Span<int> votes = stackalloc int[16 * 5];
+            Span<int> votes = stackalloc int[16 * p];
             Span<int> filled = stackalloc int[16];
             for (int step = 0; step < 4 && n > 0; step++)
             {
@@ -177,7 +177,7 @@ internal static unsafe partial class RankGpu
                         if (i < 0) { filled[j] = -1; continue; }
                         if (filled[j] < 0) continue;
                         int d = (item & 255) * inverse[v] % p;
-                        int at = j * 5;
+                        int at = j * p;
                         int count = ++votes[at + d];
                         if (count > votes[at + votes[at]]) votes[at] = d;
                         d = votes[at];

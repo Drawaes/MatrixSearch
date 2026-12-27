@@ -69,7 +69,7 @@ internal static unsafe partial class RankGpu
             DefectSent, DefectPending = ToDefect.Count, EarlyVerified, EarlyDefect, BasisMoves, SquareCaptures, SquareAccepted,
             BandBatches, BandBlocked, BandResident, BandBudget, Recorded,
             ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource, DivertedSquares,
-            Reduction, DepthBatches, LastSteps, LastLimit, LastDescent, DistinctReturns,
+            MatchedBatches, ProbeRates, PreferredPeriod, Reduction, DepthBatches, LastSteps, LastLimit, LastDescent, DistinctReturns,
             ChartStarts, LaurentStarts, CompletionStarts, Offered, OfferedPending = Offers.Count,
             Routes = Routes.Select((route, i) => new
             {
@@ -114,6 +114,8 @@ internal static unsafe partial class RankGpu
                 terms.Sort();
                 return Convert.ToBase64String(MemoryMarshal.AsBytes(terms));
             }
+            if (p is 3 or 5 or 7)
+                return Convert.ToBase64String(LiveDefect.CanonicalProducts(MemoryMarshal.AsBytes(data).ToArray(), p));
             var keys = new string[n];
             for (int i = 0; i < n; i++)
                 keys[i] = Convert.ToBase64String(MemoryMarshal.AsBytes(data.Slice(i * Width, Width)));
@@ -239,11 +241,13 @@ internal static unsafe partial class RankGpu
             }
             var low = fresh.OrderBy(x => x.Data.Length).ThenByDescending(x => x.Changed).First();
             var far = fresh.MaxBy(x => x.Changed)!;
-            if (p == 0) ProbeShadow(Unpack(low), den, new Random(unchecked((int)Segments)));
+            if (p == 0 && Routes[route].Rank != 48) ProbeShadow(Unpack(low), den, new Random(unchecked((int)Segments)));
             if (p != 2)
             {
                 guided = target != null;
-                Pools[route] = [.. new[] { target ?? low, low, far }.Distinct()];
+                var retained = new[] { target ?? low, low, far }.Distinct();
+                if (Routes[route].Rank == 49) retained = retained.Where(x => x.Data.Length <= 49 * Width);
+                Pools[route] = [.. retained];
                 return target ?? low;
             }
 
@@ -324,8 +328,15 @@ internal static unsafe partial class RankGpu
             var (route, visit, diverse, diverted) = NextRoute();
             var (p, rank) = Routes[route];
             int den = p == 0 && rank == 48 ? 16 : 1;
+            bool matched = p == 7 && rank == 48 && visit % 4 == 1;
+            if (matched)
+            {
+                if (MatchedBatches % 3 == 0) MatchSeed = seed;
+                seed = MatchSeed;
+            }
             var random = new Random(seed);
             var pool = Pools[route];
+            if (p != 2 && rank == 49) pool.RemoveAll(x => x.Data.Length > 49 * Width);
             if (p == 2) InitializeGraph();
             int source = -1;
             int[]? representative = null;
@@ -335,7 +346,7 @@ internal static unsafe partial class RankGpu
             int depth = (visit % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
             SquarePlan plan = default;
             string origin;
-            var offer = diverse ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
+            var offer = diverse || p == 7 && visit % 4 != 0 ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
                 rank == 48 && x.Factors.Length == 47 * Width));
             if (offer != null)
             {
@@ -376,7 +387,7 @@ internal static unsafe partial class RankGpu
                 origin = BlockName(blocks![0]);
                 random = new Random(seed);
             }
-            else if (visit % 3 != 0 && pool.Count > 0)
+            else if (!matched && visit % 3 != 0 && pool.Count > 0)
             {
                 origin = p == 2 ? "BinaryPool" : $"P{p}Pool{rank}";
                 int size = pool[(int)((visit - visit / 3 - 1) % pool.Count)].Data.Length;
@@ -399,6 +410,11 @@ internal static unsafe partial class RankGpu
                 origin = p == 2 ? "Binary47" : $"P{p}Fresh{rank}";
                 long pass = visit / 3;
                 if (p is 3 or 5 or 7 && rank == 48) pass *= 2;
+                if (matched)
+                {
+                    pass = 2 * (MatchedBatches / 3);
+                    depth = (MatchedBatches / 3 % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
+                }
                 seeds = Fresh(p, rank, count, pass, random);
             }
             bool independent = starts != null || blocks != null;
@@ -417,7 +433,10 @@ internal static unsafe partial class RankGpu
             if (starts != null) limit = plan.Ceiling;
             else if (blocks != null) limit = blocks[0].Rows == 2 ? 54 : 56;
             else if (band) limit = 51;
-            int oddFlags = p == 7 ? SevenBasis | Wide64 : 0;
+            int period = matched ? Periods[(MatchedBatches + MatchedBatches / 3) % 3] : PreferredPeriod;
+            int oddFlags = p == 7 ? SevenBasis | (period switch { 64 => Wide64, 128 => Wide128, _ => Wide256 }) : 0;
+            var probe = matched ? ProbeRates[period] : null;
+            var returns = matched ? seeds.Select(f => Key(Pack(f), 7)).ToHashSet() : null;
             int flags = ProfileFlag | oddFlags | (band ? BandFlag : 0) | (plan.Delay ? DelayFlag : 0);
             if (!Sources.TryGetValue(origin, out var profile)) Sources[origin] = profile = new SourceStats();
             var journal = new Journal(this, seed, route, source, count, den, limit, descent, band, seeds,
@@ -432,7 +451,7 @@ internal static unsafe partial class RankGpu
                 Verify(seeds[i], p, den);
                 Pack(seeds[i]).CopyTo(initial, i * n * Width);
             }
-            if (p == 0)
+            if (p == 0 && rank != 48)
             {
                 var shadow = new Random(seed);
                 if (ShadowParents.TryDequeue(out int[]? parent))
@@ -548,6 +567,7 @@ internal static unsafe partial class RankGpu
                         var bytes = output.AsSpan((32 + i) * 64 * Width, stats[id].Rank * Width);
                         int prior = Hits.Count;
                         Inspect(bytes, p, den, source, observed: observed, journal: journal);
+                        if (probe != null && returns!.Add(Key(bytes, p))) probe.Endpoints++;
                         int elapsed = events[34 + rows + id];
                         if (Hits.Count > prior && elapsed > 0)
                             journal.Save("endpoint", id, elapsed, MemoryMarshal.AsBytes(bytes).ToArray());
@@ -573,6 +593,16 @@ internal static unsafe partial class RankGpu
                     }
                     if (segment + 1 == segments)
                     {
+                        if (probe != null)
+                            for (int slot = 0; slot < 32; slot++)
+                            {
+                                int id = index[slot + 1];
+                                if (id < 0 || stats[id].Rank != 48) continue;
+                                var sample = output.AsSpan(slot * 64 * Width, 48 * Width);
+                                if (!returns!.Add(Key(sample, 7))) continue;
+                                Verify(Expand(sample), 7, 1);
+                                probe.Parents++;
+                            }
                         // Retain one full-length continuation, preferring a
                         // lane that did not take any reinforcement branches.
                         // Independent lanes never branch. Prefer a chain witness
@@ -610,6 +640,13 @@ internal static unsafe partial class RankGpu
                 if (band) BandBatches++;
                 if (p == 2) ObserveParents(source, continuations, observed, journal);
                 if (offer != null) Offers.Remove(offer);
+                if (probe != null)
+                {
+                    probe.Batches++;
+                    probe.KernelMs += KernelMs - priorMs;
+                    MatchedBatches++;
+                    ChooseProbe();
+                }
                 profile.Complete(minima, limit, KernelMs - priorMs, n, journal.NovelDescents);
                 if (diverted) DivertedSquares++;
                 profile.DefectSent += DefectSent - priorSent;

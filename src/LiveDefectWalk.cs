@@ -129,7 +129,7 @@ internal static unsafe partial class RankGpu
 
         // Keep the scalar in C after making A and B monic. Sorting removes
         // dependence on slot order and preserves term multiplicities.
-        private static byte[] CanonicalProducts(byte[] factors, int p)
+        internal static byte[] CanonicalProducts(byte[] factors, int p)
         {
             var f = (byte[])factors.Clone();
             int[] inv = InverseFor(p);

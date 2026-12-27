@@ -6,7 +6,7 @@ internal static unsafe partial class RankGpu
     {
         // A window frees a whole leg of each of 16 distinct products.
         // Each tensor equation sees at most one coefficient per product.
-        // Four bits suffice for either field, including zero.
+        // Four bits suffice for all three fields, including zero.
         private const int WindowSize = 16;
 
         private static int WindowLeg(ReadOnlySpan<byte> f, int id, ulong used, bool open, Random rng)
@@ -43,7 +43,7 @@ internal static unsafe partial class RankGpu
             stats.Resumed = !locked.IsEmpty;
             Span<byte> initial = stackalloc byte[parent.Factors.Length];
             parent.Factors.CopyTo(initial);
-            Span<int> support = stackalloc int[SupportLimit + 2 * 256];
+            Span<int> support = stackalloc int[Math.Max(SupportLimit, parent.Errors) + 2 * 256];
             parent.Support.CopyTo(support);
             int n = parent.Support.Length;
             Span<int> required = stackalloc int[locked.Length + 2];

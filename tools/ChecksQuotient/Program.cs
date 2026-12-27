@@ -179,7 +179,7 @@ internal static unsafe partial class RankGpu
             count[k]++;
             budget.Charge(k,durations[k],durations[k]*1.3,k==2?.5:0);
         }
-        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>23,"reward or starvation");
+        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>12,"reward or starvation");
         Check(Math.Abs(budget.Targets.Sum()-100)<1e-8 && budget.Credit.All(v=>Math.Abs(v)<300),"allocation deficit");
         var resume=JsonSerializer.Deserialize<LiveAllocation>(JsonSerializer.SerializeToUtf8Bytes(budget))!;
         Check(budget.Next(false)==resume.Next(false),"allocation resume");

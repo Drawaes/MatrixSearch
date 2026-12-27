@@ -49,7 +49,7 @@ internal static unsafe partial class RankGpu
         public int[] Step(int rank, int p, int seed)
         {
             if (rank is not (46 or 47)) throw new ArgumentOutOfRangeException(nameof(rank));
-            if (p is not (5 or 101)) throw new ArgumentOutOfRangeException(nameof(p));
+            if (p is not (5 or 7 or 101)) throw new ArgumentOutOfRangeException(nameof(p));
             long start = Stopwatch.GetTimestamp();
             if (!Lanes.Any(s => s.Rank == rank && s.P == p))
                 foreach (string name in Actions) Lanes.Add(new() { Rank = rank, P = p, Name = name });

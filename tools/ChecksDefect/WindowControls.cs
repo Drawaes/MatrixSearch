@@ -20,6 +20,23 @@ internal static unsafe partial class RankGpu
                 var rng = new Random(133 + p);
                 var output = new byte[reference.Length];
                 ConflictControls(reference, p);
+                if (p == 7)
+                {
+                    var coupled = (byte[])reference.Clone();
+                    coupled[15] = coupled[16+10] = 1;
+                    var start = Inspect(coupled, 3, [], p);
+                    var repair = Nonlinear(new Population(7,64), start, new Random(111));
+                    Require(repair is { Errors: 0 } && FieldResidual(Expand(repair.Factors),7).All(x => x == 0),
+                        "nonlinear planted repair");
+                }
+                // Coordinate 15, delta 6 used to overrun the F5 vote table.
+                var trial = (byte[])reference.Clone();
+                trial[15] = 1;
+                var spill = new int[SupportLimit+256];
+                var errors = Inspect(trial, 1, [], p);
+                errors.Support.CopyTo(spill, 0);
+                Require(Tighten(trial, spill, 1, [], p) == 0 && trial.SequenceEqual(reference),
+                    "last-fibre tightening");
                 for (int axis = 0; axis < 3; axis++)
                 {
                     int[] legs = Enumerable.Range(0, WindowSize).Select(h => h * Width + 16 * axis).ToArray();

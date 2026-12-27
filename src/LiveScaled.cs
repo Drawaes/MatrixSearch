@@ -68,6 +68,12 @@ internal static unsafe partial class RankGpu
             public long CoupledReadbacks {get;set;}
             public long CoupledDeviceGains {get;set;}
             public int SeedImports {get;set;}
+            public long WitnessSelections {get;set;}
+            public long DeepTrials {get;set;}
+            public long DeepCleared {get;set;}
+            public long FiberCleared {get;set;}
+            public long DeepFiberCleared {get;set;}
+            public long DeepRelifts {get;set;}
             public int ReopenImports {get;set;}
             public int ReopenHits {get;set;}
             public int ReopenBest {get;set;}=4097;
@@ -87,6 +93,7 @@ internal static unsafe partial class RankGpu
             retained=l.Deleted.Count,retainedBest=l.Deleted.Count==0?(int?)null:l.Deleted[0].Errors,
             pending=l.Pending.Count,l.Reused,l.Admissions,l.Coordinated,l.DigitRepairs,l.Obstructions,
             l.CoupledAttempts,l.CoupledTemplates,l.CoupledGains,l.CoupledReadbacks,l.CoupledDeviceGains,
+            l.WitnessSelections,l.DeepTrials,l.DeepCleared,l.FiberCleared,l.DeepFiberCleared,l.DeepRelifts,
             l.ReopenImports,l.ReopenHits,reopenBest=l.ReopenBest==4097?(int?)null:l.ReopenBest,
             l.SeedImports,l.SeedWindows,seedBest=l.SeedBest==4097?(int?)null:l.SeedBest,
             l.Branches,l.HighestModulus,l.Turns,l.Templates,l.Replayed,l.SquareStarts,

@@ -150,10 +150,51 @@ internal static unsafe partial class RankGpu
             }
         }
 
+        private static void MatchedControl()
+        {
+            var state = new LiveWalk();
+            var start = FieldPoint(ExpansionControl.Value, 16, 7, out _)!;
+            Require(state.Offer(7, start), "completion offer");
+            var flags = new HashSet<int>();
+            uint[]? draws = null;
+            for (int i = 0; i < 3; i++)
+            {
+                state.Batches = Array.IndexOf(Schedule, 6);
+                state.Visits[6] = 4*i + 1;
+                state.Batch(712 + i, 32);
+                Require(state.LastSource == "P7Fresh48" && state.Offers.Count > 0, "fresh F7 starved");
+                var sample = state.Transitions.Last(x => x.Kind == "sample");
+                var random = sample.Frames.Select(x => x.Random).ToArray();
+                draws ??= random;
+                Require(draws.SequenceEqual(random) && sample.Seed == 712, "unmatched F7 starts");
+                flags.Add(sample.OddFlags);
+                Replay(sample);
+                state = JsonSerializer.Deserialize<LiveWalk>(JsonSerializer.Serialize(state))!;
+            }
+            Require(flags.SetEquals(new[] { SevenBasis|Wide64, SevenBasis|Wide128, SevenBasis|Wide256 }) &&
+                state.ProbeRates.Values.All(r => r.Batches == 1 && r.KernelMs > 0), "F7 periods");
+            state.Visits[6] = 12;
+            state.Batches = Array.IndexOf(Schedule, 6);
+            state.Batch(800, 32);
+            Require(state.LastSource == "F7Completion" && state.ChartStarts > 0, "completion turn");
+            state.Pools[9] = [new(new byte[55 * Width], 0, null)];
+            state.Batches = Array.IndexOf(Schedule, 9);
+            state.Visits[9] = 1;
+            state.Batch(801, 32);
+            Require(state.LastSource == "P7Fresh49" && state.Pools[9].All(p => p.Data.Length <= 49 * Width),
+                "invalid restart rank");
+            state.MatchedBatches = 9;
+            state.ProbeRates[256].Endpoints++;
+            state.ChooseProbe();
+            Require(state.PreferredPeriod == 256, "verified endpoint priority");
+            Console.WriteLine("Matched F7 probe restart, replay, offers and pool bounds passed.");
+        }
+
         public static void Cadence()
         {
             CaptureControl();
             BridgeControl();
+            MatchedControl();
             const int count = 4097;
             int[] f = FieldPoint(ExpansionControl.Value, 16, 7, out _)!;
             var run = new CaptureRun(count);

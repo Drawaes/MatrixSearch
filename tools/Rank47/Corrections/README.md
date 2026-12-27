@@ -194,7 +194,7 @@ At each nonzero t the solver alternates 256 × 47 mode systems with 16 right han
 
 ### Field controls
 
-The optional [CUDA mode solver](../../../native/field.cu) batches randomized restarts of each inconsistent linear subproblem. It varies the order, frozen fraction and initial perturbation. [The host](batch.py) replays shortlisted deltas and the searches replay the full tensor. A restart is one proposed mode update. Many share the same starting formula. The CPU solvers work without CUDA. For GPU checks, build `matrix_field.dll` with the command in the repository's `build.cmd` and keep it in `bin/Release/net10.0`. Run from the repository root with NumPy.
+The optional [CUDA mode solver](../../../native/field.cu) batches randomized restarts of each inconsistent linear subproblem. Even-numbered restarts use coordinate voting with random order, frozen fraction and occasional perturbations. Odd-numbered restarts first solve a random minor of up to 47 rows and 47 columns by modular Gauss–Jordan elimination. All right-hand sides use the same sampled rows and columns. Wider orbit systems rotate the active columns. Free coefficients start at zero and every update is scored on the whole system, including equations omitted from the minor. The subsequent voting passes can make further strict improvements. [The host](batch.py) replays shortlisted deltas and the searches replay the full tensor. A restart is one proposed mode update. Many share the same starting formula. The CPU solvers work without CUDA. For GPU checks, build `matrix_field.dll` with the command in the repository's `build.cmd` and keep it in `bin/Release/net10.0`. Run from the repository root with NumPy.
 
 ```powershell
 python tools/Rank47/Corrections/batch.py

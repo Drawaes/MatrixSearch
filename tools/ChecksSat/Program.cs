@@ -57,7 +57,7 @@ if (args is ["portfolio", string portfolioPath, string limit, string repeats])
 }
 if (args is ["parallel"])
 {
-    var tasks = new[] { 2, 3, 5 }.Select(p => Task.Run(() =>
+    var tasks = new[] { 2, 3, 5, 7 }.Select(p => Task.Run(() =>
     {
         using var solver = new LiveSatClient();
         int[] x = p == 2 ? RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47) : Sparse(p);
@@ -81,7 +81,7 @@ if (args is ["parallel"])
         Console.WriteLine($"Concurrent F{p} requests passed, distinct variants={seen.Count}");
         return pid;
     })).ToArray();
-    Require(Task.WhenAll(tasks).GetAwaiter().GetResult().Distinct().Count() == 3, "Shared worker");
+    Require(Task.WhenAll(tasks).GetAwaiter().GetResult().Distinct().Count() == tasks.Length, "Shared worker");
     return;
 }
 if (args is ["binary", string path, string milliseconds])
@@ -197,7 +197,7 @@ using var segre = JsonDocument.Parse(File.ReadAllText("results/discovery-audit/S
 int[] exchange = segre.RootElement.GetProperty("seeds")[0].Deserialize<int[]>()!;
 Require(RankBinary.Exact(exchange, 4) && !RankBinary.Liftable(exchange, 4, out _, out _), "Segre fixture");
 Check(exchange, 2, 19, 3000);
-foreach (int p in new[] { 3, 5 }) Require(Check(Sparse(p), p, 42, 1500) > 0, "No planted repair");
+foreach (int p in new[] { 3, 5, 7 }) Require(Check(Sparse(p), p, 42, 1500) > 0, "No planted repair");
 Require(Check(Ternary(), 3, 73, 2200) > 0, "Missing basis repair");
 using var data = JsonDocument.Parse(File.ReadAllText("results/discovery-audit/Gpu/confirm/search-5-47-False.json"));
 Check(data.RootElement.GetProperty("parents")[0].Deserialize<int[]>()!, 5, 76, 2200);

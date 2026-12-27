@@ -96,6 +96,7 @@ internal static unsafe partial class RankGpu
                 var path=sample>=6 && sample%4==2?lowPaths[slot*LowTiers+tier]:null;
                 var donor=path??(continuation?higher:current)??current??higher??
                     (parents.Length>0?parents[i%parents.Length]:null);
+                if(slot==0 && sample%4==3)donor=Alternate[tier];
                 batch.Donors[i]=donor;
                 Span<double> x=batch.Lane(i);
                 bool unchanged=sample<2 || (sample==6 && path!=null);

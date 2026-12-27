@@ -11,6 +11,80 @@ __device__ unsigned draw(unsigned &x){
     return x;
 }
 
+// Odd restarts solve a randomized minor before voting. All 16 fibres
+// share its row order and active columns. Wider orbit systems cycle through
+// blocks of 47 variables. Dependent columns stay at zero. A minor can be
+// inconsistent, so always score the resulting point on ALL equations.
+template<int P>
+__device__ void minorSolve(const int *offset,const int *terms,byte *error,byte *point,
+                           int rows,int cols,unsigned seed){
+    constexpr int width=47;
+    __shared__ byte a[width][width+1];
+    __shared__ int row[width], pivot[width], source, inverse;
+    int lane=threadIdx.x, n=min(rows,width), k=min(cols,width);
+    int start=draw(seed)%cols;
+    if(!lane){
+        // Floyd sampling without replacement, including for non-power-of-two sizes.
+        for(int i=0;i<n;i++){
+            int last=rows-n+i, pick=draw(seed)%(last+1);
+            for(int j=0;j<i;j++)if(row[j]==pick){pick=last;break;}
+            row[i]=pick;
+        }
+    }
+    __syncthreads();
+    if(lane<n)a[lane][k]=error[row[lane]];
+    for(int pos=lane;pos<n*k;pos+=blockDim.x){
+        int i=pos/k, j=pos%k, col=(start+j)%cols;
+        int lo=offset[col], hi=offset[col+1];
+        while(lo<hi){
+            int mid=(lo+hi)/2;
+            if((terms[mid]>>8)<row[i])lo=mid+1;else hi=mid;
+        }
+        a[i][j]=lo<offset[col+1] && (terms[lo]>>8)==row[i]?(terms[lo]>>4)&15:0;
+    }
+    __syncthreads();
+    int r=0;
+    for(int j=0;j<k && r<n;j++){
+        if(!lane){
+            int h=r;
+            while(h<n && !a[h][j])h++;
+            source=h;
+            if(h<n){
+                pivot[r]=j;
+                int inv=1;
+                while(inv*a[h][j]%P!=1)inv++;
+                inverse=inv;
+            }
+        }
+        __syncthreads();
+        int h=source;
+        if(h<n && lane>=j && lane<=k){
+            int v=a[h][lane];
+            a[h][lane]=a[r][lane];
+            a[r][lane]=v*inverse%P;
+        }
+        __syncthreads();
+        if(h>=n)continue;
+        if(lane<n && lane!=r){
+            int mult=P-a[lane][j];
+            for(int c=j;c<=k;c++)a[lane][c]=(a[lane][c]+mult*a[r][c])%P;
+        }
+        __syncthreads();
+        r++;
+    }
+    if(lane<r)point[(start+pivot[lane])%cols]=a[lane][k];
+    __syncthreads();
+    // CSC columns can overlap. Complete one before starting the next.
+    for(int i=0;i<r;i++){
+        int col=(start+pivot[i])%cols, step=point[col];
+        if(step)for(int t=offset[col]+lane;t<offset[col+1];t+=blockDim.x){
+            int h=terms[t];
+            error[h>>8]=(error[h>>8]+P*P-step*((h>>4)&15))%P;
+        }
+        __syncthreads();
+    }
+}
+
 template<int P>
 __global__ void votes(const int *offset,const int *terms,const byte *rhs,
                       int rows,int cols,int sides,int passes,unsigned seed,
@@ -28,6 +102,8 @@ __global__ void votes(const int *offset,const int *terms,const byte *rhs,
     for(int j=lane;j<rows;j+=blockDim.x)error[j]=rhs[(id%sides)*rows+j];
     for(int j=lane;j<cols;j+=blockDim.x)point[j]=0;
     __syncthreads();
+    bool solve=(id/sides)&1;
+    if(solve)minorSolve<P>(offset,terms,error,point,rows,cols,order);
     for(int pass=0;pass<passes;pass++){
         for(int k=0;k<cols;k++){
             int j=(start+(reverse?cols-k:k))%cols;
@@ -44,7 +120,7 @@ __global__ void votes(const int *offset,const int *terms,const byte *rhs,
                 int winner=0;
                 // A fraction of first passes perturb one coordinate to
                 // cross a plateau. Later passes only take strict gains.
-                if(!pass && !k && (id/sides)%3==2)winner=1+draw(rng)%(P-1);
+                if(!solve && !pass && !k && (id/sides)%3==2)winner=1+draw(rng)%(P-1);
                 else for(int v=1;v<P;v++)if(hist[v]>hist[winner])winner=v;
                 point[j]=(point[j]+winner)%P;
                 best=winner;

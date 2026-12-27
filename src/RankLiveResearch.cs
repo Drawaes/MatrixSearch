@@ -25,7 +25,7 @@ internal static unsafe partial class RankGpu
         {
             if(modularJob!=null)return;
             workspace??=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(Modular))!;
-            int p=ModularVisits[slot]++%2==0?5:101;
+            int p=(ModularVisits[slot]++%3) switch {0=>5,1=>101,_=>7};
             modularJob=Task.Run(()=>(p,workspace.Step(47-slot,p,seed)));
         }
 

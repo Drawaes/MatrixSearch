@@ -249,6 +249,9 @@ internal static unsafe partial class RankGpu
             }
             RequireScaled(lane.Failed.Count==0 && lane.DeepFailed.Count>0 &&
                 lane.DeepFailed.All(w=>LiveScaled.VerifyObstruction(w,q)),"deep seed witnesses");
+            LiveScaled.RevisitDeep(lane,q,123);
+            RequireScaled(lane.DeepTrials==1 && lane.Pending.All(node=>
+                LiveScaled.Residual(node.X,q,node.Modulus).All(v=>v==0)), "deep witness reopening");
             Console.WriteLine($"q={q} imports={lane.SeedImports} best={lane.SeedBest} " +
                 $"obstructions={lane.Obstructions} retries={lane.Retries} digits={lane.Digits}");
         }

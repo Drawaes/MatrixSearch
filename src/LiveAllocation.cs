@@ -6,8 +6,8 @@ internal static unsafe partial class RankGpu
     private sealed class LiveAllocation : System.Text.Json.Serialization.IJsonOnDeserialized
     {
         private const int ScaledEngine=6,BoostWindows=6;
-        private static readonly double[] Baseline=[18,10,27,10,2,31,2];
-        private static readonly double[] Floors=[7,4,10,3,1,12];
+        private static readonly double[] Baseline=[35,27,12,10,2,12,2];
+        private static readonly double[] Floors=[20,15,6,3,1,6];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
         public long ScaledUntilWindow { get; set; }
@@ -122,7 +122,7 @@ internal static unsafe partial class RankGpu
         public double Measure(LiveDefect.Population pool)
         {
             int i=2*(pool.P switch {3=>0,5=>1,101=>2,7=>3,_=>throw new InvalidDataException()})+47-pool.Rank;
-            int errors=pool.Archive.Where(e=>!e.Trap).Min(e=>(int?)e.Errors)??4097;
+            int errors=pool.Archive.Where(e=>!e.Demoted).Min(e=>(int?)e.Errors)??4097;
             int old=Nontrivial[i];
             Nontrivial[i]=Math.Min(old,errors);
             if (old==4097 || errors>=old) return 0;

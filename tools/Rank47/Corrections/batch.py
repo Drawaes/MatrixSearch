@@ -70,7 +70,14 @@ def controls():
             a = np.eye(n, k, dtype=np.int64)
             b = a @ rng.integers(p, size=(k, sides))
             check(next(shortlist(a, b, p, count, rng))[1] == 0, "Missed planted exact solve")
-        print(f"p={p} sparse and planted GPU mode checks passed")
+        # Dense coupled systems where no coordinate vote need be a descent.
+        a = rng.integers(p, size=(47, 47))
+        b = a @ rng.integers(p, size=(47, 16)) % p
+        x, scores = restarts(a, b, p, 8, rng)
+        check(not scores[1::2].any(), "Gaussian restart missed a consistent square system")
+        check(not ((a @ x[1::2].astype(np.int64).transpose(0, 2, 1)-b) % p).any(),
+              "Gaussian solution failed replay")
+        print(f"p={p} sparse, planted and dense GPU mode checks passed")
 
 
 if __name__ == "__main__":

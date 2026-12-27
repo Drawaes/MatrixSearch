@@ -44,7 +44,7 @@ internal sealed class LiveSatClient : IDisposable
     // One caller owns the pipes until the entire reply has been checked.
     internal int[] Repair(int[] original, int p, int seed, int milliseconds)
     {
-        if (p is not (2 or 3 or 5)) throw new ArgumentOutOfRangeException(nameof(p));
+        if (p is not (2 or 3 or 5 or 7)) throw new ArgumentOutOfRangeException(nameof(p));
         if (milliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(milliseconds));
         if (original.Length != Length || original.Any(v => (uint)v >= p))
             throw new ArgumentException("Expected 2256 canonical residues", nameof(original));

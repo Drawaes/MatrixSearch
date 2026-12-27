@@ -273,6 +273,9 @@ internal static unsafe partial class RankGpu
                 }
                 if(score==0)Enqueue(lane,values,2*q,q);
             }
+            // Deep failures cannot be represented by a modulo-2q CUDA row.
+            if(lane.Pending.Count==0 && lane.DeepFailed.Count!=0 && lane.Turns%32==4)
+                RevisitDeep(lane,q,seed);
             // Spend one digit per visit. Occasionally try the full joint
             // Jacobian on a retained near miss as well.
             if(lane.Pending.Count==0 && lane.Deleted.Count>0 && lane.Turns%8==0){

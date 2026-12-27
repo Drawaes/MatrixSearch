@@ -48,9 +48,9 @@ internal static unsafe partial class RankGpu
         private readonly Dictionary<string,LiveQR.Session>[] sessions=[new(),new()];
         private readonly Task<RefinementResult>?[] refine=new Task<RefinementResult>?[2];
         private readonly Task<Recovery>?[] recovery=new Task<Recovery>?[2];
-        private readonly Task<SatResult>?[] sat=new Task<SatResult>?[3];
+        private readonly Task<SatResult>?[] sat=new Task<SatResult>?[Primes.Length];
         private string directory="";
-        private readonly LiveSatClient[] solvers=[new(),new(),new()];
+        private readonly LiveSatClient[] solvers=Primes.Select(_=>new LiveSatClient()).ToArray();
         public void Dispose(){
             Walk.Graph.Dispose();
             foreach(var solver in solvers)solver.Dispose();
@@ -113,12 +113,13 @@ internal static unsafe partial class RankGpu
         private void InitializeState(Candidate[][] population,int round,string path){
             directory=path;
             InitializeSchedule(population,round);
+            Defect.ImportStarts();
             if(!CatalogSeeded){
                 foreach(string filename in Directory.EnumerateFiles(AuditRoot+"/ModularCatalog","*.json").Order(StringComparer.Ordinal)){
                     using var doc=JsonDocument.Parse(File.ReadAllBytes(filename));
                     var e=doc.RootElement;
                     if(e.ValueKind!=JsonValueKind.Object || !e.TryGetProperty("Blocks",out var blocks) ||
-                        !e.TryGetProperty("P",out var prime) || prime.GetInt32() is not (5 or 101) ||
+                        !e.TryGetProperty("P",out var prime) || prime.GetInt32() is not (5 or 7 or 101) ||
                         e.GetProperty("Rank").GetInt32() is not (46 or 47) || e.GetProperty("Fifth").GetBoolean()) continue;
                     int p=prime.GetInt32();
                     int[] x=blocks.EnumerateArray().SelectMany(b=>b.GetProperty("Factors").Deserialize<int[]>()!
@@ -274,9 +275,10 @@ internal static unsafe partial class RankGpu
             return null;
         }
 
-        private static readonly int[] Primes=[3,5,2];
-        public long[] RepairTies {get;set;}=new long[3];
-        public long[] TrapRepairs {get;set;}=new long[3];
+        private static readonly int[] Primes=[3,5,2,7];
+        public long[] RepairTies {get;set=>field=UpgradeRepairs(value);}=new long[4];
+        public long[] TrapRepairs {get;set=>field=UpgradeRepairs(value);}=new long[4];
+        private static long[] UpgradeRepairs(long[] counts)=>counts.Length==3?[..counts,0]:counts;
 
         public long BinaryVariants {get;set;}
         private void RepairWindow(int seed,int index){
@@ -288,10 +290,12 @@ internal static unsafe partial class RankGpu
                 var pool=Defect.Pools.Single(s=>s.P==prime&&s.Rank==47);
                 var all=pool.Archive.Concat(pool.Pending).OrderBy(e=>e.Errors).ToArray();
                 if(all.Length==0)return;
-                var diverse=all.Where(e=>!e.Trap).Take(12).ToArray();
+                var diverse=all.Where(e=>!e.Demoted).Take(12).ToArray();
                 var traps=all.Where(e=>e.Trap).Take(6).ToArray();
-                var entry=traps.Length>0 && Repairs[index]%5==0?traps[seed%traps.Length]:
-                    diverse.Length==0?all[0]:diverse[seed%diverse.Length];
+                var entry=prime==7 && Repairs[index]%5==1 && pool.Starts.Length>0?
+                    pool.Starts[(int)(Repairs[index]/5%pool.Starts.Length)]:
+                    traps.Length>0 && Repairs[index]%5==0?traps[seed%traps.Length]:
+                    diverse.Length==0 || Repairs[index]%5==2?all[seed%all.Length]:diverse[seed%diverse.Length];
                 if(entry.Trap)TrapRepairs[Array.IndexOf(Primes,prime)]++;
                 x=Array.ConvertAll(entry.Factors,b=>(int)b);
             }

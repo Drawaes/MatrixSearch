@@ -21,7 +21,7 @@ internal static class LiveRepair
                 if (extended) p = 2;
                 byte[] bytes = new byte[47 * 48];
                 input.BaseStream.ReadExactly(bytes);
-                if (p is not (2 or 3 or 5) || budget <= 0 || bytes.Any(v => v >= p))
+                if (p is not (2 or 3 or 5 or 7) || budget <= 0 || bytes.Any(v => v >= p))
                     throw new InvalidDataException("Invalid LiveSat request");
                 var original = Array.ConvertAll(bytes, v => (int)v);
                 List<int[]> variants = [];
@@ -74,8 +74,8 @@ internal static class LiveRepair
             residual = Residual(current, p);
             if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid basis change");
         }
-        // Limit each client's share with three concurrent field clients.
-        int capacity = Math.Clamp(Environment.ProcessorCount / 3, 1, 4);
+        // Limit each client's share with four concurrent field clients.
+        int capacity = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
         if (score > 1 && watch.ElapsedMilliseconds + 20 < budget / 2)
         {
             int lanes = Math.Min(capacity, 3);

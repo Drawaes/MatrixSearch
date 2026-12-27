@@ -103,7 +103,8 @@ internal static unsafe partial class RankGpu
             int[] y=Array.ConvertAll(x,v=>v&mask);
             if(!HasProducts(y))return;
             if(lane.Pending.Any(b=>b.Modulus==m && b.X.AsSpan().SequenceEqual(y)))return;
-            int pos=lane.Pending.FindIndex(b=>b.Modulus<m);
+            // Depth first, then the number of cleared constraints.
+            int pos=lane.Pending.FindIndex(b=>b.Modulus<m || b.Modulus==m && b.Certificates<certificates);
             if(pos<0)pos=lane.Pending.Count;
             if(pos==QueueLimit)return;
             lane.Pending.Insert(pos,new(y,m){Retry=retry,Certificates=certificates,Plan=plan});

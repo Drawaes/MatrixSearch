@@ -1,0 +1,119 @@
+using System.IO.Compression;
+using System.Text.Json;
+
+internal static unsafe partial class RankGpu
+{
+    private sealed partial class LiveDefect
+    {
+        // Read only. No graph databases or live workers are opened.
+        internal static void ResumeField(string path)
+        {
+            using var stream = File.OpenRead(path);
+            using var doc = JsonDocument.Parse(stream);
+            using var state = doc.RootElement.GetProperty("Live").Deserialize<LiveState>()!;
+            var d = state.Defect;
+            d.ImportStarts();
+            var pool = d.Pool(7,47);
+            int before = pool.Archive.Length;
+            Require(before == 9 && state.Repairs.Length == 4 && pool.Starts.Length == 4, "old field checkpoint");
+            long windows = pool.WindowTrials;
+            // Exercise one complete nonlinear turn on a copy of the bank.
+            pool.Steps += (16 - pool.Steps%16)%16;
+            for (int i = 0; i < 4; i++)
+            {
+                d.Step(7, 47, 770+i, 8192);
+                d.FinishSelection();
+            }
+            Require(pool.WindowTrials > windows && pool.IndependentTrials > 0 &&
+                pool.IndependentWindows == 4 && pool.Witnesses > 0, "live field routes");
+            Require(pool.Archive.DistinctBy(e => Convert.ToBase64String(CanonicalProducts(e.Factors,7))).Count() ==
+                pool.Archive.Length, "live gauge duplicates");
+            foreach (var e in pool.Archive) Validate(e,7);
+            SameState(Clone(d), d, "restored field checkpoint");
+            // A fully occupied tiny batch has no space for a window.
+            d.Step(7, 47, 991, 1);
+            d.FinishSelection();
+            Require(pool.IndependentWindows == 4, "unexpected tiny-batch window");
+            for (int i = 1; i <= 2; i++)
+            {
+                var lane = state.Scaled.Lanes[i];
+                int q = 2 << i;
+                for (int j = 0; j < 16; j++) LiveScaled.RevisitDeep(lane,q,177+j);
+                Require(lane.Pending.All(n => LiveScaled.Residual(n.X,q,n.Modulus).All(v => v == 0)),
+                    "failed deep replay");
+                Console.WriteLine($"Reopened q={q}, trials={lane.DeepTrials}, cleared={lane.DeepCleared}, fibre={lane.DeepFiberCleared}, relifts={lane.DeepRelifts}.");
+            }
+            Console.WriteLine($"Old checkpoint {before} distinct, {pool.Archive.Length} after, " +
+                $"{pool.WindowTrials-windows} windows, {pool.IndependentTrials} independent trials.");
+        }
+
+        internal static void FieldControls()
+        {
+            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-field-run.zip");
+            using var file = zip.GetEntry("f7.json")!.Open();
+            using var doc = JsonDocument.Parse(file);
+            var archive = doc.RootElement.GetProperty("pool").EnumerateArray().Select(row =>
+            {
+                var f = row.GetProperty("Factors").GetBytesFromBase64();
+                var defects = Enumerable.Range(0,3).Select(a => RankSpanProjection.Axis(Expand(f),7,a,new Random(47))).ToArray();
+                return Inspect(f, row.GetProperty("Errors").GetInt32(), defects, 7);
+            }).ToArray();
+            var pool = new Population(7, 47);
+            pool.Archive = Survivors(pool, archive);
+            Require(archive.Length == 19 && pool.GaugeDuplicates == 10 && pool.Archive.Length == 9, "F7 duplicates");
+            Require(pool.Archive[0].Trap && !pool.Archive[1].Trap && pool.Archive[1].Demoted &&
+                Neighbours(CanonicalProducts(archive[0].Factors, 7), CanonicalProducts(archive[8].Factors, 7)), "split deletion");
+            var left = CanonicalProducts(archive[0].Factors,7).Chunk(Width).Select(x=>Convert.ToBase64String(x)).ToList();
+            int shared = CanonicalProducts(archive[8].Factors,7).Chunk(Width).Count(x=>left.Remove(Convert.ToBase64String(x)));
+            Require(shared == 46, "shared products");
+            var rng = new Random(47);
+            foreach (var e in pool.Archive.Take(2))
+            {
+                var w = Witness(e, 7, 0, out int rank);
+                Require(rank == (e.Errors == 2 ? 2125 : 2127) && w != null && Pairing(e.Support, w, 7) != 0, "F7 obstruction");
+                for (int t = 0; t < e.Factors.Length; t += Width)
+                for (int a = 0; a < 3; a++)
+                for (int i = 0; i < 16; i++)
+                {
+                    int v = 0;
+                    for (int j = 0; j < 16; j++)
+                    for (int k = 0; k < 16; k++)
+                        v += e.Factors[t+16*((a+1)%3)+j] * e.Factors[t+16*((a+2)%3)+k] * w![Index47(a,i,16*j+k)];
+                    Require(v % 7 == 0, "left null");
+                }
+                if (Nonlinear(pool, e, rng) is { } child)
+                    Require(FieldResidual(Expand(child.Factors), 7).Count(v => v != 0) == child.Errors, "nonlinear delta");
+            }
+            Require(pool.WitnessCleared > 0, "coupled edits");
+            var d = new LiveDefect();
+            ExploreOnly(d, pool, 479, 2048);
+            Require(pool.WindowTrials > 0, "F7 exploration");
+            using var leaders = zip.GetEntry("leaders.json")!.Open();
+            using var report = JsonDocument.Parse(leaders);
+            var last = report.RootElement.EnumerateArray().Where(e => e.GetProperty("side").GetString() == "after");
+            int matches = 0;
+            foreach (var row in last)
+            {
+                var factors = row.GetProperty("factors").Deserialize<double[]>()!;
+                var c = new Candidate(47,0,0,0,0,"control",Loss(factors),factors);
+                double norm = NormRatio(factors);
+                if (LiveState.LabProfile(c, norm)) matches++;
+                Require(!LiveState.LabProfile(c with { Loss = 0 }, norm), "finite solution penalized");
+            }
+            Require(matches == 10, "Lab leader profiles");
+            d.ImportStarts();
+            d.ImportStarts();
+            var bank = d.Pool(7, 47);
+            Require(bank.Starts.Length == 4 && bank.Pending.Count == 4 && bank.Starts[0].Errors == 48, "field seeds");
+            var restored = JsonSerializer.Deserialize<LiveState>("""{"Repairs":[1,2,3],"RepairBest":[2,3,4],"RepairTies":[1,2,3],"TrapRepairs":[3,4,5]}""")!;
+            Require(restored.Repairs is [1,2,3,0] && restored.RepairBest is [2,3,4,4097] &&
+                restored.RepairTies.Length == 4 && restored.TrapRepairs.Length == 4, "SAT migration");
+            restored.Dispose();
+            var orbits = new LiveModularOrbit();
+            for (int i = 0; i < 5; i++)
+                Require(orbits.Step(47, 7, 47+i).Length == 47*Width, "F7 orbit");
+            Console.WriteLine($"F7 archive 19 -> 9, {matches} Lab profiles, both Jacobian witnesses checked, " +
+                $"{pool.WitnessCleared}/{pool.NonlinearTrials} edits cleared the selected witness.");
+        }
+    }
+}

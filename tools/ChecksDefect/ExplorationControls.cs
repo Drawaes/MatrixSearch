@@ -19,7 +19,7 @@ internal static unsafe partial class RankGpu
                     if (value == prime - (x & 255)) reversed++;
                 }
                 if (pick.Route == Route.Solve) Require(fixedCount >= pick.Equations, "unmet constraints");
-                if (pick.Route == Route.Window) Require(fixedCount == 2, "window did not clear both errors");
+                if (pick.Route == Route.Window) Require(fixedCount >= 2 && pick.Locked.All(h => residual[h >> 8] == 0), "uncleared window anchors");
                 if (pick.Route == Route.Reverse) Require(reversed >= pick.Equations, "unmet complementary constraints");
                 if (pick.Route is Route.Cross or Route.Mix)
                     Require(fixedCount == pick.Equations, "cancellation count");
@@ -98,7 +98,7 @@ internal static unsafe partial class RankGpu
             }
             var next = s.Archive.ToList();
             plan.Finish(s, buffer.Comparer, next);
-            s.Archive = next.OrderBy(e => e.Errors).ToArray();
+            s.Archive = Survivors(s, next);
             s.Steps++;
             Require(s.Scouts.Length <= Exploration.ScoutLimit && s.Complements.Length <= Exploration.PairLimit, "pool overflow");
             foreach (var x in s.Scouts)
