@@ -30,9 +30,11 @@ internal static unsafe partial class RankGpu
             public int[] Current { get; set; } = [];
             public int Errors { get; set; }
             public int[] BaselineSupport { get; set; } = [];
+            public int BaselineErrors { get; set; }
             public int BaselineTargetHoles { get; set; } = 64;
             public int BaselineMinCrossRank { get; set; }
             public int[] FeasibleBest { get; set; } = [];
+            public int[] FeasibleCrossRanks { get; set; } = [];
             public int FeasibleErrors { get; set; } = 4097;
             public int FeasibleCrossFloor { get; set; } = 64;
             public int FeasibleInherited { get; set; } = 4097;
@@ -182,13 +184,105 @@ internal static unsafe partial class RankGpu
             LegRank(x, 0, p) == 16 && LegRank(x, 1, p) == 16 && LegRank(x, 2, p) == 16 &&
             FullPairedRanks(x, p);
 
+        private readonly record struct ModeFlat(int[] Basis, int[] Pivots, int BasisCount, int[] Edited);
+
+        private static bool TryInsertRow16(ReadOnlySpan<int> vec, int[] basis, int[] pivots, ref int count, int p, bool commit)
+        {
+            Span<int> w = stackalloc int[16];
+            vec.CopyTo(w);
+            for (int r = 0; r < count; r++)
+            {
+                int f = w[pivots[r]];
+                if (f == 0) continue;
+                int bOff = 16 * r;
+                for (int c = 0; c < 16; c++) w[c] = Mod(w[c] - f * basis[bOff + c], p);
+            }
+            for (int c = 0; c < 16; c++)
+            {
+                if (w[c] == 0) continue;
+                if (!commit) return true;
+                int inv = Reciprocal(w[c], p);
+                int dst = 16 * count;
+                for (int j = 0; j < 16; j++) basis[dst + j] = w[j] * inv % p;
+                pivots[count++] = c;
+                return true;
+            }
+            return false;
+        }
+
+        private static void ExtendModeFlat(ModeFlat mode, ulong available, int k, int p,
+            HashSet<ulong> output, ref int statesUsed, int maxStates, ref bool exact)
+        {
+            if (!exact || mode.BasisCount > k || BitOperations.PopCount(available) < k) return;
+            int[] workBasis = new int[16 * 16];
+            int[] workPivots = new int[16];
+            Array.Copy(mode.Basis, workBasis, 16 * mode.BasisCount);
+            Array.Copy(mode.Pivots, workPivots, mode.BasisCount);
+            int curDim = mode.BasisCount, localStates = statesUsed;
+            bool localExact = exact;
+            var seen = new HashSet<ulong>();
+
+            void Visit()
+            {
+                if (!localExact) return;
+                if (++localStates > maxStates) { localExact = false; return; }
+                ulong inside = 0;
+                for (ulong it = available; it != 0; it &= it - 1)
+                {
+                    int idx = BitOperations.TrailingZeroCount(it);
+                    if (!TryInsertRow16(mode.Edited.AsSpan(16 * idx, 16), workBasis, workPivots, ref curDim, p, commit: false))
+                        inside |= 1UL << idx;
+                }
+                if (!seen.Add(inside)) return;
+                if (inside == available || curDim == k)
+                {
+                    if (BitOperations.PopCount(inside) >= k) output.Add(inside);
+                    return;
+                }
+                for (ulong it = available & ~inside; it != 0; it &= it - 1)
+                {
+                    int idx = BitOperations.TrailingZeroCount(it);
+                    if (!TryInsertRow16(mode.Edited.AsSpan(16 * idx, 16), workBasis, workPivots, ref curDim, p, commit: true))
+                        continue;
+                    Visit();
+                    curDim--;
+                    if (!localExact) return;
+                }
+            }
+            Visit();
+            statesUsed = localStates;
+            exact = localExact;
+        }
+
+        private static void TryThreeModeFlats(ModeFlat[] modes, int n, int k, int p, int maxStates,
+            out List<ulong> surviving, out bool exact)
+        {
+            exact = true;
+            int statesUsed = 0;
+            var sets = new HashSet<ulong> { n == 64 ? ulong.MaxValue : (1UL << n) - 1 };
+            for (int m = 0; m < 3; m++)
+            {
+                var next = new HashSet<ulong>();
+                foreach (ulong avail in sets)
+                {
+                    ExtendModeFlat(modes[m], avail, k, p, next, ref statesUsed, maxStates, ref exact);
+                    if (!exact) { surviving = []; return; }
+                }
+                sets = next;
+                if (sets.Count == 0) { surviving = []; return; }
+            }
+            surviving = [.. sets];
+        }
+
         // Universal local lower bound on single-step product replacements over F_p
         // holding untouched products fixed: combines cross-flattening deficit,
-        // paired-span quotient co-loop/girth deficit, and residual quotient rank.
-        internal static int MinReplacementBound(int[] x, int p, int[]? residual = null, int? precomputedCfMin = null)
+        // paired-span quotient co-loop/girth deficit, residual quotient rank, and
+        // three-orientation matrix-rank flat intersection across all three legs.
+        private static int AnalyzeThreeModeReplacement(int[] x, int p, int[] res, int? precomputedCfMin,
+            int[][]? quotOut, int[]? needDropOut, int[]? residualRowTouch, out List<ulong>? survivingFlats)
         {
+            survivingFlats = null;
             int n = x.Length / Width;
-            int[] res = residual ?? FieldResidual(x, p);
             if (res.All(v => v == 0)) return 0;
             int cfMin = precomputedCfMin ?? CrossFlatteningRanks(x, p, res).Min();
             int bound = Math.Max(1, (64 - cfMin + 3) / 4);
@@ -198,6 +292,9 @@ internal static unsafe partial class RankGpu
             int[] quot = new int[256 * n];
             Span<int> supp = stackalloc int[4];
             Span<int> qPivCol = stackalloc int[n];
+            Span<int> pivToProd = stackalloc int[n];
+            var modes = new ModeFlat[3];
+            bool allFullPaired = n <= 62;
 
             for (int a = 0; a < 3; a++)
             {
@@ -233,6 +330,7 @@ internal static unsafe partial class RankGpu
                             quot[supp[q] * n + t] = Mod(quot[supp[q] * n + t] - dot, p);
                     }
                 }
+                if (quotOut != null) Array.Copy(quot, quotOut[a], 256 * n);
 
                 int rkM = 0;
                 for (int col = 0; col < n && rkM < 256; col++)
@@ -243,34 +341,70 @@ internal static unsafe partial class RankGpu
                     if (piv != rkM)
                         for (int j = col; j < stride; j++) (aug[rkM * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkM * stride + j]);
                     int inv = Reciprocal(aug[rkM * stride + col], p);
+                    aug[rkM * stride + col] = 1;
                     for (int j = col + 1; j < stride; j++) aug[rkM * stride + j] = aug[rkM * stride + j] * inv % p;
-                    for (int i = rkM + 1; i < 256; i++)
+                    for (int i = 0; i < 256; i++)
                     {
+                        if (i == rkM) continue;
                         int f = aug[i * stride + col];
                         if (f == 0) continue;
+                        aug[i * stride + col] = 0;
                         for (int j = col + 1; j < stride; j++) aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkM * stride + j], p);
                     }
-                    rkM++;
+                    pivToProd[rkM++] = col;
                 }
-                int rkAug = rkM;
-                for (int col = n; col < stride && rkAug < 256; col++)
+
+                if (residualRowTouch != null)
                 {
-                    int piv = rkAug;
-                    while (piv < 256 && aug[piv * stride + col] == 0) piv++;
-                    if (piv == 256) continue;
-                    if (piv != rkAug)
-                        for (int j = col; j < stride; j++) (aug[rkAug * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkAug * stride + j]);
-                    int inv = Reciprocal(aug[rkAug * stride + col], p);
-                    for (int j = col + 1; j < stride; j++) aug[rkAug * stride + j] = aug[rkAug * stride + j] * inv % p;
-                    for (int i = rkAug + 1; i < 256; i++)
+                    for (int r = 0; r < rkM; r++)
                     {
-                        int f = aug[i * stride + col];
-                        if (f == 0) continue;
-                        for (int j = col + 1; j < stride; j++) aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkAug * stride + j], p);
+                        int nzRhs = 0;
+                        for (int i = 0; i < 16; i++) if (aug[r * stride + n + i] != 0) nzRhs++;
+                        if (nzRhs > 0) residualRowTouch[pivToProd[r]] += nzRhs;
                     }
-                    rkAug++;
                 }
-                int qa = rkAug - rkM;
+
+                int qa;
+                if (rkM == n)
+                {
+                    int[] hBasis = new int[16 * 16];
+                    int[] hPivots = new int[16];
+                    int hCount = 0;
+                    for (int row = n; row < 256 && hCount < 16; row++)
+                        TryInsertRow16(aug.AsSpan(row * stride + n, 16), hBasis, hPivots, ref hCount, p, commit: true);
+                    qa = hCount;
+                    if (allFullPaired)
+                    {
+                        int[] edited = new int[n * 16];
+                        for (int row = 0; row < n; row++)
+                            for (int j = 0; j < 16; j++)
+                                edited[16 * row + j] = (aug[row * stride + n + j] + x[Width * row + 16 * a + j]) % p;
+                        modes[a] = new(hBasis, hPivots, hCount, edited);
+                    }
+                }
+                else
+                {
+                    allFullPaired = false;
+                    int rkAug = rkM;
+                    for (int col = n; col < stride && rkAug < 256; col++)
+                    {
+                        int piv = rkAug;
+                        while (piv < 256 && aug[piv * stride + col] == 0) piv++;
+                        if (piv == 256) continue;
+                        if (piv != rkAug)
+                            for (int j = col; j < stride; j++) (aug[rkAug * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkAug * stride + j]);
+                        int inv = Reciprocal(aug[rkAug * stride + col], p);
+                        for (int j = col + 1; j < stride; j++) aug[rkAug * stride + j] = aug[rkAug * stride + j] * inv % p;
+                        for (int i = rkAug + 1; i < 256; i++)
+                        {
+                            int f = aug[i * stride + col];
+                            if (f == 0) continue;
+                            for (int j = col + 1; j < stride; j++) aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkAug * stride + j], p);
+                        }
+                        rkAug++;
+                    }
+                    qa = rkAug - rkM;
+                }
                 bound = Math.Max(bound, qa);
 
                 int rkQ = 0;
@@ -293,6 +427,7 @@ internal static unsafe partial class RankGpu
                     }
                     qPivCol[rkQ++] = col;
                 }
+                if (needDropOut != null) needDropOut[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
                 int miss = Math.Max(0, 16 - (rkM - rkQ));
                 bound = Math.Max(bound, miss);
                 if (rkM == n && miss > 0)
@@ -319,12 +454,26 @@ internal static unsafe partial class RankGpu
                     if (coLoops < miss) bound = Math.Max(bound, miss + 1);
                 }
             }
+
+            if (allFullPaired)
+            {
+                Array.Sort(modes, (u, v) => v.BasisCount.CompareTo(u.BasisCount));
+                while (bound < n)
+                {
+                    TryThreeModeFlats(modes, n, bound, p, maxStates: 4096, out var flats, out bool exact);
+                    if (!exact) break;
+                    if (flats.Count > 0) { survivingFlats = flats; break; }
+                    bound++;
+                }
+            }
             return bound;
         }
 
-        // Select a replacement window S using 3-mode paired-span quotient cocircuits
-        // (M_a mod T_a) and residual flattening projections so kept products S^c
-        // retain target coverage while freeing missing target directions.
+        internal static int MinReplacementBound(int[] x, int p, int[]? residual = null, int? precomputedCfMin = null) =>
+            AnalyzeThreeModeReplacement(x, p, residual ?? FieldResidual(x, p), precomputedCfMin, null, null, null, out _);
+
+        // Select a replacement window S combining 3-orientation matrix-rank flats,
+        // 3-mode paired-span quotient cocircuits (M_a mod T_a), and residual projections.
         internal static int[] SelectQuotientWindow(int[] x, int[] residual, int p, int desiredWidth, Random rng, out int coverBound)
         {
             int n = x.Length / Width;
@@ -344,95 +493,9 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            int inv4 = Reciprocal(4 % p, p);
-            int stride = n + 16;
             int[][] quotBase = [new int[256 * n], new int[256 * n], new int[256 * n]];
             int[] needDrop = new int[3];
-            int[] aug = new int[256 * stride];
-            Span<int> supp = stackalloc int[4];
-
-            for (int a = 0; a < 3; a++)
-            {
-                int b = (a + 1) % 3, c = (a + 2) % 3;
-                var qm = quotBase[a];
-                Array.Clear(aug);
-                for (int t = 0; t < n; t++)
-                    for (int j = 0; j < 16; j++)
-                    {
-                        int bj = x[Width * t + 16 * b + j];
-                        if (bj == 0) continue;
-                        for (int k = 0; k < 16; k++)
-                        {
-                            int v = bj * x[Width * t + 16 * c + k] % p;
-                            qm[(16 * j + k) * n + t] = v;
-                            aug[(16 * j + k) * stride + t] = v;
-                        }
-                    }
-                for (int h = 0; h < 256; h++)
-                    for (int i = 0; i < 16; i++)
-                        aug[h * stride + n + i] = residual[Index47(a, i, h)];
-
-                for (int i = 0; i < 16; i++)
-                {
-                    int sc = 0;
-                    for (int h = 0; h < 256; h++)
-                        if (TargetTensor4[Index47(a, i, h)] != 0) supp[sc++] = h;
-                    for (int t = 0; t < n; t++)
-                    {
-                        int dot = (qm[supp[0] * n + t] + qm[supp[1] * n + t] + qm[supp[2] * n + t] + qm[supp[3] * n + t]) * inv4 % p;
-                        if (dot == 0) continue;
-                        for (int q = 0; q < 4; q++)
-                            qm[supp[q] * n + t] = Mod(qm[supp[q] * n + t] - dot, p);
-                    }
-                }
-
-                int rkM = 0;
-                int[] pivToProduct = new int[n];
-                for (int col = 0; col < n && rkM < 256; col++)
-                {
-                    int piv = rkM;
-                    while (piv < 256 && aug[piv * stride + col] == 0) piv++;
-                    if (piv == 256) continue;
-                    if (piv != rkM)
-                        for (int j = col; j < stride; j++) (aug[rkM * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkM * stride + j]);
-                    int inv = Reciprocal(aug[rkM * stride + col], p);
-                    for (int j = col; j < stride; j++) aug[rkM * stride + j] = aug[rkM * stride + j] * inv % p;
-                    for (int i = 0; i < 256; i++)
-                    {
-                        if (i == rkM || aug[i * stride + col] == 0) continue;
-                        int f = aug[i * stride + col];
-                        for (int j = col; j < stride; j++) aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkM * stride + j], p);
-                    }
-                    pivToProduct[rkM++] = col;
-                }
-                for (int r = 0; r < rkM; r++)
-                {
-                    int nzRhs = 0;
-                    for (int i = 0; i < 16; i++) if (aug[r * stride + n + i] != 0) nzRhs++;
-                    if (nzRhs > 0) residualRowTouch[pivToProduct[r]] += nzRhs;
-                }
-
-                var qCopy = (int[])qm.Clone();
-                int rkQ = 0;
-                for (int col = 0; col < n && rkQ < 256; col++)
-                {
-                    int piv = rkQ;
-                    while (piv < 256 && qCopy[piv * n + col] == 0) piv++;
-                    if (piv == 256) continue;
-                    if (piv != rkQ)
-                        for (int j = col; j < n; j++) (qCopy[rkQ * n + j], qCopy[piv * n + j]) = (qCopy[piv * n + j], qCopy[rkQ * n + j]);
-                    int inv = Reciprocal(qCopy[rkQ * n + col], p);
-                    for (int j = col; j < n; j++) qCopy[rkQ * n + j] = qCopy[rkQ * n + j] * inv % p;
-                    for (int i = rkQ + 1; i < 256; i++)
-                    {
-                        int f = qCopy[i * n + col];
-                        if (f == 0) continue;
-                        for (int j = col; j < n; j++) qCopy[i * n + j] = Mod(qCopy[i * n + j] - f * qCopy[rkQ * n + j], p);
-                    }
-                    rkQ++;
-                }
-                needDrop[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
-            }
+            int threeModeBound = AnalyzeThreeModeReplacement(x, p, residual, null, quotBase, needDrop, residualRowTouch, out var survivingFlats);
 
             ulong bestCover = 0;
             int bestCoverSize = n + 1;
@@ -529,26 +592,32 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            coverBound = Math.Max(bestCoverSize <= n ? bestCoverSize : 0, MinReplacementBound(x, p, residual));
+            coverBound = Math.Max(bestCoverSize <= n ? bestCoverSize : 0, threeModeBound);
+            ulong flatMask = survivingFlats is { Count: > 0 } ? survivingFlats[rng.Next(survivingFlats.Count)] : 0UL;
             int[] candidates = Enumerable.Range(0, n)
-                .OrderByDescending(t => ((bestCover & (1UL << t)) != 0 ? 1_000_000 : 0) +
+                .OrderByDescending(t => ((flatMask & (1UL << t)) != 0 ? 2_000_000 : 0) +
+                    ((bestCover & (1UL << t)) != 0 ? 1_000_000 : 0) +
                     64 * residualRowTouch[t] + 4 * touch[t] + rng.Next(4))
                 .Take(width)
                 .ToArray();
             return candidates;
         }
 
+        // Freeze all baseline measurements atomically once initialized consistently.
         internal static void EnsureBaselineSupport(PrimeLane lane)
         {
             if (lane.Best.Length != lane.Rank * Width) return;
-            if (lane.BaselineSupport.Length > 0 && lane.BaselineMinCrossRank > 0 && lane.BaselineTargetHoles < 64) return;
+            if (lane.BaselineSupport.Length > 0 &&
+                lane.BaselineErrors == lane.BaselineSupport.Length &&
+                lane.BaselineMinCrossRank > 0 &&
+                lane.BaselineTargetHoles <= lane.BaselineErrors &&
+                lane.BaselineTargetHoles < 64)
+                return;
             int[] res = FieldResidual(lane.Best, lane.P);
-            if (lane.BaselineSupport.Length == 0)
-                lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => res[u] != 0).ToArray();
-            if (lane.BaselineTargetHoles >= 64)
-                lane.BaselineTargetHoles = CountTargetHoles(res);
-            if (lane.BaselineMinCrossRank == 0)
-                lane.BaselineMinCrossRank = CrossFlatteningRanks(lane.Best, lane.P, res).Min();
+            lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => res[u] != 0).ToArray();
+            lane.BaselineErrors = lane.BaselineSupport.Length;
+            lane.BaselineTargetHoles = CountTargetHoles(res);
+            lane.BaselineMinCrossRank = CrossFlatteningRanks(lane.Best, lane.P, res).Min();
         }
 
         internal static int CountInheritedErrors(PrimeLane lane, ReadOnlySpan<int> res)
@@ -565,7 +634,7 @@ internal static unsafe partial class RankGpu
         // cross-flattening rank recovery, and net recovery of target monomials without
         // introducing replacement holes elsewhere on T_4.
         internal static double UpdateFeasibleChampions(PrimeLane lane, int[] y, int errors, out bool anyRecord,
-            int[]? residual = null, bool? precheckedFeasible = null, int? precomputedCfMin = null, int? precomputedRepBound = null)
+            int[]? residual = null, bool? precheckedFeasible = null, int[]? precomputedCfRanks = null, int? precomputedRepBound = null)
         {
             anyRecord = false;
             if (lane.FeasibleBest.Length > 0 && errors > lane.FeasibleErrors && errors > 40) return 0;
@@ -573,7 +642,8 @@ internal static unsafe partial class RankGpu
             if (!(precheckedFeasible ?? FullFeasible(y, p))) return 0;
             EnsureBaselineSupport(lane);
             int[] res = residual ?? FieldResidual(y, p);
-            int cfMin = precomputedCfMin ?? CrossFlatteningRanks(y, p, res).Min();
+            int[] cfRanks = precomputedCfRanks ?? CrossFlatteningRanks(y, p, res);
+            int cfMin = cfRanks.Min();
             int cfFloor = Math.Max(0, 64 - cfMin);
             int inherited = lane.BaselineSupport.Length > 0 ? CountInheritedErrors(lane, res) : errors;
             int targetHoles = CountTargetHoles(res);
@@ -591,6 +661,7 @@ internal static unsafe partial class RankGpu
                 if (lane.FeasibleBest.Length > 0 && lane.FeasibleTargetHoles < 64 && targetHoles < lane.FeasibleTargetHoles)
                     reward += 0.5 * (lane.FeasibleTargetHoles - targetHoles);
                 lane.FeasibleBest = y;
+                lane.FeasibleCrossRanks = cfRanks;
                 lane.FeasibleErrors = errors;
                 lane.FeasibleCrossFloor = cfFloor;
                 lane.FeasibleInherited = inherited;
@@ -675,13 +746,7 @@ internal static unsafe partial class RankGpu
             {
                 lane.Best = winner;
                 lane.Errors = errors;
-                if (MinMatrixRankSum(winner, lane.P) < 64 || lane.BaselineSupport.Length == 0)
-                {
-                    int[] res = FieldResidual(winner, lane.P);
-                    lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => res[u] != 0).ToArray();
-                    lane.BaselineTargetHoles = CountTargetHoles(res);
-                    lane.BaselineMinCrossRank = CrossFlatteningRanks(winner, lane.P, res).Min();
-                }
+                EnsureBaselineSupport(lane);
                 lane.Gains++;
                 lane.LastGain = lane.Visits;
                 anyRecord = true;
@@ -1431,11 +1496,7 @@ internal static unsafe partial class RankGpu
             {
                 lane.Current = lane.Best = x;
                 lane.Errors = errors;
-                if (MinMatrixRankSum(x, p) < 64 || lane.BaselineSupport.Length == 0)
-                {
-                    int[] res = FieldResidual(x, p);
-                    lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => res[u] != 0).ToArray();
-                }
+                EnsureBaselineSupport(lane);
                 lane.LastGain = lane.Visits;
                 if (bridged) lane.PendingBurst = 6;
             }
@@ -1455,6 +1516,8 @@ internal static unsafe partial class RankGpu
                 EnsureBaselineSupport(lane);
                 if (lane.CrossBest.Length == lane.Rank * Width && lane.CrossBestTargetHoles >= 64)
                     lane.CrossBestTargetHoles = CountTargetHoles(FieldResidual(lane.CrossBest, lane.P));
+                if (lane.RepairBest.Length == lane.Rank * Width)
+                    lane.MinRepairBound = MinReplacementBound(lane.RepairBest, lane.P);
                 if (lane.FeasibleBest.Length == lane.Rank * Width)
                     UpdateFeasibleChampions(lane, lane.FeasibleBest, lane.FeasibleErrors, out _);
                 if (lane.Best.Length == lane.Rank * Width && FullFeasible(lane.Best, lane.P))
@@ -1857,7 +1920,7 @@ internal static unsafe partial class RankGpu
                 if (rc != 0) throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
             }
 
-            var outputs = new (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int CfMin, int? RepBound)[count];
+            var outputs = new (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int[]? CfRanks, int? RepBound)[count];
             void ProcessSlot(int s)
             {
                 int p = items[s].Lane.P;
@@ -1866,20 +1929,20 @@ internal static unsafe partial class RankGpu
                     (y, err) = SparseOrbit(y, p, err, maxSteps: 16);
                 if (err == 0)
                 {
-                    outputs[s] = (y, null, 0, abs, false, 64, 0);
+                    outputs[s] = (y, null, 0, abs, false, null, 0);
                     return;
                 }
                 var lane = items[s].Lane;
                 bool mayUpdateFeas = lane.FeasibleBest.Length == 0 || err <= lane.FeasibleErrors || err <= 40;
                 if (!mayUpdateFeas || !FullFeasible(y, p))
                 {
-                    outputs[s] = (y, null, err, abs, false, 0, null);
+                    outputs[s] = (y, null, err, abs, false, null, null);
                     return;
                 }
                 int[] res = FieldResidual(y, p);
-                int cfMin = CrossFlatteningRanks(y, p, res).Min();
-                int? rep = err <= 40 ? MinReplacementBound(y, p, res, cfMin) : null;
-                outputs[s] = (y, res, err, abs, true, cfMin, rep);
+                int[] cfRanks = CrossFlatteningRanks(y, p, res);
+                int? rep = err <= 40 ? MinReplacementBound(y, p, res, cfRanks.Min()) : null;
+                outputs[s] = (y, res, err, abs, true, cfRanks, rep);
             }
             if (count == 1) ProcessSlot(0);
             else Parallel.For(0, count, ProcessSlot);
@@ -1890,7 +1953,7 @@ internal static unsafe partial class RankGpu
             {
                 var lane = items[s].Lane;
                 int p = lane.P, r = lane.Rank;
-                var (y, res, errors, absorbed, feas, cfMin, repBound) = outputs[s];
+                var (y, res, errors, absorbed, feas, cfRanks, repBound) = outputs[s];
                 lane.Absorptions += absorbed;
                 lane.Current = y;
                 lane.KernelMs += perMs;
@@ -1904,7 +1967,7 @@ internal static unsafe partial class RankGpu
 
                 bool feasRecord = false;
                 double stepReward = feas
-                    ? UpdateFeasibleChampions(lane, y, errors, out feasRecord, res, true, cfMin, repBound)
+                    ? UpdateFeasibleChampions(lane, y, errors, out feasRecord, res, true, cfRanks, repBound)
                     : 0;
                 if (feasRecord && p == 7 && r >= 46 && errors <= 64)
                 {
@@ -1919,11 +1982,7 @@ internal static unsafe partial class RankGpu
                         stepReward = Math.Max(stepReward, Math.Log((lane.Errors + 1.0) / (errors + 1)));
                     lane.Best = y;
                     lane.Errors = errors;
-                    if (MinMatrixRankSum(y, p) < 64 || lane.BaselineSupport.Length == 0)
-                    {
-                        int[] resY = FieldResidual(y, p);
-                        lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => resY[u] != 0).ToArray();
-                    }
+                    EnsureBaselineSupport(lane);
                     lane.Gains++;
                     lane.LastGain = lane.Visits;
                     if (p == 7 && r >= 46 && errors <= 64)

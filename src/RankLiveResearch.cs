@@ -98,11 +98,15 @@ internal static unsafe partial class RankGpu
 
         private void StartResearch(int slot,int seed)
         {
+            bool needAnalysis=analysisJobs[slot]==null && Visits[slot]>=Analysis[slot].NextVisit;
+            bool needBorder=borderJobs[slot]==null && Visits[slot]%12==1;
+            bool needRecover=recoverJobs[slot]==null && Visits[slot]%4==1;
+            if(!needAnalysis && !needBorder && !needRecover)return;
             var leaders=Leaders.Skip(slot*Caps.Length).Take(Caps.Length).OfType<Candidate>()
                 .DistinctBy(c=>Fingerprint(c.Factors)).ToArray();
             if(leaders.Length==0)return;
-            StartAnalysis(slot,seed,leaders);
-            if(borderJobs[slot]==null && Visits[slot]%12==1){
+            if(needAnalysis)StartAnalysis(slot,seed,leaders);
+            if(needBorder){
                 int degree=1+(int)(DegreeVisits[slot]++%3);
                 int index=(degree-1)*2+slot;
                 var basis=leaders[seed%leaders.Length];
@@ -186,7 +190,7 @@ internal static unsafe partial class RankGpu
             if(modularJob is {} pending && (finish || pending.IsCompleted)){
                 modularJob=null;
                 var (p,x)=pending.GetAwaiter().GetResult();
-                Modular=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(workspace))!;
+                Modular=workspace!.ShallowSnapshot();
                 if(p is 7 or 11 or 13)BridgeOrbits();
                 if(!FieldResidual(x,p).Any(v=>v!=0))return Lift(x,p,48);
                 if(x.Length / Width is 46 or 47 && p is not (11 or 13) && HasProducts(x))Defect.Seed(x,p);

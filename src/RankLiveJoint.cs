@@ -213,6 +213,9 @@ internal static unsafe partial class RankGpu
         public sealed record PartialTarget(int Id, int P, Entry Leader, long Visits = 0, long Solves = 0);
         public PartialTarget[] Targets { get; set; } = [];
         public long Joint47 { get; set; }
+        public long JointPoolTurn { get; set; }
+        public long JointPrimeSelected { get; set; }
+        public long JointPoolSelected { get; set; }
 
         internal void ImportPartial()
         {
@@ -252,29 +255,38 @@ internal static unsafe partial class RankGpu
             int count = Math.Clamp(batchSize, 1, 8);
             var pickedLanes = count > 1 && feasibleLanes != null ? new HashSet<LiveState.PrimeLane>(count) : null;
             var pickedTargets = count > 1 ? new HashSet<int>(count) : null;
-            var jobs = new List<(int Target, int P, int ParentRank, long Turn, Entry Parent, LiveState.PrimeLane? PrimeLane, int Seed)>(count);
+            var jobs = new List<(int Target, int P, int ParentRank, int WidthIdx, bool Perturb, bool UseQuotient, long CutTurn,
+                Entry Parent, LiveState.PrimeLane? PrimeLane, int Seed)>(count);
 
             for (int s = 0; s < count; s++)
             {
                 int itemSeed = s == 0 ? seed : unchecked(seed + s * 1000000007) & int.MaxValue;
                 var rng = new Random(itemSeed);
-                int target = -1, p = 7, parentRank = rank;
-                long turn = JointTried++;
+                int target = -1, p = 7, parentRank = rank, widthIdx;
+                bool perturb, useQuotient;
+                long slotTurn = JointTried++, cutTurn;
+                long srcMod = slotTurn & 3;
                 Entry parent;
                 LiveState.PrimeLane? primeLane = null;
-                if (rank == 47 && Targets.Length > 0 && Joint47++ % 2 == 0)
+                // Decouple source selection (Targets 50%, PrimeLanes 25%, Pool 25% at R47;
+                // PrimeLanes 75%, Pool 25% below R47) from window-width and perturbation counters.
+                if (rank == 47 && Targets.Length > 0 && (srcMod & 1) == 0)
                 {
-                    long visit = Joint47 / 2;
+                    long visit = Joint47++;
                     target = (int)(visit % Targets.Length);
                     if (pickedTargets != null && !pickedTargets.Add(target))
                         target = Enumerable.Range(0, Targets.Length).FirstOrDefault(t => pickedTargets.Add(t), target);
                     var lane = Targets[target];
                     parent = lane.Leader;
                     p = lane.P;
-                    turn = lane.Visits + target;
-                    Targets[target] = lane with { Visits = lane.Visits + 1 };
+                    long lv = lane.Visits;
+                    widthIdx = (int)(lv & 3);
+                    perturb = ((lv >> 2) & 1) == 1;
+                    useQuotient = ((lv + target) & 1) == 0;
+                    cutTurn = lv + target;
+                    Targets[target] = lane with { Visits = lv + 1 };
                 }
-                else if (feasibleLanes != null && (turn & 1) == 1)
+                else if (feasibleLanes != null && (rank == 47 ? srcMod == 1 : srcMod != 3))
                 {
                     primeLane = feasibleLanes
                         .Where(l => (pickedLanes == null || !pickedLanes.Contains(l)) &&
@@ -284,11 +296,17 @@ internal static unsafe partial class RankGpu
                     if (primeLane != null)
                     {
                         pickedLanes?.Add(primeLane);
+                        JointPrimeSelected++;
                         long jv = primeLane.JointVisits++;
                         parentRank = primeLane.Rank;
                         p = primeLane.P;
                         var (parentFactors, parentErrors) = primeLane.SelectFeasibleParent(jv);
                         parent = Inspect(Pack(parentFactors), parentErrors, [], p);
+                        // Latin-square schedule so every (champion, width) in 4x4 occurs once per 16 visits.
+                        widthIdx = (int)(((jv >> 2) + jv) & 3);
+                        perturb = (((jv >> 4) + jv) & 1) == 1;
+                        useQuotient = true;
+                        cutTurn = jv;
                     }
                     else
                     {
@@ -297,7 +315,13 @@ internal static unsafe partial class RankGpu
                         var parents = all.Where(e => e.Errors <= 64).ToArray();
                         if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
                         if (parents.Length == 0) continue;
+                        JointPoolSelected++;
+                        long pt = JointPoolTurn++;
                         parent = parents[rng.Next(parents.Length)];
+                        widthIdx = (int)(pt & 3);
+                        perturb = ((pt >> 2) & 1) == 1;
+                        useQuotient = ((pt >> 3) & 1) == 0;
+                        cutTurn = pt;
                     }
                 }
                 else
@@ -307,9 +331,15 @@ internal static unsafe partial class RankGpu
                     var parents = all.Where(e => e.Errors <= 64).ToArray();
                     if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
                     if (parents.Length == 0) continue;
+                    JointPoolSelected++;
+                    long pt = JointPoolTurn++;
                     parent = parents[rng.Next(parents.Length)];
+                    widthIdx = (int)(pt & 3);
+                    perturb = ((pt >> 2) & 1) == 1;
+                    useQuotient = ((pt >> 3) & 1) == 0;
+                    cutTurn = pt;
                 }
-                jobs.Add((target, p, parentRank, turn, parent, primeLane, itemSeed));
+                jobs.Add((target, p, parentRank, widthIdx, perturb, useQuotient, cutTurn, parent, primeLane, itemSeed));
             }
             if (jobs.Count == 0) return (null, 0, 7);
 
@@ -326,14 +356,13 @@ internal static unsafe partial class RankGpu
                 var job = jobs[k];
                 var rng = new Random(job.Seed ^ 0x5bd1e995);
                 int p = job.P, parentRank = job.ParentRank;
-                long turn = job.Turn;
                 var parent = job.Parent;
                 var primeLane = job.PrimeLane;
-                int desiredWidth = 12 + 4 * (int)(turn % 4);
+                int desiredWidth = 12 + 4 * job.WidthIdx;
                 int[] x = Array.ConvertAll(parent.Factors, v => (int)v);
                 int cell = parent.Support[rng.Next(parent.Errors)] >> 8;
                 int[] ids;
-                if (primeLane != null || (turn & 1) == 0)
+                if (primeLane != null || job.UseQuotient)
                 {
                     int[] res = FieldResidual(x, p);
                     ids = LiveState.SelectQuotientWindow(x, res, p, desiredWidth, rng, out int coverBound);
@@ -352,12 +381,12 @@ internal static unsafe partial class RankGpu
                 ulong mask = ids.Aggregate(0UL, ( bits, t) => bits | (1UL << t));
                 if (primeLane == null)
                 {
-                    if ((turn / 4 + turn % 4) % 4 == 0) escaped[k] = true;
+                    if ((job.CutTurn / 4 + job.CutTurn % 4) % 4 == 0) escaped[k] = true;
                     else if (Screen(parent, p, mask, out _)) { screened[k] = true; return; }
                 }
                 int[] starts = ids.Select(t => t * Width).ToArray();
                 var axes = ids.Select(_ => rng.Next(3)).ToArray();
-                if ((turn & 1) == 1)
+                if (job.Perturb)
                     for (int i = 0; i < Math.Min(2, starts.Length); i++)
                         for (int a = 0; a < 3; a++) if (a != axes[i])
                         {

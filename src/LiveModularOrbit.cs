@@ -31,6 +31,15 @@ internal static unsafe partial class RankGpu
             public int LastErrors { get; set; }
             public int BestErrors { get; set; } = 4097;
             public Block[] Leader { get; set; } = [];
+
+            internal Lane Clone() => new()
+            {
+                Rank = Rank, P = P, Name = Name, Steps = Steps, Tested = Tested, Moves = Moves,
+                Rewrites = Rewrites, Flips = Flips, Cuts = Cuts, Solves = Solves, Joint = Joint,
+                ExactDrops = ExactDrops, Batches = Batches, BatchWins = BatchWins, Ms = Ms,
+                InitialErrors = InitialErrors, LastErrors = LastErrors, BestErrors = BestErrors,
+                Leader = [.. Leader],
+            };
         }
 
         private static readonly string[] Actions = ["Split", "Skew", "Cycle", "SkewS3", "SplitS3"];
@@ -41,6 +50,12 @@ internal static unsafe partial class RankGpu
         public List<Lane> Lanes { get; set; } = [];
 
         public LiveModularOrbit() { }
+
+        internal LiveModularOrbit ShallowSnapshot() => new()
+        {
+            Lanes = Lanes.Select(l => l.Clone()).ToList(),
+            Fractional = Fractional.Select(l => l.Clone()).ToList(),
+        };
 
         public object Summary() => Lanes.Concat(Fractional).Where(s => s.Steps != 0).Select(s => new
         {

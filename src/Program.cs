@@ -117,7 +117,7 @@ internal static class Program
         using (var output = new FileStream(path + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
         {
             JsonSerializer.Serialize(output, value, Json);
-            output.Flush(flushToDisk: true);
+            output.Flush(flushToDisk: !optionalUpdate);
         }
         // A delete-sharing reader can follow a checkpoint into the backup.
         // Windows then reports ERROR_UNABLE_TO_REMOVE_REPLACED (1175) on

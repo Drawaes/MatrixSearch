@@ -217,9 +217,78 @@ internal static class LiveRepair
         _ => (h << 4) | i,
     };
 
-    // Select product offsets (48 * t) via 3-mode paired-span quotient cocircuits
-    // (M_a mod T_a) and residual flattening projections so kept products preserve
-    // target slice coverage while freeing missing directions across all three legs.
+    private readonly record struct ModeFlat(int[] Basis, int[] Pivots, int BasisCount, int[] Edited);
+
+    private static bool TryInsertRow16(ReadOnlySpan<int> vec, int[] basis, int[] pivots, ref int count, int p, bool commit)
+    {
+        Span<int> w = stackalloc int[16];
+        vec.CopyTo(w);
+        for (int r = 0; r < count; r++)
+        {
+            int f = w[pivots[r]];
+            if (f == 0) continue;
+            int bOff = 16 * r;
+            for (int c = 0; c < 16; c++) w[c] = ModP(w[c] - f * basis[bOff + c], p);
+        }
+        for (int c = 0; c < 16; c++)
+        {
+            if (w[c] == 0) continue;
+            if (!commit) return true;
+            int inv = InvP(w[c], p);
+            int dst = 16 * count;
+            for (int j = 0; j < 16; j++) basis[dst + j] = w[j] * inv % p;
+            pivots[count++] = c;
+            return true;
+        }
+        return false;
+    }
+
+    private static void ExtendModeFlat(ModeFlat mode, ulong available, int k, int p,
+        HashSet<ulong> output, ref int statesUsed, int maxStates, ref bool exact)
+    {
+        if (!exact || mode.BasisCount > k || BitOperations.PopCount(available) < k) return;
+        int[] workBasis = new int[16 * 16];
+        int[] workPivots = new int[16];
+        Array.Copy(mode.Basis, workBasis, 16 * mode.BasisCount);
+        Array.Copy(mode.Pivots, workPivots, mode.BasisCount);
+        int curDim = mode.BasisCount, localStates = statesUsed;
+        bool localExact = exact;
+        var seen = new HashSet<ulong>();
+
+        void Visit()
+        {
+            if (!localExact) return;
+            if (++localStates > maxStates) { localExact = false; return; }
+            ulong inside = 0;
+            for (ulong it = available; it != 0; it &= it - 1)
+            {
+                int idx = BitOperations.TrailingZeroCount(it);
+                if (!TryInsertRow16(mode.Edited.AsSpan(16 * idx, 16), workBasis, workPivots, ref curDim, p, commit: false))
+                    inside |= 1UL << idx;
+            }
+            if (!seen.Add(inside)) return;
+            if (inside == available || curDim == k)
+            {
+                if (BitOperations.PopCount(inside) >= k) output.Add(inside);
+                return;
+            }
+            for (ulong it = available & ~inside; it != 0; it &= it - 1)
+            {
+                int idx = BitOperations.TrailingZeroCount(it);
+                if (!TryInsertRow16(mode.Edited.AsSpan(16 * idx, 16), workBasis, workPivots, ref curDim, p, commit: true))
+                    continue;
+                Visit();
+                curDim--;
+                if (!localExact) return;
+            }
+        }
+        Visit();
+        statesUsed = localStates;
+        exact = localExact;
+    }
+
+    // Select product offsets (48 * t) combining 3-orientation matrix-rank flats,
+    // 3-mode paired-span quotient cocircuits (M_a mod T_a), and residual projections.
     private static int[] SelectQuotientTerms(int[] x, int[] residual, int p, int desiredSize,
         int focus, Random rng, bool escalateToCover)
     {
@@ -253,6 +322,9 @@ internal static class LiveRepair
         int[] needDrop = new int[3];
         int[] aug = new int[256 * stride];
         Span<int> supp = stackalloc int[4];
+        var modes = new ModeFlat[3];
+        bool allFullPaired = n <= 62;
+        int threeModeBound = 1;
 
         for (int a = 0; a < 3; a++)
         {
@@ -314,6 +386,21 @@ internal static class LiveRepair
                 for (int i = 0; i < 16; i++) if (aug[r * stride + n + i] != 0) nz++;
                 if (nz > 0) resProj[pivProd[r]] += nz;
             }
+            if (rkM == n && allFullPaired)
+            {
+                int[] hBasis = new int[16 * 16];
+                int[] hPivots = new int[16];
+                int hCount = 0;
+                for (int row = n; row < 256 && hCount < 16; row++)
+                    TryInsertRow16(aug.AsSpan(row * stride + n, 16), hBasis, hPivots, ref hCount, p, commit: true);
+                threeModeBound = Math.Max(threeModeBound, hCount);
+                int[] edited = new int[n * 16];
+                for (int row = 0; row < n; row++)
+                    for (int j = 0; j < 16; j++)
+                        edited[16 * row + j] = (aug[row * stride + n + j] + x[48 * row + 16 * a + j]) % p;
+                modes[a] = new(hBasis, hPivots, hCount, edited);
+            }
+            else allFullPaired = false;
 
             var qCopy = (int[])qm.Clone();
             int rkQ = 0;
@@ -335,6 +422,33 @@ internal static class LiveRepair
                 rkQ++;
             }
             needDrop[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
+            threeModeBound = Math.Max(threeModeBound, Math.Max(0, 16 - (rkM - rkQ)));
+        }
+
+        List<ulong>? survivingFlats = null;
+        if (allFullPaired)
+        {
+            Array.Sort(modes, (u, v) => v.BasisCount.CompareTo(u.BasisCount));
+            while (threeModeBound < n)
+            {
+                bool exact = true;
+                int statesUsed = 0;
+                var sets = new HashSet<ulong> { (1UL << n) - 1 };
+                for (int m = 0; m < 3; m++)
+                {
+                    var next = new HashSet<ulong>();
+                    foreach (ulong avail in sets)
+                    {
+                        ExtendModeFlat(modes[m], avail, threeModeBound, p, next, ref statesUsed, 4096, ref exact);
+                        if (!exact) break;
+                    }
+                    sets = next;
+                    if (!exact || sets.Count == 0) break;
+                }
+                if (!exact) break;
+                if (sets.Count > 0) { survivingFlats = [.. sets]; break; }
+                threeModeBound++;
+            }
         }
 
         ulong bestCover = 0;
@@ -426,11 +540,14 @@ internal static class LiveRepair
             }
         }
 
-        if (escalateToCover && bestCoverSize <= n && bestCoverSize > width)
-            width = Math.Min(Math.Min(24, n), bestCoverSize);
+        int requiredWidth = Math.Max(bestCoverSize <= n ? bestCoverSize : 0, threeModeBound);
+        if (escalateToCover && requiredWidth > width)
+            width = Math.Min(Math.Min(24, n), requiredWidth);
 
+        ulong flatMask = survivingFlats is { Count: > 0 } ? survivingFlats[rng.Next(survivingFlats.Count)] : 0UL;
         return Enumerable.Range(0, n)
-            .OrderByDescending(t => ((bestCover & (1UL << t)) != 0 ? 1_000_000 : 0) +
+            .OrderByDescending(t => ((flatMask & (1UL << t)) != 0 ? 2_000_000 : 0) +
+                ((bestCover & (1UL << t)) != 0 ? 1_000_000 : 0) +
                 64 * resProj[t] + 4 * touch[t] + rng.Next(4))
             .Take(width)
             .Select(t => 48 * t)

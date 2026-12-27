@@ -53,6 +53,8 @@ $$
 |S| + \operatorname{rk}\bigl(M_a[:, S^c]\bigr) - \operatorname{rk}\bigl(\bar{M}_a[:, S^c]\bigr) \ge 16, \qquad \operatorname{rk}_{16 \times 256}\!\Bigl(\mathcal{R}_{(a)} + \sum_{r \in S} L_r^{(a)} \bigl(m_r^{(a)}\bigr)^T\Bigr) \le |S|.
 $$
 
+   *Moreover, when $\operatorname{rk}(M_a) = R$ on all three modes (`FullPairedRanks`), Gauss-Jordan elimination $[M_a \mid \mathcal{R}_{(a)}^T] \to \begin{pmatrix} I_R & C_a \\ 0 & H_a \end{pmatrix}$ implies that for every $|S| \le k$ and every $a \in \{0, 1, 2\}$, $V_a = \operatorname{span}(\operatorname{rows}(H_a) \cup \{C_a[r, :] + L_r^{(a)} : r \in S\}) \subseteq \mathbb{F}_p^{16}$ has $\dim V_a \le k$, so $S$ must be contained in a **three-orientation flat intersection** $F_0 \cap F_1 \cap F_2$ ($F_a = \{r : C_a[r, :] + L_r^{(a)} \in V_a\}$) of cardinality at least $k$ ([`RankLivePrime.cs`](../../src/RankLivePrime.cs), [`LiveRepair.cs`](../../tools/LiveSat/LiveRepair.cs)).*
+
 ---
 
 ## 3. Orbit-block decoupling of factored saturated loop equations

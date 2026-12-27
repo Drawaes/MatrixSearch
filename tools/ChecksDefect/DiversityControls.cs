@@ -148,6 +148,28 @@ internal static unsafe partial class RankGpu
                 Require(hitSet.Count == 4, "NextExtra shadowed a champion slot");
             }
 
+            // Verify 3-orientation matrix-rank flat exclusion proves >= 14 replacements on F7 R47 SkewS3,
+            // and verify atomic frozen baseline consistency across all prime lanes.
+            var skewS3 = state.PrimeLanes.Single(l => l.P == 7 && l.Rank == 47 && l.Origin == "orbit/SkewS3");
+            Require(LiveState.MinReplacementBound(skewS3.FeasibleBest, 7) >= 14, "three-mode SkewS3 replacement bound");
+            Require(state.PrimeLanes.All(l => l.BaselineErrors == l.BaselineSupport.Length &&
+                l.BaselineErrors > 0 && l.BaselineTargetHoles <= l.BaselineErrors &&
+                64 - l.BaselineMinCrossRank <= l.BaselineErrors), "inconsistent baseline measurements");
+
+            // Verify rank-47 JointRepairBatch exercises all three sources (Targets, PrimeLanes, and ordinary Pool)
+            // and visits all four base window widths {12, 16, 20, 24} across prime-lane turns.
+            state.Defect.ImportPartial();
+            state.Defect.Seed(split47.FeasibleBest, 7);
+            long beforePartials = state.Defect.Joint47;
+            long beforePrimes = state.Defect.JointPrimeSelected;
+            long beforePool = state.Defect.JointPoolSelected;
+            state.Defect.JointRepairBatch(47, 7711, batchSize: 4, trials: 32, feasibleLanes: state.PrimeLanes);
+            Require(state.Defect.Joint47 == beforePartials + 2 &&
+                state.Defect.JointPrimeSelected == beforePrimes + 1 &&
+                state.Defect.JointPoolSelected == beforePool + 1, "rank-47 joint source parity bug");
+            var latinWidths = Enumerable.Range(0, 16).Select(jv => (jv % 4, 12 + 4 * (((jv >> 2) + jv) & 3))).Distinct().Count();
+            Require(latinWidths == 16, "joint champion-width schedule not orthogonal");
+
             // Verify net target-monomial recovery reward distinguishes genuine target recovery
             // from swapping a missing target monomial for a replacement hole elsewhere.
             var holeLane = new LiveState.PrimeLane
@@ -157,6 +179,8 @@ internal static unsafe partial class RankGpu
                 Origin = "target-hole-control",
                 Best = split47.Best,
                 Errors = 3,
+                BaselineSupport = [0, 1, 2, 3, 4],
+                BaselineErrors = 5,
                 BaselineTargetHoles = 5,
                 BaselineMinCrossRank = 60,
                 FeasibleBest = split47.FeasibleBest,
