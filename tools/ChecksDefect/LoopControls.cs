@@ -117,6 +117,111 @@ internal static unsafe partial class RankGpu
                     LiveState.CrossFlatteningRanks(exX, 7)[0] == wantAB, $"AB/BA counterexample {groupName} seed {seedVal}");
             }
 
+            // (3) Isolated duplicate 2k x 2k block [[I_2, I_2], [I_2, I_2]] (k = 2) over F_7
+            //     on 44 products (sum d_r = 64, invariant under k=0<->1 on V, W, all diagonal blocks I_d):
+            //     rk(A) = rk(B) = 63, rk(BA) = 62 = 64 - k, and rk(AB) = 63 = 64 - ceil(k/2) > 64 - k.
+            {
+                var isoTerms = new List<(int[] U, int[] V, int[] W, int D)>(44);
+                int[] isoA = new int[4096], isoB = new int[4096];
+                int isoCol = 0;
+                static int[] Unit16(int i, int j) { var v = new int[16]; v[4 * i + j] = 1; return v; }
+                void AddIso(int i0, int j0, int d, int[] v, int[] w)
+                {
+                    var u = new int[16];
+                    for (int s = 0; s < d; s++)
+                    {
+                        u[4 * (i0 + s) + j0 + s] = 1;
+                        for (int i = 0; i < 4; i++)
+                            for (int j = 0; j < 4; j++)
+                                for (int k = 0; k < 4; k++)
+                                {
+                                    int h = 16 * i + 4 * j + k;
+                                    isoA[64 * h + isoCol] = i == i0 + s ? v[4 * j + k] : 0;
+                                    isoB[64 * isoCol + h] = j == j0 + s ? w[4 * k + i] : 0;
+                                }
+                        isoCol++;
+                    }
+                    Require(LiveState.MatrixRank4x4(u, 7) == d &&
+                        LiveState.MatrixRank4x4(v, 7) == d &&
+                        LiveState.MatrixRank4x4(w, 7) == d, "isolated block factor rank");
+                    isoTerms.Add((u, v, w, d));
+                }
+                for (int alt = 0; alt < 2; alt++)
+                    for (int k = 0; k < 2; k++)
+                    {
+                        var v = Unit16(0, k);
+                        var w = Unit16(k, 0);
+                        v[2] = alt;
+                        w[12] = alt;
+                        AddIso(0, 0, 1, v, w);
+                    }
+                bool[] occupied = new bool[64];
+                for (int k = 0; k < 4; k++) occupied[k] = true;
+                foreach (var (bi, bj, bk) in new[] { (0, 2, 0), (0, 2, 2), (2, 2, 0), (2, 2, 2), (2, 0, 2) })
+                {
+                    for (int a = 0; a < 2; a++)
+                        for (int b = 0; b < 2; b++)
+                            for (int c = 0; c < 2; c++)
+                                occupied[16 * (bi + a) + 4 * (bj + b) + bk + c] = true;
+                    for (int flip = 0; flip < 2; flip++)
+                        foreach (int sign in new[] { 1, 6 })
+                        {
+                            var v = Unit16(bj, bk + flip);
+                            v[4 * (bj + 1) + bk + 1 - flip] = sign;
+                            var w = Unit16(bk + flip, bi);
+                            w[4 * (bk + 1 - flip) + bi + 1] = sign;
+                            AddIso(bi, bj, 2, v, w);
+                        }
+                }
+                for (int h = 0; h < 64; h++)
+                    if (!occupied[h])
+                        AddIso(h / 16, h / 4 % 4, 1, Unit16(h / 4 % 4, h % 4), Unit16(h % 4, h / 16));
+                Require(isoCol == 64 && isoTerms.Count == 44, "isolated block count");
+                static int[] SwapK01(int[] v) => Enumerable.Range(0, 16).Select(i => v[i % 4 < 2 ? i ^ 1 : i]).ToArray();
+                static int[] Transpose4(int[] v) => Enumerable.Range(0, 16).Select(i => v[4 * (i % 4) + i / 4]).ToArray();
+                for (int h = 0; h < isoTerms.Count; h++)
+                {
+                    var (u, v, w, _) = isoTerms[h];
+                    var v1 = SwapK01(v);
+                    var w1 = Transpose4(SwapK01(Transpose4(w)));
+                    int dest = isoTerms.FindIndex(q => u.AsSpan().SequenceEqual(q.U) &&
+                        ((Enumerable.Range(0, 16).All(t => (v1[t] + 7 - q.V[t]) % 7 == 0) &&
+                          Enumerable.Range(0, 16).All(t => (w1[t] + 7 - q.W[t]) % 7 == 0)) ||
+                         (Enumerable.Range(0, 16).All(t => (v1[t] + q.V[t]) % 7 == 0) &&
+                          Enumerable.Range(0, 16).All(t => (w1[t] + q.W[t]) % 7 == 0))));
+                    Require(dest >= 0 && (h >= 4 || dest == (h ^ 1)), "isolated block involution symmetry");
+                }
+                int[] isoAB = new int[4096], isoBA = new int[4096];
+                for (int i = 0; i < 64; i++)
+                    for (int j = 0; j < 64; j++)
+                    {
+                        int sab = 0, sba = 0;
+                        for (int k = 0; k < 64; k++)
+                        {
+                            sab += isoA[64 * i + k] * isoB[64 * k + j];
+                            sba += isoB[64 * i + k] * isoA[64 * k + j];
+                        }
+                        isoAB[64 * i + j] = sab % 7;
+                        isoBA[64 * i + j] = sba % 7;
+                        if (i < 4 || j < 4)
+                            Require(isoBA[64 * i + j] == (i < 4 && j < 4 && i % 2 == j % 2 ? 1 : 0), "isolated [[I2,I2],[I2,I2]] block");
+                        int uIdx = 4 * (i / 16) + j / 4 % 4, vIdx = i % 16, wIdx = 4 * (j % 4) + j / 16;
+                        int contracted = 0;
+                        foreach (var q in isoTerms) contracted += q.U[uIdx] * q.V[vIdx] * q.W[wIdx];
+                        Require(contracted % 7 == isoAB[64 * i + j], "isolated block cross-flattening contraction");
+                    }
+                int diagPos = 0;
+                foreach (var q in isoTerms)
+                {
+                    for (int r = 0; r < q.D; r++)
+                        for (int c = 0; c < q.D; c++)
+                            Require(isoBA[64 * (diagPos + r) + diagPos + c] == (r == c ? 1 : 0), "isolated block diagonal");
+                    diagPos += q.D;
+                }
+                Require(MatrixRank64(isoA, 7) == 63 && MatrixRank64(isoB, 7) == 63 &&
+                    MatrixRank64(isoBA, 7) == 62 && MatrixRank64(isoAB, 7) == 63, "Sylvester isolated block rank sharpness");
+            }
+
             // Both pure signs, all involutions and all compatible masks.
             var eigenRng = new Random(312);
             foreach (int p in new[] { 7, 11, 13 })

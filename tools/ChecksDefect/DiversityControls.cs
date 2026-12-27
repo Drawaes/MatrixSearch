@@ -106,9 +106,71 @@ internal static unsafe partial class RankGpu
             };
             int candErr = FieldResidual(split47.FeasibleBest, 7).Count(v => v != 0);
             int candRep = LiveState.MinReplacementBound(split47.FeasibleBest, 7);
-            LiveState.AcceptJointFeasible(indLane, split47.FeasibleBest, candErr);
-            Require(indLane.FeasibleErrors == 6 && indLane.MinRepairBound == candRep && indLane.RepairErrors == candErr,
+            LiveState.AcceptJointFeasible(indLane, split47.FeasibleBest, candErr, out bool indAccepted);
+            Require(indAccepted && indLane.FeasibleErrors == 6 && indLane.MinRepairBound == candRep && indLane.RepairErrors == candErr,
                 "RepairBest gated behind FeasibleBest");
+
+            // Verify NextExtra rotates across all four distinct champions (FeasibleBest, CrossBest,
+            // RepairBest, and Best) without phase collision when Errors <= 24 and FeasibleErrors <= 36.
+            using (var rotState = new LiveState())
+            {
+                int[] vBest = split47.Best.ToArray();
+                int[] vFeas = split47.FeasibleBest.ToArray();
+                int[] vCross = split47.FeasibleBest.ToArray();
+                vCross[0] = (vCross[0] + 1) % 7;
+                int[] vRepair = split47.FeasibleBest.ToArray();
+                vRepair[1] = (vRepair[1] + 1) % 7;
+                rotState.PrimeLanes.Add(new LiveState.PrimeLane
+                {
+                    P = 7,
+                    Rank = 47,
+                    Origin = "sat-rotation-control",
+                    Best = vBest,
+                    Errors = 3,
+                    FeasibleBest = vFeas,
+                    FeasibleErrors = 11,
+                    CrossBest = vCross,
+                    CrossBestErrors = 14,
+                    CrossBestMinRank = 61,
+                    RepairBest = vRepair,
+                    RepairErrors = 12,
+                    MinRepairBound = 5,
+                });
+                var hitSet = new HashSet<string>();
+                for (int k = 0; k < 5; k++)
+                {
+                    var pick = rotState.NextExtra(false)!.Value.X;
+                    if (pick.AsSpan().SequenceEqual(vBest)) hitSet.Add("Best");
+                    else if (pick.AsSpan().SequenceEqual(vFeas)) hitSet.Add("FeasibleBest");
+                    else if (pick.AsSpan().SequenceEqual(vCross)) hitSet.Add("CrossBest");
+                    else if (pick.AsSpan().SequenceEqual(vRepair)) hitSet.Add("RepairBest");
+                }
+                Require(hitSet.Count == 4, "NextExtra shadowed a champion slot");
+            }
+
+            // Verify net target-monomial recovery reward distinguishes genuine target recovery
+            // from swapping a missing target monomial for a replacement hole elsewhere.
+            var holeLane = new LiveState.PrimeLane
+            {
+                P = 7,
+                Rank = 47,
+                Origin = "target-hole-control",
+                Best = split47.Best,
+                Errors = 3,
+                BaselineTargetHoles = 5,
+                BaselineMinCrossRank = 60,
+                FeasibleBest = split47.FeasibleBest,
+                FeasibleErrors = 6,
+                CrossBest = split47.FeasibleBest,
+                CrossBestMinRank = LiveState.CrossFlatteningRanks(split47.FeasibleBest, 7).Min(),
+                CrossBestTargetHoles = 5,
+                CrossBestInherited = 3,
+                CrossBestErrors = 36,
+            };
+            double holeRew = LiveState.UpdateFeasibleChampions(holeLane, split47.FeasibleBest,
+                Math.Min(35, candErr), out bool holeRec);
+            Require(holeRec && holeLane.CrossBestTargetHoles == 3 && holeLane.TargetRecoveryGains == 2 && holeRew >= 1.49,
+                "net target-monomial recovery reward");
 
             var dupPrep = PrepareJoint(split47.FeasibleBest, 7, [0], [0], null, 11, 64,
                 accept: y => !y.AsSpan().SequenceEqual(split47.FeasibleBest) && LiveState.FullFeasible(y, 7));

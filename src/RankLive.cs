@@ -309,8 +309,10 @@ internal static unsafe partial class RankGpu
         public long PartialRequests {get;set;}
 
         // Bound partial-identity work separately. Within the prime pool
-        // every eligible origin gets a turn, preferring structurally feasible
-        // champions while ensuring every <=24-error lane receives coverage.
+        // every eligible origin gets an initial visit without starvation, then
+        // milestone-crossing priority frontiers receive 3x weighted coverage.
+        // Use a collision-free 5-step cycle when Best != FeasibleBest so
+        // FeasibleBest, CrossBest, RepairBest, and Best all receive CP-SAT turns.
         internal (int P,int[] X,string? Origin,int Partial)? NextExtra(bool lowerOnly)
         {
             long request=ExtraRequests++;
@@ -323,14 +325,20 @@ internal static unsafe partial class RankGpu
             var lane=PrimeLanes.Where(l=>l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) &&
                 l.P is 7 or 11 or 13 &&
                 ((l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width) ||
-                 (l.FeasibleErrors is >0 and <=32 && l.FeasibleBest.Length==l.Rank*Width)))
-                .MinBy(l=>(l.SatRequests,l.Errors is >0 and <=24?0:1,l.FeasibleBest.Length>0?0:1,
+                 (l.FeasibleErrors is >0 and <=36 && l.FeasibleBest.Length==l.Rank*Width)))
+                .MinBy(l=>(l.SatRequests==0?0L:1L+(l.SatRequests-1)/l.FrontierWeight,
+                    l.Errors is >0 and <=24?0:1,
+                    l.IsPriorityFrontier?0:1,
+                    l.FeasibleBest.Length>0?0:1,
                     l.FeasibleBest.Length>0?l.FeasibleErrors:l.Errors,l.Rank,l.P));
             if(lane==null)return null;
             long req=lane.SatRequests++;
-            bool useFeasible=lane.FeasibleBest.Length==lane.Rank*Width &&
-                (lane.FeasibleErrors<=32 && (lane.Errors>24 || (req&3)!=3));
-            int[] chosenFactors=useFeasible?lane.SelectFeasibleParent(req).Factors:lane.Best;
+            bool canFeasible=lane.FeasibleBest.Length==lane.Rank*Width && lane.FeasibleErrors<=36;
+            bool canRaw=lane.Best.Length==lane.Rank*Width && lane.Errors is >0 and <=24 &&
+                (!canFeasible || !lane.Best.AsSpan().SequenceEqual(lane.FeasibleBest));
+            int[] chosenFactors=!canFeasible?lane.Best
+                :canRaw && req%5==4?lane.Best
+                :lane.SelectFeasibleParent(canRaw?req-req/5:req).Factors;
             return (lane.P,chosenFactors.ToArray(),lane.Origin,-1);
         }
         public long BinaryVariants {get;set;}
@@ -341,7 +349,7 @@ internal static unsafe partial class RankGpu
             int[] x;
             if(prime==2){
                 x=Walk.Graph.RepairParent(seed);
-            }else if((index==3 && Repairs[index]%3==2 || index is 0 or 1 && Repairs[index]%8==3) && NextExtra(lowerOnly) is {} extra){
+            }else if((index==3 && Repairs[index]%2==1 || index is 0 or 1 && Repairs[index]%8 is 3 or 7) && NextExtra(lowerOnly) is {} extra){
                 (prime,x,primeOrigin,partial)=extra;
             }else{
                 var banks=Defect.Pools.Where(s=>s.P==prime &&

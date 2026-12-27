@@ -6,12 +6,21 @@ internal static unsafe partial class RankGpu
     private sealed partial class LiveState
     {
         private static readonly int[] TargetTensor4 = Formulas.Target(4);
+        private static readonly int[] TargetMonomialIds = Enumerable.Range(0, 4096).Where(u => TargetTensor4[u] != 0).ToArray();
+
+        internal static int CountTargetHoles(ReadOnlySpan<int> res)
+        {
+            int holes = 0;
+            foreach (int u in TargetMonomialIds)
+                if (res[u] != 0) holes++;
+            return holes;
+        }
 
         // Keep four independent champions per origin:
         // (1) Best / Errors: minimum raw tensor errors (preserving partial identities),
         // (2) FeasibleBest / FeasibleErrors: minimum errors under FullFeasible (>=64 matrix-rank sums),
         // (3) RepairBest / MinRepairBound: minimum local replacement lower bound under FullFeasible,
-        // (4) CrossBest / CrossBestMinRank: maximum 64x64 cross-flattening rank and minimum inherited errors.
+        // (4) CrossBest / CrossBestMinRank: maximum 64x64 cross-flattening rank and net target-monomial recovery.
         public sealed class PrimeLane
         {
             public int P { get; init; }
@@ -21,10 +30,13 @@ internal static unsafe partial class RankGpu
             public int[] Current { get; set; } = [];
             public int Errors { get; set; }
             public int[] BaselineSupport { get; set; } = [];
+            public int BaselineTargetHoles { get; set; } = 64;
+            public int BaselineMinCrossRank { get; set; }
             public int[] FeasibleBest { get; set; } = [];
             public int FeasibleErrors { get; set; } = 4097;
             public int FeasibleCrossFloor { get; set; } = 64;
             public int FeasibleInherited { get; set; } = 4097;
+            public int FeasibleTargetHoles { get; set; } = 64;
             public long FeasibleGains { get; set; }
             public int[] RepairBest { get; set; } = [];
             public int RepairErrors { get; set; } = 4097;
@@ -32,8 +44,10 @@ internal static unsafe partial class RankGpu
             public int[] CrossBest { get; set; } = [];
             public int CrossBestMinRank { get; set; }
             public int CrossBestInherited { get; set; } = 4097;
+            public int CrossBestTargetHoles { get; set; } = 64;
             public int CrossBestErrors { get; set; } = 4097;
             public long CrossRankGains { get; set; }
+            public long TargetRecoveryGains { get; set; }
             public long JointVisits { get; set; }
             public long Visits { get; set; }
             public long Gains { get; set; }
@@ -47,6 +61,17 @@ internal static unsafe partial class RankGpu
             public long Absorptions { get; set; }
             public int PendingBurst { get; set; }
             public double KernelMs { get; set; }
+
+            internal bool IsPriorityFrontier =>
+                P is 7 or 11 && FeasibleBest.Length == Rank * Width && FeasibleErrors is > 0 and <= 28 &&
+                ((P == 7 && Rank == 47 && Origin == "orbit/SkewS3") ||
+                 (P == 11 && Rank == 46 && Origin == "allgpu") ||
+                 (CrossBest.Length == Rank * Width && BaselineMinCrossRank > 0 &&
+                  ((CrossBestMinRank > BaselineMinCrossRank &&
+                    (CrossBestTargetHoles < BaselineTargetHoles || CrossBestInherited < BaselineSupport.Length)) ||
+                   (BaselineTargetHoles < 64 && CrossBestTargetHoles < BaselineTargetHoles))));
+
+            internal int FrontierWeight => IsPriorityFrontier ? 3 : 1;
 
             internal (int[] Factors, int Errors) SelectFeasibleParent(long turn)
             {
@@ -515,9 +540,15 @@ internal static unsafe partial class RankGpu
 
         internal static void EnsureBaselineSupport(PrimeLane lane)
         {
-            if (lane.BaselineSupport.Length > 0 || lane.Best.Length != lane.Rank * Width) return;
+            if (lane.Best.Length != lane.Rank * Width) return;
+            if (lane.BaselineSupport.Length > 0 && lane.BaselineMinCrossRank > 0 && lane.BaselineTargetHoles < 64) return;
             int[] res = FieldResidual(lane.Best, lane.P);
-            lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => res[u] != 0).ToArray();
+            if (lane.BaselineSupport.Length == 0)
+                lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => res[u] != 0).ToArray();
+            if (lane.BaselineTargetHoles >= 64)
+                lane.BaselineTargetHoles = CountTargetHoles(res);
+            if (lane.BaselineMinCrossRank == 0)
+                lane.BaselineMinCrossRank = CrossFlatteningRanks(lane.Best, lane.P, res).Min();
         }
 
         internal static int CountInheritedErrors(PrimeLane lane, ReadOnlySpan<int> res)
@@ -531,7 +562,8 @@ internal static unsafe partial class RankGpu
 
         // Update all three feasible champion slots (FeasibleBest, RepairBest, CrossBest)
         // completely independently, rewarding error reduction, local repair-bound reduction,
-        // cross-flattening rank recovery, and cancellation of inherited residual errors.
+        // cross-flattening rank recovery, and net recovery of target monomials without
+        // introducing replacement holes elsewhere on T_4.
         internal static double UpdateFeasibleChampions(PrimeLane lane, int[] y, int errors, out bool anyRecord,
             int[]? residual = null, bool? precheckedFeasible = null, int? precomputedCfMin = null, int? precomputedRepBound = null)
         {
@@ -544,20 +576,25 @@ internal static unsafe partial class RankGpu
             int cfMin = precomputedCfMin ?? CrossFlatteningRanks(y, p, res).Min();
             int cfFloor = Math.Max(0, 64 - cfMin);
             int inherited = lane.BaselineSupport.Length > 0 ? CountInheritedErrors(lane, res) : errors;
+            int targetHoles = CountTargetHoles(res);
             double reward = 0;
 
             // (1) Independent minimum feasible tensor-error champion.
             if (lane.FeasibleBest.Length == 0 ||
                 errors < lane.FeasibleErrors ||
                 (errors == lane.FeasibleErrors && (cfFloor < lane.FeasibleCrossFloor ||
-                    (cfFloor == lane.FeasibleCrossFloor && inherited < lane.FeasibleInherited))))
+                    (cfFloor == lane.FeasibleCrossFloor && (targetHoles < lane.FeasibleTargetHoles ||
+                        (targetHoles == lane.FeasibleTargetHoles && inherited < lane.FeasibleInherited))))))
             {
                 if (lane.FeasibleErrors < 4097 && errors < lane.FeasibleErrors)
                     reward = Math.Max(reward, Math.Log((lane.FeasibleErrors + 1.0) / (errors + 1)));
+                if (lane.FeasibleBest.Length > 0 && lane.FeasibleTargetHoles < 64 && targetHoles < lane.FeasibleTargetHoles)
+                    reward += 0.5 * (lane.FeasibleTargetHoles - targetHoles);
                 lane.FeasibleBest = y;
                 lane.FeasibleErrors = errors;
                 lane.FeasibleCrossFloor = cfFloor;
                 lane.FeasibleInherited = inherited;
+                lane.FeasibleTargetHoles = targetHoles;
                 lane.FeasibleGains++;
                 anyRecord = true;
             }
@@ -579,24 +616,46 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            // (3) Independent cross-flattening rank recovery & inherited-cancellation champion.
+            // (3) Independent cross-flattening rank & net target-monomial recovery champion.
+            // Prioritize net reduction in total target-monomial holes (targetHoles) ahead of
+            // raw BaselineSupport overlap so swapping a missing target monomial for a replacement
+            // hole on another target monomial never masquerades as genuine target recovery.
             if (errors <= 36)
             {
-                bool betterCross = lane.CrossBest.Length == 0 ||
+                bool hadCross = lane.CrossBest.Length > 0;
+                int prevTargetRef = hadCross && lane.CrossBestTargetHoles < 64
+                    ? Math.Min(lane.CrossBestTargetHoles, lane.BaselineTargetHoles)
+                    : lane.BaselineTargetHoles;
+                bool betterCross = !hadCross ||
                     cfMin > lane.CrossBestMinRank ||
-                    (cfMin == lane.CrossBestMinRank && (inherited < lane.CrossBestInherited ||
-                        (inherited == lane.CrossBestInherited && errors < lane.CrossBestErrors)));
+                    (cfMin == lane.CrossBestMinRank && (targetHoles < lane.CrossBestTargetHoles ||
+                        (targetHoles == lane.CrossBestTargetHoles && (inherited < lane.CrossBestInherited ||
+                            (inherited == lane.CrossBestInherited && errors < lane.CrossBestErrors)))));
                 if (betterCross)
                 {
-                    if (lane.CrossBest.Length > 0)
+                    if (hadCross && cfMin > lane.CrossBestMinRank)
+                        reward += 0.6 * (cfMin - lane.CrossBestMinRank);
+                    if ((!hadCross || cfMin >= lane.CrossBestMinRank) && prevTargetRef < 64 && targetHoles < prevTargetRef)
                     {
-                        if (cfMin > lane.CrossBestMinRank)
-                            reward += 0.6 * (cfMin - lane.CrossBestMinRank);
-                        if (cfMin >= lane.CrossBestMinRank && inherited < lane.CrossBestInherited && lane.CrossBestInherited < 4097)
-                            reward += 0.45 * Math.Log((lane.CrossBestInherited + 1.0) / (inherited + 1));
+                        int netRecovered = prevTargetRef - targetHoles;
+                        reward += 0.75 * netRecovered;
+                        lane.TargetRecoveryGains += netRecovered;
+                    }
+                    else if (hadCross && cfMin >= lane.CrossBestMinRank && targetHoles < lane.CrossBestTargetHoles && lane.CrossBestTargetHoles < 64)
+                    {
+                        int netRecovered = lane.CrossBestTargetHoles - targetHoles;
+                        reward += 0.5 * netRecovered;
+                        lane.TargetRecoveryGains += netRecovered;
+                    }
+                    else if (hadCross && cfMin >= lane.CrossBestMinRank &&
+                        targetHoles <= lane.BaselineTargetHoles && targetHoles == lane.CrossBestTargetHoles &&
+                        inherited < lane.CrossBestInherited && lane.CrossBestInherited < 4097)
+                    {
+                        reward += 0.15 * Math.Log((lane.CrossBestInherited + 1.0) / (inherited + 1));
                     }
                     lane.CrossBest = y;
                     lane.CrossBestMinRank = cfMin;
+                    lane.CrossBestTargetHoles = targetHoles;
                     lane.CrossBestInherited = inherited;
                     lane.CrossBestErrors = errors;
                     lane.CrossRankGains++;
@@ -608,9 +667,9 @@ internal static unsafe partial class RankGpu
             return reward;
         }
 
-        internal static void AcceptJointFeasible(PrimeLane lane, int[] winner, int errors)
+        internal static void AcceptJointFeasible(PrimeLane lane, int[] winner, int errors, out bool anyRecord, bool? precheckedFeasible = null)
         {
-            UpdateFeasibleChampions(lane, winner, errors, out bool anyRecord);
+            UpdateFeasibleChampions(lane, winner, errors, out anyRecord, precheckedFeasible: precheckedFeasible);
             if (anyRecord) lane.Current = winner;
             if (errors < lane.Errors && FullStructure(winner, lane.P))
             {
@@ -620,11 +679,17 @@ internal static unsafe partial class RankGpu
                 {
                     int[] res = FieldResidual(winner, lane.P);
                     lane.BaselineSupport = Enumerable.Range(0, 4096).Where(u => res[u] != 0).ToArray();
+                    lane.BaselineTargetHoles = CountTargetHoles(res);
+                    lane.BaselineMinCrossRank = CrossFlatteningRanks(winner, lane.P, res).Min();
                 }
                 lane.Gains++;
                 lane.LastGain = lane.Visits;
+                anyRecord = true;
             }
         }
+
+        internal static void AcceptJointFeasible(PrimeLane lane, int[] winner, int errors) =>
+            AcceptJointFeasible(lane, winner, errors, out _);
 
         internal static int LegColumnPivots(ReadOnlySpan<int> x, int axis, int p, Span<bool> hasCol)
         {
@@ -1207,7 +1272,7 @@ internal static unsafe partial class RankGpu
                                         int col1 = 4 * r1 + c1;
                                         for (int val = 1; val < p; val++)
                                         {
-                                            int deltaErr = 0, targetHits = 0;
+                                            int deltaErr = 0, targetHits = 0, targetBroken = 0;
                                             for (int j = 0; j < 16; j++)
                                             {
                                                 int bj = y[Width * t + 16 * b + j];
@@ -1218,7 +1283,11 @@ internal static unsafe partial class RankGpu
                                                     if (prod == 0) continue;
                                                     int id = Index47(a, col1, 16 * j + k);
                                                     int cur = res[id];
-                                                    if (cur == 0) deltaErr++;
+                                                    if (cur == 0)
+                                                    {
+                                                        deltaErr++;
+                                                        if (TargetTensor4[id] != 0) targetBroken++;
+                                                    }
                                                     else if (cur == prod)
                                                     {
                                                         deltaErr--;
@@ -1226,9 +1295,9 @@ internal static unsafe partial class RankGpu
                                                     }
                                                 }
                                             }
-                                            // Strongly reward cancelling missing target monomials while lifting
-                                            // rank 1 -> 2, projecting outside existing cross-flattening subspaces.
-                                            int sc = 4 * deltaErr - 10 * targetHits + otherBonus;
+                                            // Reward net recovery of missing target monomials while penalizing
+                                            // replacement holes punched into already-exact target monomials.
+                                            int sc = 4 * deltaErr - 12 * (targetHits - targetBroken) + 6 * targetBroken + otherBonus;
                                             if (sc < bestScore)
                                             {
                                                 bestScore = sc;
@@ -1384,6 +1453,8 @@ internal static unsafe partial class RankGpu
             foreach (var lane in PrimeLanes)
             {
                 EnsureBaselineSupport(lane);
+                if (lane.CrossBest.Length == lane.Rank * Width && lane.CrossBestTargetHoles >= 64)
+                    lane.CrossBestTargetHoles = CountTargetHoles(FieldResidual(lane.CrossBest, lane.P));
                 if (lane.FeasibleBest.Length == lane.Rank * Width)
                     UpdateFeasibleChampions(lane, lane.FeasibleBest, lane.FeasibleErrors, out _);
                 if (lane.Best.Length == lane.Rank * Width && FullFeasible(lane.Best, lane.P))

@@ -207,6 +207,7 @@ internal static unsafe partial class RankGpu
         public long JointScreened { get; set; }
         public long JointSolves { get; set; }
         public long JointGains { get; set; }
+        public long JointStructGains { get; set; }
         public double JointMs { get; set; }
 
         public sealed record PartialTarget(int Id, int P, Entry Leader, long Visits = 0, long Solves = 0);
@@ -279,7 +280,7 @@ internal static unsafe partial class RankGpu
                         .Where(l => (pickedLanes == null || !pickedLanes.Contains(l)) &&
                             l.Rank <= rank && (rank - l.Rank) % 2 == 0 &&
                             l.FeasibleBest.Length == l.Rank * Width && l.FeasibleErrors is > 0 and <= 36)
-                        .MinBy(l => (l.JointVisits, l.P == 13 ? 1 : 0, l.FeasibleErrors + l.FeasibleCrossFloor));
+                        .MinBy(l => (l.JointVisits / l.FrontierWeight, l.IsPriorityFrontier ? 0 : 1, l.P == 13 ? 1 : 0, l.FeasibleErrors + l.FeasibleCrossFloor));
                     if (primeLane != null)
                     {
                         pickedLanes?.Add(primeLane);
@@ -314,7 +315,8 @@ internal static unsafe partial class RankGpu
 
             int m = jobs.Count;
             var activeStates = new (int JobIdx, int P, int ParentRank, Entry Parent, LiveState.PrimeLane? PrimeLane,
-                int[] X, int[] Starts, int[] Axes, Func<int[], bool>? Accept, Random Rng, int Best, int[]? Winner)[m];
+                int[] X, int[] Starts, int[] Axes, Func<int[], bool>? Accept, Random Rng, int Best, int[]? Winner,
+                int[]? StructWinner, int StructErrors)[m];
             bool[] alive = new bool[m];
             bool[] escaped = new bool[m];
             bool[] screened = new bool[m];
@@ -363,7 +365,7 @@ internal static unsafe partial class RankGpu
                             if (x[pos] == 0) x[pos] = rng.Next(1, p);
                         }
                 Func<int[], bool>? accept = primeLane != null ? y => LiveState.FullFeasible(y, p) : null;
-                activeStates[k] = (k, p, parentRank, parent, primeLane, x, starts, axes, accept, rng, parent.Errors, null);
+                activeStates[k] = (k, p, parentRank, parent, primeLane, x, starts, axes, accept, rng, parent.Errors, null, null, 4097);
                 alive[k] = true;
             }
 
@@ -411,6 +413,7 @@ internal static unsafe partial class RankGpu
                     var res = solved[idx];
                     JointMs += res.Ms;
                     totalMs += res.Ms;
+                    bool acceptedProposal = !res.X.AsSpan().SequenceEqual(st.X);
                     st.X = res.X;
                     if (res.Errors == 0)
                     {
@@ -418,6 +421,16 @@ internal static unsafe partial class RankGpu
                         return (hit, totalMs, st.P);
                     }
                     if (res.Errors < st.Best) { st.Best = res.Errors; st.Winner = st.X; }
+                    if (st.PrimeLane != null && acceptedProposal &&
+                        (st.PrimeLane.FeasibleBest.Length == 0 || res.Errors <= st.PrimeLane.FeasibleErrors || res.Errors <= 40))
+                    {
+                        LiveState.AcceptJointFeasible(st.PrimeLane, res.X, res.Errors, out bool anyRecord, precheckedFeasible: true);
+                        if (anyRecord)
+                        {
+                            st.StructWinner = res.X;
+                            st.StructErrors = res.Errors;
+                        }
+                    }
                     for (int i = 0; i < st.Axes.Length; i++) st.Axes[i] = (st.Axes[i] + 1) % 3;
                     activeStates[k] = st;
                 }
@@ -439,14 +452,19 @@ internal static unsafe partial class RankGpu
                 if (st.Winner != null)
                 {
                     JointGains++;
-                    if (st.PrimeLane != null)
-                        LiveState.AcceptJointFeasible(st.PrimeLane, st.Winner, st.Best);
                     if (st.P == 7 && st.ParentRank >= 46)
                     {
                         int island = Array.IndexOf(Pool(st.P, st.ParentRank).Starts, st.Parent);
                         if (island >= 0) ReturnStart(island, st.Winner, st.Best);
                         Seed(st.Winner, st.P);
                     }
+                }
+                else if (st.StructWinner != null)
+                {
+                    JointGains++;
+                    JointStructGains++;
+                    if (st.P == 7 && st.ParentRank >= 46 && st.StructErrors <= 36)
+                        Seed(st.StructWinner, st.P);
                 }
             }
             return (null, totalMs, jobs[liveMap[0]].P);

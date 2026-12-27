@@ -130,10 +130,10 @@ internal static unsafe partial class RankGpu
                 return PrimeLanes.Where(l => exclude == null || !exclude.Contains(l)).MinBy(l => l.Visits)
                     ?? PrimeLanes.First(l => l.Rank == rank);
             if (pool.FirstOrDefault(l => l.Visits == 0) is { } unvisited) return unvisited;
-            if ((turn & 7) is 1 or 2)
+            if ((turn & 7) is 1 or 2 or 3)
             {
                 var feasibleFocus = pool.Where(l => l.P is 7 or 11 && l.FeasibleBest.Length > 0 && l.FeasibleErrors <= 36)
-                    .MinBy(l => (l.Visits / 4, l.FeasibleErrors + l.FeasibleCrossFloor, l.Visits));
+                    .MinBy(l => (l.Visits / (4 * l.FrontierWeight), l.IsPriorityFrontier ? 0 : 1, l.FeasibleErrors + l.FeasibleCrossFloor, l.Visits));
                 if (feasibleFocus != null) return feasibleFocus;
             }
             var active = pool.Where(l => l.Visits - l.LastGain < 48 || l.Visits - l.LastReseed < 12).ToArray();
