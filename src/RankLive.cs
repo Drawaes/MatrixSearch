@@ -285,8 +285,15 @@ internal static unsafe partial class RankGpu
                     }else if(result.Partial>=0){
                         Defect.ReturnPartial(result.Partial,result.Values,result.Errors);
                     }else if(result.PrimeOrigin!=null){
-                        if(result.Errors<=20)OfferOrbit(result.P,result.PrimeOrigin,result.Values,result.Errors);
-                        else AddPrime(result.P,result.PrimeOrigin,result.Values,result.Errors);
+                        var pLane=PrimeLanes.Find(l=>l.P==result.P && l.Rank==rank && l.Origin==result.PrimeOrigin);
+                        if(pLane!=null){
+                            AcceptJointFeasible(pLane,result.Values,result.Errors,out bool satFeasRec);
+                            if((satFeasRec || result.Errors<result.Original) && result.P==7 && rank>=46 && result.Errors<=64)
+                                Defect.Seed(result.Values,result.P);
+                        }else if(result.Errors<=result.Original){
+                            if(result.Errors<=20)OfferOrbit(result.P,result.PrimeOrigin,result.Values,result.Errors);
+                            else AddPrime(result.P,result.PrimeOrigin,result.Values,result.Errors);
+                        }
                     }else{
                         if(result.Island>=0)Defect.ReturnStart(result.Island,result.Values,result.Errors);
                         Defect.Seed(result.Values,result.P);
@@ -308,15 +315,17 @@ internal static unsafe partial class RankGpu
         public long ExtraRequests {get;set;}
         public long PartialRequests {get;set;}
 
-        // Bound partial-identity work separately. Within the prime pool
-        // every eligible origin gets an initial visit without starvation, then
-        // milestone-crossing priority frontiers receive 3x weighted coverage.
-        // Use a collision-free 5-step cycle when Best != FeasibleBest so
-        // FeasibleBest, CrossBest, RepairBest, and Best all receive CP-SAT turns.
+        // Bound partial-identity work separately (initial sweep of 12 partials,
+        // then ~7.1% steady-state share). Within the prime pool every eligible
+        // origin gets an initial visit without starvation, then milestone-crossing
+        // priority frontiers receive 3x weighted coverage across FeasibleBest,
+        // BlockBest, CrossBest, RepairBest, ParetoFrontier, and Best.
         internal (int P,int[] X,string? Origin,int Partial)? NextExtra(bool lowerOnly)
         {
             long request=ExtraRequests++;
-            if(!lowerOnly && Defect.Targets.Length>0 && request%5==4)
+            bool runPartial=!lowerOnly && Defect.Targets.Length>0 &&
+                (PartialRequests<Defect.Targets.Length?request%4==3:request%14==13);
+            if(runPartial)
             {
                 int k=(int)(PartialRequests++%Defect.Targets.Length);
                 var t=Defect.Targets[k];
@@ -325,15 +334,18 @@ internal static unsafe partial class RankGpu
             var lane=PrimeLanes.Where(l=>l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) &&
                 l.P is 7 or 11 or 13 &&
                 ((l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width) ||
-                 (l.FeasibleErrors is >0 and <=36 && l.FeasibleBest.Length==l.Rank*Width)))
+                 (l.FeasibleErrors is >0 and <=40 && l.FeasibleBest.Length==l.Rank*Width) ||
+                 (l.BlockBest.Length==l.Rank*Width && l.BlockBestDeficient==0 && l.BlockBestErrors is >0 and <=64)))
                 .MinBy(l=>(l.SatRequests==0?0L:1L+(l.SatRequests-1)/l.FrontierWeight,
                     l.Errors is >0 and <=24?0:1,
+                    l.BlockBest.Length==l.Rank*Width && l.BlockBestDeficient<l.FeasibleDeficientBlocks?0:1,
                     l.IsPriorityFrontier?0:1,
                     l.FeasibleBest.Length>0?0:1,
                     l.FeasibleBest.Length>0?l.FeasibleErrors:l.Errors,l.Rank,l.P));
             if(lane==null)return null;
             long req=lane.SatRequests++;
-            bool canFeasible=lane.FeasibleBest.Length==lane.Rank*Width && lane.FeasibleErrors<=36;
+            bool canFeasible=lane.FeasibleBest.Length==lane.Rank*Width &&
+                (lane.FeasibleErrors<=40 || (lane.BlockBest.Length==lane.Rank*Width && lane.BlockBestDeficient==0 && lane.BlockBestErrors<=64));
             bool canRaw=lane.Best.Length==lane.Rank*Width && lane.Errors is >0 and <=24 &&
                 (!canFeasible || !lane.Best.AsSpan().SequenceEqual(lane.FeasibleBest));
             int[] chosenFactors=!canFeasible?lane.Best
@@ -347,10 +359,14 @@ internal static unsafe partial class RankGpu
             int prime=Primes[index],island=-1,partial=-1;
             string? primeOrigin=null;
             int[] x;
-            if(prime==2){
-                x=Walk.Graph.RepairParent(seed);
-            }else if((index==3 && Repairs[index]%2==1 || index is 0 or 1 && Repairs[index]%8 is 3 or 7) && NextExtra(lowerOnly) is {} extra){
+            bool routeExtra=(index==3 && Repairs[index]%6!=0) ||
+                (index is 0 or 1 && Repairs[index]%8 is 1 or 2 or 3 or 6 or 7) ||
+                (index==2 && (lowerOnly || Repairs[index]%2==1));
+            if(routeExtra && NextExtra(lowerOnly) is {} extra){
                 (prime,x,primeOrigin,partial)=extra;
+            }else if(prime==2){
+                if(lowerOnly)return;
+                x=Walk.Graph.RepairParent(seed);
             }else{
                 var banks=Defect.Pools.Where(s=>s.P==prime &&
                     (s.Archive.Length+s.Pending.Count+s.Starts.Length)>0).ToArray();
@@ -370,12 +386,14 @@ internal static unsafe partial class RankGpu
                 if(entry.Trap)TrapRepairs[index]++;
                 x=Array.ConvertAll(entry.Factors,b=>(int)b);
             }
+            bool useBlockExplore=primeOrigin!=null && partial<0 && prime is 7 or 11 or 13 &&
+                Repairs[index]%3==1 && Evaluate216SingleFrame(x,default).DeficientBlocks>0;
             RepairRequests++;
             var solver=solvers[index];
             sat[index]=Task.Run(()=>{
                 int m=prime==2?4:prime;
                 int errors=FieldResidual(x,m).Count(v=>v!=0);
-                var y=solver.Repair(x,prime,seed,3000);
+                var y=solver.Repair(x,prime,seed,3000,blockExplore:useBlockExplore);
                 bool changed=!x.AsSpan().SequenceEqual(y);
                 int after=changed?FieldResidual(y,m).Count(v=>v!=0):errors;
                 return new SatResult(index,prime,y,errors,after,changed,solver.TakeBinaryVariants(),island,primeOrigin,partial);

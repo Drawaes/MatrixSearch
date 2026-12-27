@@ -1,0 +1,935 @@
+using System.Diagnostics;
+using System.Numerics;
+using Google.OrTools.Sat;
+
+internal static partial class LiveRepair
+{
+    private static readonly int[][] SubPairs2x2 =
+    [
+        [0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]
+    ];
+
+    private static readonly ushort[] SubMasks36 = BuildSubMasks36();
+    private static readonly (int M0, int M1, int M2)[] SubTriples216 = BuildSubTriples216();
+    private static readonly int[][][] SubCoords216 = BuildSubCoords216();
+
+    private static ushort[] BuildSubMasks36()
+    {
+        var masks = new ushort[36];
+        for (int r = 0; r < 6; r++)
+            for (int c = 0; c < 6; c++)
+            {
+                ushort m = 0;
+                foreach (int i in SubPairs2x2[r])
+                    foreach (int j in SubPairs2x2[c])
+                        m |= (ushort)(1 << (4 * i + j));
+                masks[6 * r + c] = m;
+            }
+        return masks;
+    }
+
+    private static (int M0, int M1, int M2)[] BuildSubTriples216()
+    {
+        var triples = new (int, int, int)[216];
+        int idx = 0;
+        for (int i = 0; i < 6; i++)
+            for (int j = 0; j < 6; j++)
+                for (int k = 0; k < 6; k++)
+                    triples[idx++] = (6 * i + j, 6 * j + k, 6 * k + i);
+        return triples;
+    }
+
+    private static int[][][] BuildSubCoords216()
+    {
+        var blocks = new int[216][][];
+        int idx = 0;
+        for (int i = 0; i < 6; i++)
+            for (int j = 0; j < 6; j++)
+                for (int k = 0; k < 6; k++)
+                {
+                    blocks[idx++] =
+                    [
+                        Rect(SubPairs2x2[i], SubPairs2x2[j]),
+                        Rect(SubPairs2x2[j], SubPairs2x2[k]),
+                        Rect(SubPairs2x2[k], SubPairs2x2[i]),
+                    ];
+                }
+        return blocks;
+
+        static int[] Rect(int[] rows, int[] cols)
+        {
+            int[] res = new int[4];
+            int pos = 0;
+            foreach (int r in rows)
+                foreach (int c in cols)
+                    res[pos++] = 4 * r + c;
+            return res;
+        }
+    }
+
+    internal readonly record struct BlockScan(
+        int MinActive,
+        int DeficientCount,
+        int TotalDeficit,
+        int WorstBlock,
+        ulong WorstActive,
+        ulong WorstTwoLeg,
+        ulong WorstOneLeg,
+        ulong[] AllActiveMasks);
+
+    internal static BlockScan Scan216Blocks(ReadOnlySpan<int> x, ReadOnlySpan<int> residual)
+    {
+        int n = x.Length / 48;
+        Span<ulong> legSub = stackalloc ulong[3 * 36];
+        legSub.Clear();
+        for (int t = 0; t < n; t++)
+        {
+            ulong bit = 1UL << t;
+            for (int a = 0; a < 3; a++)
+            {
+                ushort nz = 0;
+                int baseOff = 48 * t + 16 * a;
+                for (int c = 0; c < 16; c++)
+                    if (x[baseOff + c] != 0) nz |= (ushort)(1 << c);
+                if (nz == 0) continue;
+                int legBase = 36 * a;
+                for (int m = 0; m < 36; m++)
+                    if ((nz & SubMasks36[m]) != 0) legSub[legBase + m] |= bit;
+            }
+        }
+
+        int minActive = n + 1, defCount = 0, totalDeficit = 0, worstBlock = 0, worstResHits = -1;
+        ulong worstActive = 0, worstTwo = 0, worstOne = 0;
+        var allMasks = new ulong[216];
+        for (int b = 0; b < 216; b++)
+        {
+            var (m0, m1, m2) = SubTriples216[b];
+            ulong l0 = legSub[m0], l1 = legSub[36 + m1], l2 = legSub[72 + m2];
+            ulong active = l0 & l1 & l2;
+            allMasks[b] = active;
+            int cnt = BitOperations.PopCount(active);
+            if (cnt < 7)
+            {
+                defCount++;
+                totalDeficit += 7 - cnt;
+            }
+            int resHits = 0;
+            if (!residual.IsEmpty && cnt <= minActive)
+            {
+                var bc = SubCoords216[b];
+                foreach (int u0 in bc[0])
+                    foreach (int u1 in bc[1])
+                        foreach (int u2 in bc[2])
+                            if (residual[(u0 << 8) | (u1 << 4) | u2] != 0) resHits++;
+            }
+            if (cnt < minActive || (cnt == minActive && resHits > worstResHits))
+            {
+                minActive = cnt;
+                worstResHits = resHits;
+                worstBlock = b;
+                worstActive = active;
+                worstTwo = ((l0 & l1) | (l0 & l2) | (l1 & l2)) & ~active;
+                worstOne = (l0 ^ l1 ^ l2) & ~active;
+            }
+        }
+        return new(minActive, defCount, totalDeficit, worstBlock, worstActive, worstTwo, worstOne, allMasks);
+    }
+
+    // Ensure every deficient <2, 2, 2> block has >= 7 potentially active products (unchanged active +
+    // window products with editable support open on all three 2x2 submatrices).
+    private static void EnsureWindowCovers216Blocks(int[] x, int[] terms, bool[] mask, BlockScan scan, Random rng)
+    {
+        if (scan.DeficientCount == 0) return;
+        ulong windowMask = 0;
+        for (int i = 0; i < terms.Length; i++) windowMask |= 1UL << (terms[i] / 48);
+
+        Span<int> candidatesToOpen = stackalloc int[terms.Length];
+        int coveredBlocks = 0;
+        for (int b = 0; b < 216 && coveredBlocks < 8; b++)
+        {
+            ulong aMask = scan.AllActiveMasks[b];
+            if (BitOperations.PopCount(aMask) >= 7) continue;
+            coveredBlocks++;
+            int unchangedActive = BitOperations.PopCount(aMask & ~windowMask);
+            var bc = SubCoords216[b];
+            int eligibleInWindow = 0;
+            int candCount = 0;
+            for (int i = 0; i < terms.Length; i++)
+            {
+                bool allThreeOpen = true;
+                for (int leg = 0; leg < 3; leg++)
+                {
+                    var ca = bc[leg];
+                    int off = 48 * i + 16 * leg;
+                    if (!mask[off + ca[0]] && !mask[off + ca[1]] && !mask[off + ca[2]] && !mask[off + ca[3]])
+                    {
+                        allThreeOpen = false;
+                        break;
+                    }
+                }
+                if (allThreeOpen) eligibleInWindow++;
+                else candidatesToOpen[candCount++] = i;
+            }
+            int deficit = 7 - (unchangedActive + eligibleInWindow);
+            for (int k = 0; k < deficit && k < candCount; k++)
+            {
+                int pick = k + rng.Next(candCount - k);
+                (candidatesToOpen[k], candidatesToOpen[pick]) = (candidatesToOpen[pick], candidatesToOpen[k]);
+                int wi = candidatesToOpen[k];
+                for (int leg = 0; leg < 3; leg++)
+                {
+                    var ca = bc[leg];
+                    int off = 48 * wi + 16 * leg;
+                    if (!mask[off + ca[0]] && !mask[off + ca[1]] && !mask[off + ca[2]] && !mask[off + ca[3]])
+                    {
+                        int c1 = rng.Next(4);
+                        mask[off + ca[c1]] = true;
+                        mask[off + ca[c1 ^ 3]] = true;
+                    }
+                }
+            }
+        }
+    }
+
+    private static int MatrixRank4Mod(ReadOnlySpan<int> m16, int p)
+    {
+        Span<int> m = stackalloc int[16];
+        m16.CopyTo(m);
+        int rk = 0;
+        for (int c = 0; c < 4 && rk < 4; c++)
+        {
+            int piv = rk;
+            while (piv < 4 && m[4 * piv + c] == 0) piv++;
+            if (piv == 4) continue;
+            if (piv != rk)
+                for (int j = c; j < 4; j++) (m[4 * rk + j], m[4 * piv + j]) = (m[4 * piv + j], m[4 * rk + j]);
+            int pv = m[4 * rk + c];
+            for (int i = rk + 1; i < 4; i++)
+            {
+                int v = m[4 * i + c];
+                if (v == 0) continue;
+                for (int j = c + 1; j < 4; j++)
+                    m[4 * i + j] = ModP(m[4 * i + j] * pv - v * m[4 * rk + j], p);
+                m[4 * i + c] = 0;
+            }
+            rk++;
+        }
+        return rk;
+    }
+
+    private static int MinMatrixRankSumAllLegs(ReadOnlySpan<int> x, int p)
+    {
+        int minSum = int.MaxValue;
+        for (int a = 0; a < 3; a++)
+        {
+            int s = 0;
+            for (int off = 16 * a; off < x.Length; off += 48)
+                s += MatrixRank4Mod(x.Slice(off, 16), p);
+            if (s < minSum) minSum = s;
+        }
+        return minSum;
+    }
+
+    // Exact Tucker subspace compression (16x16x16 -> d0 x d1 x d2, d_a <= k):
+    // every rank-<=k decomposition of G_S = R + sum_{t in S} P_t projects without loss of
+    // generality into U_0 x U_1 x U_2 (U_a = im((G_S)_{(a)})), reducing 4,096 cubic equations
+    // to d0*d1*d2 <= k^3 completely unlocked equations with monic + order symmetry breaking.
+    internal static int[]? SolveTuckerCompressed(int[] x, int[] residual, int p, int[] termOffsets,
+        int seed, Stopwatch watch, long deadline, int workers)
+    {
+        int k = termOffsets.Length;
+        if (k is < 2 or > 13 || watch.ElapsedMilliseconds + 25 >= deadline) return null;
+
+        int[] goal = (int[])residual.Clone();
+        foreach (int t in termOffsets)
+            for (int i = 0; i < 16; i++) if (x[t + i] != 0)
+                for (int j = 0; j < 16; j++) if (x[t + 16 + j] != 0)
+                {
+                    int ab = x[t + i] * x[t + 16 + j];
+                    for (int l = 0; l < 16; l++)
+                        goal[256 * i + 16 * j + l] += ab * x[t + 32 + l];
+                }
+        for (int u = 0; u < 4096; u++) goal[u] %= p;
+
+        // Compute RREF row basis B_a (d_a x 16) and pivot columns P_a[0..d_a-1] on each mode a.
+        var bases = new int[3][];
+        var pivots = new int[3][];
+        var dims = new int[3];
+        int[] work = new int[256 * 16];
+        for (int a = 0; a < 3; a++)
+        {
+            Array.Clear(work);
+            for (int h = 0; h < 256; h++)
+                for (int i = 0; i < 16; i++)
+                    work[h * 16 + i] = goal[IndexMode(a, i, h)];
+
+            int rk = 0;
+            var pivList = new List<int>(16);
+            for (int col = 0; col < 16 && rk < 256; col++)
+            {
+                int piv = rk;
+                while (piv < 256 && work[piv * 16 + col] == 0) piv++;
+                if (piv == 256) continue;
+                if (piv != rk)
+                    for (int j = col; j < 16; j++) (work[rk * 16 + j], work[piv * 16 + j]) = (work[piv * 16 + j], work[rk * 16 + j]);
+                int inv = InvP(work[rk * 16 + col], p);
+                for (int j = col; j < 16; j++) work[rk * 16 + j] = work[rk * 16 + j] * inv % p;
+                for (int r = 0; r < 256; r++)
+                {
+                    if (r == rk || work[r * 16 + col] == 0) continue;
+                    int f = work[r * 16 + col];
+                    for (int j = col; j < 16; j++) work[r * 16 + j] = ModP(work[r * 16 + j] - f * work[rk * 16 + j], p);
+                }
+                pivList.Add(col);
+                rk++;
+                if (rk > k) return null; // Flattening rank > k proves no exact k-product repair exists!
+            }
+            if (rk == 0) return null;
+            dims[a] = rk;
+            pivots[a] = [.. pivList];
+            bases[a] = new int[rk * 16];
+            Array.Copy(work, bases[a], rk * 16);
+        }
+
+        int d0 = dims[0], d1 = dims[1], d2 = dims[2];
+        if (d0 * d1 * d2 > 1800) return null;
+
+        int radius = p / 2;
+        int Signed(int v) => v > radius ? v - p : v;
+        var model = new CpModel();
+
+        var uVars = new IntVar[k, d0];
+        var vVars = new IntVar[k, d1];
+        var wVars = new IntVar[k, d2];
+        var leadIndices = new IntVar[k];
+
+        for (int s = 0; s < k; s++)
+        {
+            int t = termOffsets[s];
+            // Mode 0 variables with monic leading +1 gauge fixing and leading-index tracking.
+            var uPres = new BoolVar[d0];
+            var uFirst = new BoolVar[d0];
+            for (int i = 0; i < d0; i++)
+            {
+                uVars[s, i] = model.NewIntVar(-radius, radius, "");
+                uPres[i] = model.NewBoolVar("");
+                uFirst[i] = model.NewBoolVar("");
+                model.Add(uVars[s, i] != 0).OnlyEnforceIf(uPres[i]);
+                model.Add(uVars[s, i] == 0).OnlyEnforceIf(uPres[i].Not());
+                model.Add(uVars[s, i] == 1).OnlyEnforceIf(uFirst[i]);
+                for (int prev = 0; prev < i; prev++)
+                    model.AddImplication(uFirst[i], uPres[prev].Not());
+                model.AddHint(uVars[s, i], Signed(x[t + pivots[0][i]]));
+            }
+            model.AddExactlyOne(uFirst);
+            leadIndices[s] = model.NewIntVar(0, d0 - 1, "");
+            model.Add(leadIndices[s] == LinearExpr.WeightedSum(uFirst, Enumerable.Range(0, d0).Select(i => (long)i).ToArray()));
+            if (s > 0) model.Add(leadIndices[s - 1] <= leadIndices[s]);
+
+            // Mode 1 variables with monic leading +1 gauge fixing.
+            var vPres = new BoolVar[d1];
+            var vFirst = new BoolVar[d1];
+            for (int j = 0; j < d1; j++)
+            {
+                vVars[s, j] = model.NewIntVar(-radius, radius, "");
+                vPres[j] = model.NewBoolVar("");
+                vFirst[j] = model.NewBoolVar("");
+                model.Add(vVars[s, j] != 0).OnlyEnforceIf(vPres[j]);
+                model.Add(vVars[s, j] == 0).OnlyEnforceIf(vPres[j].Not());
+                model.Add(vVars[s, j] == 1).OnlyEnforceIf(vFirst[j]);
+                for (int prev = 0; prev < j; prev++)
+                    model.AddImplication(vFirst[j], vPres[prev].Not());
+                model.AddHint(vVars[s, j], Signed(x[t + 16 + pivots[1][j]]));
+            }
+            model.AddExactlyOne(vFirst);
+
+            // Mode 2 variables absorb the product scalar.
+            var wPres = new BoolVar[d2];
+            for (int l = 0; l < d2; l++)
+            {
+                wVars[s, l] = model.NewIntVar(-radius, radius, "");
+                wPres[l] = model.NewBoolVar("");
+                model.Add(wVars[s, l] != 0).OnlyEnforceIf(wPres[l]);
+                model.Add(wVars[s, l] == 0).OnlyEnforceIf(wPres[l].Not());
+                model.AddHint(wVars[s, l], Signed(x[t + 32 + pivots[2][l]]));
+            }
+            model.AddBoolOr(wPres);
+        }
+
+        // Pre-multiply uvPairs[s, i, j] = uVars[s, i] * vVars[s, j] (reduces k*d0*d1*d2 ternary mults to binary mults!).
+        int max2 = radius * radius;
+        int max3 = max2 * radius;
+        var uvPairs = new IntVar[k, d0, d1];
+        for (int s = 0; s < k; s++)
+            for (int i = 0; i < d0; i++)
+                for (int j = 0; j < d1; j++)
+                {
+                    var uv = model.NewIntVar(-max2, max2, "");
+                    model.AddMultiplicationEquality(uv, uVars[s, i], vVars[s, j]);
+                    uvPairs[s, i, j] = uv;
+                }
+
+        int qBound = (k * max3 + p - 1) / p;
+        for (int i = 0; i < d0; i++)
+        {
+            if (watch.ElapsedMilliseconds >= deadline) return null;
+            int p0 = pivots[0][i];
+            for (int j = 0; j < d1; j++)
+            {
+                int p1 = pivots[1][j];
+                for (int l = 0; l < d2; l++)
+                {
+                    int rhs = goal[256 * p0 + 16 * p1 + pivots[2][l]];
+                    var prods = new LinearExpr[k];
+                    for (int s = 0; s < k; s++)
+                    {
+                        var term = model.NewIntVar(-max3, max3, "");
+                        model.AddMultiplicationEquality(term, uvPairs[s, i, j], wVars[s, l]);
+                        prods[s] = term;
+                    }
+                    var q = model.NewIntVar(-qBound, qBound, "");
+                    model.Add(LinearExpr.Sum(prods) == rhs + p * q);
+                }
+            }
+        }
+
+        long rem = deadline - watch.ElapsedMilliseconds;
+        if (rem <= 15) return null;
+        var solver = new CpSolver
+        {
+            StringParameters = FormattableString.Invariant(
+                $"num_search_workers:{workers} random_seed:{seed} max_time_in_seconds:{rem / 1000.0}")
+        };
+        var status = solver.Solve(model);
+        if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible)) return null;
+
+        // Lift compressed factors back to F_p^16 via B_a^T.
+        int[] candidate = (int[])x.Clone();
+        for (int s = 0; s < k; s++)
+        {
+            int t = termOffsets[s];
+            Array.Clear(candidate, t, 48);
+            for (int i = 0; i < d0; i++)
+            {
+                int val = ModP((int)solver.Value(uVars[s, i]), p);
+                if (val == 0) continue;
+                for (int c = 0; c < 16; c++)
+                    candidate[t + c] = (candidate[t + c] + val * bases[0][i * 16 + c]) % p;
+            }
+            for (int j = 0; j < d1; j++)
+            {
+                int val = ModP((int)solver.Value(vVars[s, j]), p);
+                if (val == 0) continue;
+                for (int c = 0; c < 16; c++)
+                    candidate[t + 16 + c] = (candidate[t + 16 + c] + val * bases[1][j * 16 + c]) % p;
+            }
+            for (int l = 0; l < d2; l++)
+            {
+                int val = ModP((int)solver.Value(wVars[s, l]), p);
+                if (val == 0) continue;
+                for (int c = 0; c < 16; c++)
+                    candidate[t + 32 + c] = (candidate[t + 32 + c] + val * bases[2][l * 16 + c]) % p;
+            }
+        }
+        return Residual(candidate, p).All(v => v == 0) ? candidate : null;
+    }
+
+    private static readonly int[][] Strassen7Base =
+    [
+        [1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1],
+        [0, 0, 1, 1,  1, 0, 0, 0,  0, 1, 0, -1],
+        [1, 0, 0, 0,  0, 1, 0, -1, 0, 0, 1, 1],
+        [0, 0, 0, 1, -1, 0, 1, 0,  1, 1, 0, 0],
+        [1, 1, 0, 0,  0, 0, 0, 1, -1, 0, 1, 0],
+        [-1, 0, 1, 0, 1, 1, 0, 0,  0, 0, 0, 1],
+        [0, 1, 0, -1, 0, 0, 1, 1,  1, 0, 0, 0],
+    ];
+
+    private static int[,] BuildStrassenBlockHints(int[] current, int[][] coords, List<int> blockTeam, ulong activeMask, int p, Random rng)
+    {
+        int teamCount = blockTeam.Count;
+        var hints = new int[teamCount, 12];
+        // Build a sparse monomial/shear GL_2(F_p)^3 gauge of Strassen's 7-product <2, 2, 2> decomposition.
+        Span<int> g = stackalloc int[12];
+        Span<int> gInv = stackalloc int[12];
+        bool idGauge = rng.Next(2) == 0;
+        for (int a = 0; a < 3; a++)
+        {
+            if (idGauge)
+            {
+                g[4 * a] = 1; g[4 * a + 1] = 0; g[4 * a + 2] = 0; g[4 * a + 3] = 1;
+                gInv[4 * a] = 1; gInv[4 * a + 1] = 0; gInv[4 * a + 2] = 0; gInv[4 * a + 3] = 1;
+            }
+            else
+            {
+                bool swap = rng.Next(2) == 1;
+                int s0 = rng.Next(2) == 0 ? 1 : p - 1;
+                int s1 = rng.Next(2) == 0 ? 1 : p - 1;
+                int sh = rng.Next(2) == 0 ? 0 : rng.Next(1, p);
+                g[4 * a] = swap ? sh : s0;
+                g[4 * a + 1] = swap ? s0 : sh;
+                g[4 * a + 2] = swap ? s1 : 0;
+                g[4 * a + 3] = swap ? 0 : s1;
+                int det = ModP(g[4 * a] * g[4 * a + 3] - g[4 * a + 1] * g[4 * a + 2], p);
+                int invD = InvP(det, p);
+                gInv[4 * a] = g[4 * a + 3] * invD % p;
+                gInv[4 * a + 1] = ModP(-g[4 * a + 1], p) * invD % p;
+                gInv[4 * a + 2] = ModP(-g[4 * a + 2], p) * invD % p;
+                gInv[4 * a + 3] = g[4 * a] * invD % p;
+            }
+        }
+
+        var scheme = new int[7, 12];
+        Span<int> m = stackalloc int[4];
+        Span<int> tmp = stackalloc int[4];
+        for (int j = 0; j < 7; j++)
+            for (int a = 0; a < 3; a++)
+            {
+                for (int h = 0; h < 4; h++) m[h] = ModP(Strassen7Base[j][4 * a + h], p);
+                var gl = g.Slice(4 * a, 4);
+                var gr = gInv.Slice(4 * ((a + 1) % 3), 4);
+                tmp[0] = (gl[0] * m[0] + gl[1] * m[2]) % p;
+                tmp[1] = (gl[0] * m[1] + gl[1] * m[3]) % p;
+                tmp[2] = (gl[2] * m[0] + gl[3] * m[2]) % p;
+                tmp[3] = (gl[2] * m[1] + gl[3] * m[3]) % p;
+                scheme[j, 4 * a + 0] = (tmp[0] * gr[0] + tmp[1] * gr[2]) % p;
+                scheme[j, 4 * a + 1] = (tmp[0] * gr[1] + tmp[1] * gr[3]) % p;
+                scheme[j, 4 * a + 2] = (tmp[2] * gr[0] + tmp[3] * gr[2]) % p;
+                scheme[j, 4 * a + 3] = (tmp[2] * gr[1] + tmp[3] * gr[3]) % p;
+            }
+
+        // Greedily match the 7 Strassen terms to the first 7 blockTeam slots to maximize leg agreement with current!
+        bool[] usedSlot = new bool[Math.Min(7, teamCount)];
+        int[] order = [0, 1, 2, 3, 4, 5, 6];
+        rng.Shuffle(order);
+        foreach (int sj in order)
+        {
+            int bestS = -1, bestMatch = -1, bestAxis = 0, bestScale = 1;
+            for (int s = 0; s < usedSlot.Length; s++)
+            {
+                if (usedSlot[s]) continue;
+                int tOff = 48 * blockTeam[s];
+                bool isDonor = ((activeMask >> blockTeam[s]) & 1UL) == 0;
+                for (int a = 0; a < 3; a++)
+                {
+                    var ca = coords[a];
+                    bool anyCur = false;
+                    for (int h = 0; h < 4; h++) if (current[tOff + 16 * a + ca[h]] != 0) { anyCur = true; break; }
+                    if (!anyCur) continue;
+                    for (int sc = 1; sc < p; sc++)
+                    {
+                        int eq = 0;
+                        bool exactLeg = true;
+                        for (int h = 0; h < 4; h++)
+                        {
+                            int curScaled = current[tOff + 16 * a + ca[h]] * sc % p;
+                            if (curScaled == scheme[sj, 4 * a + h]) eq++;
+                            else exactLeg = false;
+                        }
+                        int score = (exactLeg ? (isDonor ? 40 : 25) : 0) + eq;
+                        if (score > bestMatch)
+                        {
+                            bestMatch = score;
+                            bestS = s;
+                            bestAxis = a;
+                            bestScale = exactLeg ? sc : 1;
+                        }
+                    }
+                }
+                if (bestS < 0) bestS = s;
+            }
+            if (bestS < 0) break;
+            usedSlot[bestS] = true;
+            int invScale = InvP(bestScale, p);
+            int bAx = (bestAxis + 1) % 3;
+            for (int a = 0; a < 3; a++)
+            {
+                int mult = a == bestAxis ? invScale : a == bAx ? bestScale : 1;
+                for (int h = 0; h < 4; h++)
+                    hints[bestS, 4 * a + h] = scheme[sj, 4 * a + h] * mult % p;
+            }
+        }
+        return hints;
+    }
+
+    private static void RestoreRankSumsOffBlockMod(int[] y, int p, bool[,] inBlockCoord, ulong protectedMask, Random rng)
+    {
+        int n = y.Length / 48;
+        for (int a = 0; a < 3; a++)
+        {
+            int sum = 0;
+            for (int t = 0; t < n; t++) sum += MatrixRank4Mod(y.AsSpan(48 * t + 16 * a, 16), p);
+            if (sum >= 64) continue;
+            int[] res = Residual(y, p);
+            int b = (a + 1) % 3, c = (a + 2) % 3;
+            int[] order = Enumerable.Range(0, n).ToArray();
+            rng.Shuffle(order);
+            foreach (int t in order)
+            {
+                if (sum >= 64) break;
+                int off = 48 * t + 16 * a;
+                int rkBefore = MatrixRank4Mod(y.AsSpan(off, 16), p);
+                if (rkBefore >= 2) continue;
+                bool prot = ((protectedMask >> t) & 1UL) != 0;
+                int bestCoord = -1, bestVal = 1, bestDelta = int.MaxValue;
+                for (int coord = 0; coord < 16; coord++)
+                {
+                    if (prot && inBlockCoord[a, coord]) continue;
+                    if (y[off + coord] != 0) continue;
+                    y[off + coord] = 1;
+                    int rkAfter = MatrixRank4Mod(y.AsSpan(off, 16), p);
+                    y[off + coord] = 0;
+                    if (rkAfter <= rkBefore) continue;
+                    for (int val = 1; val < p; val++)
+                    {
+                        int delta = 0;
+                        for (int j = 0; j < 16; j++)
+                        {
+                            int bj = y[48 * t + 16 * b + j];
+                            if (bj == 0) continue;
+                            for (int k = 0; k < 16; k++)
+                            {
+                                int prod = val * bj * y[48 * t + 16 * c + k] % p;
+                                if (prod == 0) continue;
+                                int id = IndexMode(a, coord, 16 * j + k);
+                                if (res[id] == 0) delta++;
+                                else if (res[id] == prod) delta--;
+                            }
+                        }
+                        if (delta < bestDelta) { bestDelta = delta; bestCoord = coord; bestVal = val; }
+                    }
+                }
+                if (bestCoord >= 0)
+                {
+                    y[off + bestCoord] = bestVal;
+                    for (int j = 0; j < 16; j++)
+                    {
+                        int bj = y[48 * t + 16 * b + j];
+                        if (bj == 0) continue;
+                        for (int k = 0; k < 16; k++)
+                        {
+                            int prod = bestVal * bj * y[48 * t + 16 * c + k] % p;
+                            if (prod == 0) continue;
+                            int id = IndexMode(a, bestCoord, 16 * j + k);
+                            res[id] = ModP(res[id] - prod, p);
+                        }
+                    }
+                    sum++;
+                }
+            }
+        }
+    }
+
+    // Nonlinear 2x2x2 block-recruitment CP-SAT solver:
+    // (1) Synthesizes a donor-matched GL_2(F_p)^3-gauged 7-product Strassen <2, 2, 2> block
+    //     on the existing active products + deficit outside donors (simultaneously opening both
+    //     missing 2x2 legs so all 64 block equations hold at t = 0 ms!).
+    // (2) Runs 3 alternating-leg purely linear modular CP-SAT passes across the 7 block-team
+    //     products + up to 17 outside spillover absorbers (zero multiplication constraints,
+    //     complete feasible solution hints on every variable/quotient/miss!), hard-enforcing
+    //     all 64 <2, 2, 2> block equations and >= 7 active block products while minimizing
+    //     off-block spillover errors and restoring >= 64 matrix-rank sums!
+    internal static int[]? SolveBlockRecruitment(int[] current, int[] residual, int p, int score,
+        int seed, Stopwatch watch, long deadline, int workers, bool allowExploratoryErrorTradeoff)
+    {
+        if (watch.ElapsedMilliseconds + 60 >= deadline) return null;
+        var scan = Scan216Blocks(current, residual);
+        if (scan.DeficientCount == 0 || scan.MinActive >= 7) return null;
+
+        var rng = new Random(seed);
+        int n = current.Length / 48;
+        int blockId = scan.WorstBlock;
+        var coords = SubCoords216[blockId];
+        var inBlockCoord = new bool[3, 16];
+        for (int a = 0; a < 3; a++)
+            foreach (int c in coords[a])
+                inBlockCoord[a, c] = true;
+
+        ulong active = scan.WorstActive;
+        int activeCnt = BitOperations.PopCount(active);
+        int deficit = Math.Max(1, 7 - activeCnt);
+
+        var blockTeam = new List<int>(7);
+        for (ulong b = active; b != 0; b &= b - 1) blockTeam.Add(BitOperations.TrailingZeroCount(b));
+
+        int donorGoal = Math.Min(deficit, n - blockTeam.Count);
+        var twoLegList = new List<int>();
+        for (ulong b = scan.WorstTwoLeg; b != 0; b &= b - 1) twoLegList.Add(BitOperations.TrailingZeroCount(b));
+        int[] twoArr = [.. twoLegList];
+        rng.Shuffle(twoArr);
+        var oneLegList = new List<int>();
+        for (ulong b = scan.WorstOneLeg; b != 0; b &= b - 1) oneLegList.Add(BitOperations.TrailingZeroCount(b));
+        int[] oneArr = [.. oneLegList];
+        rng.Shuffle(oneArr);
+
+        var recruitedSet = new HashSet<int>();
+        foreach (int d in twoArr.Concat(oneArr))
+        {
+            if (recruitedSet.Count >= donorGoal) break;
+            if (!blockTeam.Contains(d))
+            {
+                blockTeam.Add(d);
+                recruitedSet.Add(d);
+            }
+        }
+        for (int t = 0; t < n && recruitedSet.Count < donorGoal; t++)
+            if (!blockTeam.Contains(t)) { blockTeam.Add(t); recruitedSet.Add(t); }
+
+        int teamCount = blockTeam.Count;
+        if (teamCount < 7) return null;
+
+        // Inject the donor-matched GL_2(F_p)^3-gauged 7-term Strassen <2, 2, 2> decomposition onto blockTeam!
+        var strassenHints = BuildStrassenBlockHints(current, coords, blockTeam, active, p, rng);
+        int[] work = (int[])current.Clone();
+        for (int s = 0; s < 7; s++)
+        {
+            int tOff = 48 * blockTeam[s];
+            for (int a = 0; a < 3; a++)
+                for (int h = 0; h < 4; h++)
+                    work[tOff + 16 * a + coords[a][h]] = strassenHints[s, 4 * a + h];
+        }
+
+        var isBlockCell = new bool[4096];
+        foreach (int u0 in coords[0])
+            foreach (int u1 in coords[1])
+                foreach (int u2 in coords[2])
+                    isBlockCell[256 * u0 + 16 * u1 + u2] = true;
+
+        ulong teamMask = 0;
+        foreach (int t in blockTeam) teamMask |= 1UL << t;
+        if (MinMatrixRankSumAllLegs(work, p) < 64)
+            RestoreRankSumsOffBlockMod(work, p, inBlockCoord, teamMask, rng);
+
+        // Select up to 17 outside absorber products sharing off-block leg support with blockTeam.
+        int[] donorNonBlockMask = new int[3];
+        foreach (int d in blockTeam)
+            for (int a = 0; a < 3; a++)
+                for (int c = 0; c < 16; c++)
+                    if (work[48 * d + 16 * a + c] != 0 && !inBlockCoord[a, c])
+                        donorNonBlockMask[a] |= 1 << c;
+
+        int absorberGoal = Math.Min(17, n - teamCount);
+        var absorbers = Enumerable.Range(0, n)
+            .Where(t => !blockTeam.Contains(t))
+            .OrderByDescending(t =>
+            {
+                int overlap = 0;
+                for (int a = 0; a < 3; a++)
+                    for (int c = 0; c < 16; c++)
+                        if (work[48 * t + 16 * a + c] != 0 && (donorNonBlockMask[a] & (1 << c)) != 0)
+                            overlap += 4;
+                return overlap + rng.Next(9);
+            })
+            .Take(absorberGoal)
+            .ToArray();
+
+        int[] windowProds = [.. blockTeam, .. absorbers];
+        int winCount = windowProds.Length;
+        int[] prodAxes = new int[winCount];
+        for (int i = 0; i < winCount; i++) prodAxes[i] = (i + rng.Next(3)) % 3;
+
+        int radius = p / 2;
+        int Signed(int v) => v > radius ? v - p : v;
+        int[] workRes = Residual(work, p);
+        int workScore = workRes.Count(v => v != 0);
+
+        for (int pass = 0; pass < 3 && workScore > 0 && watch.ElapsedMilliseconds + 50 < deadline; pass++)
+        {
+            long remTotal = deadline - watch.ElapsedMilliseconds;
+            long passDeadline = pass < 2
+                ? watch.ElapsedMilliseconds + Math.Max(150, remTotal / (3 - pass))
+                : deadline;
+
+            // Compute target = workRes + contribution of windowProds.
+            int[] target = (int[])workRes.Clone();
+            for (int u = 0; u < 4096; u++)
+            {
+                int i0 = u >> 8, i1 = (u >> 4) & 15, i2 = u & 15;
+                for (int w = 0; w < winCount; w++)
+                {
+                    int tOff = 48 * windowProds[w];
+                    target[u] += work[tOff + i0] * work[tOff + 16 + i1] * work[tOff + 32 + i2];
+                }
+                target[u] %= p;
+            }
+
+            var model = new CpModel();
+            var freeVars = new IntVar[winCount, 16];
+            var curSigned = new int[winCount, 16];
+            for (int w = 0; w < winCount; w++)
+            {
+                int tOff = 48 * windowProds[w];
+                int ax = prodAxes[w];
+                bool isTeam = w < teamCount;
+                var legLits = new List<ILiteral>(16);
+                for (int c = 0; c < 16; c++)
+                {
+                    int sv = Signed(work[tOff + 16 * ax + c]);
+                    curSigned[w, c] = sv;
+                    if (isTeam && inBlockCoord[ax, c])
+                    {
+                        // Lock the 4 in-block Strassen coordinates so all 64 block equations and >=7 active products hold identically!
+                        freeVars[w, c] = model.NewConstant(sv);
+                        continue;
+                    }
+                    var v = model.NewIntVar(-radius, radius, "");
+                    var nz = model.NewBoolVar("");
+                    model.Add(v != 0).OnlyEnforceIf(nz);
+                    model.Add(v == 0).OnlyEnforceIf(nz.Not());
+                    model.AddHint(v, sv);
+                    model.AddHint(nz, sv != 0 ? 1 : 0);
+                    freeVars[w, c] = v;
+                    legLits.Add(nz);
+                }
+                if (!isTeam) model.AddBoolOr(legLits);
+            }
+
+            var misses = new List<BoolVar>(1024);
+            var exprTerms = new List<LinearExpr>(winCount);
+            int fixedErr = 0;
+            bool aborted = false;
+
+            for (int u = 0; u < 4096; u++)
+            {
+                if (u % 256 == 0 && watch.ElapsedMilliseconds >= passDeadline) { aborted = true; break; }
+                int i0 = u >> 8, i1 = (u >> 4) & 15, i2 = u & 15;
+                exprTerms.Clear();
+                int maxMag = 0;
+                int hintLhs = 0;
+                for (int w = 0; w < winCount; w++)
+                {
+                    int tOff = 48 * windowProds[w];
+                    int ax = prodAxes[w];
+                    int coeff, freeIdx;
+                    if (ax == 0)
+                    {
+                        coeff = Signed(work[tOff + 16 + i1]) * Signed(work[tOff + 32 + i2]);
+                        freeIdx = i0;
+                    }
+                    else if (ax == 1)
+                    {
+                        coeff = Signed(work[tOff + i0]) * Signed(work[tOff + 32 + i2]);
+                        freeIdx = i1;
+                    }
+                    else
+                    {
+                        coeff = Signed(work[tOff + i0]) * Signed(work[tOff + 16 + i1]);
+                        freeIdx = i2;
+                    }
+                    if (coeff == 0) continue;
+                    exprTerms.Add(coeff * freeVars[w, freeIdx]);
+                    maxMag += Math.Abs(coeff) * radius;
+                    hintLhs += coeff * curSigned[w, freeIdx];
+                }
+
+                int rhs = target[u];
+                if (exprTerms.Count == 0)
+                {
+                    if (rhs != 0)
+                    {
+                        if (isBlockCell[u]) { aborted = true; break; }
+                        fixedErr++;
+                    }
+                    continue;
+                }
+
+                int qBound = (maxMag + p - 1) / p;
+                var q = model.NewIntVar(-qBound, qBound, "");
+                if (isBlockCell[u])
+                {
+                    int qHint = (hintLhs - rhs) / p;
+                    model.AddHint(q, Math.Clamp(qHint, -qBound, qBound));
+                    model.Add(LinearExpr.Sum(exprTerms) == rhs + p * q);
+                }
+                else
+                {
+                    bool hitNow = ModP(hintLhs - rhs, p) == 0;
+                    int qHint = hitNow ? (hintLhs - rhs) / p : 0;
+                    model.AddHint(q, Math.Clamp(qHint, -qBound, qBound));
+                    var miss = model.NewBoolVar("");
+                    model.AddHint(miss, hitNow ? 0 : 1);
+                    model.Add(LinearExpr.Sum(exprTerms) == rhs + p * q).OnlyEnforceIf(miss.Not());
+                    misses.Add(miss);
+                }
+            }
+            if (aborted) break;
+
+            if (misses.Count > 0)
+            {
+                var errExpr = LinearExpr.Sum(misses);
+                model.Add(errExpr <= Math.Max(0, workScore - fixedErr));
+                model.Minimize(errExpr);
+            }
+
+            long remPass = passDeadline - watch.ElapsedMilliseconds;
+            if (remPass <= 15) break;
+            var solver = new CpSolver
+            {
+                StringParameters = FormattableString.Invariant(
+                    $"num_search_workers:{workers} random_seed:{rng.Next()} max_time_in_seconds:{remPass / 1000.0}")
+            };
+            var status = solver.Solve(model);
+            if (status is CpSolverStatus.Optimal or CpSolverStatus.Feasible)
+            {
+                int[] cand = (int[])work.Clone();
+                for (int w = 0; w < winCount; w++)
+                {
+                    int tOff = 48 * windowProds[w];
+                    int ax = prodAxes[w];
+                    for (int c = 0; c < 16; c++)
+                        cand[tOff + 16 * ax + c] = ModP((int)solver.Value(freeVars[w, c]), p);
+                }
+                int[] candRes = Residual(cand, p);
+                int candScore = candRes.Count(v => v != 0);
+                if (candScore <= workScore)
+                {
+                    work = cand;
+                    workRes = candRes;
+                    workScore = candScore;
+                }
+            }
+
+            for (int w = 0; w < winCount; w++) prodAxes[w] = (prodAxes[w] + 1) % 3;
+        }
+
+        if (MinMatrixRankSumAllLegs(work, p) < 64)
+        {
+            RestoreRankSumsOffBlockMod(work, p, inBlockCoord, teamMask, rng);
+            workRes = Residual(work, p);
+            workScore = workRes.Count(v => v != 0);
+        }
+
+        if (workScore == 0) return work;
+        int maxErrCap = allowExploratoryErrorTradeoff ? Math.Max(60, Math.Min(64, score + 56)) : score - 1;
+        if (!allowExploratoryErrorTradeoff)
+            return workScore < score ? work : null;
+
+        int afterBlockActive = 0;
+        for (int t = 0; t < n; t++)
+        {
+            bool ok = true;
+            for (int a = 0; a < 3; a++)
+            {
+                var ca = coords[a];
+                int off = 48 * t + 16 * a;
+                if (work[off + ca[0]] == 0 && work[off + ca[1]] == 0 &&
+                    work[off + ca[2]] == 0 && work[off + ca[3]] == 0)
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) afterBlockActive++;
+        }
+        var nextScan = Scan216Blocks(work, workRes);
+        if (workScore < score ||
+            (workScore <= maxErrCap && MinMatrixRankSumAllLegs(work, p) >= 64 &&
+             (nextScan.DeficientCount < scan.DeficientCount ||
+              nextScan.TotalDeficit < scan.TotalDeficit ||
+              (afterBlockActive >= 7 && nextScan.MinActive > scan.MinActive))))
+        {
+            return work;
+        }
+        return null;
+    }
+}

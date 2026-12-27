@@ -29,6 +29,7 @@ Some pages contain more than one kind of evidence. The tables distinguish the re
 | [Rational rank-48 family and retained directions](rank-48-one-parameter-family-and-retained-direction-bounds.md) | .NET family, first-list determinant and tail certificates in [Family48](../../proofs/Family48/Family.md). |
 | [Rank-48 tangents and plane incidence](rank-48-moduli-and-coplanarity-kernel.md) | .NET checks for the ten-dimensional tangent quotient, 55 quadratic pairs, 28 curves and 1,440 plane-pair tests. |
 | [Four 61-monomial partial identities and signed symmetries](partial-61-monomial-identities-and-signed-orbit-obstructions.md) | `Profiles.cs` and `Loops.cs` check the integer decompositions, cyclic idempotents, subgroup layouts and reference loop identities. |
+| [$216$ $\langle 2, 2, 2 \rangle$ subproblem deficits and frozen-core Jacobian obstruction](subtensor-2x2x2-deficits-and-frozen-core-obstruction.md) | `Subproblems216.cs` verifies all $216$ restrictions on `rank48.json` and proves the $42$-product ($21$ two-leg-vanishing + $21$ three-leg-vanishing) zero-Jacobian obstruction on `fixtures/partial.json`. |
 | [Binary paths and lift obstructions](binary-quotient-connectivity-and-2adic-obstructions.md) | `ChecksCircuit` replays 20 ordered paths between five representatives and tests the two endpoints of the stored bridge modulo four. |
 
 ## Additional audit results and replay requirements

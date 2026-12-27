@@ -189,8 +189,9 @@ internal static unsafe partial class RankGpu
                 fastPrep.Terms.AsSpan().SequenceEqual(slowPrep.Terms) &&
                 fastPrep.Rhs.AsSpan().SequenceEqual(slowPrep.Rhs), "PrepareJoint fast path mismatch");
 
-            // Verify rank-47 JointRepairBatch exercises all three sources (Targets, PrimeLanes, and ordinary Pool),
-            // separates exact-closure (3/4) from exploratory (1/4) prime-lane windows, and visits all 4x4 (champion, width) pairs.
+            // Verify rank-47 JointRepairBatch reallocates live partial-identity share to 6.25% (1/16),
+            // redirects 68.75% (11/16) to PrimeLanes (combining nonlinear 2x2x2 block recruitment,
+            // screened exact-closure windows, and exploratory moves) and 25% (4/16) to Pool.
             state.Defect.ImportPartial();
             state.Defect.Seed(split47.FeasibleBest, 7);
             long beforePartials = state.Defect.Joint47;
@@ -198,16 +199,82 @@ internal static unsafe partial class RankGpu
             long beforePool = state.Defect.JointPoolSelected;
             long beforeExact = state.Defect.JointExactWindows;
             long beforeExpl = state.Defect.JointExploratoryWindows;
+            long beforeBlockRecruit = state.Defect.JointBlockRecruitTried;
             for (int b = 0; b < 4; b++)
                 state.Defect.JointRepairBatch(47, 7711 + 37 * b, batchSize: 4, trials: 32, feasibleLanes: state.PrimeLanes);
-            Require(state.Defect.Joint47 == beforePartials + 8 &&
-                state.Defect.JointPrimeSelected == beforePrimes + 4 &&
-                state.Defect.JointPoolSelected == beforePool + 4, "rank-47 joint source parity bug");
-            Require(state.Defect.JointExactWindows + state.Defect.JointExploratoryWindows == beforeExact + beforeExpl + 4 &&
-                state.Defect.JointExactWindows > beforeExact && state.Defect.JointExploratoryWindows > beforeExpl,
-                "prime joint exact vs exploratory split");
-            var latinWidths = Enumerable.Range(0, 16).Select(jv => (jv % 4, 12 + 4 * (((jv >> 2) + jv) & 3))).Distinct().Count();
-            Require(latinWidths == 16, "joint champion-width schedule not orthogonal");
+            Require(state.Defect.Joint47 == beforePartials + 1 &&
+                state.Defect.JointPrimeSelected == beforePrimes + 11 &&
+                state.Defect.JointPoolSelected == beforePool + 4, "rank-47 joint source reallocation");
+            Require(state.Defect.JointBlockRecruitTried + state.Defect.JointExactWindows + state.Defect.JointExploratoryWindows ==
+                    beforeBlockRecruit + beforeExact + beforeExpl + 11 &&
+                state.Defect.JointBlockRecruitTried > beforeBlockRecruit &&
+                state.Defect.JointExactWindows > beforeExact &&
+                state.Defect.JointExploratoryWindows > beforeExpl,
+                "prime joint block-recruit vs exact vs exploratory split");
+            var latinWidths = Enumerable.Range(0, 24).Select(jv => (jv % 6, 12 + 4 * (((jv / 6) + jv) & 3))).Distinct().Count();
+            Require(latinWidths == 24, "joint champion-width schedule not orthogonal");
+
+            // Verify 216 <2, 2, 2> subproblem evaluator, dual-frame SparseOrbitWithFrame round-trip,
+            // Theorem 4 partial-ancestor detector, nonlinear block-recruitment proposal builder,
+            // and independent BlockBest + ParetoFrontier retention.
+            var splitRaw216 = LiveState.Evaluate216SingleFrame(split47.Best, FieldResidual(split47.Best, 7));
+            Require(splitRaw216.DeficientBlocks >= 1 && splitRaw216.MinActive == 5 &&
+                System.Numerics.BitOperations.PopCount(splitRaw216.WorstTwoLegDonors) == 0 &&
+                System.Numerics.BitOperations.PopCount(splitRaw216.WorstOneLegDonors) == 21 &&
+                System.Numerics.BitOperations.PopCount(splitRaw216.WorstZeroLegDonors) == 21 &&
+                LiveState.Violates216BlockCover(splitRaw216.DeficientActiveMasks, splitRaw216.WorstActiveMask),
+                "216-subproblem Split47 profile");
+            using (var orbitDoc = JsonDocument.Parse(File.ReadAllBytes("tools/Rank47/Corrections/orbit-starts.json")))
+            {
+                var firstRow = orbitDoc.RootElement.EnumerateArray().First();
+                int[] rawStart = firstRow.GetProperty("factors").Deserialize<int[]>()!;
+                int rawErr = firstRow.GetProperty("errors").GetInt32();
+                var (sheared, _, frameInv) = LiveState.SparseOrbitWithFrame(rawStart, 7, rawErr);
+                int[] unapplied = LiveState.UnapplyBasisFrame(sheared, frameInv, 7);
+                int[] reapplied = LiveState.ApplyBasisFrame(unapplied, frameInv, 7);
+                Require(unapplied.AsSpan().SequenceEqual(rawStart) && reapplied.AsSpan().SequenceEqual(sheared),
+                    "SparseOrbitWithFrame dual-frame round-trip");
+            }
+            var (ancCore, ancNeed) = LiveState.DetectPartialAncestorConstraint(split47.Best, 7, split47.BasisInv);
+            Require(ancNeed == 11 && System.Numerics.BitOperations.PopCount(ancCore) == 47,
+                "Theorem 4 partial-ancestor detector");
+            foreach (bool useStrassen in new[] { true, false })
+            {
+                Require(LiveState.TryCreateBlockRecruitProposal(split47.FeasibleBest, 7, split47.BasisInv,
+                    useStrassen ? 9101 : 9102, useStrassen, out int[] recProp, out int recBlk, out _, out _, out int[] recWin) &&
+                    LiveState.ActiveProductsOnBlock(recProp, recBlk) >= 7 &&
+                    LiveState.MinMatrixRankSum(recProp, 7) >= 64 &&
+                    recWin.Length == 24, $"nonlinear block-recruit proposal (strassen={useStrassen})");
+            }
+            {
+                Require(LiveState.TryCreateBlockRecruitProposal(split47.FeasibleBest, 7, split47.BasisInv,
+                    9103, true, out int[] zeroDefCand, out _, out bool wasUnapplied, out _, out _), "block-best control seed");
+                if (wasUnapplied) zeroDefCand = LiveState.ApplyBasisFrame(zeroDefCand, split47.BasisInv, 7);
+                // Ensure FullFeasible for BlockBest / ParetoFrontier test if paired rank collided.
+                if (!LiveState.FullFeasible(zeroDefCand, 7))
+                    (zeroDefCand, _, _) = LiveState.AbsorbAndRefill(zeroDefCand, 7);
+                int zdErr = FieldResidual(zeroDefCand, 7).Count(v => v != 0);
+                var pLane = new LiveState.PrimeLane
+                {
+                    P = 7,
+                    Rank = 47,
+                    Origin = "pareto-block-control",
+                    BasisInv = split47.BasisInv,
+                    Best = split47.Best,
+                    Errors = 3,
+                };
+                LiveState.UpdateFeasibleChampions(pLane, split47.FeasibleBest,
+                    FieldResidual(split47.FeasibleBest, 7).Count(v => v != 0), out _);
+                int beforeDef = pLane.BlockBestDeficient;
+                var zdSub = LiveState.Evaluate216(zeroDefCand, 7, pLane.BasisInv);
+                if (LiveState.FullFeasible(zeroDefCand, 7) && zdErr <= 72 && zdSub.DeficientBlocks < beforeDef)
+                {
+                    LiveState.UpdateFeasibleChampions(pLane, zeroDefCand, zdErr, out bool blkRec);
+                    Require(blkRec && pLane.BlockBestDeficient == zdSub.DeficientBlocks &&
+                        pLane.FeasibleErrors < zdErr && pLane.ParetoFrontier.Count >= 2,
+                        "BlockBest and ParetoFrontier retention");
+                }
+            }
 
             // Verify net target-monomial recovery reward distinguishes genuine target recovery
             // from swapping a missing target monomial for a replacement hole elsewhere.

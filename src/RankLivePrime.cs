@@ -17,16 +17,27 @@ internal static unsafe partial class RankGpu
             return holes;
         }
 
-        // Keep four independent champions per origin:
+        // Keep five independent champions plus a bounded Pareto frontier per origin:
         // (1) Best / Errors: minimum raw tensor errors (preserving partial identities),
         // (2) FeasibleBest / FeasibleErrors: minimum errors under FullFeasible (>=64 matrix-rank sums),
         // (3) RepairBest / MinRepairBound: minimum local replacement lower bound under FullFeasible,
-        // (4) CrossBest / CrossBestMinRank: maximum 64x64 cross-flattening rank and net target-monomial recovery.
+        // (4) CrossBest / CrossBestMinRank: maximum 64x64 cross-flattening rank and net target-monomial recovery,
+        // (5) BlockBest / BlockBestDeficient: minimum deficient 2x2x2 subproblems (out of 216) under FullFeasible.
         public sealed class PrimeLane
         {
+            public sealed record ParetoPoint(
+                int[] Factors,
+                int Errors,
+                int MinCrossRank,
+                int RepairBound,
+                int DeficientBlocks,
+                int BlockDeficit,
+                int TargetHoles);
+
             public int P { get; init; }
             public int Rank { get; init; }
             public string Origin { get; init; } = "";
+            public int[] BasisInv { get; set; } = [];
             public int[] Best { get; set; } = [];
             public int[] Current { get; set; } = [];
             public int Errors { get; set; }
@@ -40,6 +51,9 @@ internal static unsafe partial class RankGpu
             public int FeasibleCrossFloor { get; set; } = 64;
             public int FeasibleInherited { get; set; } = 4097;
             public int FeasibleTargetHoles { get; set; } = 64;
+            public int FeasibleDeficientBlocks { get; set; } = 217;
+            public int FeasibleBlockDeficit { get; set; } = 1512;
+            public int FeasibleMinBlockActive { get; set; }
             public long FeasibleGains { get; set; }
             public int[] RepairBest { get; set; } = [];
             public int RepairErrors { get; set; } = 4097;
@@ -51,6 +65,15 @@ internal static unsafe partial class RankGpu
             public int CrossBestErrors { get; set; } = 4097;
             public long CrossRankGains { get; set; }
             public long TargetRecoveryGains { get; set; }
+            public int[] BlockBest { get; set; } = [];
+            public int BlockBestDeficient { get; set; } = 217;
+            public int BlockBestDeficit { get; set; } = 1512;
+            public int BlockBestMinActive { get; set; }
+            public int BlockBestErrors { get; set; } = 4097;
+            public long BlockGains { get; set; }
+            public long BlockRecruitVisits { get; set; }
+            public long BlockRecruitGains { get; set; }
+            public List<ParetoPoint> ParetoFrontier { get; set; } = [];
             public long JointVisits { get; set; }
             public long Visits { get; set; }
             public long Gains { get; set; }
@@ -71,12 +94,13 @@ internal static unsafe partial class RankGpu
             private readonly bool[] widthHasViable = new bool[4];
             private readonly ulong[] recentMasks = new ulong[16];
             private int recentCursor;
-            private readonly (int[]? Factors, LiveDefect.Entry? Entry)[] cachedEntries = new (int[]?, LiveDefect.Entry?)[4];
+            private readonly (int[]? Factors, LiveDefect.Entry? Entry)[] cachedEntries = new (int[]?, LiveDefect.Entry?)[13];
 
             internal bool IsPriorityFrontier =>
                 P is 7 or 11 && FeasibleBest.Length == Rank * Width && FeasibleErrors is > 0 and <= 28 &&
                 ((P == 7 && Rank == 47 && Origin == "orbit/SkewS3") ||
                  (P == 11 && Rank == 46 && Origin == "allgpu") ||
+                 (BlockBest.Length == Rank * Width && BlockBestDeficient < FeasibleDeficientBlocks) ||
                  (CrossBest.Length == Rank * Width && BaselineMinCrossRank > 0 &&
                   ((CrossBestMinRank > BaselineMinCrossRank &&
                     (CrossBestTargetHoles < BaselineTargetHoles || CrossBestInherited < BaselineSupport.Length)) ||
@@ -84,29 +108,39 @@ internal static unsafe partial class RankGpu
 
             internal int FrontierWeight => IsPriorityFrontier ? 3 : 1;
 
-            internal (int[] Factors, int Errors) SelectFeasibleParent(long turn)
+            private (int Slot, int[] Factors, int Errors) ResolveFeasibleSlot(long turn)
             {
                 int width = Rank * Width;
-                if (turn % 4 == 2 && CrossBest.Length == width)
-                    return (CrossBest, CrossBestErrors);
-                if (turn % 4 == 3 && RepairBest.Length == width)
-                    return (RepairBest, RepairErrors);
+                long mod = turn % 6;
+                if (mod == 1 && BlockBest.Length == width && !BlockBest.AsSpan().SequenceEqual(FeasibleBest))
+                    return (4, BlockBest, BlockBestErrors);
+                if (mod == 2 && CrossBest.Length == width)
+                    return (2, CrossBest, CrossBestErrors);
+                if (mod == 3 && RepairBest.Length == width)
+                    return (3, RepairBest, RepairErrors);
+                if (mod == 4 && ParetoFrontier.Count > 0)
+                {
+                    int pi = (int)((turn / 6) % ParetoFrontier.Count);
+                    var pt = ParetoFrontier[pi];
+                    if (pt.Factors.Length == width)
+                        return (5 + Math.Min(pi, 7), pt.Factors, pt.Errors);
+                }
+                if (mod == 5 && BlockBest.Length == width && BlockBestDeficient < FeasibleDeficientBlocks)
+                    return (4, BlockBest, BlockBestErrors);
                 if (FeasibleBest.Length == width)
-                    return (FeasibleBest, FeasibleErrors);
-                return (Best, Errors);
+                    return (1, FeasibleBest, FeasibleErrors);
+                return (0, Best, Errors);
+            }
+
+            internal (int[] Factors, int Errors) SelectFeasibleParent(long turn)
+            {
+                var (_, factors, errors) = ResolveFeasibleSlot(turn);
+                return (factors, errors);
             }
 
             internal (int[] Factors, int Errors, LiveDefect.Entry Entry) SelectFeasibleParentEntry(long turn)
             {
-                int width = Rank * Width;
-                int slot;
-                int[] factors;
-                int errors;
-                if (turn % 4 == 2 && CrossBest.Length == width) { slot = 2; factors = CrossBest; errors = CrossBestErrors; }
-                else if (turn % 4 == 3 && RepairBest.Length == width) { slot = 3; factors = RepairBest; errors = RepairErrors; }
-                else if (FeasibleBest.Length == width) { slot = 1; factors = FeasibleBest; errors = FeasibleErrors; }
-                else { slot = 0; factors = Best; errors = Errors; }
-
+                var (slot, factors, errors) = ResolveFeasibleSlot(turn);
                 lock (windowGate)
                 {
                     var cached = cachedEntries[slot];
@@ -116,6 +150,31 @@ internal static unsafe partial class RankGpu
                     cachedEntries[slot] = (factors, entry);
                     return (factors, errors, entry);
                 }
+            }
+
+            internal int ComputeMaxUsefulRepairBound(int errors, int cfMin, int defBlocks, int blockDeficit, int targetHoles)
+            {
+                if (RepairBest.Length == 0) return 48;
+                int maxUseful = errors <= 40
+                    ? (errors < RepairErrors ? MinRepairBound : MinRepairBound - 1)
+                    : 0;
+                bool paretoEligible = errors <= 48 || (errors <= 72 && defBlocks < FeasibleDeficientBlocks);
+                if (!paretoEligible) return maxUseful;
+                if (ParetoFrontier.Count < 8) return 48;
+                int neededForPareto = 48;
+                bool dominatedOnFive = false;
+                for (int i = 0; i < ParetoFrontier.Count; i++)
+                {
+                    var pt = ParetoFrontier[i];
+                    if (pt.Errors <= errors && pt.MinCrossRank >= cfMin &&
+                        pt.DeficientBlocks <= defBlocks && pt.BlockDeficit <= blockDeficit &&
+                        pt.TargetHoles <= targetHoles)
+                    {
+                        dominatedOnFive = true;
+                        neededForPareto = Math.Min(neededForPareto, pt.RepairBound - 1);
+                    }
+                }
+                return dominatedOnFive ? Math.Max(maxUseful, neededForPareto) : 48;
             }
 
             internal bool SeenRecentWindow(ulong mask)
@@ -433,6 +492,7 @@ internal static unsafe partial class RankGpu
 
         // Universal local lower bound on single-step product replacements over F_p
         // holding untouched products fixed: combines cross-flattening deficit,
+        // 216 <2, 2, 2> Winograd subproblem active-product deficits,
         // paired-span quotient co-loop/girth deficit, residual quotient rank,
         // three-orientation matrix-rank flat intersection across all three legs,
         // and exhaustive Koszul/substitution/peeling screening on small surviving families.
@@ -443,7 +503,8 @@ internal static unsafe partial class RankGpu
 
         private static int AnalyzeThreeModeReplacementCore(int[] x, int p, int[] res, int? precomputedCfMin,
             int[][]? quotOut, int[]? rkQOut, int[]? needDropOut, int[]? residualRowTouch,
-            out List<ulong>? survivingFlats, out List<ulong>? guideFlats, int screenMaxSets, LiveDefect.Entry? cachedEntry)
+            out List<ulong>? survivingFlats, out List<ulong>? guideFlats, int screenMaxSets,
+            LiveDefect.Entry? cachedEntry, int maxUsefulBound = 64)
         {
             survivingFlats = null;
             guideFlats = null;
@@ -451,6 +512,9 @@ internal static unsafe partial class RankGpu
             if (res.All(v => v == 0)) return 0;
             int cfMin = precomputedCfMin ?? CrossFlatteningRanks(x, p, res).Min();
             int bound = Math.Max(1, (64 - cfMin + 3) / 4);
+            var sub216 = Evaluate216SingleFrame(x, res);
+            if (sub216.DeficientBlocks > 0)
+                bound = Math.Max(bound, 7 - sub216.MinActive);
             int inv4 = Reciprocal(4 % p, p);
             int stride = n + 16;
             int[] aug = new int[256 * stride];
@@ -625,16 +689,22 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            if (bound > maxUsefulBound) return bound;
+
             if (allFullPaired)
             {
                 Array.Sort(modes, (u, v) => v.BasisCount.CompareTo(u.BasisCount));
                 LiveDefect.Entry? entry = cachedEntry;
                 int? errCount = null;
                 bool canScreen = screenMaxSets > 0 && HasProducts(x);
+                var defMasks = sub216.DeficientActiveMasks;
                 while (bound < n)
                 {
+                    if (bound > maxUsefulBound) break;
                     TryThreeModeFlats(modes, n, bound, p, maxStates: 4096, out var flats, out bool exact);
                     if (!exact) break;
+                    if (defMasks.Length > 0 && flats.Count > 0)
+                        flats.RemoveAll(f => Violates216BlockCover(defMasks, f));
                     if (flats.Count > 0)
                     {
                         guideFlats = flats;
@@ -644,8 +714,12 @@ internal static unsafe partial class RankGpu
                             entry ??= LiveDefect.Inspect(LiveDefect.Pack(x), errCount, [], p);
                             var viable = new List<ulong>(subsets.Count);
                             foreach (ulong sub in subsets)
+                            {
+                                if (defMasks.Length > 0 && Violates216BlockCover(defMasks, sub))
+                                    continue;
                                 if (!LiveDefect.Screen(entry, p, sub, out _))
                                     viable.Add(sub);
+                            }
                             if (viable.Count == 0)
                             {
                                 bound++;
@@ -667,6 +741,10 @@ internal static unsafe partial class RankGpu
         internal static int MinReplacementBound(int[] x, int p, int[]? residual = null, int? precomputedCfMin = null) =>
             AnalyzeThreeModeReplacement(x, p, residual ?? FieldResidual(x, p), precomputedCfMin, null, null, null, out _);
 
+        internal static int MinReplacementBoundBounded(int[] x, int p, int[] residual, int precomputedCfMin, int maxUsefulBound) =>
+            AnalyzeThreeModeReplacementCore(x, p, residual, precomputedCfMin, null, null, null, null,
+                out _, out _, screenMaxSets: 256, cachedEntry: null, maxUsefulBound: maxUsefulBound);
+
         internal sealed record QuotientProfile(
             ulong ContentHash,
             int P,
@@ -681,7 +759,10 @@ internal static unsafe partial class RankGpu
             int[] NeedDrop,
             int ThreeModeBound,
             List<ulong>? SurvivingFlats,
-            List<ulong>? GuideFlats);
+            List<ulong>? GuideFlats,
+            SubproblemSummary Sub216,
+            ulong AncestorCoreMask,
+            int AncestorMinDrops);
 
         private static readonly ConditionalWeakTable<int[], QuotientProfile> ArrayQuotientProfiles = new();
         private static readonly ConditionalWeakTable<LiveDefect.Entry, QuotientProfile> EntryQuotientProfiles = new();
@@ -742,7 +823,10 @@ internal static unsafe partial class RankGpu
             for (int a = 0; a < 3; a++)
                 if (rkQ[a] * n < quotRows[a].Length)
                     Array.Resize(ref quotRows[a], rkQ[a] * n);
-            return new(hash, p, n, x, residual, [.. errCells], touch, residualRowTouch, quotRows, rkQ, needDrop, threeModeBound, survivingFlats, guideFlats);
+            var sub216 = Evaluate216SingleFrame(x, residual);
+            var (ancMask, ancDrops) = DetectPartialAncestorConstraint(x, p, null);
+            return new(hash, p, n, x, residual, [.. errCells], touch, residualRowTouch, quotRows, rkQ, needDrop,
+                threeModeBound, survivingFlats, guideFlats, sub216, ancMask, ancDrops);
         }
 
         // Select a replacement window S combining 3-orientation matrix-rank flats,
@@ -896,14 +980,19 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            coverBound = Math.Max(minCoverSeen <= n ? minCoverSeen : 0, prof.ThreeModeBound);
+            coverBound = Math.Max(minCoverSeen <= n ? minCoverSeen : 0,
+                Math.Max(prof.ThreeModeBound, prof.AncestorMinDrops));
             var flatSource = prof.SurvivingFlats is { Count: > 0 } ? prof.SurvivingFlats : prof.GuideFlats;
             ulong flatMask = flatSource is { Count: > 0 } ? flatSource[rng.Next(flatSource.Count)] : 0UL;
+            ulong donorBonusMask = prof.Sub216.DeficientBlocks > 0
+                ? (prof.Sub216.WorstTwoLegDonors | prof.Sub216.WorstOneLegDonors)
+                : 0UL;
             Span<int> hScores = stackalloc int[n];
             int maxH = 32;
             for (int t = 0; t < n; t++)
             {
-                int hs = 48 * residualRowTouch[t] + 4 * touch[t] + 12 * focusTouch[t];
+                int hs = 48 * residualRowTouch[t] + 4 * touch[t] + 12 * focusTouch[t] +
+                    (((donorBonusMask >> t) & 1UL) != 0 ? 96 : 0);
                 hScores[t] = hs;
                 if (hs > maxH) maxH = hs;
             }
@@ -923,6 +1012,53 @@ internal static unsafe partial class RankGpu
                 int ct = candidates[i], kt = totalKeys[ct], j = i - 1;
                 while (j >= 0 && totalKeys[candidates[j]] < kt) { candidates[j + 1] = candidates[j]; j--; }
                 candidates[j + 1] = ct;
+            }
+
+            // Guarantee exact-closure windows cover both the worst <2, 2, 2> outside-donor deficit
+            // and Theorem 4's minimum core-drop requirement when width permits.
+            if (!diversify)
+            {
+                ulong winMask = 0;
+                for (int i = 0; i < width; i++) winMask |= 1UL << candidates[i];
+                if (prof.Sub216.DeficientBlocks > 0)
+                {
+                    ulong worstA = prof.Sub216.WorstActiveMask;
+                    int needOut = Math.Min(width, Math.Max(0, 7 - BitOperations.PopCount(worstA)));
+                    int haveOut = BitOperations.PopCount(winMask & ~worstA);
+                    for (int outIdx = width; haveOut < needOut && outIdx < n; outIdx++)
+                    {
+                        int addT = candidates[outIdx];
+                        if (((worstA >> addT) & 1UL) != 0) continue;
+                        for (int inIdx = width - 1; inIdx >= 0; inIdx--)
+                        {
+                            int dropT = candidates[inIdx];
+                            if (((worstA >> dropT) & 1UL) == 0) continue;
+                            (candidates[inIdx], candidates[outIdx]) = (candidates[outIdx], candidates[inIdx]);
+                            winMask = (winMask & ~(1UL << dropT)) | (1UL << addT);
+                            haveOut++;
+                            break;
+                        }
+                    }
+                }
+                if (prof.AncestorMinDrops > 0 && width >= prof.AncestorMinDrops)
+                {
+                    ulong core = prof.AncestorCoreMask;
+                    int haveCore = BitOperations.PopCount(winMask & core);
+                    for (int outIdx = width; haveCore < prof.AncestorMinDrops && outIdx < n; outIdx++)
+                    {
+                        int addT = candidates[outIdx];
+                        if (((core >> addT) & 1UL) == 0) continue;
+                        for (int inIdx = width - 1; inIdx >= 0; inIdx--)
+                        {
+                            int dropT = candidates[inIdx];
+                            if (((core >> dropT) & 1UL) != 0) continue;
+                            (candidates[inIdx], candidates[outIdx]) = (candidates[outIdx], candidates[inIdx]);
+                            winMask = (winMask & ~(1UL << dropT)) | (1UL << addT);
+                            haveCore++;
+                            break;
+                        }
+                    }
+                }
             }
             return candidates[..width];
         }
@@ -953,19 +1089,73 @@ internal static unsafe partial class RankGpu
             return count;
         }
 
-        // Update all three feasible champion slots (FeasibleBest, RepairBest, CrossBest)
-        // completely independently, rewarding error reduction, local repair-bound reduction,
-        // cross-flattening rank recovery, and net recovery of target monomials without
-        // introducing replacement holes elsewhere on T_4.
+        private static bool TryInsertParetoPoint(PrimeLane lane, PrimeLane.ParetoPoint cand)
+        {
+            var frontier = lane.ParetoFrontier;
+            for (int i = 0; i < frontier.Count; i++)
+            {
+                var pt = frontier[i];
+                if (pt.Errors <= cand.Errors &&
+                    pt.MinCrossRank >= cand.MinCrossRank &&
+                    pt.RepairBound <= cand.RepairBound &&
+                    pt.DeficientBlocks <= cand.DeficientBlocks &&
+                    pt.BlockDeficit <= cand.BlockDeficit &&
+                    pt.TargetHoles <= cand.TargetHoles)
+                {
+                    return false;
+                }
+            }
+            for (int i = frontier.Count - 1; i >= 0; i--)
+            {
+                var pt = frontier[i];
+                if (cand.Errors <= pt.Errors &&
+                    cand.MinCrossRank >= pt.MinCrossRank &&
+                    cand.RepairBound <= pt.RepairBound &&
+                    cand.DeficientBlocks <= pt.DeficientBlocks &&
+                    cand.BlockDeficit <= pt.BlockDeficit &&
+                    cand.TargetHoles <= pt.TargetHoles)
+                {
+                    frontier.RemoveAt(i);
+                }
+            }
+            frontier.Add(cand);
+            if (frontier.Count > 8)
+            {
+                // Preserve the minimum-deficient-block and minimum-error extremes while pruning the weakest trade-off.
+                var minDef = frontier.MinBy(p => (p.DeficientBlocks, p.BlockDeficit, p.Errors))!;
+                var minErr = frontier.MinBy(p => (p.Errors, p.DeficientBlocks, -p.MinCrossRank))!;
+                var maxCf = frontier.MaxBy(p => (p.MinCrossRank, -p.TargetHoles, -p.Errors))!;
+                var worst = frontier
+                    .Where(p => !ReferenceEquals(p, minDef) && !ReferenceEquals(p, minErr) && !ReferenceEquals(p, maxCf))
+                    .MaxBy(p => p.Errors + 4 * p.DeficientBlocks + 2 * p.BlockDeficit + (64 - p.MinCrossRank) + p.TargetHoles);
+                if (worst != null) frontier.Remove(worst);
+                else frontier.RemoveAt(frontier.Count - 1);
+            }
+            return true;
+        }
+
+        // Update all feasible champion slots (FeasibleBest, RepairBest, CrossBest, BlockBest)
+        // plus the non-dominated ParetoFrontier independently, rewarding error reduction,
+        // local repair-bound reduction, cross-flattening rank recovery, net recovery of
+        // target monomials, and elimination of deficient 2x2x2 subproblems.
         internal static double UpdateFeasibleChampions(PrimeLane lane, int[] y, int errors, out bool anyRecord,
-            int[]? residual = null, bool? precheckedFeasible = null, int[]? precomputedCfRanks = null, int? precomputedRepBound = null)
+            int[]? residual = null, bool? precheckedFeasible = null, int[]? precomputedCfRanks = null,
+            int? precomputedRepBound = null, SubproblemSummary? precomputedSub216 = null)
         {
             anyRecord = false;
-            if (lane.FeasibleBest.Length > 0 && errors > lane.FeasibleErrors && errors > 40) return 0;
+            if (lane.FeasibleBest.Length > 0 && errors > lane.FeasibleErrors && errors > 72) return 0;
             int p = lane.P;
             if (!(precheckedFeasible ?? FullFeasible(y, p))) return 0;
             EnsureBaselineSupport(lane);
             int[] res = residual ?? FieldResidual(y, p);
+            var sub216 = precomputedSub216 ?? Evaluate216(y, p, lane.BasisInv, res);
+            int defBlocks = sub216.DeficientBlocks;
+            int blockDeficit = sub216.TotalDeficit;
+            int minBlockActive = sub216.MinActive;
+            if (lane.FeasibleBest.Length > 0 && errors > lane.FeasibleErrors && errors > 48 &&
+                defBlocks >= lane.BlockBestDeficient && blockDeficit >= lane.BlockBestDeficit)
+                return 0;
+
             int[] cfRanks = precomputedCfRanks ?? CrossFlatteningRanks(y, p, res);
             int cfMin = cfRanks.Min();
             int cfFloor = Math.Max(0, 64 - cfMin);
@@ -976,9 +1166,10 @@ internal static unsafe partial class RankGpu
             // (1) Independent minimum feasible tensor-error champion.
             if (lane.FeasibleBest.Length == 0 ||
                 errors < lane.FeasibleErrors ||
-                (errors == lane.FeasibleErrors && (cfFloor < lane.FeasibleCrossFloor ||
-                    (cfFloor == lane.FeasibleCrossFloor && (targetHoles < lane.FeasibleTargetHoles ||
-                        (targetHoles == lane.FeasibleTargetHoles && inherited < lane.FeasibleInherited))))))
+                (errors == lane.FeasibleErrors && (defBlocks < lane.FeasibleDeficientBlocks ||
+                    (defBlocks == lane.FeasibleDeficientBlocks && (cfFloor < lane.FeasibleCrossFloor ||
+                        (cfFloor == lane.FeasibleCrossFloor && (targetHoles < lane.FeasibleTargetHoles ||
+                            (targetHoles == lane.FeasibleTargetHoles && inherited < lane.FeasibleInherited))))))))
             {
                 if (lane.FeasibleErrors < 4097 && errors < lane.FeasibleErrors)
                     reward = Math.Max(reward, Math.Log((lane.FeasibleErrors + 1.0) / (errors + 1)));
@@ -992,14 +1183,22 @@ internal static unsafe partial class RankGpu
                 lane.FeasibleCrossFloor = cfFloor;
                 lane.FeasibleInherited = inherited;
                 lane.FeasibleTargetHoles = targetHoles;
+                lane.FeasibleDeficientBlocks = defBlocks;
+                lane.FeasibleBlockDeficit = blockDeficit;
+                lane.FeasibleMinBlockActive = minBlockActive;
                 lane.FeasibleGains++;
                 anyRecord = true;
             }
 
             // (2) Independent minimum replacement-bound champion (never gated by FeasibleBest).
+            int? computedRep = precomputedRepBound;
             if (errors <= 40)
             {
-                int repBound = precomputedRepBound ?? MinReplacementBound(y, p, res, cfMin);
+                int maxUseful = lane.ComputeMaxUsefulRepairBound(errors, cfMin, defBlocks, blockDeficit, targetHoles);
+                int repBound = computedRep ?? (maxUseful > 0
+                    ? MinReplacementBoundBounded(y, p, res, cfMin, maxUseful)
+                    : lane.MinRepairBound + 1);
+                computedRep = repBound;
                 if (lane.RepairBest.Length == 0 ||
                     repBound < lane.MinRepairBound ||
                     (repBound == lane.MinRepairBound && errors < lane.RepairErrors))
@@ -1014,9 +1213,6 @@ internal static unsafe partial class RankGpu
             }
 
             // (3) Independent cross-flattening rank & net target-monomial recovery champion.
-            // Prioritize net reduction in total target-monomial holes (targetHoles) ahead of
-            // raw BaselineSupport overlap so swapping a missing target monomial for a replacement
-            // hole on another target monomial never masquerades as genuine target recovery.
             if (errors <= 36)
             {
                 bool hadCross = lane.CrossBest.Length > 0;
@@ -1057,6 +1253,43 @@ internal static unsafe partial class RankGpu
                     lane.CrossBestErrors = errors;
                     lane.CrossRankGains++;
                     anyRecord = true;
+                }
+            }
+
+            // (4) Independent 216-subproblem <2, 2, 2> block-feasibility champion.
+            if (errors <= 72)
+            {
+                bool hadBlock = lane.BlockBest.Length > 0;
+                bool betterBlock = !hadBlock ||
+                    defBlocks < lane.BlockBestDeficient ||
+                    (defBlocks == lane.BlockBestDeficient && (blockDeficit < lane.BlockBestDeficit ||
+                        (blockDeficit == lane.BlockBestDeficit && (minBlockActive > lane.BlockBestMinActive ||
+                            (minBlockActive == lane.BlockBestMinActive && errors < lane.BlockBestErrors)))));
+                if (betterBlock)
+                {
+                    if (hadBlock && (defBlocks < lane.BlockBestDeficient || blockDeficit < lane.BlockBestDeficit))
+                        reward += 1.2 * Math.Max(1, lane.BlockBestDeficit - blockDeficit);
+                    else if (hadBlock && defBlocks == 0 && errors < lane.BlockBestErrors)
+                        reward += 0.4 * Math.Log((lane.BlockBestErrors + 1.0) / (errors + 1));
+                    lane.BlockBest = y;
+                    lane.BlockBestDeficient = defBlocks;
+                    lane.BlockBestDeficit = blockDeficit;
+                    lane.BlockBestMinActive = minBlockActive;
+                    lane.BlockBestErrors = errors;
+                    lane.BlockGains++;
+                    anyRecord = true;
+                }
+            }
+
+            // (5) Non-dominated Pareto frontier across (Errors, MinCrossRank, RepairBound, DeficientBlocks, BlockDeficit, TargetHoles).
+            if (errors <= 48 || (errors <= 72 && defBlocks < lane.FeasibleDeficientBlocks))
+            {
+                int maxUseful = lane.ComputeMaxUsefulRepairBound(errors, cfMin, defBlocks, blockDeficit, targetHoles);
+                if (maxUseful > 0)
+                {
+                    int repForPareto = computedRep ?? MinReplacementBoundBounded(y, p, res, cfMin, maxUseful);
+                    if (TryInsertParetoPoint(lane, new(y, errors, cfMin, repForPareto, defBlocks, blockDeficit, targetHoles)))
+                        anyRecord = true;
                 }
             }
 
@@ -1743,14 +1976,22 @@ internal static unsafe partial class RankGpu
 
         // Compress an orbit residual using a linked row and inverse
         // column shear. Score the sparse tensor first and replay the full
-        // factors after each accepted move. This is a change of basis only.
+        // factors after each accepted move. This is a change of basis only;
+        // BasisInv records H_a = M_a^{-1} so original <2, 2, 2> projections stay preserved.
         internal static (int[] X, int Errors) SparseOrbit(int[] x, int p, int initial, int maxSteps = 64)
+        {
+            var (sparse, errors, _) = SparseOrbitWithFrame(x, p, initial, maxSteps);
+            return (sparse, errors);
+        }
+
+        internal static (int[] X, int Errors, int[] BasisInv48) SparseOrbitWithFrame(int[] x, int p, int initial, int maxSteps = 64)
         {
             if (initial is < 1 or > 4096 || maxSteps < 1 || x.Length % Width != 0 || x.Length / Width is < 40 or > 47 ||
                 x.Any(v => v < 0 || v >= p) || !HasProducts(x))
                 throw new InvalidDataException("Invalid orbit start");
             int[] residual = FieldResidual(x, p);
             if (residual.Count(v => v != 0) != initial) throw new InvalidDataException("Orbit error mismatch");
+            int[] basisInv = IdentityFrame48();
             int errors = initial;
             var delta = new int[4096];
             var changed = new int[3 * initial];
@@ -1796,15 +2037,52 @@ internal static unsafe partial class RankGpu
                         y[row + 4 * move.I] = Mod(x[row + 4 * move.I] + move.Scale * x[row + 4 * move.J], p);
                         y[col + move.J] = Mod(x[col + move.J] - move.Scale * x[col + move.I], p);
                     }
+                for (int r = 0; r < 4; r++)
+                    basisInv[16 * move.Axis + 4 * r + move.J] =
+                        Mod(basisInv[16 * move.Axis + 4 * r + move.J] - move.Scale * basisInv[16 * move.Axis + 4 * r + move.I], p);
                 x = y;
                 residual = FieldResidual(x, p);
                 if (residual.Count(v => v != 0) != best) throw new InvalidDataException("Orbit basis replay");
                 errors = best;
             }
-            return (x, errors);
+            return (x, errors, basisInv);
         }
 
-        private void AddPrime(int p, string name, int[] x, int errors)
+        private void RefreshLaneDualFrameMetrics(PrimeLane lane)
+        {
+            int w = lane.Rank * Width, p = lane.P;
+            if (lane.FeasibleBest.Length == w)
+            {
+                var sub = Evaluate216(lane.FeasibleBest, p, lane.BasisInv, FieldResidual(lane.FeasibleBest, p));
+                lane.FeasibleDeficientBlocks = sub.DeficientBlocks;
+                lane.FeasibleBlockDeficit = sub.TotalDeficit;
+                lane.FeasibleMinBlockActive = sub.MinActive;
+            }
+            lane.BlockBest = [];
+            lane.BlockBestDeficient = 217;
+            lane.BlockBestDeficit = 1512;
+            lane.BlockBestMinActive = 0;
+            lane.BlockBestErrors = 4097;
+            var prevPareto = lane.ParetoFrontier.ToArray();
+            lane.ParetoFrontier.Clear();
+            long savedFeasGains = lane.FeasibleGains, savedCrossGains = lane.CrossRankGains;
+            long savedTargetGains = lane.TargetRecoveryGains, savedBlockGains = lane.BlockGains;
+            long savedLastGain = lane.LastGain;
+            foreach (var cand in new[] { lane.FeasibleBest, lane.CrossBest, lane.RepairBest }
+                .Concat(prevPareto.Select(pt => pt.Factors)))
+            {
+                if (cand.Length != w) continue;
+                int[] cRes = FieldResidual(cand, p);
+                UpdateFeasibleChampions(lane, cand, cRes.Count(v => v != 0), out _, residual: cRes);
+            }
+            lane.FeasibleGains = savedFeasGains;
+            lane.CrossRankGains = savedCrossGains;
+            lane.TargetRecoveryGains = savedTargetGains;
+            lane.BlockGains = savedBlockGains;
+            lane.LastGain = savedLastGain;
+        }
+
+        private void AddPrime(int p, string name, int[] x, int errors, int[]? basisInv = null)
         {
             int rank = x.Length / Width;
             if (rank is < 40 or > 47 || rank * Width != x.Length || !HasProducts(x) ||
@@ -1818,6 +2096,12 @@ internal static unsafe partial class RankGpu
             }
             bool bridged = name.StartsWith("loop/", StringComparison.Ordinal) || name.StartsWith("tied/", StringComparison.Ordinal);
             bool rawImproved = !(lane.Best.Length > 0 && FullStructure(lane.Best, p) && !FullStructure(x, p)) && errors < lane.Errors;
+            bool attachedFrame = false;
+            if (basisInv is { Length: 48 } && !IsIdentityFrame48(basisInv) && (rawImproved || lane.BasisInv.Length != 48))
+            {
+                attachedFrame = lane.BasisInv.Length != 48 && !rawImproved;
+                lane.BasisInv = basisInv;
+            }
             if (rawImproved)
             {
                 lane.Current = lane.Best = x;
@@ -1826,6 +2110,7 @@ internal static unsafe partial class RankGpu
                 lane.LastGain = lane.Visits;
                 if (bridged) lane.PendingBurst = 6;
             }
+            if (attachedFrame) RefreshLaneDualFrameMetrics(lane);
             UpdateFeasibleChampions(lane, x, errors, out bool feasRecord);
             if (feasRecord && bridged)
             {
@@ -1844,8 +2129,7 @@ internal static unsafe partial class RankGpu
                     lane.CrossBestTargetHoles = CountTargetHoles(FieldResidual(lane.CrossBest, lane.P));
                 if (lane.RepairBest.Length == lane.Rank * Width)
                     lane.MinRepairBound = MinReplacementBound(lane.RepairBest, lane.P);
-                if (lane.FeasibleBest.Length == lane.Rank * Width)
-                    UpdateFeasibleChampions(lane, lane.FeasibleBest, lane.FeasibleErrors, out _);
+                RefreshLaneDualFrameMetrics(lane);
                 if (lane.Best.Length == lane.Rank * Width && FullFeasible(lane.Best, lane.P))
                     UpdateFeasibleChampions(lane, lane.Best, lane.Errors, out _);
             }
@@ -2130,10 +2414,12 @@ internal static unsafe partial class RankGpu
                 else
                 {
                     long cycle = visit / 6;
-                    int[] anchor = (cycle % 6) switch
+                    int[] anchor = (cycle % 8) switch
                     {
-                        3 or 4 when lane.CrossBest.Length == r * Width => lane.CrossBest,
-                        5 when lane.RepairBest.Length == r * Width => lane.RepairBest,
+                        2 or 3 when lane.CrossBest.Length == r * Width => lane.CrossBest,
+                        4 when lane.RepairBest.Length == r * Width => lane.RepairBest,
+                        5 or 6 when lane.BlockBest.Length == r * Width && !lane.BlockBest.AsSpan().SequenceEqual(lane.FeasibleBest) => lane.BlockBest,
+                        7 when lane.ParetoFrontier.Count > 0 => lane.ParetoFrontier[(int)((cycle / 8) % lane.ParetoFrontier.Count)].Factors,
                         _ when lane.FeasibleBest.Length == r * Width => lane.FeasibleBest,
                         _ => lane.Best,
                     };
@@ -2246,29 +2532,44 @@ internal static unsafe partial class RankGpu
                 if (rc != 0) throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
             }
 
-            var outputs = new (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int[]? CfRanks, int? RepBound)[count];
+            var outputs = new (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int[]? CfRanks, int? RepBound, SubproblemSummary? Sub216)[count];
             void ProcessSlot(int s)
             {
-                int p = items[s].Lane.P;
+                var lane = items[s].Lane;
+                int p = lane.P;
                 var (y, err, abs) = PostProcessModeSystem(preps[s], allDelta, deltaStarts[s], allScores, scoreStarts[s], absorb: true);
                 if (err > 0 && items[s].FinishBurst && err <= 192)
                     (y, err) = SparseOrbit(y, p, err, maxSteps: 16);
                 if (err == 0)
                 {
-                    outputs[s] = (y, null, 0, abs, false, null, 0);
+                    outputs[s] = (y, null, 0, abs, false, null, 0, null);
                     return;
                 }
-                var lane = items[s].Lane;
-                bool mayUpdateFeas = lane.FeasibleBest.Length == 0 || err <= lane.FeasibleErrors || err <= 40;
+                if (abs == 0 && y.AsSpan().SequenceEqual(items[s].Input))
+                {
+                    outputs[s] = (y, null, err, abs, false, null, null, null);
+                    return;
+                }
+                bool mayUpdateFeas = lane.FeasibleBest.Length == 0 || err <= lane.FeasibleErrors || err <= 72;
                 if (!mayUpdateFeas || !FullFeasible(y, p))
                 {
-                    outputs[s] = (y, null, err, abs, false, null, null);
+                    outputs[s] = (y, null, err, abs, false, null, null, null);
                     return;
                 }
                 int[] res = FieldResidual(y, p);
+                var sub216 = Evaluate216(y, p, lane.BasisInv, res);
+                if (lane.FeasibleBest.Length > 0 && err > lane.FeasibleErrors && err > 48 &&
+                    sub216.DeficientBlocks >= lane.BlockBestDeficient && sub216.TotalDeficit >= lane.BlockBestDeficit)
+                {
+                    outputs[s] = (y, null, err, abs, false, null, null, null);
+                    return;
+                }
                 int[] cfRanks = CrossFlatteningRanks(y, p, res);
-                int? rep = err <= 40 ? MinReplacementBound(y, p, res, cfRanks.Min()) : null;
-                outputs[s] = (y, res, err, abs, true, cfRanks, rep);
+                int cfMin = cfRanks.Min();
+                int targetHoles = CountTargetHoles(res);
+                int maxUseful = lane.ComputeMaxUsefulRepairBound(err, cfMin, sub216.DeficientBlocks, sub216.TotalDeficit, targetHoles);
+                int? rep = maxUseful > 0 ? MinReplacementBoundBounded(y, p, res, cfMin, maxUseful) : null;
+                outputs[s] = (y, res, err, abs, true, cfRanks, rep, sub216);
             }
             if (count == 1) ProcessSlot(0);
             else Parallel.For(0, count, ProcessSlot);
@@ -2279,7 +2580,7 @@ internal static unsafe partial class RankGpu
             {
                 var lane = items[s].Lane;
                 int p = lane.P, r = lane.Rank;
-                var (y, res, errors, absorbed, feas, cfRanks, repBound) = outputs[s];
+                var (y, res, errors, absorbed, feas, cfRanks, repBound, sub216) = outputs[s];
                 lane.Absorptions += absorbed;
                 lane.Current = y;
                 lane.KernelMs += perMs;
@@ -2293,7 +2594,7 @@ internal static unsafe partial class RankGpu
 
                 bool feasRecord = false;
                 double stepReward = feas
-                    ? UpdateFeasibleChampions(lane, y, errors, out feasRecord, res, true, cfRanks, repBound)
+                    ? UpdateFeasibleChampions(lane, y, errors, out feasRecord, res, true, cfRanks, repBound, sub216)
                     : 0;
                 if (feasRecord && p == 7 && r >= 46 && errors <= 64)
                 {
@@ -2318,6 +2619,35 @@ internal static unsafe partial class RankGpu
                     }
                 }
                 totalReward += stepReward;
+            }
+
+            // Periodically sweep unsymmetrized 64x64 direct-sum BA = I_64 affine kernels
+            // on tight-leg (sum rk = 64) CrossBest / FeasibleBest candidates to melt frozen cores.
+            if (hit == null && count >= 16 && (PrimeDispatches & 127) < 16)
+            {
+                var tightLane = PrimeLanes
+                    .Where(l => l.Rank <= rank && (rank - l.Rank) % 2 == 0 && l.P is 7 or 11 &&
+                        (l.CrossBest.Length == l.Rank * Width || l.FeasibleBest.Length == l.Rank * Width))
+                    .OrderByDescending(l => l.CrossBestMinRank)
+                    .ThenBy(l => l.CrossBestErrors)
+                    .FirstOrDefault(l =>
+                    {
+                        int[] cand = l.CrossBest.Length == l.Rank * Width ? l.CrossBest : l.FeasibleBest;
+                        return AxisMatrixRankSum(cand, 0, l.P) == 64 ||
+                            AxisMatrixRankSum(cand, 1, l.P) == 64 ||
+                            AxisMatrixRankSum(cand, 2, l.P) == 64;
+                    });
+                if (tightLane != null)
+                {
+                    int[] tightSrc = tightLane.CrossBest.Length == tightLane.Rank * Width ? tightLane.CrossBest : tightLane.FeasibleBest;
+                    var (loopY, loopErr, loopImp) = AsymmetricDirectSumLoopStep(
+                        tightSrc, tightLane.P, tightLane.BasisInv, unchecked(seed ^ 0x27d4eb2f));
+                    if (loopImp)
+                    {
+                        if (loopErr == 0) hit ??= Lift(CompactHit(loopY), tightLane.P, 48);
+                        else AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
+                    }
+                }
             }
             return (hit, batchMs, totalReward);
         }

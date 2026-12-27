@@ -67,8 +67,9 @@ In this repository:
 
 ---
 
-## 4. Rectangular bounds, Koszul flattenings, and shifted-chain extraction
+## 4. Rectangular bounds, $2 \times 2$ subproblems, Koszul flattenings, and shifted-chain extraction
 
+- **$2 \times 2$ matrix multiplication rank ($R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$) and $216$ subtensor restrictions.** [Winograd (1971)](https://doi.org/10.1016/0024-3795(71)90009-7) (see also [Hopcroft & Kerr (1971)](https://doi.org/10.1137/0121012) and [Landsberg (2012), *Tensors: Geometry and Applications*](https://aaltodoc.aalto.fi/bitstreams/c72cf2da-7b39-43a8-b55b-6146765aa54c/download#page=40)) proves that multiplying two $2 \times 2$ matrices requires **at least $7$ bilinear products over every field $\mathbb{F}$** ($R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$, matching Strassen's $7$-product upper bound). Choosing any triple of $2$-element index subsets $(I, J, K) \in \binom{\{0,1,2,3\}}{2}^3$ projects $T_4 = \langle 4, 4, 4 \rangle$ onto an embedded $\langle 2, 2, 2 \rangle$ subtensor in $6^3 = \mathbf{216}$ ways; consequently, every exact decomposition of $T_4$ over $\mathbb{F}$ must retain at least $7$ active products (nonzero on all three restricted $2 \times 2$ submatrices $I \times J$, $J \times K$, and $K \times I$) on each of the $216$ restrictions simultaneously (see [`subtensor-2x2x2-deficits-and-frozen-core-obstruction.md`](theorems/subtensor-2x2x2-deficits-and-frozen-core-obstruction.md)).
 - **Koszul exterior flattenings.** Projecting one tensor mode to $W \cong \mathbb{F}^d$ and tensoring the remaining modes with the exterior multiplication map $\wedge : \Lambda^s W \to \Lambda^{s+1} W$ produces a linear map of size $\binom{d}{s}\cdot 16 \times \binom{d}{s+1}\cdot 16$ ([Landsberg & Ottaviani, arXiv:1111.4567](https://arxiv.org/abs/1111.4567)). Because $q \wedge (\cdot)$ has rank $\binom{d-1}{s}$ for every nonzero $q \in W$, any border-rank-$k$ decomposition satisfies
 
 $$

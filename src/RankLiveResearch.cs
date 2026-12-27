@@ -47,14 +47,14 @@ internal static unsafe partial class RankGpu
         private int[]? OfferOrbit(int p,string name,int[] x,int initial)
         {
             int rank=x.Length/Width;
-            var (sparse,errors)=SparseOrbit(x,p,initial,maxSteps:initial>64?48:64);
+            var (sparse,errors,basisInv)=SparseOrbitWithFrame(x,p,initial,maxSteps:initial>64?48:64);
             int absorbed=0;
             if(errors>0 && (name.StartsWith("loop/",StringComparison.Ordinal) || name.StartsWith("tied/",StringComparison.Ordinal)))
             {
                 (sparse,errors,absorbed)=AbsorbAndRefill(sparse,p);
                 if(errors==0)return Lift(CompactHit(sparse),p,48);
             }
-            AddPrime(p,name,sparse,errors);
+            AddPrime(p,name,sparse,errors,basisInv);
             var start=PrimeLanes.Single(l=>l.P==p && l.Rank==rank && l.Origin==name);
             start.Absorptions+=absorbed;
             if(start.OrbitErrors==0 || initial<start.OrbitErrors)

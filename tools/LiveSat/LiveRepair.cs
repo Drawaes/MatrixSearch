@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using Google.OrTools.Sat;
 
-internal static class LiveRepair
+internal static partial class LiveRepair
 {
     // Requests have three little-endian Int32s and one byte per coefficient.
     // Wire field -2 opts into an F2 reply followed by a byte count and
@@ -25,12 +25,14 @@ internal static class LiveRepair
                     continue;
                 }
                 bool extended = wire == -2;
+                bool blockExplore = wire <= -20000;
                 int p, rank;
                 if (extended) { p = 2; rank = 47; }
+                else if (blockExplore) { int code = -wire - 20000; rank = code / 100; p = code % 100; }
                 else if (wire <= -100) { rank = (-wire) / 100; p = (-wire) % 100; }
                 else if (wire < 0) { rank = 46; p = -wire; }
                 else { rank = 47; p = wire; }
-                if (rank is < 40 or > 47 || (p == 2 && rank != 47) || p is not (2 or 3 or 5 or 7 or 11 or 13) || budget <= 0)
+                if (rank is < 40 or > 47 || (p == 2 && (rank != 47 || blockExplore)) || p is not (2 or 3 or 5 or 7 or 11 or 13) || budget <= 0)
                     throw new InvalidDataException("Invalid LiveSat request");
                 byte[] bytes = new byte[rank * 48];
                 input.BaseStream.ReadExactly(bytes);
@@ -40,7 +42,7 @@ internal static class LiveRepair
                 List<int[]> variants = [];
                 var x = p == 2
                     ? binary.Search(original, Target, Residual(original, 2), new Random(seed), Stopwatch.StartNew(), budget, variants)
-                    : SearchOdd(original, p, seed, budget);
+                    : SearchOdd(original, p, seed, budget, blockExplore);
                 output.Write(Array.ConvertAll(x, v => checked((byte)v)));
                 if (extended)
                 {
@@ -73,22 +75,39 @@ internal static class LiveRepair
         return d;
     }
 
-    private static int[] SearchOdd(int[] original, int p, int seed, int budget)
+    private static int[] SearchOdd(int[] original, int p, int seed, int budget, bool blockExplore = false)
     {
         var watch = Stopwatch.StartNew();
         var rng = new Random(seed);
         int[] current = original;
         int[] residual = Residual(current, p);
         int score = residual.Count(d => d != 0);
+        // Limit each client's share with four concurrent field clients.
+        int capacity = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
+        if (blockExplore && score > 0 && p >= 3 && watch.ElapsedMilliseconds + 50 < budget)
+        {
+            int workers = Math.Min(capacity, budget >= 900 ? 4 : 2);
+            long blockDeadline = Math.Min(budget, watch.ElapsedMilliseconds + Math.Max(700, (budget * 3) / 4));
+            var recruited = SolveBlockRecruitment(current, residual, p, score, rng.Next(), watch, blockDeadline, workers, allowExploratoryErrorTradeoff: true);
+            if (recruited != null)
+            {
+                var recRes = Residual(recruited, p);
+                int recScore = recRes.Count(d => d != 0);
+                if (Audit.Check("live", recruited, p) != recScore) throw new InvalidDataException("Invalid block recruitment");
+                if (recScore == 0 || recScore >= score)
+                    return recruited;
+                current = recruited;
+                residual = recRes;
+                score = recScore;
+            }
+        }
         if (score == 1 && budget > 15) return Plateau(current, residual, p, rng, watch, budget);
-        if (score > 1 && budget >= 250)
+        if (!blockExplore && score > 1 && budget >= 250)
         {
             (current, score) = Basis.Change(current, score, rng, p, y => Residual(y, p).Count(d => d != 0));
             residual = Residual(current, p);
             if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid basis change");
         }
-        // Limit each client's share with four concurrent field clients.
-        int capacity = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
         if (score > 1 && watch.ElapsedMilliseconds + 20 < budget / 2)
         {
             int lanes = Math.Min(capacity, 3);
@@ -143,6 +162,34 @@ internal static class LiveRepair
             long deadline = remaining >= 900
                 ? Math.Min(budget, watch.ElapsedMilliseconds + Math.Max(550, remaining / 2))
                 : budget;
+            if (round == 0 && !blockExplore && p >= 7 && remaining >= 900 && Scan216Blocks(current, residual).DeficientCount > 0)
+            {
+                long blockLimit = Math.Min(deadline, watch.ElapsedMilliseconds + Math.Max(450, remaining / 3));
+                var blockStrict = SolveBlockRecruitment(current, residual, p, score, rng.Next(), watch, blockLimit, workers, allowExploratoryErrorTradeoff: false);
+                if (blockStrict != null)
+                {
+                    var bNext = Residual(blockStrict, p);
+                    int bCount = bNext.Count(d => d != 0);
+                    if (bCount >= score || Audit.Check("live", blockStrict, p) != bCount)
+                        throw new InvalidDataException("Invalid block CP-SAT assignment");
+                    current = blockStrict;
+                    residual = bNext;
+                    score = bCount;
+                    if (score <= 1) break;
+                    continue;
+                }
+            }
+            if (patch.Terms.Length <= 13 && score <= 24 && deadline - watch.ElapsedMilliseconds >= 250)
+            {
+                long tuckerLimit = Math.Min(deadline, watch.ElapsedMilliseconds + Math.Min(450, (deadline - watch.ElapsedMilliseconds) / 2));
+                var tuckerExact = SolveTuckerCompressed(current, residual, p, patch.Terms, rng.Next(), watch, tuckerLimit, workers);
+                if (tuckerExact != null)
+                {
+                    if (Audit.Check("live", tuckerExact, p) != 0)
+                        throw new InvalidDataException("Invalid Tucker CP-SAT assignment");
+                    return tuckerExact;
+                }
+            }
             var candidate = Solve(patch, rng.Next(), watch, deadline, out _, workers);
             if (candidate == null) continue;
             var next = Residual(candidate, p);
@@ -646,6 +693,8 @@ internal static class LiveRepair
                     mask[legBase + rng.Next(16)] = true;
             }
         }
+        if (slice < 0 && editable == null)
+            EnsureWindowCovers216Blocks(x, terms, mask, Scan216Blocks(x, residual), rng);
         int[] target = (int[])residual.Clone();
         int score = 0;
         for (int u = 0; u < target.Length; u++)

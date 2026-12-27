@@ -21,6 +21,7 @@ MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix mult
   dotnet run --file tools/CheckMath.cs
   dotnet run --file tools/Rank47/Corrections/Profiles.cs
   dotnet run --file tools/Rank47/Corrections/Loops.cs
+  dotnet run --file tools/Rank47/Corrections/Subproblems216.cs
   dotnet run --file tools/Rank47/Corrections/Span.cs
   dotnet run --file tools/Rank47/Corrections/Planes.cs
   dotnet run --file tools/Rank47/Corrections/Intrinsic.cs -- --degree 10
