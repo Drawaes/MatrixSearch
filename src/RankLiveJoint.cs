@@ -1,13 +1,14 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
     internal sealed record JointPrepared(int[] X, int P, int[] Starts, int[] Axes, int[][]? Images,
         int[][][]? Blocks, int Cols, int Trials, uint Seed, int[] Offsets, int[] Terms, byte[] Rhs,
-        Func<int[], bool>? Accept);
+        Func<int[], bool>? Accept, int MaxDistinct = 24);
 
     internal static JointPrepared PrepareJoint(int[] x, int p, int[] starts, int[] axes, int[][]? images,
-        int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null)
+        int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null, int maxDistinct = 24)
     {
         int n = 16 * starts.Length;
         int[] offsets = new int[n + 1], sum = new int[4096], touched = new int[4096];
@@ -43,7 +44,7 @@ internal static unsafe partial class RankGpu
             offsets[j + 1] = nz.Count;
         }
         byte[] rhs = Array.ConvertAll(FieldResidual(x, p), v => (byte)v);
-        return new(x, p, starts, axes, images, blocks, n, trials, (uint)seed, offsets, [.. nz], rhs, accept);
+        return new(x, p, starts, axes, images, blocks, n, trials, (uint)seed, offsets, [.. nz], rhs, accept, maxDistinct);
     }
 
     internal static (int[] X, int Errors) ReplayJoint(JointPrepared prep, ReadOnlySpan<byte> delta, ReadOnlySpan<int> scores)
@@ -54,18 +55,45 @@ internal static unsafe partial class RankGpu
         var keys = scores[..trials].ToArray();
         Array.Sort(keys, order);
         var y = new int[prep.X.Length];
-        // Bound expensive structural acceptance checks to the top 24 distinct proposals;
-        // exact zero-error hits always sit at the very front of the sorted list.
-        int maxChecks = prep.Accept == null ? trials : Math.Min(trials, 24);
-        int checkedCount = 0;
+        // Deduplicate CUDA proposals before applying the structural acceptance
+        // limit (default 24 distinct finalists for FullFeasible, 128..256 for cheap 4x4 rank sums).
+        int maxDistinct = Math.Clamp(prep.MaxDistinct, 1, 256);
+        Span<int> seenIdx = stackalloc int[maxDistinct];
+        Span<int> seenScore = stackalloc int[maxDistinct];
+        Span<ulong> seenHash = stackalloc ulong[maxDistinct];
+        int distinctChecked = 0;
         foreach (int i in order)
         {
-            if (scores[i] > 0 && prep.Accept != null && ++checkedCount > maxChecks) break;
-            prep.X.CopyTo(y, 0);
+            int sc = scores[i];
             int baseOff = n * i;
+            var slice = delta.Slice(baseOff, n);
+            if (sc > 0 && prep.Accept != null)
+            {
+                ulong h = 14695981039346656037UL;
+                var words = MemoryMarshal.Cast<byte, ulong>(slice);
+                for (int w = 0; w < words.Length; w++) h = unchecked((h ^ words[w]) * 1099511628211UL);
+                for (int j = words.Length * 8; j < n; j++) h = unchecked((h ^ slice[j]) * 1099511628211UL);
+                bool dup = false;
+                for (int s = distinctChecked - 1; s >= 0; s--)
+                {
+                    if (seenScore[s] != sc) continue;
+                    if (seenHash[s] == h && delta.Slice(n * seenIdx[s], n).SequenceEqual(slice))
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) continue;
+                if (distinctChecked >= maxDistinct) break;
+                seenScore[distinctChecked] = sc;
+                seenHash[distinctChecked] = h;
+                seenIdx[distinctChecked] = i;
+                distinctChecked++;
+            }
+            prep.X.CopyTo(y, 0);
             for (int j = 0; j < n; j++)
             {
-                int v = delta[baseOff + j];
+                int v = slice[j];
                 if (v == 0) continue;
                 int start = prep.Starts[j / 16], col = prep.Axes[j / 16] * 16 + j % 16;
                 int[]? image = (prep.Blocks?[j / 16] ?? prep.Images)?[col];
@@ -169,8 +197,8 @@ internal static unsafe partial class RankGpu
     // two fixed makes this an exact linear system even for mixed modes.
     // Each column collects all coincident images before reducing modulo p.
     private static (int[] X, int Errors, float Ms) JointStep(int[] x, int p, int[] starts,
-        int[] axes, int[][]? images, int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null) =>
-        JointBatchStep([PrepareJoint(x, p, starts, axes, images, seed, trials, blocks, accept)])[0];
+        int[] axes, int[][]? images, int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null, int maxDistinct = 24) =>
+        JointBatchStep([PrepareJoint(x, p, starts, axes, images, seed, trials, blocks, accept, maxDistinct)])[0];
 
     private sealed partial class LiveDefect
     {
@@ -255,10 +283,11 @@ internal static unsafe partial class RankGpu
                     if (primeLane != null)
                     {
                         pickedLanes?.Add(primeLane);
-                        primeLane.JointVisits++;
+                        long jv = primeLane.JointVisits++;
                         parentRank = primeLane.Rank;
                         p = primeLane.P;
-                        parent = Inspect(Pack(primeLane.FeasibleBest), primeLane.FeasibleErrors, [], p);
+                        var (parentFactors, parentErrors) = primeLane.SelectFeasibleParent(jv);
+                        parent = Inspect(Pack(parentFactors), parentErrors, [], p);
                     }
                     else
                     {

@@ -32,10 +32,17 @@ internal static unsafe partial class RankGpu
             var lane = Loops[index];
             int p = lane.P;
             bool fullSpans = LegRank(expanded, 0, p) == 16 && LegRank(expanded, 1, p) == 16 && LegRank(expanded, 2, p) == 16;
-            double tensorReward = 0, loopReward = 0;
-            int[]? proof = null;
+            if (fullSpans && tensorErrors < lane.SpanMinTensor) lane.SpanMinTensor = tensorErrors;
+            bool fullFeasible = false;
             if (fullSpans && (tensorErrors < lane.FeasibleMinTensor ||
                 tensorErrors == lane.FeasibleMinTensor && loopErrors < lane.FeasibleTensorBestLoop))
+            {
+                var pr = PairedRanks(expanded, p);
+                fullFeasible = pr[0] == lane.Rank && pr[1] == lane.Rank && pr[2] == lane.Rank;
+            }
+            double tensorReward = 0, loopReward = 0;
+            int[]? proof = null;
+            if (fullFeasible)
             {
                 bool strictFeasible = tensorErrors < lane.FeasibleMinTensor;
                 if (strictFeasible && lane.FeasibleMinTensor < 4097)
@@ -52,7 +59,7 @@ internal static unsafe partial class RankGpu
             {
                 bool strict = tensorErrors < lane.MinTensor;
                 if (strict && lane.MinTensor < 4097)
-                    tensorReward = Math.Max(tensorReward, (fullSpans ? 1.0 : 0.35) * Math.Log((lane.MinTensor + 1.0) / (tensorErrors + 1)));
+                    tensorReward = Math.Max(tensorReward, (fullFeasible ? 1.0 : fullSpans ? 0.5 : 0.25) * Math.Log((lane.MinTensor + 1.0) / (tensorErrors + 1)));
                 lane.MinTensor = tensorErrors;
                 lane.TensorBest = expanded;
                 lane.TensorBestZ = z;
@@ -106,6 +113,7 @@ internal static unsafe partial class RankGpu
                     lane.FeasibleTensorBestSectors = prior.FeasibleTensorBestSectors;
                     lane.FeasibleTensorBestLoop = prior.FeasibleTensorBestLoop;
                 }
+                lane.SpanMinTensor = Math.Min(lane.SpanMinTensor, prior.SpanMinTensor);
                 if (prior.MinTensor < lane.MinTensor ||
                     prior.MinTensor == lane.MinTensor && prior.TensorBestZ.Length > 0 && prior.TensorBestLoop < lane.TensorBestLoop)
                 {

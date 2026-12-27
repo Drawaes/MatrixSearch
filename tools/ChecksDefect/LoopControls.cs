@@ -45,6 +45,78 @@ internal static unsafe partial class RankGpu
                     }
                 }
             }
+            // Regression controls for AB vs BA ranks and 2x2 principal minors:
+            // (1) H8 R44 F7 seed 107 has a vanishing inter-orbit 2x2 principal minor
+            //     [[1, 2], [4, 1]] (det = 0 mod 7) while rk(AB) = rk(BA) = 64.
+            // (2) H4 R46 F7 seed 1 has rk(AB) = 58 != 56 = rk(BA) away from full rank.
+            static int MatrixRank64(ReadOnlySpan<int> src, int mod)
+            {
+                int[] m = src.ToArray();
+                int rk = 0;
+                for (int j = 0; j < 64; j++)
+                {
+                    int h = rk;
+                    while (h < 64 && m[64 * h + j] == 0) h++;
+                    if (h == 64) continue;
+                    if (h != rk)
+                        for (int k = j; k < 64; k++) (m[64 * rk + k], m[64 * h + k]) = (m[64 * h + k], m[64 * rk + k]);
+                    int piv = m[64 * rk + j];
+                    for (int i = rk + 1; i < 64; i++)
+                    {
+                        int v = m[64 * i + j];
+                        if (v == 0) continue;
+                        for (int k = j; k < 64; k++)
+                            m[64 * i + k] = (piv * m[64 * i + k] - v * m[64 * rk + k] + mod * mod) % mod;
+                    }
+                    rk++;
+                }
+                return rk;
+            }
+            foreach (var (groupName, r, seedVal, sIdx, tIdx, wantAB, wantBA) in new[]
+            {
+                ("H8", 44, 107, 8, 60, 64, 64),
+                ("H4", 46, 1, 4, 47, 58, 56),
+            })
+            {
+                var exRng = new Random(seedVal);
+                int[] exIds = LiveModularOrbit.Layout(groupName, r, exRng, true, 0);
+                var exPlan = new LiveModularOrbit.LoopPlan(groupName, 7, exIds);
+                int[] exZ = exPlan.Draw(exRng, out _);
+                int[] exX = exPlan.Expand(exZ);
+                int[] ba = exPlan.Matrix(exZ);
+                int[] ab = new int[4096];
+                int colPos = 0;
+                int[] matA = new int[4096], matB = new int[4096];
+                for (int q = 0; q < r; q++)
+                {
+                    int d = exPlan.BlockSize(colPos);
+                    for (int h = colPos; h < colPos + d; h++)
+                    {
+                        int[] left = exPlan.ColumnVector(exZ, 0, h), right = exPlan.ColumnVector(exZ, 1, h);
+                        for (int i = 0; i < 4; i++)
+                            for (int j = 0; j < 4; j++)
+                                for (int k = 0; k < 4; k++)
+                                {
+                                    int ix = 16 * i + 4 * j + k;
+                                    matA[64 * ix + h] = left[i] * exX[48 * q + 16 + 4 * j + k] % 7;
+                                    matB[64 * h + ix] = right[j] * exX[48 * q + 32 + 4 * k + i] % 7;
+                                }
+                    }
+                    colPos += d;
+                }
+                for (int i = 0; i < 64; i++)
+                    for (int j = 0; j < 64; j++)
+                    {
+                        int sum = 0;
+                        for (int k = 0; k < 64; k++) sum += matA[64 * i + k] * matB[64 * k + j];
+                        ab[64 * i + j] = sum % 7;
+                    }
+                int detMinor = (ba[64 * sIdx + sIdx] * ba[64 * tIdx + tIdx] + 49 - ba[64 * sIdx + tIdx] * ba[64 * tIdx + sIdx]) % 7;
+                int rkAB = MatrixRank64(ab, 7), rkBA = MatrixRank64(ba, 7);
+                Require(!exPlan.SameOwner(sIdx, tIdx) && detMinor == 0 && rkAB == wantAB && rkBA == wantBA &&
+                    LiveState.CrossFlatteningRanks(exX, 7)[0] == wantAB, $"AB/BA counterexample {groupName} seed {seedVal}");
+            }
+
             // Both pure signs, all involutions and all compatible masks.
             var eigenRng = new Random(312);
             foreach (int p in new[] { 7, 11, 13 })
@@ -77,7 +149,9 @@ internal static unsafe partial class RankGpu
                 Require(l.Visits == 78 && l.Restarts is >= 1 and <= 3 && l.Ms > 0 && l.Best.Length == 48 * l.Rank &&
                     l.TensorBestZ.Length > 0 && l.TensorBestSectors.Length > 0 &&
                     l.MinTensor <= l.TensorErrors && FieldResidual(l.TensorBest, l.P).Count(v => v != 0) == l.MinTensor &&
-                    FieldResidual(l.Best, l.P).Count(v => v != 0) == l.TensorErrors, "loop replay");
+                    FieldResidual(l.Best, l.P).Count(v => v != 0) == l.TensorErrors &&
+                    (l.FeasibleTensorBest.Length == 0 || (LiveState.FullFeasible(l.FeasibleTensorBest, l.P) &&
+                        FieldResidual(l.FeasibleTensorBest, l.P).Count(v => v != 0) == l.FeasibleMinTensor)), "loop replay");
                 Console.WriteLine($"F{l.P} {l.Name} rank {l.Rank} warm {l.Warm}, escapes {l.Escapes}, loop {l.Errors}, tensor {l.TensorErrors}, min {l.MinTensor}");
             }
             var bridgedLoops = state.PrimeLanes.Where(l => l.Origin.StartsWith("loop/", StringComparison.Ordinal)).ToList();

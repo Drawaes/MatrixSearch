@@ -87,6 +87,51 @@ internal static unsafe partial class RankGpu
             Require(LiveState.CrossFlatteningRanks(split47.Best, 7) is [61, 61, 61], "cross-flattening control");
             int[] qWin = LiveState.SelectQuotientWindow(split47.FeasibleBest, FieldResidual(split47.FeasibleBest, 7), 7, 16, new Random(19), out int cBound);
             Require(qWin.Length == 16 && qWin.Distinct().Count() == 16 && cBound >= 1, "quotient window selection");
+
+            // Verify RepairBest and CrossBest update independently of FeasibleBest,
+            // and ReplayJoint deduplicates repeated CUDA proposals before applying maxDistinct.
+            var indLane = new LiveState.PrimeLane
+            {
+                P = 7,
+                Rank = 47,
+                Origin = "ind-control",
+                Best = split47.Best,
+                Errors = 3,
+                FeasibleBest = split47.FeasibleBest,
+                FeasibleErrors = 6,
+                FeasibleCrossFloor = 3,
+                FeasibleInherited = 3,
+                MinRepairBound = 47,
+                RepairErrors = 4097,
+            };
+            int candErr = FieldResidual(split47.FeasibleBest, 7).Count(v => v != 0);
+            int candRep = LiveState.MinReplacementBound(split47.FeasibleBest, 7);
+            LiveState.AcceptJointFeasible(indLane, split47.FeasibleBest, candErr);
+            Require(indLane.FeasibleErrors == 6 && indLane.MinRepairBound == candRep && indLane.RepairErrors == candErr,
+                "RepairBest gated behind FeasibleBest");
+
+            var dupPrep = PrepareJoint(split47.FeasibleBest, 7, [0], [0], null, 11, 64,
+                accept: y => !y.AsSpan().SequenceEqual(split47.FeasibleBest) && LiveState.FullFeasible(y, 7));
+            byte[] dupDelta = new byte[64 * 16];
+            int[] dupScores = new int[64];
+            Array.Fill(dupScores, 4096);
+            // Put 56 identical zero-delta copies in front of a distinct feasible candidate at index 56.
+            int[] shifted = split47.FeasibleBest.ToArray();
+            for (int c = 0; c < 16; c++)
+            {
+                int old = shifted[c];
+                shifted[c] = (old + 1) % 7;
+                if (LiveState.FullFeasible(shifted, 7))
+                {
+                    dupDelta[56 * 16 + c] = 1;
+                    dupScores[56] = FieldResidual(shifted, 7).Count(v => v != 0);
+                    break;
+                }
+                shifted[c] = old;
+            }
+            for (int k = 0; k < 56; k++) dupScores[k] = 1;
+            var (dedupOut, _) = ReplayJoint(dupPrep, dupDelta, dupScores);
+            Require(!dedupOut.AsSpan().SequenceEqual(split47.FeasibleBest), "ReplayJoint failed to deduplicate shortlist");
             state.InitializeLoops();
             for (int i = 0; i < 150; i++)
             {

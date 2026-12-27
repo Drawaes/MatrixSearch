@@ -330,7 +330,8 @@ internal static unsafe partial class RankGpu
             long req=lane.SatRequests++;
             bool useFeasible=lane.FeasibleBest.Length==lane.Rank*Width &&
                 (lane.FeasibleErrors<=32 && (lane.Errors>24 || (req&3)!=3));
-            return (lane.P,(useFeasible?lane.FeasibleBest:lane.Best).ToArray(),lane.Origin,-1);
+            int[] chosenFactors=useFeasible?lane.SelectFeasibleParent(req).Factors:lane.Best;
+            return (lane.P,chosenFactors.ToArray(),lane.Origin,-1);
         }
         public long BinaryVariants {get;set;}
         private void RepairWindow(int seed,int index,bool lowerOnly){

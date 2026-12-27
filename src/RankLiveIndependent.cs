@@ -202,25 +202,9 @@ internal static unsafe partial class RankGpu
             if (errors == 0) return (Lift(CompactHit(x), p, 48), 4);
             if (!HasProducts(x)) return (null, 0);
             lane.Current = x;
-            double reward = 0;
-            if (FullFeasible(x, p))
-            {
-                int cfFloor = Math.Max(0, 64 - CrossFlatteningRanks(x, p).Min());
-                if (lane.FeasibleBest.Length == 0 ||
-                    2 * errors + cfFloor < 2 * lane.FeasibleErrors + lane.FeasibleCrossFloor ||
-                    (2 * errors + cfFloor == 2 * lane.FeasibleErrors + lane.FeasibleCrossFloor && errors < lane.FeasibleErrors))
-                {
-                    if (lane.FeasibleErrors < 4097 && errors < lane.FeasibleErrors)
-                        reward += Math.Log((lane.FeasibleErrors + 1.0) / (errors + 1));
-                    lane.FeasibleBest = x;
-                    lane.FeasibleErrors = errors;
-                    lane.FeasibleCrossFloor = cfFloor;
-                    lane.FeasibleGains++;
-                    lane.LastGain = lane.Visits;
-                    if (errors <= 128 && OfferOrbit(p, "orbit/" + lane.Origin, x, errors) is { } bridged)
-                        return (bridged, 4);
-                }
-            }
+            double reward = UpdateFeasibleChampions(lane, x, errors, out bool feasRecord);
+            if (feasRecord && errors <= 128 && OfferOrbit(p, "orbit/" + lane.Origin, x, errors) is { } bridgedFeas)
+                return (bridgedFeas, 4);
             if (errors < lane.Errors)
             {
                 reward = Math.Max(reward, Math.Log((lane.Errors + 1.0) / (errors + 1)));
@@ -239,7 +223,7 @@ internal static unsafe partial class RankGpu
             var (lane, input, images, terms, axes, floor) = AdvanceSignedInput(seed);
             int p = lane.P;
             var (x, errors, ms) = JointStep(input, p, terms, axes, images, seed, trials,
-                accept: y => MinMatrixRankSum(y, p) >= floor);
+                accept: y => MinMatrixRankSum(y, p) >= floor, maxDistinct: 128);
             var (hit, reward) = CommitSignedResult(lane, x, errors, ms);
             return (hit, ms, reward);
         }
@@ -275,7 +259,7 @@ internal static unsafe partial class RankGpu
                     var s = signedItems[idx / 2];
                     int p = s.Lane.P, floor = s.Floor;
                     preps[idx] = PrepareJoint(s.Input, p, s.Terms, s.Axes, s.Images, s.Seed, signedTrials,
-                        accept: y => MinMatrixRankSum(y, p) >= floor);
+                        accept: y => MinMatrixRankSum(y, p) >= floor, maxDistinct: 128);
                 }
                 else
                 {

@@ -27,6 +27,7 @@ internal static unsafe partial class RankGpu
             public int[] FeasibleTensorBestZ { get; set; } = [];
             public int[] FeasibleTensorBestSectors { get; set; } = [];
             public int FeasibleTensorBestLoop { get; set; } = 4097;
+            public int SpanMinTensor { get; set; } = 4097;
             public long Visits { get; set; }
             public int LocalStall { get; set; }
             public int TrajStall { get; set; }
@@ -202,6 +203,23 @@ internal static unsafe partial class RankGpu
                 return false;
             }
 
+            internal bool SameOwner(int i, int j) => owner[i] == owner[j];
+            internal int BlockSize(int i) => size[i];
+            internal int[] ColumnVector(int[] z, int layer, int i) => Vector(z, layer, i);
+
+            internal int StructuralPenalty(int[] z, bool checkPaired = true)
+            {
+                int[] x = Expand(z);
+                int n = x.Length / Width;
+                int spanDeficit = (16 - LiveState.LegRank(x, 0, p)) +
+                    (16 - LiveState.LegRank(x, 1, p)) +
+                    (16 - LiveState.LegRank(x, 2, p));
+                if (!checkPaired) return 64 * spanDeficit;
+                var pr = LiveState.PairedRanks(x, p);
+                int pairDeficit = (n - pr[0]) + (n - pr[1]) + (n - pr[2]);
+                return 64 * spanDeficit + 16 * pairDeficit;
+            }
+
             internal bool FullLegSpans(int[] z)
             {
                 int[] x = Expand(z);
@@ -209,6 +227,8 @@ internal static unsafe partial class RankGpu
                     LiveState.LegRank(x, 1, p) == 16 &&
                     LiveState.LegRank(x, 2, p) == 16;
             }
+
+            internal bool FullLoopFeasible(int[] z) => LiveState.FullFeasible(Expand(z), p);
 
             internal int[] Draw(Random rng, out int warm, bool useSeed = true)
             {
@@ -247,17 +267,19 @@ internal static unsafe partial class RankGpu
                         }
                     }
                 }
-                if (!useSeed && warm == 0 && !FullLegSpans(z))
+                if (!useSeed && warm == 0 && !FullLoopFeasible(z))
                 {
+                    int bestPen = StructuralPenalty(z);
                     int[] candidate = (int[])z.Clone();
-                    for (int retry = 0; retry < 8; retry++)
+                    for (int retry = 0; retry < 6 && bestPen > 0; retry++)
                     {
                         for (int b = 0; b < ids.Length; b++)
                             if (!wasMatched[b]) Dual(candidate, b, rng);
-                        if (FullLegSpans(candidate))
+                        int pen = StructuralPenalty(candidate);
+                        if (pen < bestPen)
                         {
-                            z = candidate;
-                            break;
+                            bestPen = pen;
+                            z = (int[])candidate.Clone();
                         }
                     }
                 }
@@ -291,7 +313,7 @@ internal static unsafe partial class RankGpu
             // R_i^T V_j W_i L_j, with i,j indexing individual columns
             // of the U factors. One scalar layer is linear across all
             // representatives. An exact solution must give I_64.
-            private int[] Matrix(int[] z)
+            internal int[] Matrix(int[] z)
             {
                 var f = Enumerable.Range(0, 6).Select(a => Enumerable.Range(0, 64).Select(i => Vector(z, a, i)).ToArray()).ToArray();
                 int Dot(int[] a, int[] b) => (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) % p;
@@ -450,9 +472,7 @@ internal static unsafe partial class RankGpu
                         Dual(trial, b, rng);
                         if (!trial.AsSpan(24 * b, 24).SequenceEqual(z.AsSpan(24 * b, 24)))
                         {
-                            int rawErr = Errors(trial);
-                            int spanPenalty = FullLegSpans(trial) ? 0 : 64;
-                            int composite = rawErr + spanPenalty;
+                            int composite = Errors(trial) + StructuralPenalty(trial, checkPaired: sample < 2);
                             if (composite < bestComposite)
                             {
                                 bestComposite = composite;
@@ -535,7 +555,7 @@ internal static unsafe partial class RankGpu
                         if (ok) { built = true; break; }
                     }
                     if (!built) continue;
-                    int score = Errors(trial) + (FullLegSpans(trial) ? 0 : 64);
+                    int score = Errors(trial) + StructuralPenalty(trial, checkPaired: sample < 2);
                     if (score < bestComposite)
                     {
                         bestComposite = score;
@@ -753,9 +773,16 @@ internal static unsafe partial class RankGpu
                         Loops.Add(new() { P = p, Name = name, Rank = rank });
             foreach (var l in Loops)
             {
+                if (l.FeasibleTensorBest.Length > 0 && !FullFeasible(l.FeasibleTensorBest, l.P))
+                {
+                    l.FeasibleMinTensor = 4097;
+                    l.FeasibleTensorBest = [];
+                    l.FeasibleTensorBestZ = [];
+                    l.FeasibleTensorBestSectors = [];
+                    l.FeasibleTensorBestLoop = 4097;
+                }
                 if (l.FeasibleTensorBestZ.Length == 0 && l.TensorBest.Length == l.Rank * Width &&
-                    l.TensorBestZ.Length > 0 && LegRank(l.TensorBest, 0, l.P) == 16 &&
-                    LegRank(l.TensorBest, 1, l.P) == 16 && LegRank(l.TensorBest, 2, l.P) == 16)
+                    l.TensorBestZ.Length > 0 && FullFeasible(l.TensorBest, l.P))
                 {
                     l.FeasibleMinTensor = l.MinTensor;
                     l.FeasibleTensorBest = l.TensorBest;
@@ -843,13 +870,20 @@ internal static unsafe partial class RankGpu
             if ((full == 0) != (errors == 0) || x.Length != lane.Rank * Width || !HasProducts(x))
                 throw new InvalidDataException("Loop and tensor disagree");
             bool fullSpans = LegRank(x, 0, p) == 16 && LegRank(x, 1, p) == 16 && LegRank(x, 2, p) == 16;
-            lane.Ms += Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
-            // Sparse violations of BA = I_64 need not imply a sparse tensor
-            // residual AB - I_64 = A(BA - I_64)A^(-1). Reward genuine full-span
-            // tensor improvements directly and heavily discount reverse-loop-only gains.
-            double tensorReward = 0, loopReward = 0;
+            if (fullSpans && full < lane.SpanMinTensor) lane.SpanMinTensor = full;
+            bool fullFeasible = false;
             if (fullSpans && (full < lane.FeasibleMinTensor ||
                 full == lane.FeasibleMinTensor && errors < lane.FeasibleTensorBestLoop))
+            {
+                var pr = PairedRanks(x, p);
+                fullFeasible = pr[0] == lane.Rank && pr[1] == lane.Rank && pr[2] == lane.Rank;
+            }
+            lane.Ms += Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
+            // Sparse violations of BA = I_64 need not imply a sparse tensor
+            // residual AB - I_64. Reward genuine FullFeasible (full spans, full
+            // paired ranks, and >=64 matrix-rank sums) tensor gains directly.
+            double tensorReward = 0, loopReward = 0;
+            if (fullFeasible)
             {
                 if (full < lane.FeasibleMinTensor && lane.FeasibleMinTensor < 4097)
                     tensorReward = Math.Log((lane.FeasibleMinTensor + 1.0) / (full + 1));
@@ -862,7 +896,7 @@ internal static unsafe partial class RankGpu
             if (full < lane.MinTensor || full == lane.MinTensor && errors < lane.TensorBestLoop)
             {
                 if (full < lane.MinTensor && lane.MinTensor < 4097)
-                    tensorReward = Math.Max(tensorReward, (fullSpans ? 1.0 : 0.35) * Math.Log((lane.MinTensor + 1.0) / (full + 1)));
+                    tensorReward = Math.Max(tensorReward, (fullFeasible ? 1.0 : fullSpans ? 0.5 : 0.25) * Math.Log((lane.MinTensor + 1.0) / (full + 1)));
                 lane.MinTensor = full;
                 lane.TensorBest = x;
                 lane.TensorBestZ = z;
