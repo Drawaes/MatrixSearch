@@ -1,6 +1,6 @@
 # Discovery benchmarks
 
-The target is an exact rational decomposition of the 4×4 multiplication tensor with 47 or fewer products. The [audit and benchmark results](../../results/discovery-audit/Report.md) link the measurements for each route.
+The target is an exact rational decomposition of the 4×4 multiplication tensor with 47 or fewer products. See the [research log](../../docs/research-log.md) for campaign outcomes. These historical experiments refer to local paths under `results/`. Some analyses require saved campaigns that are excluded from Git. The [main verifiers](../../README.md#verify-on-cpu) run independently of them.
 
 The [production portfolio](../../docs/rank-search.md#live-portfolio) uses the benchmark inputs and selected algorithms. `build.cmd` builds that worker and its SAT helper. The isolated benchmark build below only supplies the experiment commands. To regenerate the compressed projection maps after reproducing the CPU and GPU catalog files, run `dotnet run -c Release --project tools/Discovery/GpuCatalog -- --export`.
 

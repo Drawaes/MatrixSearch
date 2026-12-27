@@ -16,7 +16,7 @@ dotnet $exe screen $out
 
 ## Exact walks
 
-Each coefficient is (a + bz)/4 with z² = −1 − Ez. E is 0 for i and 1 for ω. The real comparison uses b = 0. The 48-product start evaluates [the rational family](../../../results/upgrade-85/rational-48.json) at z or at 1 for real runs. Strassen squared and schoolbook start over the integers. Each term stores A, B and C in row-major order for tr(ABC). Saved JSON contains flat term-major numerator arrays a and b.
+Each coefficient is (a + bz)/4 with z² = −1 − Ez. E is 0 for i and 1 for ω. The real comparison uses b = 0. The 48-product start evaluates [the rational family](../../../fixtures/laurent48.json) at z or at 1 for real runs. Strassen squared and schoolbook start over the integers. Each term stores A, B and C in row-major order for tr(ABC). Saved JSON contains flat term-major numerator arrays a and b.
 
 For two terms (A,B,C) and (qA,D,F), replace B by B + uqD and F by F − uC. The code tests both orientations and all three modes. Units u include ±i or ±ω and ±ω² in the respective rings. The dyadic search adds twice and half each unit. Exact division, integer numerators and squared numerator norm at most 256 limit the moves. Two parallel modes permit a merge if the remaining vector fits. A two-to-three expansion of (A,B,C) and (D,F,G) gives
 

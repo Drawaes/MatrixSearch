@@ -1,5 +1,7 @@
 # Higher-order errors in the 47-product formula
 
+The [core proofs and verifiers](../../../proofs/) run from a fresh checkout. References to ZIP archives and campaign directories below document historical runs and require local copies.
+
 **No ordinary 47-product algorithm was found.** The [reduced formula](reduced.json) uses only −1, 0 and 1 in its factor arrays. It eliminates degrees five and six and attains the smallest possible number of nonzero degree-three entries with X, Y, M and S fixed. Changing Y as well can cancel degree three, but the starting X, M and S already obstruct cancellation through degree four.
 
 ## Reproduce on CPU
@@ -215,4 +217,4 @@ All 64 masks yielded usable starts at each prime. The two unrestricted trials ga
 
 The table gives nonzero residual counts. The best was mask 5 over F₁₁ at t = 3. It missed 26 of the 64 required entries and had 18 extra entries. Its residual flattening ranks were 13, 14 and 12. The zero tensor alone misses 64 entries. Earlier unguarded searches reached 46 errors while losing factor dimensions. These scores give no rank bound. GPU proposals changed the search trajectories and did not improve every field.
 
-The [replay archive](../../../proofs/Matrix-rank47-field-controls.zip) contains all 18 leaders, per-mask results and a standalone Python checker. Extract it and run `python -B verify.py`. The C# `--field` checker also reproduced all 18 scores and rank diagnostics. Only a zero residual enters field lifting, both directly and after a compatible basis change. Rational reconstruction requires exact verification.
+The replay archive (`Matrix-rank47-field-controls.zip`) contains all 18 leaders, per-mask results and a standalone Python checker. Extract it and run `python -B verify.py`. The C# `--field` checker also reproduced all 18 scores and rank diagnostics. Only a zero residual enters field lifting, both directly and after a compatible basis change. Rational reconstruction requires exact verification.

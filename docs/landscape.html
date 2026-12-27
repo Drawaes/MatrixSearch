@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixSearch · A slice of the rank-47 search</title>
+<style>
+*{box-sizing:border-box}body{background:#02091a;color:#eaf4ff;font:17px/1.55 system-ui;margin:0}
+main{max-width:1280px;margin:auto}canvas{width:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}article{padding:0 5% 2em}h1{font-size:1.55em;margin:.5em 0}a{color:#8ceaff}
+p{max-width:85ch;color:#c6d7ec}nav,section{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+section button{flex:auto;text-align:left}button,input{accent-color:#47f7ff}
+button{font:inherit;color:#eff9ff;background:#0a1b33;border:1px solid #29668b;padding:8px 14px;border-radius:6px;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#163c5b;border-color:#73edff}b{color:#61fff1}
+small{display:block;color:#9ac9e5}section button:last-of-type b{color:#ffb449}
+</style>
+<main>
+<canvas width="1280" height="640" tabindex="0" aria-label="A two-dimensional slice of 47-product formulas. Drag or use the arrow keys to rotate. Higher values indicate smaller relative error."></canvas>
+<article>
+<nav><label>Rotate <input type="range" min="-180" max="180" id="angle" value="0"></label>
+<label>Vertical scale <input type="range" min="1" max="140" id="scale" value="30"></label>
+<button id="reset">Reset view</button></nav>
+<h1>A slice of the 47-product search</h1>
+<p>Each location is a candidate formula. Higher points have smaller relative error across the 4,096 coefficients. Select a formula to highlight it, then drag the plot to look behind the peaks.</p>
+<section>
+<button><b>A</b> · Delete one of 48 products<small></small></button>
+<button><b>B</b> · Border formula at t = 1/16<small></small></button>
+<button><b>C</b> · Numerical fit at norm cap 4,096<small></small></button>
+</section>
+<p>A uses the exact family at b = 1 with product 9 removed. B divides the reduced polynomial certificate by t². C uses the corrected Lab trial. Each axis changes the weights given to these three lists of 47 products. First balance each product so its three factors have equal Euclidean norm. Then interpolate the factor coordinates using weights u, v and w with u + v + w = 1. The resulting tensor is cubic in those weights. The surface includes extrapolations beyond the three formulas.</p>
+<p>For a candidate tensor F and target T, the relative error is ε = ‖F − T‖<sub>F</sub> / 8. Height is s / (s + ε), where the vertical scale slider sets s. The continuous surface shows the objective on one plane through 2,256 coordinates. Its shape depends on the choice of factors, scaling and product order. No highlighted point is an exact solution.</p>
+<p>The bright paths follow numerical descent on this plane from selected starting points. The curves on the base join locations with equal error. These paths are computed in your browser, independently of the recorded GPU campaigns. The full solver can move off the plane. See <a href="https://github.com/benaadams/MatrixSearch/blob/main/tools/Rank47/landscape.py">the coefficient calculation</a>.</p>
+</article></main>
+<script>
+const gram = [[0.06249999999999998,0.16085838986616435,0.014224787776036273,0.5923471343842147,0.35661437551967534,0.5004795259293701,-0.00024414062499988507,1.663850003445586,0.12271857605159954,-2.3210227178782828e-07],[0.16085838986616435,541.0640042133215,72.15816056356927,68.53022573083524,303.1399368890097,191.97905954046036,0.015396721155047139,-309.7766924852346,-34.22715701042035,0.00033010778721534716],[0.014224787776036273,72.15816056356927,991.145562239278,-9.636605295455109,106.9876023553045,615.8250332745263,-0.009292760758814944,-73.97176237593789,62.913516082725025,0.0005283809530984105],[0.5923471343842147,68.53022573083524,-9.636605295455109,12056.981197685074,2648.9453419976635,-183.38590835949816,0.0592523471745556,2603.8266386961886,3882.4735885160585,0.0014880023469913796],[0.35661437551967534,303.1399368890097,106.9876023553045,2648.9453419976635,33690.52486949423,4157.99265605191,-0.12985155850999422,2396.3440081240897,8047.531770526584,-0.00409798279542494],[0.5004795259293701,191.97905954046036,615.8250332745263,-183.38590835949816,4157.99265605191,36686.55692547359,-0.05470766150395816,4207.250024497379,6253.121309197463,4.862066518831082e-06],[-0.00024414062499988507,0.015396721155047139,-0.009292760758814944,0.0592523471745556,-0.12985155850999422,-0.05470766150395816,0.0014648437499999996,0.29763555523759333,0.962936660014293,-1.5805725059052348e-07],[1.663850003445586,-309.7766924852346,-73.97176237593789,2603.8266386961886,2396.3440081240897,4207.250024497379,0.29763555523759333,357326.1722587402,75284.58820335778,-0.00529357895959366],[0.12271857605159954,-34.22715701042035,62.913516082725025,3882.4735885160585,8047.531770526584,6253.121309197463,0.962936660014293,75284.58820335778,678741.9236612528,4.764842163916406e-06],[-2.3210227178782828e-07,0.00033010778721534716,0.0005283809530984105,0.0014880023469913796,-0.00409798279542494,4.862066518831082e-06,-1.5805725059052348e-07,-0.00529357895959366,4.764842163916406e-06,8.079470821757477e-07]];
+const canvas=document.querySelector("canvas"),ctx=canvas.getContext("2d"),
+ angle=document.querySelector("#angle"),scale=document.querySelector("#scale");
+const pins=[[-.84,.46],[.84,.46],[0,-.84]];
+// Barycentric weights at the three anchor coordinates.
+function error(x,y){
+ const c=(.46-y)/1.30, a=(1-c-x/.84)/2, b=1-a-c;
+ const m=[a*a*a,a*a*b,a*a*c,a*b*b,a*b*c,a*c*c,b*b*b,b*b*c,b*c*c,c*c*c];
+ let r=0;
+ for(let i=0;i<10;i++){
+  let s=0;for(let j=0;j<10;j++)s+=gram[i][j]*m[j];
+  r+=m[i]*s;
+ }
+ return Math.sqrt(Math.max(0,r));
+}
+function descend(x,y){
+ const path=[],d=.00001;
+ for(let i=0;i<350;i++){
+  const z=error(x,y);path.push([x,y,z]);
+  const dx=error(x+d,y)-error(x-d,y),dy=error(x,y+d)-error(x,y-d);
+  const magnitude=Math.hypot(dx,dy);
+  if(!magnitude)break;
+  let t=.012/magnitude;
+  while(t>1e-9 && error(x-t*dx,y-t*dy)>=z)t*=.5;
+  if(!(t>1e-9))break;
+  x-=t*dx;y-=t*dy;
+ }
+ return path;
+}
+const paths=[[-1.31,-.80],[1.42,-.96],[1.31,.31],[-.62,-.49],[-.85,-1.18],[.64,-.81],[.02,-.63]].map(p=>descend(...p));
+const N=104,K=3, range=(n)=>Array.from({length:n+1},(_,i)=>i);
+const grid=range(N).map(i=>range(N*K).map(j=>{
+ const x=(2*j/(N*K)-1)*1.45,y=(2*i/N-1)*1.25;
+ return [x,y,error(x,y)];
+}));
+let selected=-1;
+function line(coords,color,width=1){
+ ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+ for(const [x,y] of coords)ctx.lineTo(x,y);
+ ctx.stroke();
+}
+function txt(text,x,y,font,color){
+ ctx.fillStyle=color;ctx.font=font;ctx.fillText(text,x,y);
+}
+// Intersections of the mesh with constant-error planes, laid on the base.
+const levels=[];
+for(const level of [3,9,18,30,50,70,100,140,190,270,380,520,750,1050,1600,2500]){
+ const segments=[];
+ for(let i=1;i<=N;i++)for(let j=K;j<=N*K;j+=K){
+  const box=[grid[i-1][j-K],grid[i-1][j],grid[i][j],grid[i][j-K]];
+  let pair=[];
+  for(let t=0;t<4;t++){
+   const a=box[t],b=box[(t+1)%4];
+   if((a[2]<level)===(b[2]<level))continue;
+   const q=(level-a[2])/(b[2]-a[2]);
+   pair.push([a[0]+q*(b[0]-a[0]),a[1]+q*(b[1]-a[1]),Infinity]);
+   if(pair.length===2){segments.push(pair);pair=[];}
+  }
+ }
+ levels.push(segments);
+}
+function draw(){
+ const v=+angle.value*Math.PI/180,s=+scale.value;
+ const zoom=Math.min(1,312/(1.45*Math.abs(182*Math.cos(v)-38*Math.sin(v))+
+                         1.25*Math.abs(182*Math.sin(v)+38*Math.cos(v))));
+ function project(x,y,e){
+  const u=x*Math.cos(v)-y*Math.sin(v),d=x*Math.sin(v)+y*Math.cos(v),z=s/(s+e);
+  return [936+zoom*(182*u-38*d),456+zoom*(88*d+19*u)-312*z,z];
+ }
+ const bg=ctx.createRadialGradient(935,315,30,770,316,760);
+ bg.addColorStop(0,"#0b2b63");bg.addColorStop(.55,"#041330");bg.addColorStop(1,"#020919");
+ ctx.fillStyle=bg;ctx.fillRect(0,0,1280,640);
+ const rows=grid.map(row=>row.map(p=>project(...p)));
+ const reverse=88*Math.cos(v)-19*Math.sin(v)<0;
+ if(reverse)rows.reverse();
+ for(let i=0;i<=N;i+=4){
+  const y=(2*i/N-1)*1.25,x=(2*i/N-1)*1.45;
+  line([project(-1.45,y,Infinity),project(1.45,y,Infinity)],"#1e99f14a");
+  line([project(x,-1.25,Infinity),project(x,1.25,Infinity)],"#1e99f14a");
+ }
+ for(const level of levels){
+  ctx.beginPath();
+  for(const [a,b] of level){
+   const p=project(...a),q=project(...b);
+   ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);
+  }
+  ctx.strokeStyle="#00caff90";ctx.lineWidth=1.1;ctx.stroke();
+ }
+ for(let i=0;i<=N;i++){
+  const r=rows[i];
+  ctx.beginPath();
+  for(const [x,y] of r)ctx.lineTo(x,y);
+  if(i>0)for(let j=N*K;j>=0;j--)ctx.lineTo(rows[i-1][j][0],rows[i-1][j][1]);
+  ctx.closePath();
+  ctx.fillStyle="#051837d5";ctx.fill();
+  for(let j=1;j<=N*K;j++){
+   const a=r[j-1],b=r[j],h=b[2],color="hsla("+(226-64*h)+",100%,"+(51+h*28)+"%,"+(.44+h*.45)+")";
+   line([a,b],color,j%3===0?1.2:1.05);
+   if(i>0 && j%K===0)line([b,rows[i-1][j]],"rgba(35,161,255,.51)",.85);
+  }
+ }
+ ctx.globalCompositeOperation="lighter";
+ for(let i=0;i<=N;i+=3){
+  ctx.shadowColor="#007bff";ctx.shadowBlur=9;line(rows[i],"#0097ff86",1.3);
+ }
+ ctx.shadowBlur=0;
+ for(const path of paths){
+  const xy=path.map(p=>project(...p)), q=path.at(-1),gold=q[1]<-.6;
+  const c=gold?"#ff810f":"#14eaff";
+  ctx.shadowColor=c;ctx.shadowBlur=13;
+  line(xy,c+"af",3.7);line(xy,gold?"#ffd981":"#8effff",1.35);
+  ctx.shadowBlur=0;
+ }
+ ctx.globalCompositeOperation="source-over";
+ pins.forEach(([x,y],i)=>{
+  const [px,py]=project(x,y,error(x,y));
+  const c=i===2?"#ff8a11":"#19fff1";
+  const glow=ctx.createRadialGradient(px,py,1,px,py,42);
+  glow.addColorStop(0,c);glow.addColorStop(.18,c+"98");glow.addColorStop(1,c+"00");
+  ctx.fillStyle=glow;ctx.fillRect(px-42,py-42,84,84);
+  ctx.fillStyle="white";ctx.beginPath();ctx.arc(px,py,4.5,0,7);ctx.fill();
+  if(i===2){
+   ctx.shadowColor="#ff7700";ctx.shadowBlur=10;
+   line([[px-39,py-5],[px+39,py+5]],"#ffbb5550",1.2);
+   line([[px,py-21],[px,py+21]],"#ffce8690",1.25);
+   ctx.shadowBlur=0;
+  }
+  if(selected===i){
+    ctx.strokeStyle=c;ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,16,0,7);ctx.stroke();
+    txt("ABC"[i],px-10,py-24,"bold 27px Consolas",c);
+  }
+ });
+ const fade=ctx.createLinearGradient(400,0,694,0);
+ fade.addColorStop(0,"#020919");fade.addColorStop(1,"#02091900");
+ ctx.fillStyle=fade;ctx.fillRect(0,0,695,640);
+ txt("MatrixSearch",62,177,"bold 81px Arial","#f8fbff");
+ txt("Computational discovery of",66,246,"34px Segoe UI","#d7e6fa");
+ txt("matrix multiplication algorithms",66,291,"34px Segoe UI","#d7e6fa");
+ ["64","49","48","?"].forEach((value,i)=>{
+   const x=65+155*i;
+   if(i===3){ctx.shadowBlur=23;ctx.shadowColor="#ff6710";}
+   txt(value,x,422,"bold 75px Arial",i===3?"#ffae33":"#f5faff");
+   ctx.shadowBlur=0;
+   if(i<3){
+    line([[x+98,398],[x+142,398]],"#21f6ef",4);
+    line([[x+129,385],[x+142,398],[x+129,411]],"#21f6ef",4);
+   }
+ });
+ line([[67,487],[593,487]],"#168adb",1.2);
+ txt("C#   ·   CUDA   ·   Exact arithmetic",68,540,"24px Consolas","#c3dcfa");
+}
+const buttons=document.querySelectorAll("section button");
+buttons.forEach((b,i)=>{
+ b.querySelector("small").textContent=(error(...pins[i])*100).toPrecision(5)+"% relative error";
+ b.onclick=()=>{selected=i;buttons.forEach((n,j)=>n.setAttribute("aria-pressed",i===j));draw();};
+});
+let start;
+canvas.onpointerdown=e=>{start=[+angle.value,e.clientX];canvas.setPointerCapture(e.pointerId);};
+canvas.onpointermove=e=>{if(start){angle.value=start[0]+(e.clientX-start[1])*250/canvas.clientWidth;draw();}};
+canvas.onlostpointercapture=()=>start=null;
+canvas.onkeydown=e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){angle.value=+angle.value+(e.key==="ArrowLeft"?-5:5);draw();}};
+scale.oninput=angle.oninput=draw;
+document.querySelector("#reset").onclick=()=>{angle.value=0;scale.value=30;selected=-1;buttons.forEach(n=>n.removeAttribute("aria-pressed"));draw();};
+draw();
+</script>
+</html>

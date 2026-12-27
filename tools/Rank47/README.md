@@ -1,6 +1,8 @@
 # Rank-47 results and handoff
 
-**The 4 × 4 matrix multiplication tensor has border rank at most 47 over the rationals.** The [cyclic integer certificate](ExactBorder/border47.json) and a [second integer reconstruction](Geometry/exact.json) both pass coefficient verification. These are upper bounds. We do not claim minimality, novelty or inequivalence of the two certificates. Ordinary rank at most 47 remains open in this repository. The [48-product family](../../proofs/Matrix-exact-48-family.zip) is the ordinary-rank baseline.
+The [core proofs and verifiers](../../proofs/) run from a fresh checkout. References to ZIP archives and campaign directories below document historical runs and require local copies.
+
+**The 4 × 4 matrix multiplication tensor has border rank at most 47 over the rationals.** The [cyclic integer certificate](ExactBorder/border47.json) and a [second integer reconstruction](Geometry/exact.json) both pass coefficient verification. These are upper bounds. We do not claim minimality, novelty or inequivalence of the two certificates. Ordinary rank at most 47 remains open in this repository. The [48-product family](../../proofs/Family48/Family.md) is the ordinary-rank baseline.
 
 ## Verify the result
 
@@ -63,7 +65,7 @@ The [two-parameter check](Corrections/circuit.py) extends the obstruction to eve
 
 ## Live search results
 
-On 26 December 2026, revision `1ea106ee` ran the live rank-47 and rank-46 portfolio for 30 minutes on a copy of the stopped checkpoint. It advanced from round 39,342,833 to 39,385,817. The worker recorded 6,668,288 walks, 241,180,672 modular repair proposals and zero new modular hits. Both unrestricted numerical records held. No ordinary formula or new border certificate was found.
+On 26 December 2026, revision `1395d404` ran the live rank-47 and rank-46 portfolio for 30 minutes on a copy of the stopped checkpoint. It advanced from round 39,342,833 to 39,385,817. The worker recorded 6,668,288 walks, 241,180,672 modular repair proposals and zero new modular hits. Both unrestricted numerical records held. No ordinary formula or new border certificate was found.
 
 | Rank | Norm cap | Initial relative error | Final relative error | Relative reduction |
 | ---: | ---: | ---: | ---: | ---: |
@@ -72,7 +74,7 @@ On 26 December 2026, revision `1ea106ee` ran the live rank-47 and rank-46 portfo
 | 47 | 4,096 | 0.107182% | 0.106932% | 0.23% |
 | 46 | 4,096 | 0.887974% | 0.830844% | 6.43% |
 
-The [repair replay archive](../../proofs/Matrix-rank47-scaled-repairs.zip) contains the final retained deletion pools, verification code, instructions and expected results. At each scale q the target is qT modulo 2q. For each of the 36 retained rank-47 parents a row combination annihilates every derivative and pairs nontrivially with the residual. Changing at most one factor of each product gives exactly the linearized change, so those edits cannot repair these parents.
+The repair replay archive (`Matrix-rank47-scaled-repairs.zip`) contains the final retained deletion pools, verification code, instructions and expected results. At each scale q the target is qT modulo 2q. For each of the 36 retained rank-47 parents a row combination annihilates every derivative and pairs nontrivially with the residual. Changing at most one factor of each product gives exactly the linearized change, so those edits cannot repair these parents.
 
 The six closest parents each miss one complete four-term output dot product. For each seven-product subset, the replacements must sum to those seven old products plus the residual. Matrix flattenings excluded all but 142 of the 377,348,994 subsets across the six parents. Projected skew block matrices excluded the remaining 142. A smaller repair could leave some of the seven products unchanged. Thus **each of these six parents needs at least eight changed products**. This gives no general lower bound on ordinary rank.
 
@@ -84,7 +86,7 @@ The [coupled repair check](../../docs/rank-search.md#live-route-tests) tried 32 
 
 ### Lab continuation and new checks
 
-Revision `98a274cc` completed a second 30-minute run on 26 December, from round 39,385,817 to 39,428,213. At rank 47 the relative errors at caps 2,048 and 3,072 fell by 11.32% and 15.95% during the run. At 4,096 the import accounted for almost the entire improvement. The final relative error there was 0.089886%. Among 784 rank-47 coupled attempts, 412 generated templates and two improved their parents before CUDA. Neither q = 4 nor q = 8 recorded a gain. No new liftable scaled sum emerged.
+Revision `b473d256` completed a second 30-minute run on 26 December, from round 39,385,817 to 39,428,213. At rank 47 the relative errors at caps 2,048 and 3,072 fell by 11.32% and 15.95% during the run. At 4,096 the import accounted for almost the entire improvement. The final relative error there was 0.089886%. Among 784 rank-47 coupled attempts, 412 generated templates and two improved their parents before CUDA. Neither q = 4 nor q = 8 recorded a gain. No new liftable scaled sum emerged.
 
 The following checks use the revised algorithms after that run. They have no live campaign budget.
 
@@ -96,7 +98,7 @@ See the [walk and repair checks](../../docs/rank-search.md#live-route-tests) for
 
 ### Coplanar continuation
 
-Revision `977d8627` ran the rank-47 and rank-46 portfolio for 30 minutes on 26 December 2026, starting from a copy of the Lab checkpoint. It completed 35,859 rounds, from 39,428,213 to 39,464,072. The worker exited cleanly with all rounds saved. **No ordinary rank-47 formula or new border certificate was found.**
+Revision `185e17c3` ran the rank-47 and rank-46 portfolio for 30 minutes on 26 December 2026, starting from a copy of the Lab checkpoint. It completed 35,859 rounds, from 39,428,213 to 39,464,072. The worker exited cleanly with all rounds saved. **No ordinary rank-47 formula or new border certificate was found.**
 
 | Rank 47 norm cap | Initial relative error | Final relative error | Relative reduction |
 |---:|---:|---:|---:|
@@ -109,11 +111,11 @@ The best point at 1,536 descended from the 4,096 Lab start through regularized G
 - **Walks.** The detector removed 3,050,864 products in 193,593,344 dependency checks across 5,947,392 walks. The largest circuit grew from 10 to 33 products. Removals per 1,000 checks rose from 5.27 to 15.76, while walk count fell by 5.71% across the two runs. The adaptive schedules differed. The CPU shadow walks applied 983 bridges in 276 samples with 90 product reductions and no returns to 48. The binary archive still has five rank-47 classes. The nine additional binary representations all have obstructions modulo four.
 - **Coupled repairs.** At rank 47, 684 attempts produced 465 templates. Before CUDA, 35 improved their own parents, up from two in 784 attempts in the Lab run. Only three rows derived from these templates reached the device shortlist. One beat its original parent. The best retained error counts stayed at 7, 4 and 4 for scales 2, 4 and 8. The imported seeds reached their expected precision, with 104 and 105 errors at best on the next digit. No lift succeeded.
 
-The [replay archive](../../proofs/Matrix-rank47-coplanar-run.zip) includes the measured counters, the six numerical points in the table and fixed-digit obstruction witnesses. Extract it and run `python verify.py` with Python 3.10 or later. The verifier checks the nine binary sums and all 32 rank-47 deletion parents already correct modulo their scale. The four other parents were at lower precision. Each obstruction applies only while the corresponding lower digits remain fixed.
+The replay archive (`Matrix-rank47-coplanar-run.zip`) includes the measured counters, the six numerical points in the table and fixed-digit obstruction witnesses. Extract it and run `python verify.py` with Python 3.10 or later. The verifier checks the nine binary sums and all 32 rank-47 deletion parents already correct modulo their scale. The four other parents were at lower precision. Each obstruction applies only while the corresponding lower digits remain fixed.
 
-## Follow-up controls after b9b5193c
+## Follow-up controls after 5ed455d3
 
-These isolated tests leave the live campaign at round 39,464,072. The [field experiments](Corrections/README.md#field-controls) now preserve the three factor dimensions and the three paired-column ranks. All 64 first-order support masks received trials over F₇, F₁₁ and F₁₃. The best sparse point over F₁₁ had 44 errors, including 26 missed target entries. The [field archive](../../proofs/Matrix-rank47-field-controls.zip) includes that point, 17 other leaders, per-mask logs and a Python replay. No finite-field identity emerged.
+These isolated tests leave the live campaign at round 39,464,072. The [field experiments](Corrections/README.md#field-controls) now preserve the three factor dimensions and the three paired-column ranks. All 64 first-order support masks received trials over F₇, F₁₁ and F₁₃. The best sparse point over F₁₁ had 44 errors, including 26 missed target entries. The field archive (`Matrix-rank47-field-controls.zip`) includes that point, 17 other leaders, per-mask logs and a Python replay. No finite-field identity emerged.
 
 The [coupled chart](Corrections/README.md#coupled-leading-spaces) released Y, M, W, D, S and all three frame maps. At both starting points all tangent motions of the leading spaces lie in the target stabilizer action. At finite amplitude, 11 of 128 refits of the reduced formula passed exact replay with all three spaces changed. No ordinary identity or new equivalence class was established.
 
@@ -146,7 +148,7 @@ The two-hour experiment used the 64-step period for F₇ and three of 16 schedul
 
 ## Two-hour field run
 
-Revision `8678f13f` resumed a copy of the coplanar checkpoint on 26 December 2026 at 20:55:04 UTC. The 120-minute run finished saving at 22:55:07 UTC. Rounds 39,464,073 through 39,645,131 gave **181,059 completed rounds**, including 103,237 at rank 47. The worker exited successfully with the checkpoint at the final round. No lift succeeded and no ordinary rank-47 identity was verified.
+Revision `b9258da5` resumed a copy of the coplanar checkpoint on 26 December 2026 at 20:55:04 UTC. The 120-minute run finished saving at 22:55:07 UTC. Rounds 39,464,073 through 39,645,131 gave **181,059 completed rounds**, including 103,237 at rank 47. The worker exited successfully with the checkpoint at the final round. No lift succeeded and no ordinary rank-47 identity was verified.
 
 ### Numerical results
 
@@ -172,7 +174,7 @@ The two-hour run used one period and cannot separate the cost of the cadence fro
 
 ### Replay the run
 
-Extract [Matrix-rank47-field-run.zip](../../proofs/Matrix-rank47-field-run.zip) and run `python -B verify.py` with Python 3.10 or newer. It checks all ten capped rank-47 leaders before and after, all 19 retained rank-47 F₇ candidates and 62 parity witnesses. The archive also includes the round counters, progress samples and GPU telemetry. The local continuation state is in `results/live-20261226-field-2h`. Preserve its checkpoint and both SQLite databases together.
+For an optional local replay, extract `Matrix-rank47-field-run.zip` and run `python -B verify.py` with Python 3.10 or newer. It checks all ten capped rank-47 leaders before and after, all 19 retained rank-47 F₇ candidates and 62 parity witnesses. The archive also includes the round counters, progress samples and GPU telemetry. The local continuation state is in `results/live-20261226-field-2h`. Preserve its checkpoint and both SQLite databases together.
 
 ## Follow-up to the field run
 
@@ -185,7 +187,7 @@ Extract [Matrix-rank47-field-run.zip](../../proofs/Matrix-rank47-field-run.zip) 
 
 Here J is the full 4,096 × 2,256 derivative over F₇ and r is target minus current tensor. For each parent the replay verifies a left-null vector against all columns and a nonzero pairing with r. Changing at most one leg per term makes the tensor increment exactly linear, even if different terms use different legs. No such single step can solve either parent. Coupled edits and sequences through other parents remain open.
 
-The initial [repair](../../src/LiveDefectNonlinear.cs) in revision `396ac8fa` changed two or three legs on a term, cleared a selected linear obstruction over F₇ and tried a linear correction on 16 other terms. The planted test recovers a damaged 64-product identity. On the two archived parents, 48 of 96 trial edits cleared the selected equation. Neither parent yielded an identity. The worker retains one finalist per signed residual support and gives structurally different parents extra mutation opportunities. A thin residual still qualifies for window repair. It no longer earns the best coupled-error reward.
+The initial [repair](../../src/LiveDefectNonlinear.cs) in revision `42203974` changed two or three legs on a term, cleared a selected linear obstruction over F₇ and tried a linear correction on 16 other terms. The planted test recovers a damaged 64-product identity. On the two archived parents, 48 of 96 trial edits cleared the selected equation. Neither parent yielded an identity. The worker retains one finalist per signed residual support and gives structurally different parents extra mutation opportunities. A thin residual still qualifies for window repair. It no longer earns the best coupled-error reward.
 
 A four-batch replay on an in-memory copy of the last checkpoint exercised all four independent F₇ seeds. It generated 2,044 mutations from those starts, ran 32 repair windows including four on the imported formulas and left 24 distinct finalists. The [scaled replay](../../src/LiveScaledRevisit.cs) tried 16 reopenings each at q = 4 and q = 8. Neither kernel sampling nor the targeted fibre solver cleared a complete saved bundle in those trials. The planted fibre and nonlinear controls pass. Clearing individual obstructions remains a weaker test than a successful lift.
 
@@ -206,7 +208,7 @@ dotnet run -c Release --project tools/ChecksDefect -- --resume-field results/liv
 
 ## One-hour diversity run
 
-Revision `396ac8fa` resumed a copy of the two-hour checkpoint on 27 December 2026 at 07:16:44 UTC. The one-hour budget ended at 08:16:44 UTC. The worker exited successfully after saving round 39,761,123 at 08:16:46 UTC. It completed **115,992 rounds**, including 65,893 at rank 47 and 50,099 at rank 46. No ordinary rank-47 identity was verified. The original checkpoint is unchanged.
+Revision `42203974` resumed a copy of the two-hour checkpoint on 27 December 2026 at 07:16:44 UTC. The one-hour budget ended at 08:16:44 UTC. The worker exited successfully after saving round 39,761,123 at 08:16:46 UTC. It completed **115,992 rounds**, including 65,893 at rank 47 and 50,099 at rank 46. No ordinary rank-47 identity was verified. The original checkpoint is unchanged.
 
 ### What the search learned
 
@@ -234,7 +236,7 @@ The scheduler selected 256 steps. This supplied 69% more sampled parents per ker
 - The best scaled deletion counts stayed at 7, 4 and 4 for q = 2, 4 and 8. The 36 final deletion parents and eight retained deeper failures have fixed-digit witnesses. Neither scale cleared a full deep bundle in 61 reopening trials per scale. These obstructions leave other lower digits open.
 - The largest relative improvement at rank 47 was 0.7763% at norm cap 1,024, from 0.374150% to 0.371245% error. The leader came from the Lab trial at 4,096. The 4,096 cap stayed at 0.08988588%. All 32 final leaders checked across both ranks had 4,096 nonzero residual entries in exact dyadic arithmetic.
 
-Extract [Matrix-rank47-diverse-run.zip](../../proofs/Matrix-rank47-diverse-run.zip) and run `python -B verify.py --snapshots` with Python 3.10 or newer. The standalone replay checks the ten rank-47 caps before and after, 76 obstruction witnesses and all four saved F₇ pools. It takes several minutes. Run `python -B overlap.py` in the same directory to check the shared 46 products within each snapshot. The local continuation state is in `results/live-20261227-diverse-1h`. Preserve its checkpoint and both SQLite databases together.
+For an optional local replay, extract `Matrix-rank47-diverse-run.zip` and run `python -B verify.py --snapshots` with Python 3.10 or newer. The standalone replay checks the ten rank-47 caps before and after, 76 obstruction witnesses and all four saved F₇ pools. It takes several minutes. Run `python -B overlap.py` in the same directory to check the shared 46 products within each snapshot. The local continuation state is in `results/live-20261227-diverse-1h`. Preserve its checkpoint and both SQLite databases together.
 
 ## Repair bounds and the next search
 
@@ -242,7 +244,7 @@ Extract [Matrix-rank47-diverse-run.zip](../../proofs/Matrix-rank47-diverse-run.z
 
 The same leader, after rescaling and sorting products, appears in the four snapshots. The two-error entries with ranks (2,2,2) all replace its product 25 in zero-based final file order. They consequently need at least nine further product changes. A CPU sample using the original selector drew 1,024 initial 16-product groups for each of the eight final entries. Projected tests ruled out 8,105 draws. The other 87 represented 64 different fixed complements. Removing terms independent of the remaining terms on two legs reduced these to four smaller tensors, all of full displayed rank. This excludes direct closure of all 8,192 draws with the other 31 products fixed. It leaves other groups and sequences of moves open.
 
-Extract [Matrix-rank47-repair-cuts.zip](../../proofs/Matrix-rank47-repair-cuts.zip), copy [Matrix-rank47-diverse-run.zip](../../proofs/Matrix-rank47-diverse-run.zip) into the extracted directory and follow `F7-analysis.md`. The .NET 10 and Python checks reproduce both results on CPU. The live [screen](../../src/LiveDefectCuts.cs) independently rejects all 64 of the difficult groups. It caches exclusions for the specific parent and group. Unscreened attempts remain available for exploring uphill paths.
+For an optional local replay, extract `Matrix-rank47-repair-cuts.zip`, copy `Matrix-rank47-diverse-run.zip` into the extracted directory and follow `F7-analysis.md`. The .NET 10 and Python checks reproduce both results on CPU. The live [screen](../../src/LiveDefectCuts.cs) independently rejects all 64 of the difficult groups. It caches exclusions for the specific parent and group. Unscreened attempts remain available for exploring uphill paths.
 
 ### What changed after the one-hour run
 
@@ -307,7 +309,7 @@ The drop controls append off-target or cancelling orbits to the schoolbook decom
 
 ## One-hour screened run
 
-The search completed **205,582 rounds** from 39,761,123 to 39,966,705, with 121,523 visits at rank 47 and 84,059 at rank 46. The final checkpoint was saved and the worker exited cleanly. No ordinary formula of rank 47 or lower was verified. The [replay archive](../../proofs/Matrix-rank47-screened-run.zip) includes the integer partial identities, field candidates, GPU samples, proof programs and CPU controls. Extract it and run `python -B verify.py --snapshots`. The archive README gives the separate .NET replacement checks and rational deformation replay.
+The search completed **205,582 rounds** from 39,761,123 to 39,966,705, with 121,523 visits at rank 47 and 84,059 at rank 46. The final checkpoint was saved and the worker exited cleanly. No ordinary formula of rank 47 or lower was verified. The replay archive (`Matrix-rank47-screened-run.zip`) includes the integer partial identities, field candidates, GPU samples, proof programs and CPU controls. Extract it and run `python -B verify.py --snapshots`. The archive README gives the separate .NET replacement checks and rational deformation replay.
 
 ### Why the GPU was underused
 
@@ -315,8 +317,8 @@ The first worker charged background graph work to the regular walk budget. After
 
 | Segment | Revision | Rounds | GPU samples | Mean GPU use | Timed kernel share |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Before checkpoint | 9c3c3c7a | 57,094 | 31 | 18.6% | 14.2% |
-| After resume | cc1e868a | 148,488 | 206 | 42.3% | 37.1% |
+| Before checkpoint | 5a2cf10c | 57,094 | 31 | 18.6% | 14.2% |
+| After resume | 656ca8a7 | 148,488 | 206 | 42.3% | 37.1% |
 
 All eight engines ran after the restart. Device samples include other activity on the GPU. The event times cover the search kernels. The two intervals have different lengths, startup costs and workloads. After resume, defect repair occupied 1,500 seconds of elapsed time for 369 seconds of CUDA work. The pipeline recorded 948 seconds waiting for proposals and 154 seconds waiting for selection. The next scheduling experiment should dispatch ready work during those waits and measure the effect on completed proposals per second.
 
@@ -358,7 +360,7 @@ The [live scheduler](../../docs/rank-search.md) now gives the largest initial sh
 
 ### New starting points
 
-The [profile replay](Corrections/profiles.py) checks all four integer partial identities from the [screened run](../../proofs/Matrix-rank47-screened-run.zip). Each has 35 products of trace one, 11 of trace two and one of trace four. The sum is 61. All 564 cyclic matrix products ABC, BCA and CAB are idempotent. The full target has trace 64. That scalar equation is necessary but leaves the rest of the tensor equations open.
+The [profile replay](Corrections/profiles.py) checks all four integer partial identities from the [screened run](../../fixtures/partial.json). Each has 35 products of trace one, 11 of trace two and one of trace four. The sum is 61. All 564 cyclic matrix products ABC, BCA and CAB are idempotent. The full target has trace 64. That scalar equation is necessary but leaves the rest of the tensor equations open.
 
 The generator partitions the 64 trace cells into singles and pairs. Paired cells differ in at least two vertex indices. The two triangles then give exactly two trace contributions. Pairs sharing one vertex can produce a non-idempotent matrix product. Subsequent solves are unrestricted.
 

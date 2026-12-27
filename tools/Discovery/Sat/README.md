@@ -15,7 +15,7 @@ dotnet $app run two 2000 '^two-' sat,cp,smt,maxsat,local,repair,pairs 47
 dotnet $app verify two
 ```
 
-The `two-` templates use [F3Two.txt](F3Two.txt), the first parent from the [GPU seed 9423 output](../../../results/discovery-audit/Gpu/extra-9423/search-3-47-False.json). Each name selects a sign-only or expanded mask. The [GPU report](../../../results/discovery-audit/Gpu/Report.md) gives the independent residual check.
+The `two-` templates use [F3Two.txt](F3Two.txt), the first parent from the GPU seed 9423 output. Each name selects a sign-only or expanded mask. The GPU report gives the independent residual check.
 
 `run NAME [milliseconds] [case-regex] [comma-separated-methods] [seed]` replaces NAME.jsonl and NAME.csv under `results/discovery-audit/Sat`. The defaults select 800 ms, all 47 base cases, the four global solvers plus local search and seed 47. Select `^six-` for the four follow-ups. Use fresh names to preserve archived assignments. `verify NAME` reads saved assignments and rebuilds the CSV. `inspect NAME CASE METHOD` prints the nonzero residual coefficients in zero-based trace order.
 
@@ -35,4 +35,4 @@ Z3's `sat` tactic solves Boolean products with parity, a modulo-three state mach
 
 `local` uses random-order strict coordinate descent with incremental Hamming gains, perturbations and restarts. Controls start cold. On search cases local search starts from the input, while global solvers receive only domains and equations. `repair` and `pairs` spend one fifth of their budget on local search and optimize groups of 3–8 terms or pairs with MaxSAT. They subtract frozen contributions from every target cell. Pairs prioritize coverage of errors relative to product count. The seed affects local and hybrid search. Time limits and scheduling affect the number of sweeps and subproblems.
 
-JSONL stores each returned assignment as 0, 1 and minus characters. The dense checker validates domains and all 4,096 coefficients. A second checker independently multiplies all 256 pairs of matrix units. UNKNOWN includes timeouts and supplies no witness. UNSAT applies only to that mask and alphabet. OPT records completed optimization, BEST a heuristic result. The benchmark stores no proof traces. See [Report.md](../../../results/discovery-audit/Sat/Report.md) for reproduction and measurements.
+JSONL stores each returned assignment as 0, 1 and minus characters. The dense checker validates domains and all 4,096 coefficients. A second checker independently multiplies all 256 pairs of matrix units. UNKNOWN includes timeouts and supplies no witness. UNSAT applies only to that mask and alphabet. OPT records completed optimization, BEST a heuristic result. The benchmark stores no proof traces. See `Report.md` for reproduction and measurements.
