@@ -77,7 +77,20 @@ internal static unsafe partial class RankGpu
                 Console.WriteLine($"F{lane.P} {lane.Origin} errors {lane.Errors}");
             using var restored = state.Freeze();
             Require(restored.PrimeLanes.Count == state.PrimeLanes.Count && restored.PrimeLanes.Sum(l => l.Visits) == 204, "prime checkpoint");
-            Console.WriteLine($"{state.PrimeLanes.Count} prime lanes, {state.PrimeLanes.Sum(l => l.Gains)} gains, {state.PrimeLanes.Sum(l => l.KernelMs):F2} ms CUDA");
+            Require(state.PrimeLanes.All(l => LiveState.FullStructure(l.Best, l.P)), "prime structure lost");
+            state.InitializeLoops();
+            for (int i = 0; i < 150; i++)
+            {
+                state.StartLoops(Enumerable.Range(0, 15).Select(k => 900 + 15 * i + k).ToArray());
+                state.CollectLoops(true);
+            }
+            var loopBridged = state.PrimeLanes.Where(l => l.Origin.StartsWith("loop/", StringComparison.Ordinal)).ToList();
+            Require(loopBridged.Count >= 10, "no loop candidates bridged");
+            for (int i = 0; i < 24; i++) state.PrimeStep(46, 1700 + i, 128);
+            Require(loopBridged.All(l => LiveState.FullStructure(l.Best, l.P)) &&
+                loopBridged.Any(l => l.Visits >= 6 && l.PendingBurst == 0), "loop GPU burst structure");
+            Console.WriteLine($"{state.PrimeLanes.Count} prime lanes ({loopBridged.Count} loop-bridged, all 16x16x16 & full paired rank), " +
+                $"{state.PrimeLanes.Sum(l => l.Gains)} gains, {state.PrimeLanes.Sum(l => l.Absorptions)} absorptions, {state.PrimeLanes.Sum(l => l.KernelMs):F2} ms CUDA");
         }
     }
 }

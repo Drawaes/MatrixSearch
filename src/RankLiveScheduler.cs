@@ -60,9 +60,9 @@ internal static unsafe partial class RankGpu
             partialTargets=Defect.Targets.Select(t=>new{t.Id,t.P,t.Visits,t.Solves,t.Leader.Errors}),
             Defect.JointTried,Defect.JointEscapes,Defect.JointScreened,Defect.JointSolves,Defect.JointGains,Defect.JointMs,
             TiedVisits,tied=TiedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Errors,l.Visits,l.Gains,l.Reseeds,l.KernelMs}),
-            LoopVisits,LoopBatches,LoopBusy,loops=Loops.Select(l=>new{l.P,l.Rank,l.Name,l.Sectors,l.BestSectors,l.Errors,l.TensorErrors,l.MinTensor,l.Visits,l.Gains,l.Restarts,l.Revisits,l.Escapes,l.Warm,cpuWallMs=l.Ms}),
+            LoopVisits,LoopBatches,LoopBusy,loops=Loops.Select(l=>new{l.P,l.Rank,l.Name,l.Sectors,l.BestSectors,l.TensorBestSectors,l.Errors,l.TensorErrors,l.MinTensor,l.TensorBestLoop,l.Visits,l.Gains,l.LoopSatGains,l.TensorSatGains,l.Restarts,l.Revisits,l.Escapes,l.Warm,cpuWallMs=l.Ms}),
             signedLanes=SignedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Reseeds,l.Errors,l.KernelMs}),
-            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.SatRequests,l.Gains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,l.KernelMs}),
+            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.SatRequests,l.Gains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,l.Absorptions,l.PendingBurst,spans=l.Best.Length>0?LegSpans(l.Best,l.P):[],paired=l.Best.Length>0?PairedRanks(l.Best,l.P):[],l.KernelMs}),
             alternateErrors=Alternate.Select(c=>c==null?(double?)null:Math.Sqrt(c.Loss)/8),
             scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
             engines=Engines.Select((name,i)=>new{

@@ -111,7 +111,8 @@ internal static unsafe partial class RankGpu
             lane.Errors = errors;
             lane.Best = x;
             lane.Gains++;
-            if (errors <= 64) OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors);
+            if (errors <= 256 && OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors) is {} bridged)
+                return (bridged, ms, 4);
             return (null, ms, reward);
         }
     }

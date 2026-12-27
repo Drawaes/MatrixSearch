@@ -110,6 +110,9 @@ internal static unsafe partial class RankGpu
 
         private PrimeLane ChoosePrime(int rank)
         {
+            var urgent = PrimeLanes.Where(l => l.PendingBurst > 0 && l.Rank <= rank && (rank - l.Rank) % 2 == 0)
+                .OrderBy(l => l.Errors).ThenBy(l => l.Visits).FirstOrDefault();
+            if (urgent != null) return urgent;
             // Retire stagnant donors from the fast rotation. A periodic
             // revisit reseeds their trajectory without losing any record.
             long turn = PrimeDispatches++;

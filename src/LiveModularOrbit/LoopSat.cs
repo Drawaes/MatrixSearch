@@ -73,33 +73,57 @@ internal static unsafe partial class RankGpu
     {
         public Dictionary<string, int> LoopSatAttempts { get; set; } = [];
 
+        internal static string LoopCandidateKey(string name, int rank, int p, ReadOnlySpan<int> sectors, ReadOnlySpan<int> z)
+        {
+            ulong hash = 14695981039346656037UL;
+            foreach (int s in sectors) hash = unchecked((hash ^ (uint)s) * 1099511628211UL);
+            hash = unchecked((hash ^ 0xFFUL) * 1099511628211UL);
+            foreach (int v in z) hash = unchecked((hash ^ (uint)v) * 1099511628211UL);
+            return $"{name}/R{rank}/F{p}/{hash:X16}";
+        }
+
         private bool StartLoopRepair(int index, int seed)
         {
-            foreach (var lane in Loops.Where(l => l.Errors is > 0 and <= 160 && l.BestZ.Length > 0)
-                .OrderBy(l => l.Errors))
+            var targets = new List<(int LoopIndex, LiveModularOrbit.LoopLane Lane, int[] Z, int[] Sectors, int[] Factors, int LoopErr, int TensorErr, string Key, int Pair)>();
+            for (int i = 0; i < Loops.Count; i++)
             {
-                string key = $"{lane.Name}/R{lane.Rank}/F{lane.P}/{lane.Errors}";
-                int pair = LoopSatAttempts.GetValueOrDefault(key);
-                if (pair >= 9) continue;
-                int loopIndex = Loops.IndexOf(lane);
-                int p = lane.P, origLoop = lane.Errors, origTensor = lane.TensorErrors;
-                string name = lane.Name;
-                int[] bestZ = lane.BestZ, bestSectors = lane.BestSectors, bestFactors = lane.Best;
-                var solver = solvers[index];
-                LoopSatAttempts[key] = pair + 1;
-                RepairRequests++;
-                sat[index] = Task.Run(() =>
+                var lane = Loops[i];
+                if (lane.Errors is > 0 and <= 160 && lane.BestZ.Length > 0)
                 {
-                    var plan = new LiveModularOrbit.LoopPlan(name, p, bestSectors);
-                    var hit = plan.Coupled(bestZ, pair, solver, seed, 3000);
-                    return new SatResult(index, p, hit?.Expanded ?? bestFactors, origLoop,
-                        hit?.LoopErrors ?? origLoop, hit != null, [], -1,
-                        LoopIndex: loopIndex, LoopZ: hit?.Z, LoopSectors: bestSectors,
-                        LoopTensorErrors: hit?.TensorErrors ?? origTensor);
-                });
-                return true;
+                    string key = LoopCandidateKey(lane.Name, lane.Rank, lane.P, lane.BestSectors, lane.BestZ);
+                    int pair = LoopSatAttempts.GetValueOrDefault(key);
+                    if (pair < 9)
+                        targets.Add((i, lane, lane.BestZ, lane.BestSectors, lane.Best, lane.Errors, lane.TensorErrors, key, pair));
+                }
+                if (lane.MinTensor is > 0 and <= 256 && lane.TensorBestLoop is > 0 and <= 240 &&
+                    lane.TensorBestZ.Length > 0 && !lane.TensorBestZ.AsSpan().SequenceEqual(lane.BestZ))
+                {
+                    string key = LoopCandidateKey(lane.Name, lane.Rank, lane.P, lane.TensorBestSectors, lane.TensorBestZ);
+                    int pair = LoopSatAttempts.GetValueOrDefault(key);
+                    if (pair < 9)
+                        targets.Add((i, lane, lane.TensorBestZ, lane.TensorBestSectors, lane.TensorBest, lane.TensorBestLoop, lane.MinTensor, key, pair));
+                }
             }
-            return false;
+            var chosen = targets.OrderBy(t => t.Pair).ThenBy(t => Math.Min(t.LoopErr, t.TensorErr)).FirstOrDefault();
+            if (chosen.Lane == null) return false;
+            if (!LoopSatAttempts.ContainsKey(chosen.Key) && LoopSatAttempts.Count >= 2048)
+                LoopSatAttempts.Remove(LoopSatAttempts.Keys.First());
+            LoopSatAttempts[chosen.Key] = chosen.Pair + 1;
+            RepairRequests++;
+            int p = chosen.Lane.P, origLoop = chosen.LoopErr, origTensor = chosen.TensorErr, loopIndex = chosen.LoopIndex, pairIdx = chosen.Pair;
+            string name = chosen.Lane.Name;
+            int[] bestZ = chosen.Z, bestSectors = chosen.Sectors, bestFactors = chosen.Factors;
+            var solver = solvers[index];
+            sat[index] = Task.Run(() =>
+            {
+                var plan = new LiveModularOrbit.LoopPlan(name, p, bestSectors);
+                var hit = plan.Coupled(bestZ, pairIdx, solver, seed, 3000);
+                return new SatResult(index, p, hit?.Expanded ?? bestFactors, origLoop,
+                    hit?.LoopErrors ?? origLoop, hit != null, [], -1,
+                    LoopIndex: loopIndex, LoopZ: hit?.Z, LoopSectors: bestSectors,
+                    LoopTensorErrors: hit?.TensorErrors ?? origTensor);
+            });
+            return true;
         }
     }
 }

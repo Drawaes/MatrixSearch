@@ -44,22 +44,30 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private void OfferOrbit(int p,string name,int[] x,int initial)
+        private int[]? OfferOrbit(int p,string name,int[] x,int initial)
         {
             int rank=x.Length/Width;
-            var (sparse,errors)=SparseOrbit(x,p,initial);
+            var (sparse,errors)=SparseOrbit(x,p,initial,maxSteps:initial>64?48:64);
+            int absorbed=0;
+            if(errors>0 && (name.StartsWith("loop/",StringComparison.Ordinal) || name.StartsWith("tied/",StringComparison.Ordinal)))
+            {
+                (sparse,errors,absorbed)=AbsorbAndRefill(sparse,p);
+                if(errors==0)return Lift(CompactHit(sparse),p,48);
+            }
             AddPrime(p,name,sparse,errors);
             var start=PrimeLanes.Single(l=>l.P==p && l.Rank==rank && l.Origin==name);
+            start.Absorptions+=absorbed;
             if(start.OrbitErrors==0 || initial<start.OrbitErrors)
             {
                 start.OrbitErrors=initial;
                 start.BasisErrors=errors;
             }
-            if(p==7 && rank>=46)
+            if(p==7 && rank>=46 && errors<=64)
             {
-                Defect.Seed(x,7);
+                Defect.Seed(initial<=64?x:sparse,7);
                 Defect.Protect(name,sparse,errors,queue:false);
             }
+            return null;
         }
 
         internal static (int Rank, int P) ModularRoute(int slot,long visit)

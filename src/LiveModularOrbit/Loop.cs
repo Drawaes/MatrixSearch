@@ -19,10 +19,15 @@ internal static unsafe partial class RankGpu
             public int TensorErrors { get; set; } = 4097;
             public int MinTensor { get; set; } = 4097;
             public int[] TensorBest { get; set; } = [];
+            public int[] TensorBestZ { get; set; } = [];
+            public int[] TensorBestSectors { get; set; } = [];
+            public int TensorBestLoop { get; set; } = 4097;
             public long Visits { get; set; }
             public int LocalStall { get; set; }
             public int TrajStall { get; set; }
             public long Gains { get; set; }
+            public long LoopSatGains { get; set; }
+            public long TensorSatGains { get; set; }
             public long Escapes { get; set; }
             public long Restarts { get; set; }
             public long Warm { get; set; }
@@ -638,19 +643,11 @@ internal static unsafe partial class RankGpu
                     chosen[i] = bag[slot];
                 }
             }
-            // Sample pure-eigenspace rank-two orbits on every second seeded
-            // layout's replacement slot (outside the Sixteenths prefix) and on
-            // alternating cold restarts, keeping sparse standard-basis cold draws too.
-            if (useSeed && paired > prefix && restart % 3 == 1)
-            {
-                int slot = prefix + (int)((restart / 3) % (paired - prefix));
-                chosen[slot] += (restart / 3) % 2 == 0 ? 16 : 32;
-            }
-            else if (!useSeed && paired > 0 && restart % 6 == 5)
-            {
-                chosen[0] += (restart / 6) % 2 == 0 ? 16 : 32;
-                if (paired > 1) chosen[1] += (restart / 6) % 2 == 0 ? 32 : 16;
-            }
+            // Pure-eigenspace rank-two orbits have zero single-layer kernel
+            // dimension under saturation; keep them on occasional cold restarts
+            // so warm trajectories retain full two-dimensional rank-two kernels.
+            if (!useSeed && paired > 0 && restart % 12 is 5 or 8)
+                chosen[0] += restart % 12 == 5 ? 16 : 32;
             return [.. new int[free], .. chosen];
         }
     }
@@ -677,16 +674,22 @@ internal static unsafe partial class RankGpu
             var rng = new Random(seed);
             int p = lane.P;
             long age = lane.Visits - lane.TrajectoryStart;
-            // Save the factored record with its layout. Revisit that exact
-            // point on every fourth trajectory and extend promising searches.
-            bool extended = lane.Restarts % 4 == 0 || lane.TrajErrors <= 32;
+            // Save independent factored records for both loop and tensor
+            // objectives; alternate revisits across them and extend revisit
+            // and low-error trajectories without delaying cold sparse draws.
+            bool extended = (lane.Restarts > 0 && (lane.Restarts - 1) % 4 == 3) || lane.TrajErrors <= 32;
             bool fresh = lane.Current.Length == 0 || lane.CurrentErrors == 0 || age >= (extended ? 324 : 72) ||
                 (!extended && lane.TrajStall >= 12 && age >= 36 && age % 6 == 0);
-            bool revisit = fresh && lane.Errors > 0 && lane.Restarts % 4 == 3 && lane.BestZ.Length > 0;
+            bool revisit = fresh && lane.Errors > 0 && lane.Restarts % 4 == 3 &&
+                (lane.BestZ.Length > 0 || lane.TensorBestZ.Length > 0);
+            bool useTensorRevisit = revisit && lane.TensorBestZ.Length > 0 &&
+                (lane.BestZ.Length == 0 || (lane.Revisits & 1) == 1 && !lane.TensorBestZ.AsSpan().SequenceEqual(lane.BestZ));
             bool useSeed = lane.Restarts % 3 != 2;
             if (fresh)
             {
-                lane.Sectors = revisit ? lane.BestSectors : LiveModularOrbit.Layout(lane.Name, lane.Rank, rng, useSeed, lane.Restarts);
+                lane.Sectors = revisit
+                    ? (useTensorRevisit ? lane.TensorBestSectors : lane.BestSectors)
+                    : LiveModularOrbit.Layout(lane.Name, lane.Rank, rng, useSeed, lane.Restarts);
                 lane.Plan = null;
                 lane.TrajectoryStart = lane.Visits;
             }
@@ -694,12 +697,13 @@ internal static unsafe partial class RankGpu
             if (fresh)
             {
                 int warm = 0;
-                lane.Current = revisit ? lane.BestZ : plan.Draw(rng, out warm, useSeed);
+                int revErrors = useTensorRevisit ? lane.TensorBestLoop : lane.Errors;
+                lane.Current = revisit ? (useTensorRevisit ? lane.TensorBestZ : lane.BestZ) : plan.Draw(rng, out warm, useSeed);
                 if (revisit) lane.Revisits++;
                 lane.TrajBest = (int[])lane.Current.Clone();
-                lane.TrajErrors = revisit ? lane.Errors : 4097;
-                lane.CurrentErrors = revisit ? lane.Errors : 4097;
-                // BestZ is typically a 6-layer optimum; trigger Escape after
+                lane.TrajErrors = revisit ? revErrors : 4097;
+                lane.CurrentErrors = revisit ? revErrors : 4097;
+                // Stored records are typically 6-layer optima; trigger Escape after
                 // checking one axis unless that axis immediately improves.
                 lane.LocalStall = revisit ? 5 : 0;
                 lane.TrajStall = 0;
@@ -738,25 +742,32 @@ internal static unsafe partial class RankGpu
             if ((full == 0) != (errors == 0) || x.Length != lane.Rank * Width || !HasProducts(x))
                 throw new InvalidDataException("Loop and tensor disagree");
             lane.Ms += Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
-            // Sparse violations of the reverse product need not imply a
-            // sparse tensor residual. Keep independent records for both.
-            double reward = 0;
-            if (full < lane.MinTensor)
+            // Sparse violations of BA = I_64 need not imply a sparse tensor
+            // residual AB - I_64 = A(BA - I_64)A^(-1). Retain and reward
+            // loop and tensor records independently.
+            double tensorReward = 0, loopReward = 0;
+            if (full < lane.MinTensor || full == lane.MinTensor && errors < lane.TensorBestLoop)
             {
-                if (lane.MinTensor < 4097) reward = Math.Log((lane.MinTensor + 1.0) / (full + 1));
+                if (full < lane.MinTensor && lane.MinTensor < 4097)
+                    tensorReward = Math.Log((lane.MinTensor + 1.0) / (full + 1));
                 lane.MinTensor = full;
                 lane.TensorBest = x;
+                lane.TensorBestZ = z;
+                lane.TensorBestSectors = lane.Sectors;
+                lane.TensorBestLoop = errors;
             }
-            if (errors > lane.Errors || errors == lane.Errors && full >= lane.TensorErrors)
-                return reward;
-            if (lane.Errors < 4097) reward = Math.Max(reward, Math.Log((lane.Errors + 1.0) / (errors + 1)));
-            lane.Errors = errors;
-            lane.TensorErrors = full;
-            lane.Best = x;
-            lane.BestZ = z;
-            lane.BestSectors = lane.Sectors;
-            lane.Gains++;
-            return reward;
+            if (errors < lane.Errors || errors == lane.Errors && full < lane.TensorErrors)
+            {
+                if (errors < lane.Errors && lane.Errors < 4097)
+                    loopReward = 0.5 * Math.Log((lane.Errors + 1.0) / (errors + 1));
+                lane.Errors = errors;
+                lane.TensorErrors = full;
+                lane.Best = x;
+                lane.BestZ = z;
+                lane.BestSectors = lane.Sectors;
+                lane.Gains++;
+            }
+            return tensorReward + loopReward;
         }
     }
 }

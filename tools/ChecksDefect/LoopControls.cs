@@ -75,10 +75,15 @@ internal static unsafe partial class RankGpu
             foreach (var l in state.Loops)
             {
                 Require(l.Visits == 78 && l.Restarts is >= 1 and <= 3 && l.Ms > 0 && l.Best.Length == 48 * l.Rank &&
+                    l.TensorBestZ.Length > 0 && l.TensorBestSectors.Length > 0 &&
                     l.MinTensor <= l.TensorErrors && FieldResidual(l.TensorBest, l.P).Count(v => v != 0) == l.MinTensor &&
                     FieldResidual(l.Best, l.P).Count(v => v != 0) == l.TensorErrors, "loop replay");
                 Console.WriteLine($"F{l.P} {l.Name} rank {l.Rank} warm {l.Warm}, escapes {l.Escapes}, loop {l.Errors}, tensor {l.TensorErrors}, min {l.MinTensor}");
             }
+            var bridgedLoops = state.PrimeLanes.Where(l => l.Origin.StartsWith("loop/", StringComparison.Ordinal)).ToList();
+            Require(bridgedLoops.Count >= 1 && bridgedLoops.All(l => LiveState.FullStructure(l.Best, l.P) && l.PendingBurst == 6), "loop prime bridge");
+            Require(LiveState.LoopCandidateKey("H4", 46, 7, [0, 1], [1, 2, 3]) !=
+                LiveState.LoopCandidateKey("H4", 46, 7, [0, 1], [1, 2, 4]), "loop candidate hash");
             Require(state.PrimeLanes.Any(l => l.Rank == 43 && l.P == 13 && l.Origin == "orbit/SkewS3" && l.Errors <= 20), "rank-43 bridge");
             for (int i = 0; i < state.TiedLanes.Count * 36; i++) state.TiedStep(rng.Next(), 128);
             foreach (var l in state.TiedLanes)

@@ -280,7 +280,8 @@ internal static unsafe partial class RankGpu
                 }
                 if(result.P!=2 && HasProducts(result.Values)){
                     if(result.LoopIndex>=0 && result.LoopZ!=null && result.LoopSectors!=null){
-                        ApplyLoopSat(result.LoopIndex,result.LoopZ,result.LoopSectors,result.Errors,result.Values,result.LoopTensorErrors);
+                        if(ApplyLoopSat(result.LoopIndex,result.LoopZ,result.LoopSectors,result.Errors,result.Values,result.LoopTensorErrors) is {} satProof)
+                            return satProof;
                     }else if(result.Partial>=0){
                         Defect.ReturnPartial(result.Partial,result.Values,result.Errors);
                     }else if(result.PrimeOrigin!=null){
