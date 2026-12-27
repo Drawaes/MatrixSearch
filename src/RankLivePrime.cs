@@ -25,6 +25,7 @@ internal static unsafe partial class RankGpu
             public long LastGain { get; set; }
             public long Reseeds { get; set; }
             public long LastReseed { get; set; }
+            public long SatRequests { get; set; }
             public int OrbitErrors { get; set; }
             public int BasisErrors { get; set; }
             public double KernelMs { get; set; }

@@ -42,12 +42,15 @@ internal sealed class LiveSatClient : IDisposable
     }
 
     // One caller owns the pipes until the entire reply has been checked.
-    internal int[] Repair(int[] original, int p, int seed, int milliseconds)
+    internal int[] Repair(int[] original, int p, int seed, int milliseconds, byte[]? loop = null)
     {
         if (p is not (2 or 3 or 5 or 7 or 11 or 13)) throw new ArgumentOutOfRangeException(nameof(p));
         if (milliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(milliseconds));
         int rank = original.Length / 48;
-        if (original.Length % 48 != 0 || rank is < 40 or > 47 || (p == 2 && rank != 47) || original.Any(v => (uint)v >= p))
+        bool invalid = loop == null
+            ? original.Length % 48 != 0 || rank is < 40 or > 47 || (p == 2 && rank != 47)
+            : p is not (7 or 11 or 13) || original.Length % 8 != 0 || original.Length is < 8 or > 512 || loop.Length != 64 + 4096 * 16;
+        if (invalid || original.Any(v => (uint)v >= p))
             throw new ArgumentException("Expected canonical residues for a supported rank", nameof(original));
 
         lock (gate)
@@ -67,7 +70,7 @@ internal sealed class LiveSatClient : IDisposable
                 if (child is null || child.HasExited) Start();
                 Stream input = child!.StandardInput.BaseStream, output = child.StandardOutput.BaseStream;
                 // Sync pipe writes can block too. Keep both directions under the same deadline.
-                reply = Task.Run(() => Exchange(input, output, original, p, seed, milliseconds));
+                reply = Task.Run(() => Exchange(input, output, original, p, seed, milliseconds, loop));
             }
             // A synchronous timed wait also works when all pool threads are busy.
             int wait = (int)Math.Min(int.MaxValue, milliseconds + 1500L);
@@ -82,7 +85,7 @@ internal sealed class LiveSatClient : IDisposable
             var (result, extra) = reply.Result;
             bool unchanged = result.AsSpan().SequenceEqual(original);
             int modulus = p == 2 ? 4 : p;
-            if (!unchanged && (result.Any(v => v >= modulus) || Errors(result, modulus) > (p == 2 ? 0 : Errors(original, p))))
+            if (!unchanged && (result.Any(v => v >= modulus) || loop == null && Errors(result, modulus) > (p == 2 ? 0 : Errors(original, p))))
                 throw new IOException("LiveSat returned an invalid repair");
             foreach (var y in extra)
                 if (y.Any(v => v > 1) || y.AsSpan().SequenceEqual(original) ||
@@ -104,14 +107,19 @@ internal sealed class LiveSatClient : IDisposable
         }
     }
 
-    private static (int[], int[][]) Exchange(Stream input, Stream output, int[] original, int p, int seed, int milliseconds)
+    private static (int[], int[][]) Exchange(Stream input, Stream output, int[] original, int p, int seed, int milliseconds, byte[]? loop)
     {
         using var writer = new BinaryWriter(input, System.Text.Encoding.UTF8, leaveOpen: true);
         int rank = original.Length / 48;
         int wire = p == 2 ? -2 : rank == 47 && p <= 7 ? p : rank == 46 && p <= 7 ? -p : -(100 * rank + p);
-        writer.Write(wire);
+        writer.Write(loop == null ? wire : -(10000 + p));
         writer.Write(seed);
         writer.Write(milliseconds);
+        if (loop != null)
+        {
+            writer.Write(original.Length / 8);
+            writer.Write(loop);
+        }
         writer.Write(Array.ConvertAll(original, v => (byte)v));
         writer.Flush();
         byte[] values = new byte[original.Length];

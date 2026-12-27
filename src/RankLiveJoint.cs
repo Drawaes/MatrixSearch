@@ -109,6 +109,13 @@ internal static unsafe partial class RankGpu
             Targets = [.. targets];
         }
 
+        internal void ReturnPartial(int index, int[] x, int errors)
+        {
+            var t = Targets[index];
+            if (errors < t.Leader.Errors)
+                Targets[index] = t with { Leader = Inspect(Pack(x), errors, [], t.P) };
+        }
+
         internal (int[]? Hit, double Ms, int P) JointRepair(int rank, int seed, int trials = 2048)
         {
             var rng = new Random(seed);

@@ -387,6 +387,16 @@ All 55 polarized quadratic right-hand sides lie in the rational Jacobian image. 
 
 Evaluating a truncated series at a field element can violate the identity. Over F₇, F₁₁ and F₁₃ the 280 nonzero evaluations gave 33,600 comparisons of pairs of original U triples. Eight comparisons had combined dimension below four. No evaluation gave the exact tensor. These drops occurred at seven distinct evaluations. Solving for each whole mode in turn with the other two fixed gave 21 inconsistent systems. An intersection alone gives no six-to-five decomposition.
 
+### What the exported curves cover
+
+[The tangent replay](Corrections/span.py) differentiates the stored numerator and denominator coefficients at zero and checks each derivative in the full Jacobian kernel. The 16 fixed-U derivatives span one dimension modulo the 141 gauge directions. The five fixed-V derivatives and seven fixed-W derivatives each span two dimensions. Together the 28 paths span five of the ten intrinsic dimensions and cover four of the nine independent U motions at the base point.
+
+For an affine line in the pinned coordinates of `intrinsic.py`, let c be the ten tangent coefficients. The quadratic coefficient of the tensor on the line is linear in the 55 products cᵢcⱼ. Exact elimination gives rank 54. The only possible nonzero vector of products, up to scale, fills a symmetric matrix of rank two. Since ccᵀ has rank one for nonzero c, **no nonconstant straight line exists in this particular pinned chart**, even after extending the rationals. The earlier second-order solves allow a quadratic correction. Other gauges and curved paths remain open.
+
+[The plane replay](Corrections/planes.py) checks the 12 moving-U curves over the algebraic closure of the rationals. On each curve the original 16 triples stay dependent identically. The checker forms polynomial exterior products of pairs of lines, cancels their scalar gcd and takes the exterior product of each pair of resulting planes. A common zero of all its coordinates signals an intersection. It tests infinity separately using the homogeneous degrees. To identify actual poles it cancels the gcd of all product numerators against the squared common denominator. It also checks that no product vanishes at a regular point.
+
+Among **1,440 curve and block-pair tests**, 176 pairs have at least one finite intersection and 132 meet at infinity. Every such intersection is at a pole of at least one product. At every regular parameter the original triples have dimension two and their pairwise sums have dimension four. This excludes the proposed plane intersection on those individual curves. It leaves other reductions and joint deformations open. Over the five sampled finite fields, 284 evaluations moved at least one plane and all 344 regular evaluations retained the same dependent triples.
+
 ### Matrix-rank sums and signed orbits
 
 [The replay](Corrections/loops.py) groups the trace indices into rows (i, j′, k) and columns (i″, j, k″). The target becomes the 64 by 64 identity. Each nonzero simple product contributes a matrix of rank equal to the matrix rank of its U factor. The same applies cyclically to V and W. Since a single erroneous tensor entry can change the matrix rank by at most one, the error count is at least
@@ -413,17 +423,21 @@ The [factored solver](../../src/LiveModularOrbit/Loop.cs) uses six four-vectors 
 
 The isolated control reconstructed the known 48-product identity from both H8 and H16 for every tested field. Across 1,170 lower-rank loop updates, H8 at rank 40 over F₇ reached 88 violated loop entries and 120 tensor errors, while H16 at rank 40 over F₇ reached **84 tensor errors** (the lowest tensor score across all loop lanes). Another 216 joint A₄ and SkewS3 updates reached 40 and 46 errors respectively. No new exact identity emerged in these short controls. On a read-only replay of the screened checkpoint, basis changes compressed the F₇ Split residual from 16 entries to four at rank 46 and from twelve to three at rank 47. One short SAT check at each rank left both scores unchanged.
 
+The [background loop worker](../../src/RankLiveLoops.cs) preserves the best factored coordinates and sectors for revisits. Its elapsed time is excluded from GPU accounting. The [pure eigenspace constructions](../../src/LiveModularOrbit/LoopEigen.cs) use two columns from the same two-dimensional eigenspace at each vertex. The isolated test covers both signs and every supported mask across 120 cases. [Two-layer CP-SAT](../../src/LiveModularOrbit/LoopSat.cs) recovered planted defects on H16 at rank 48 over F₇, F₁₁ and F₁₃. The 1,170 lower-rank updates did not reach the automatic threshold of 24 loop errors. The 88-error H8 record had 1,728 tensor errors. The 120-error tensor record came from another point in that lane.
+
 ### Repair and scheduling controls
 
 The four integer partial formulas have separate repair records over each of F₇, F₁₁ and F₁₃, while live joint repairs take one quarter of scheduled defect turns and persistent CP-SAT repair now accepts ranks 40 through 47 over F₇, F₁₁ and F₁₃ alongside the existing F₂, F₃, F₅ and F₇ banks. In the isolated check each partial record received 16 attempts with 12, 16, 20 or 24 products (246 CUDA solves across 384 calls; all twelve records stayed at three errors), and lower-rank CP-SAT controls verified nonincreasing residuals at `(F₇, 44)`, `(F₁₁, 45)` and `(F₁₃, 43)`. Six GPU solves per signed lane retained the 18-error H2 and 20-error H4 records. No ordinary rank improvement was verified.
 
-Four pipeline configurations matched every committed factor, score, pending seed and non-timing counter over 56 batches each. Isolating pool readiness per population and auto-staging deferred slots cut cumulative producer wait time across 56 batches from 49.24 ms (one asynchronous producer) to 32.23 ms (two) and 15.77 ms (four), with mean eight-batch bursts falling from 44.48 ms to 41.59 ms and 38.60 ms. The live scheduler dispatches another engine while the target defect pool is still preparing or selecting. The isolated test does not measure sustained utilization of that policy.
+Four pipeline configurations matched every committed factor, score, pending seed and non-timing counter over 56 batches each. Isolating pool readiness per population and auto-staging deferred slots cut cumulative producer wait time across 56 batches from 49.24 ms (one asynchronous producer) to 32.23 ms (two) and 15.77 ms (four), with mean eight-batch bursts falling from 44.48 ms to 41.59 ms and 38.60 ms. The live scheduler dispatches another engine while the target defect pool is still preparing or selecting. A repeat measured median bursts of 41.41 ms with two producers and 44.23 ms with four. The isolated tests show no consistent speed advantage for four producers. A separate selection-overlap control forces a delayed same-pool request and checks that an unrelated ready pool proceeds. Sustained utilization still needs a timed campaign.
 
 Run from the repository root after rebuilding the CUDA libraries and LiveSat with `build.cmd`. The export command writes a separate copy for comparison.
 
 ```powershell
 python -B tools/Rank47/Corrections/profiles.py
 python -B tools/Rank47/Corrections/loops.py
+python -B tools/Rank47/Corrections/span.py
+python -B tools/Rank47/Corrections/planes.py
 python -B tools/Rank47/Corrections/intrinsic.py --degree 10
 python -B tools/Rank47/Corrections/jets.py --degree 16 --export "$env:TEMP/RankAffine.json"
 Get-FileHash src/RankAffine.json, "$env:TEMP/RankAffine.json"

@@ -275,6 +275,19 @@ internal static unsafe partial class RankGpu
 
         private static void PipelineControls(LiveDefect populated)
         {
+            // Force the selection overlap instead of relying on timing.
+            var staged = new LiveDefect();
+            var selectingBank = staged.Pool(7,47);
+            var pending = new TaskCompletionSource<Interval>();
+            staged.selecting = new(selectingBank, new Batch(selectingBank, 10, 64), 0, pending.Task);
+            staged.StageBatch(2, 3, 46, 11, 64);
+            staged.DrainProducer();
+            Require(!staged.Preparing(3,46,64,2,11),"unrelated selector blocked a ready pool");
+            Require(staged.Preparing(7,47,64,1,12),"same-pool selector raced");
+            pending.SetResult(new Interval(0,0));
+            Require(staged.Preparing(7,47,64,1,12),"missing batch marked ready");
+            staged.DrainProducer();
+            Require(!staged.Preparing(7,47,64,1,12) && staged.synchronous==0,"missing batch was not staged");
             CheckSelection(populated);
             var legacy = new LiveDefect { Pools = populated.Pools.Where(s => s.P != 7).ToArray() };
             var migrated = Clone(legacy);

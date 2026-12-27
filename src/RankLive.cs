@@ -59,7 +59,7 @@ internal static unsafe partial class RankGpu
         private const int Steps=768;
         private sealed record RefinementResult(string Key,Stream Value,Candidate? Parent,int[]? Proof);
         private sealed record Recovery(double[] Refined,Candidate Parent,int[]? Exact);
-        private sealed record SatResult(int Slot,int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island,string? PrimeOrigin=null);
+        private sealed record SatResult(int Slot,int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island,string? PrimeOrigin=null,int Partial=-1);
 
         public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         private RankLiveUsage? usage;
@@ -196,6 +196,7 @@ internal static unsafe partial class RankGpu
         }
 
         private int[]? Collect(int slot,int round,List<Candidate> candidates,bool finish){
+            if(CollectLoops(finish) is {} loopHit)return loopHit;
             int beforeGpu=candidates.Count;
             var gpu=CollectGpu(slot,round,candidates,finish);
             if(candidates.Count>beforeGpu){
@@ -244,7 +245,7 @@ internal static unsafe partial class RankGpu
                     }
                 }catch(ArithmeticException e){NumericalFailures++;Failure(e);}
             }
-            if(slot==0)for(int j=0;j<sat.Length;j++){
+            for(int j=0;j<sat.Length;j++){
                 if(sat[j] is not {} task || (!finish&&!task.IsCompleted))continue;
                 sat[j]=null;
                 SatResult result;
@@ -255,6 +256,9 @@ internal static unsafe partial class RankGpu
                 SatRuns++;
                 int index=result.Slot;
                 Repairs[index]++;
+                int rank=result.Values.Length/Width;
+                string route=$"F{result.P}/R{rank}";
+                SatRoutes[route]=SatRoutes.GetValueOrDefault(route)+1;
                 if(result.Values.Length==46*Width)Sat46++;
                 if(result.Values.Length<47*Width)SatLower++;
                 if(result.P!=2 || result.Changed)RepairBest[index]=Math.Min(result.Errors,RepairBest[index]);
@@ -271,7 +275,9 @@ internal static unsafe partial class RankGpu
                     continue;
                 }
                 if(result.P!=2 && HasProducts(result.Values)){
-                    if(result.PrimeOrigin!=null){
+                    if(result.Partial>=0){
+                        Defect.ReturnPartial(result.Partial,result.Values,result.Errors);
+                    }else if(result.PrimeOrigin!=null){
                         if(result.Errors<=20)OfferOrbit(result.P,result.PrimeOrigin,result.Values,result.Errors);
                         else AddPrime(result.P,result.PrimeOrigin,result.Values,result.Errors);
                     }else{
@@ -291,22 +297,38 @@ internal static unsafe partial class RankGpu
 
         public long Sat46 {get;set;}
         public long SatLower {get;set;}
+        public Dictionary<string,long> SatRoutes {get;set;}=[];
+        public long ExtraRequests {get;set;}
+        public long PartialRequests {get;set;}
+
+        // Bound partial-identity work separately. Within the prime pool
+        // every eligible origin gets a turn, including rarer lower ranks.
+        internal (int P,int[] X,string? Origin,int Partial)? NextExtra(bool lowerOnly)
+        {
+            long request=ExtraRequests++;
+            if(!lowerOnly && Defect.Targets.Length>0 && request%5==4)
+            {
+                int k=(int)(PartialRequests++%Defect.Targets.Length);
+                var t=Defect.Targets[k];
+                return (t.P,Array.ConvertAll(t.Leader.Factors,v=>(int)v),null,k);
+            }
+            var lane=PrimeLanes.Where(l=>l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) &&
+                l.P is 7 or 11 or 13 && l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width)
+                .MinBy(l=>(l.SatRequests,l.Errors,l.Rank,l.P));
+            if(lane==null)return null;
+            lane.SatRequests++;
+            return (lane.P,lane.Best.ToArray(),lane.Origin,-1);
+        }
         public long BinaryVariants {get;set;}
         private void RepairWindow(int seed,int index,bool lowerOnly){
-            int prime=Primes[index],island=-1;
+            if(index==3 && Repairs[index]%6==2 && StartLoopRepair(index,seed))return;
+            int prime=Primes[index],island=-1,partial=-1;
             string? primeOrigin=null;
             int[] x;
             if(prime==2){
                 x=Walk.Graph.RepairParent(seed);
-            }else if(index==3 && Repairs[index]%3==2 && PrimeLanes.Any(l=>
-                l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) && l.P is 7 or 11 or 13 && l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width)){
-                var eligible=PrimeLanes.Where(l=>
-                    l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) && l.P is 7 or 11 or 13 && l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width)
-                    .OrderBy(l=>l.Rank<=46?0:1).ThenBy(l=>l.Errors).Take(8).ToArray();
-                var pick=eligible[seed%eligible.Length];
-                prime=pick.P;
-                primeOrigin=pick.Origin;
-                x=pick.Best.ToArray();
+            }else if(index==3 && Repairs[index]%3==2 && NextExtra(lowerOnly) is {} extra){
+                (prime,x,primeOrigin,partial)=extra;
             }else{
                 var banks=Defect.Pools.Where(s=>s.P==prime &&
                     (s.Archive.Length+s.Pending.Count+s.Starts.Length)>0).ToArray();
@@ -334,7 +356,7 @@ internal static unsafe partial class RankGpu
                 var y=solver.Repair(x,prime,seed,3000);
                 bool changed=!x.AsSpan().SequenceEqual(y);
                 int after=changed?FieldResidual(y,m).Count(v=>v!=0):errors;
-                return new SatResult(index,prime,y,errors,after,changed,solver.TakeBinaryVariants(),island,primeOrigin);
+                return new SatResult(index,prime,y,errors,after,changed,solver.TakeBinaryVariants(),island,primeOrigin,partial);
             });
         }
 

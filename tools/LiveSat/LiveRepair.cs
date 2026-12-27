@@ -17,6 +17,12 @@ internal static class LiveRepair
             while (true)
             {
                 int wire = input.ReadInt32(), seed = input.ReadInt32(), budget = input.ReadInt32();
+                if (wire is -10007 or -10011 or -10013)
+                {
+                    output.Write(LoopRepair.Solve(input, -wire - 10000, seed, budget));
+                    output.Flush();
+                    continue;
+                }
                 bool extended = wire == -2;
                 int p, rank;
                 if (extended) { p = 2; rank = 47; }

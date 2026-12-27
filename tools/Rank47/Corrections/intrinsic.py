@@ -356,7 +356,6 @@ def paths(mat, directions, second, degree):
 
 def exact_moving_curves(degree):
     """Extract and test exact non-gauge moving-U rational curves on Fixed-V and Fixed-W."""
-    from itertools import combinations
     from jets import gauge_basis, moving_axis
 
     g_rows, g_rk = gauge_basis()
@@ -371,6 +370,14 @@ def exact_moving_curves(degree):
             _, mv = moving_axis(fixed_ax, 16, g_rows, g_rk)
             verified.extend(mv)
         assert len(verified) == 12
+
+    specializations(verified)
+    return verified
+
+
+def specializations(verified):
+    """Replay regular points and distinguish changed coordinates from changed spans."""
+    from itertools import combinations
 
     def eval_curve(path, val, p):
         fixed_ax = path["Fixed"]
@@ -431,7 +438,7 @@ def exact_moving_curves(degree):
         ref = [[x.numerator * pow(x.denominator, -1, p) % p for x in row] for row in U]
         blocks = [b for b in combinations(range(48), 3) if rank([ref[i] for i in b], p) == 2]
         pairs = list(combinations(blocks, 2))
-        reg = poles = u_changed = u_drops = 0
+        reg = poles = u_changed = u_drops = broken = moved = 0
         for path in verified:
             for v in range(p + 1):
                 pt = eval_curve(path, v, p)
@@ -442,12 +449,14 @@ def exact_moving_curves(degree):
                 assert exact(pt, p), f"Exact moving-U curve failed mod {p}"
                 if pt[0] != ref:
                     u_changed += 1
+                broken += any(rank([pt[0][i] for i in b],p)!=2 for b in blocks)
+                moved += any(rank([ref[i] for i in b]+[pt[0][i] for i in b],p)>2 for b in blocks)
                 for a, b in pairs:
                     active = [pt[0][i] for i in a + b if any(pt[0][i])]
                     if len(active) == 6 and rank(active, p) < 4:
                         u_drops += 1
-        print(f"exact moving-U F{p}: regular={reg} poles={poles} moved_U={u_changed} U_pair_rank<4={u_drops}", flush=True)
-    return verified
+        print(f"exact moving-U F{p}: regular={reg} poles={poles} moved_U={u_changed} moved_spans={moved} broken_triples={broken} U_pair_rank<4={u_drops}", flush=True)
+
 
 
 if __name__ == "__main__":

@@ -27,12 +27,19 @@ internal static unsafe partial class RankGpu
             public long Restarts { get; set; }
             public long Warm { get; set; }
             public double Ms { get; set; }
+            public long TrajectoryStart { get; set; }
+            public int[] BestZ { get; set; } = [];
+            public int[] BestSectors { get; set; } = [];
+            public long Revisits { get; set; }
+            internal LoopPlan? Plan;
+            // All coefficient arrays are replaced, never mutated in place.
+            internal LoopLane Snapshot() => (LoopLane)MemberwiseClone();
         }
 
         // Each rank-one leg is a pair of four-vectors. A signed
         // stabilizer adds a second pair, with its sign on the left.
         // The 64 columns of each mode form a square cross-flattening.
-        internal sealed class LoopPlan
+        internal sealed partial class LoopPlan
         {
             private readonly Field field;
             private readonly int[][][] group;
@@ -41,6 +48,7 @@ internal static unsafe partial class RankGpu
             private readonly int[][,] maps;
             private readonly int[] ids;
             private readonly int[] starts;
+            private readonly int[][][][] eigen;
 
             internal LoopPlan(string name, int prime, int[] sectors)
             {
@@ -49,14 +57,21 @@ internal static unsafe partial class RankGpu
                 group = Vertices(name, Library.Value);
                 ids = sectors;
                 starts = new int[ids.Length];
+                eigen = new int[ids.Length][][][];
                 maps = Enumerable.Range(0, 6).Select(_ => new int[64, 4]).ToArray();
                 int col = 0;
                 for (int b = 0; b < ids.Length; b++)
                 {
                     starts[b] = col;
-                    var sector = field.Types[ids[b]];
+                    var sector = field.Types[ids[b] % 16];
                     int h = Array.FindIndex(sector.Signs, 1, s => s >= 0);
                     int d = h < 0 ? 1 : 2;
+                    if (ids[b] >= 16)
+                    {
+                        int mask = sector.Signs[h], sign = ids[b] >= 32 ? -1 : 1;
+                        eigen[b] = [Eigen(group[h][0], sign), Eigen(group[h][1], (mask & 1) == 0 ? sign : -sign),
+                            Eigen(group[h][2], (mask & 4) == 0 ? sign : -sign)];
+                    }
                     foreach (int rep in sector.Reps)
                     {
                         int begin = col;
@@ -69,8 +84,8 @@ internal static unsafe partial class RankGpu
                             {
                                 int v = (a / 2 + a % 2) % 3;
                                 int[] g = group[rep][v];
-                                if (j == 1) g = ComposeActions(g, group[h][v]);
-                                int sign = j == 1 && a % 2 == 0 && (sector.Signs[h] & (1 << (a / 2))) != 0 ? -1 : 1;
+                                if (j == 1 && eigen[b] == null) g = ComposeActions(g, group[h][v]);
+                                int sign = j == 1 && eigen[b] == null && a % 2 == 0 && (sector.Signs[h] & (1 << (a / 2))) != 0 ? -1 : 1;
                                 for (int k = 0; k < 4; k++) maps[a][col, k] = sign * g[k];
                             }
                         }
@@ -82,6 +97,17 @@ internal static unsafe partial class RankGpu
             private int[] Vector(int[] z, int layer, int i)
             {
                 var v = new int[4];
+                if (eigen[owner[i]] is {} spaces)
+                {
+                    int off = 24 * owner[i] + 4 * layer + 2 * (i - first[i]);
+                    int[][] basis = spaces[(layer / 2 + layer % 2) % 3];
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int m = maps[layer][i, k];
+                        v[Math.Abs(m) - 1] = Mod(Math.Sign(m) * (z[off] * basis[0][k] + z[off+1] * basis[1][k]),p);
+                    }
+                    return v;
+                }
                 for (int k = 0; k < 4; k++)
                 {
                     int m = maps[layer][i, k];
@@ -99,6 +125,11 @@ internal static unsafe partial class RankGpu
                 for (int vertex = 0; vertex < 3; vertex++)
                 {
                     int layer = vertex * 2, left = 24 * b + 4 * layer, right = 24 * b + 4 * ((layer + 5) % 6);
+                    if (eigen[b] is {} spaces)
+                    {
+                        PureDual(z,left,right,spaces[vertex],rng);
+                        continue;
+                    }
                     Array.Clear(z, right, 4);
                     for (int trial = 0; ; trial++)
                     {
@@ -173,7 +204,7 @@ internal static unsafe partial class RankGpu
                     bool matched = false;
                     foreach (int term in terms)
                     {
-                        if (!useSeed) break;
+                        if (!useSeed || eigen[b]!=null) break;
                         if (!Factor(z, b, term, 0) || !Factor(z, b, term, 1) || !Factor(z, b, term, 2)) continue;
                         int[] block = ExpandBlock(z, b);
                         var key = Convert.ToBase64String(LiveDefect.CanonicalProducts(
@@ -185,8 +216,9 @@ internal static unsafe partial class RankGpu
                     }
                     if (!matched)
                     {
-                        for (int dup = 0; dup < 8; dup++)
+                        for (int dup = 0; ; dup++)
                         {
+                            if (dup == 128) throw new InvalidDataException("Cannot sample a distinct orbit");
                             Dual(z, b, rng);
                             int[] block = ExpandBlock(z, b);
                             var key = Convert.ToBase64String(LiveDefect.CanonicalProducts(
@@ -200,7 +232,7 @@ internal static unsafe partial class RankGpu
 
             private int[] ExpandBlock(int[] z, int b)
             {
-                int[] x = new int[field.Types[ids[b]].Size * Width];
+                int[] x = new int[field.Types[ids[b] % 16].Size * Width];
                 int i = starts[b];
                 for (int t = 0; t < x.Length; t += Width)
                 {
@@ -450,10 +482,8 @@ internal static unsafe partial class RankGpu
             // and G-equivariance replicates the representative d_b rows/columns
             // across all cosets. Exhaustively evaluate F_p^{dim ker} (<= 49..2197
             // points) per orbit for the exact decoupled global optimum.
-            internal (int[] Z, int Errors, float Ms) Solve(int[] z, int layer, Random rng, int trials)
+            internal (int[] Z, int Errors) Solve(int[] z, int layer, Random rng)
             {
-                _ = trials;
-                long tick = Stopwatch.GetTimestamp();
                 int[] value = Matrix(z);
                 CheckDiagonal(value);
                 var columns = new int[4][];
@@ -569,8 +599,7 @@ internal static unsafe partial class RankGpu
                 CheckDiagonal(check);
                 int actual = check.Where((v, i) => v != Target(i)).Count();
                 if (actual != expectedTotal) throw new InvalidDataException("Factored loop replay");
-                float elapsed = (float)Math.Max(1e-4, Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
-                return (y, actual, elapsed);
+                return (y, actual);
             }
         }
 
@@ -609,6 +638,10 @@ internal static unsafe partial class RankGpu
                     chosen[i] = bag[slot];
                 }
             }
+            // Alternate the two pure eigenspace choices on unseeded
+            // layouts. The low four bits always identify the sign sector.
+            if (!useSeed && paired > 0 && restart % 12 is 5 or 8)
+                chosen[0] += restart % 12 == 5 ? 16 : 32;
             return [.. new int[free], .. chosen];
         }
     }
@@ -629,22 +662,31 @@ internal static unsafe partial class RankGpu
                         Loops.Add(new() { P = p, Name = name, Rank = rank });
         }
 
-        private readonly Dictionary<LiveModularOrbit.LoopLane, LiveModularOrbit.LoopPlan> loopPlans = new();
-
-        internal (int[]? Hit, double Ms, double Reward) LoopStep(int seed, int trials = 2048)
+        private static double AdvanceLoop(LiveModularOrbit.LoopLane lane, int seed)
         {
-            var lane = Loops[(int)(LoopVisits++ % Loops.Count)];
+            long tick = Stopwatch.GetTimestamp();
             var rng = new Random(seed);
             int p = lane.P;
-            bool fresh = lane.Current.Length == 0 || lane.Visits % 72 == 0 ||
-                (lane.TrajStall >= 12 && lane.Visits % 36 == 0);
-            bool useSeed = (lane.Restarts % 3) != 2;
-            if (fresh) lane.Sectors = LiveModularOrbit.Layout(lane.Name, lane.Rank, rng, useSeed, lane.Restarts);
-            if (fresh || !loopPlans.TryGetValue(lane, out var plan))
-                loopPlans[lane] = plan = new LiveModularOrbit.LoopPlan(lane.Name, p, lane.Sectors);
+            long age = lane.Visits - lane.TrajectoryStart;
+            // Save the factored record with its layout. Revisit that exact
+            // point on every fourth trajectory and extend promising searches.
+            bool extended = lane.Restarts % 4 == 0 || lane.TrajErrors <= 32;
+            bool fresh = lane.Current.Length == 0 || lane.CurrentErrors == 0 || age >= (extended ? 324 : 72) ||
+                (!extended && lane.TrajStall >= 12 && age >= 36 && age % 6 == 0);
+            bool revisit = fresh && lane.Errors > 0 && lane.Restarts % 4 == 3 && lane.BestZ.Length > 0;
+            bool useSeed = lane.Restarts % 3 != 2;
             if (fresh)
             {
-                lane.Current = plan.Draw(rng, out int warm, useSeed);
+                lane.Sectors = revisit ? lane.BestSectors : LiveModularOrbit.Layout(lane.Name, lane.Rank, rng, useSeed, lane.Restarts);
+                lane.Plan = null;
+                lane.TrajectoryStart = lane.Visits;
+            }
+            var plan = lane.Plan ??= new LiveModularOrbit.LoopPlan(lane.Name, p, lane.Sectors);
+            if (fresh)
+            {
+                int warm = 0;
+                lane.Current = revisit ? lane.BestZ : plan.Draw(rng, out warm, useSeed);
+                if (revisit) lane.Revisits++;
                 lane.TrajBest = (int[])lane.Current.Clone();
                 lane.TrajErrors = 4097;
                 lane.CurrentErrors = 4097;
@@ -664,8 +706,7 @@ internal static unsafe partial class RankGpu
             // The best is stored as expanded factors, independent of any
             // subsequent change in stabilizer sector.
             int axis = (int)(lane.Visits++ % 6);
-            var (z, errors, ms) = plan.Solve(lane.Current, axis, rng, trials);
-            lane.Ms += ms;
+            var (z, errors) = plan.Solve(lane.Current, axis, rng);
             lane.Current = z;
             if (errors < lane.CurrentErrors) lane.LocalStall = 0;
             else lane.LocalStall++;
@@ -685,7 +726,7 @@ internal static unsafe partial class RankGpu
             int full = FieldResidual(x, p).Count(v => v != 0);
             if ((full == 0) != (errors == 0) || x.Length != lane.Rank * Width || !HasProducts(x))
                 throw new InvalidDataException("Loop and tensor disagree");
-            if (full == 0) return (Lift(x, p, 48), ms, 4);
+            lane.Ms += Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
             // Sparse violations of the reverse product need not imply a
             // sparse tensor residual. Keep independent records for both.
             double reward = 0;
@@ -694,16 +735,17 @@ internal static unsafe partial class RankGpu
                 if (lane.MinTensor < 4097) reward = Math.Log((lane.MinTensor + 1.0) / (full + 1));
                 lane.MinTensor = full;
                 lane.TensorBest = x;
-                if (full <= 64) OfferOrbit(p, "loop/" + lane.Name, x, full);
             }
             if (errors > lane.Errors || errors == lane.Errors && full >= lane.TensorErrors)
-                return (null, ms, reward);
+                return reward;
             if (lane.Errors < 4097) reward = Math.Max(reward, Math.Log((lane.Errors + 1.0) / (errors + 1)));
             lane.Errors = errors;
             lane.TensorErrors = full;
             lane.Best = x;
+            lane.BestZ = z;
+            lane.BestSectors = lane.Sectors;
             lane.Gains++;
-            return (null, ms, reward);
+            return reward;
         }
     }
 }
