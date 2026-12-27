@@ -31,6 +31,7 @@ internal static unsafe partial class RankGpu
             private int capacity;
             private bool attempted;
             internal int[] Hashes = [];
+            internal int[] Islands = [];
             internal int[] Scores = [];
             internal Trial[] Trials = [];
             internal TransitionPlan? Plan;
@@ -53,6 +54,8 @@ internal static unsafe partial class RankGpu
                 if (capacity >= bytes) return;
                 managed = GC.AllocateUninitializedArray<byte>(bytes);
                 Hashes = new int[count];
+                Islands = new int[count];
+                Array.Fill(Islands, -1);
                 Scores = new int[3 * count];
                 Trials = new Trial[count];
                 capacity = bytes;

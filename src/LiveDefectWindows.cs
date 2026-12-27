@@ -1,13 +1,12 @@
-using System.Numerics;
-
 internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveDefect
     {
-        // A window frees a whole leg of each of 16 distinct products.
+        // One free leg per product after the nonlinear bridge edits.
         // Each tensor equation sees at most one coefficient per product.
         // Four bits suffice for all three fields, including zero.
-        private const int WindowSize = 16;
+        private const int WindowSize = 16, MaxWindow = 32, MaxVars = 16 * MaxWindow;
+        private static readonly int[] Widths = [16,20,24,32];
 
         private static int WindowLeg(ReadOnlySpan<byte> f, int id, ulong used, bool open, Random rng)
         {
@@ -36,7 +35,7 @@ internal static unsafe partial class RankGpu
         }
 
         private static bool RepairWindow(Entry parent, int p, Span<byte> dst, Random rng,
-            out int[] residual, out WindowStats stats, ReadOnlySpan<int> locked = default, int passes = 3)
+            out int[] residual, out WindowStats stats, ReadOnlySpan<int> locked = default, int passes = 3, int width = WindowSize, bool direct = false)
         {
             residual = [];
             stats = default;
@@ -48,7 +47,9 @@ internal static unsafe partial class RankGpu
             int n = parent.Support.Length;
             Span<int> required = stackalloc int[locked.Length + 2];
             locked.CopyTo(required);
-            Span<int> legs = stackalloc int[WindowSize];
+            if (width < 2 || width > MaxWindow || width*Width > initial.Length || n==0) return false;
+            Span<int> legs = stackalloc int[width];
+            stats.Width = width;
             ulong used = 0;
             int first = rng.Next(n);
             int second = (first + (n == 2 ? 1 : rng.Next(1, n))) % n;
@@ -56,7 +57,7 @@ internal static unsafe partial class RankGpu
             required[^1] = parent.Support[second];
             stats.Locked = required.ToArray();
             int mode = rng.Next(4);
-            for (int h = 0; h < WindowSize; h++)
+            for (int h = 0; h < width; h++)
             {
                 int id = h < 2 ? required[locked.Length + h] >> 8 : support[rng.Next(n)] >> 8;
                 int leg = WindowLeg(initial, id, used, h < 2, rng);
@@ -97,6 +98,12 @@ internal static unsafe partial class RankGpu
                 }
                 if (n == 0) { initial.CopyTo(dst); return true; }
             }
+            if (direct && Screen(parent,p,used,out stats.Cached))
+            {
+                stats.Rejected = true;
+                return false;
+            }
+            stats.Escape = !direct;
             return RefineWindow(initial, support[..n], required, legs, p, dst, rng, passes, ref stats, out residual);
         }
 
@@ -105,11 +112,11 @@ internal static unsafe partial class RankGpu
         [ThreadStatic] private static WindowWorkspace? windowWorkspace;
         private sealed partial class WindowWorkspace
         {
-            internal readonly ulong[] Rows = new ulong[4096];
+            internal readonly UInt128[] Rows = new UInt128[4096];
             internal readonly byte[] Rhs = new byte[4096];
             internal readonly int[] Cells = new int[4096];
-            internal readonly byte[] Columns = new byte[256 * 256];
-            internal readonly byte[] Values = new byte[256 * 256];
+            internal readonly ushort[] Columns = new ushort[MaxVars * MaxVars];
+            internal readonly byte[] Values = new byte[MaxVars * MaxVars];
         }
 
         private static bool SolveWindow(ReadOnlySpan<byte> initial, ReadOnlySpan<int> support,
@@ -127,7 +134,7 @@ internal static unsafe partial class RankGpu
                 w.Rhs[item >> 8] = (byte)(item & 255);
                 w.Cells[length++] = item >> 8;
             }
-            Span<int> shifts = stackalloc int[WindowSize];
+            Span<int> shifts = stackalloc int[MaxWindow];
             for (int h = 0; h < legs.Length; h++)
             {
                 int axis = legs[h] % Width / 16;
@@ -141,7 +148,7 @@ internal static unsafe partial class RankGpu
                     for (int k = 0; k < 16; k++)
                     {
                         if (c[k] == 0) continue;
-                        ulong coefficient = (ulong)(b[j] * c[k] % p) << (4 * h);
+                        UInt128 coefficient = (UInt128)(b[j] * c[k] % p) << (4 * h);
                         int cell = Index47(axis, 0, 16 * j + k);
                         for (int a = 0; a < 16; a++)
                         {
@@ -154,8 +161,8 @@ internal static unsafe partial class RankGpu
             }
 
             int vars = 16 * legs.Length, rank = 0, hard = 0, bad = 0;
-            Span<int> born = stackalloc int[256], ends = stackalloc int[256];
-            Span<int> rhs = stackalloc int[256], row = stackalloc int[256];
+            Span<int> born = stackalloc int[MaxVars], ends = stackalloc int[MaxVars];
+            Span<int> rhs = stackalloc int[MaxVars], row = stackalloc int[MaxVars];
             born.Clear();
             var inv = InverseFor(p);
             // Eliminate both original errors first. Then include the bridge
@@ -169,21 +176,21 @@ internal static unsafe partial class RankGpu
                 else if (q < support.Length) id = w.Cells[q];
                 else id = w.Cells[support.Length + (q - support.Length + start) % (length - support.Length)];
                 int value = w.Rhs[id];
-                ulong packed = w.Rows[id];
+                UInt128 packed = w.Rows[id];
                 // Sparse windows have many singleton rows. A scalar pivot
                 // needs neither a dense row nor a search for its next entry.
                 if (packed != 0)
                 {
-                    int h = BitOperations.TrailingZeroCount(packed) >> 2;
+                    int h = (int)UInt128.TrailingZeroCount(packed) >> 2;
                     int scalar = 16 * h + ((id >> shifts[h]) & 15);
-                    if (packed >> (4 * h) < 16 && (born[scalar] == 0 || ends[scalar] == 256 * scalar))
+                    if (packed >> (4 * h) < 16 && (born[scalar] == 0 || ends[scalar] == MaxVars * scalar))
                     {
                         int v = value * inv[(int)(packed >> (4 * h))] % p;
                         if (born[scalar] == 0)
                         {
                             born[scalar] = ++rank;
                             w.Pivot[scalar] = (id << 8) | inv[(int)(packed >> (4 * h))];
-                            ends[scalar] = 256 * scalar;
+                            ends[scalar] = MaxVars * scalar;
                             rhs[scalar] = v;
                         }
                         else if (q < 0 && rhs[scalar] != v)
@@ -199,9 +206,9 @@ internal static unsafe partial class RankGpu
                 row[..vars].Clear();
                 while (packed != 0)
                 {
-                    int h = BitOperations.TrailingZeroCount(packed) >> 2;
+                    int h = (int)UInt128.TrailingZeroCount(packed) >> 2;
                     row[16 * h + ((id >> shifts[h]) & 15)] = (int)(packed >> (4 * h)) & 15;
-                    packed &= ~(15UL << (4 * h));
+                    packed &= ~((UInt128)15 << (4 * h));
                 }
                 int col = 0;
                 while (col < vars)
@@ -215,13 +222,13 @@ internal static unsafe partial class RankGpu
                         born[col] = ++rank;
                         w.Pivot[col] = (id << 8) | inv[d];
                         rhs[col] = value * inv[d] % p;
-                        int pos = col * 256;
+                        int pos = col * MaxVars;
                         for (int j = col + 1; j < vars; j++)
                         {
                             int skip = row[j..vars].IndexOfAnyExcept(0);
                             if (skip < 0) break;
                             j += skip;
-                            w.Columns[pos] = (byte)j;
+                            w.Columns[pos] = (ushort)j;
                             w.Values[pos++] = (byte)(row[j] * inv[d] % p);
                         }
                         ends[col] = pos;
@@ -229,7 +236,7 @@ internal static unsafe partial class RankGpu
                         break;
                     }
                     value = (value + (p - d) * rhs[col]) % p;
-                    for (int j = col * 256; j < ends[col]; j++)
+                    for (int j = col * MaxVars; j < ends[col]; j++)
                     {
                         int t = w.Columns[j];
                         row[t] = (row[t] + (p - d) * w.Values[j]) % p;
@@ -245,8 +252,8 @@ internal static unsafe partial class RankGpu
                 if (q < support.Length) bad = rank;
             }
 
-            Span<int> delta = stackalloc int[256];
-            Span<int> previous = stackalloc int[256];
+            Span<int> delta = stackalloc int[MaxVars];
+            Span<int> previous = stackalloc int[MaxVars];
             Span<int> errors = stackalloc int[SupportLimit];
             Span<int> winner = stackalloc int[SupportLimit];
             int best = SupportLimit + 1;
@@ -260,7 +267,7 @@ internal static unsafe partial class RankGpu
                 {
                     if (born[col] == 0 || born[col] > prefix) { delta[col] = 0; continue; }
                     int value = rhs[col];
-                    for (int j = col * 256; j < ends[col]; j++) value -= delta[w.Columns[j]] * w.Values[j];
+                    for (int j = col * MaxVars; j < ends[col]; j++) value -= delta[w.Columns[j]] * w.Values[j];
                     delta[col] = Mod(value, p);
                 }
                 if (prefix != rank && delta[..vars].SequenceEqual(previous[..vars])) continue;
@@ -269,12 +276,12 @@ internal static unsafe partial class RankGpu
                 for (int q = 0; q < length; q++)
                 {
                     int id = w.Cells[q], value = w.Rhs[id];
-                    ulong packed = w.Rows[id];
+                    UInt128 packed = w.Rows[id];
                     while (packed != 0)
                     {
-                        int h = BitOperations.TrailingZeroCount(packed) >> 2;
+                        int h = (int)UInt128.TrailingZeroCount(packed) >> 2;
                         value -= ((int)(packed >> (4 * h)) & 15) * delta[h * 16 + ((id >> shifts[h]) & 15)];
-                        packed &= ~(15UL << (4 * h));
+                        packed &= ~((UInt128)15 << (4 * h));
                     }
                     value = Mod(value, p);
                     if (value == 0) continue;

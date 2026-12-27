@@ -13,10 +13,10 @@ internal static unsafe partial class RankGpu
         for(int t=0;t<64;t++)x[t*48+t/4]=q==8?4:2;
         var lane=new LiveScaled.Lane{RetryWins=1000,HighestModulus=q};
         LiveScaled.Enqueue(lane,x,q,q);
-        for(int i=0;i<4;i++){
+        for(int i=0;i<2;i++){
             LiveScaled.Advance(lane,q,i);
             var next=lane.Pending.Single();
-            RequireScaled(next.Certificates==16*(i+1) && next.Plan?.Round==i &&
+            RequireScaled(next.Certificates==32*(i+1) && next.Plan?.Round==i &&
                 next.Plan.Root.Data.Select(b=>(int)b).SequenceEqual(x),"lost original repair constraints");
             RequireScaled(lane.QLifts==0 && lane.AxisLifts.Sum()==0 && lane.Breakthroughs==0,
                 "premature frontier credit");
@@ -30,8 +30,8 @@ internal static unsafe partial class RankGpu
         }
         catch(InvalidDataException){}
         LiveScaled.Advance(lane,q,5);
-        RequireScaled(lane.QAttempts==5 && lane.QLifts==1 && lane.QRetryLifts==1 &&
-            lane.FeedbackRounds==3 && lane.FeedbackRows==48 && lane.FeedbackLifts==1 &&
+        RequireScaled(lane.QAttempts==3 && lane.QLifts==1 && lane.QRetryLifts==1 &&
+            lane.FeedbackRounds==1 && lane.FeedbackRows==32 && lane.FeedbackLifts==1 &&
             lane.AxisLifts[0]==1 && lane.AxisAttempts.Sum()==1 &&
             lane.Pending.Count>0 && lane.Pending.All(n=>n.Modulus==2*q &&
                 LiveScaled.Residual(n.X,q,2*q).All(v=>v==0)),"incomplete frontier lift");

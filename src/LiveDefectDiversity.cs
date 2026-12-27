@@ -9,27 +9,51 @@ internal static unsafe partial class RankGpu
         // pass over finalists. Equal formulas necessarily have equal residuals.
         private static Entry[] Survivors(Population s, IEnumerable<Entry> finalists)
         {
-            var selected = new List<Entry>();
+            var distinct = new List<Entry>();
             foreach (var e in finalists.OrderBy(e => e.Errors).ThenBy(e => e.Total))
             {
-                var same = selected.FindIndex(x => x.Support.AsSpan().SequenceEqual(e.Support));
+                var same = distinct.FindIndex(x => x.Support.AsSpan().SequenceEqual(e.Support));
                 if (same < 0)
                 {
-                    selected.Add(e);
+                    distinct.Add(e);
                     continue;
                 }
-                var other = selected[same];
-                if (CanonicalProducts(e.Factors, s.P).AsSpan().SequenceEqual(CanonicalProducts(other.Factors, s.P)))
+                var other = distinct[same];
+                if (Key(e, s.P).AsSpan().SequenceEqual(Key(other, s.P)))
                     s.GaugeDuplicates++;
                 else s.RepeatedSupports++;
             }
-            // Preserve separate projection and exploration slots even when
-            // Hamming stagnates. A single representative per signed support.
+            var selected = new List<Entry>();
+            var traps = s.P == 7 && s.Rank == 47
+                ? distinct.Where(x => x.Trap).Select(x => Key(x, s.P)).ToArray() : [];
+            var retained = new List<byte[]>();
+            var changed = new HashSet<ulong>();
+            foreach (var candidate in distinct)
+            {
+                var e = candidate;
+                if (s.P == 7 && s.Rank == 47 && !e.Trap && e.Errors > 0)
+                {
+                    var key = Key(e, s.P);
+                    bool near = traps.Any(t => Neighbours(key, t));
+                    if (near != e.NearDeletion) e = e with { NearDeletion = near };
+                    // Limit similar children even if they change the signed support.
+                    // Within a small neighborhood, also quota the actual lost terms.
+                    ulong mask = traps.Length > 0 ? LostTerms(traps[0], key) : ulong.MaxValue;
+                    if (retained.Any(k => Neighbours(key, k)) ||
+                        System.Numerics.BitOperations.PopCount(mask) <= 16 && !changed.Add(mask))
+                    {
+                        s.ClusterSkips++;
+                        continue;
+                    }
+                    retained.Add(key);
+                }
+                selected.Add(e);
+            }
             if (selected.Count <= 24) return [.. selected];
             var priority = selected.Take(8)
                 .Concat(selected.Where(e => !e.Demoted).Take(4))
                 .Concat(Enumerable.Range(0, 3).SelectMany(a => selected.OrderBy(e => e.Defects[a]).Take(3)))
-                .Concat(selected.Where(e => !s.Archive.Contains(e)).TakeLast(3));
+                .Concat(selected.Where(e => !s.Archive.Any(x => ReferenceEquals(x.Factors, e.Factors))).Take(3));
             return priority.Concat(selected).Distinct().Take(24).OrderBy(e => e.Errors).ThenBy(e => e.Total).ToArray();
         }
 
@@ -40,7 +64,7 @@ internal static unsafe partial class RankGpu
             foreach (var e in s.Archive)
             {
                 if (e.Demoted) continue;
-                var key = CanonicalProducts(e.Factors, s.P);
+                var key = Key(e, s.P);
                 if (keys.Any(other => Neighbours(key, other))) continue;
                 keys.Add(key);
                 parents.Add(e);
@@ -48,19 +72,74 @@ internal static unsafe partial class RankGpu
             return [.. parents];
         }
 
-        // Merge the two sorted multisets, stopping once three terms differ.
-        private static bool Neighbours(byte[] a, byte[] b)
+        // Entry factors are immutable after admission and belong to one field.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Entry, byte[]> Keys = new();
+        private static byte[] Key(Entry e, int p) => Keys.GetValue(e, x => CanonicalProducts(x.Factors, p));
+
+        private static ulong LostTerms(byte[] a, byte[] b)
         {
-            int i = 0, j = 0, matched = 0;
-            while (i < a.Length && j < b.Length)
+            ulong mask = 0;
+            int j = 0;
+            for (int i = 0; i < a.Length; i += Width)
             {
-                int cmp = a.AsSpan(i, Width).SequenceCompareTo(b.AsSpan(j, Width));
-                if (cmp <= 0) i += Width;
-                if (cmp >= 0) j += Width;
-                if (cmp == 0) matched += Width;
-                if (Math.Max(i, j) - matched > 2 * Width) return false;
+                var term = a.AsSpan(i, Width);
+                while (j < b.Length && term.SequenceCompareTo(b.AsSpan(j, Width)) > 0) j += Width;
+                if (j < b.Length && term.SequenceEqual(b.AsSpan(j, Width))) j += Width;
+                else mask |= 1UL << (i / Width);
             }
-            return a.Length - matched <= 2 * Width;
+            return mask;
+        }
+
+        private static bool Neighbours(byte[] a, byte[] b) =>
+            System.Numerics.BitOperations.PopCount(LostTerms(a, b)) <= 3;
+
+        // A coarse exploration signal, never a certificate of inequivalence.
+        // Bits 0..46 identify changed products in sorted order relative to
+        // the best trap. Higher bits distinguish the residual ranks.
+        internal static ulong Neighborhood(Entry anchor, Entry candidate)
+        {
+            ulong value = LostTerms(Key(anchor, 7), Key(candidate, 7));
+            for (int a = 0; a < 3; a++)
+                value |= (ulong)candidate.ResidualRanks[a] << (47 + 5*a);
+            return value;
+        }
+
+        private static bool Independent(Population s, Entry child) => !child.Trap &&
+            !s.Archive.Any(t => t.Trap && System.Numerics.BitOperations.PopCount(
+                LostTerms(Key(t, s.P), Key(child, s.P))) < 7);
+
+        private static void ImproveStart(Population s, int k, Entry child)
+        {
+            if (child.Errors == 0 || child.Errors >= s.Starts[k].Errors || !Independent(s, child)) return;
+            s.Starts[k] = child;
+            s.IslandGains++;
+        }
+
+        internal void ReturnStart(int k, int[] x, int errors)
+        {
+            lock (gate)
+            {
+                var s = Pool(7, 47);
+                ImproveStart(s, k, Inspect(Pack(x), errors, [], 7));
+            }
+        }
+
+        internal void Protect(string name, int[] x, int errors, bool queue = true)
+        {
+            if (errors <= 0 || x.Length != 47 * Width || !HasProducts(x)) return;
+            lock (gate)
+            {
+                var s = Pool(7, 47);
+                var child = Inspect(Pack(x), errors, [], 7);
+                int k = Array.IndexOf(s.StartNames, name);
+                if (k >= 0) ImproveStart(s, k, child);
+                else if (errors <= 20 && Independent(s, child))
+                {
+                    s.StartNames = [.. s.StartNames, name];
+                    s.Starts = [.. s.Starts, child];
+                    if (queue) QueueWalkSeed(s, child);
+                }
+            }
         }
 
         // The shipped prime.py and symmetry.py controls use the trace convention.
@@ -70,10 +149,15 @@ internal static unsafe partial class RankGpu
             lock (gate)
             {
                 var s = Pool(7, 47);
-                if (s.Starts.Length != 0) return;
+                if (s.StartNames.Length == 0) s.StartNames = ["allgpu", "sparse", "groups/D4", "groups/S3xC2"];
+                if (s.Starts.Length != 0)
+                {
+                    if (s.StartNames.Length != s.Starts.Length) throw new InvalidDataException("Field start labels");
+                    return;
+                }
                 using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-field-controls.zip");
                 List<Entry> entries = [];
-                foreach (string name in new[] { "allgpu", "sparse", "groups/D4", "groups/S3xC2" })
+                foreach (string name in s.StartNames)
                 {
                     using var file = zip.GetEntry(name + "/p7.json")!.Open();
                     using var doc = JsonDocument.Parse(file);

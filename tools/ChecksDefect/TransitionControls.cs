@@ -166,7 +166,7 @@ internal static unsafe partial class RankGpu
                         trial.Edge.From == Classify(s.Archive[trial.Source]), "bad directed transition");
                     generated++;
                 }
-                else Evolve(s, parents, [], dst, i + 20, rng);
+                else Evolve(s, parents, [], dst, i + 20, rng, ref buffer.Islands[i]);
                 buffer.Hashes[i] = FactorComparer.Hash(dst);
             }
             d.ScoreCpu(s, count, false);

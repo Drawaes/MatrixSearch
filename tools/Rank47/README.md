@@ -185,11 +185,11 @@ Extract [Matrix-rank47-field-run.zip](../../proofs/Matrix-rank47-field-run.zip) 
 
 Here J is the full 4,096 × 2,256 derivative over F₇ and r is target minus current tensor. For each parent the replay verifies a left-null vector against all columns and a nonzero pairing with r. Changing at most one leg per term makes the tensor increment exactly linear, even if different terms use different legs. No such single step can solve either parent. Coupled edits and sequences through other parents remain open.
 
-The [new repair](../../src/LiveDefectNonlinear.cs) changes two or three legs on a term, clears a selected linear obstruction over F₇ and tries a linear correction on 16 other terms. The planted test recovers a damaged 64-product identity. On the two archived parents, 48 of 96 trial edits cleared the selected equation. Neither parent yielded an identity. The worker retains one finalist per signed residual support and gives structurally different parents extra mutation opportunities. A thin residual still qualifies for window repair. It no longer earns the best coupled-error reward.
+The initial [repair](../../src/LiveDefectNonlinear.cs) in revision `396ac8fa` changed two or three legs on a term, cleared a selected linear obstruction over F₇ and tried a linear correction on 16 other terms. The planted test recovers a damaged 64-product identity. On the two archived parents, 48 of 96 trial edits cleared the selected equation. Neither parent yielded an identity. The worker retains one finalist per signed residual support and gives structurally different parents extra mutation opportunities. A thin residual still qualifies for window repair. It no longer earns the best coupled-error reward.
 
 A four-batch replay on an in-memory copy of the last checkpoint exercised all four independent F₇ seeds. It generated 2,044 mutations from those starts, ran 32 repair windows including four on the imported formulas and left 24 distinct finalists. The [scaled replay](../../src/LiveScaledRevisit.cs) tried 16 reopenings each at q = 4 and q = 8. Neither kernel sampling nor the targeted fibre solver cleared a complete saved bundle in those trials. The planted fibre and nonlinear controls pass. Clearing individual obstructions remains a weaker test than a successful lift.
 
-The [live schedule](../../docs/rank-search.md) starts walks and defects at 35% and 27% of charged time, with polishing and variable projection at 12% each. These are starting allocations. All ten saved numerical leaders fit a heuristic based on the 33 + 9 + 5 weight pattern. Alternate donors and random starts now receive a quarter of the constrained and variable-projection samples. The classifier does not establish uniqueness.
+The one-hour [schedule](../../docs/rank-search.md) started walks and defects at 35% and 27% of charged time, with polishing and variable projection at 12% each. These are starting allocations. All ten saved numerical leaders fit a heuristic based on the 33 + 9 + 5 weight pattern. Alternate donors and random starts now receive a quarter of the constrained and variable-projection samples. The classifier does not establish uniqueness.
 
 F₇ completions already included fresh neighbors in the previous code. The new cap of one completion visit per four prevents offers from taking every rank-48 batch. Matched triplets compare 64, 128 and 256 steps between wide probes. Small replay controls verified the same launch randomness across checkpoint reloads. None of the isolated cadence controls reached rank 47. The short controls cannot establish that the new schedule improves the long-run discovery rate.
 
@@ -235,6 +235,46 @@ The scheduler selected 256 steps. This supplied 69% more sampled parents per ker
 - The largest relative improvement at rank 47 was 0.7763% at norm cap 1,024, from 0.374150% to 0.371245% error. The leader came from the Lab trial at 4,096. The 4,096 cap stayed at 0.08988588%. All 32 final leaders checked across both ranks had 4,096 nonzero residual entries in exact dyadic arithmetic.
 
 Extract [Matrix-rank47-diverse-run.zip](../../proofs/Matrix-rank47-diverse-run.zip) and run `python -B verify.py --snapshots` with Python 3.10 or newer. The standalone replay checks the ten rank-47 caps before and after, 76 obstruction witnesses and all four saved F₇ pools. It takes several minutes. Run `python -B overlap.py` in the same directory to check the shared 46 products within each snapshot. The local continuation state is in `results/live-20261227-diverse-1h`. Preserve its checkpoint and both SQLite databases together.
+
+## Repair bounds and the next search
+
+**The one-error F₇ leader needs at least ten product replacements.** Its residual is exactly the unit at (0,2,8). To change nine products, the nine old products plus this missing unit would have to admit a decomposition with at most nine terms. All 48 paired products are independent on each flattening. Among the 1,362,649,145 groups of nine, ordinary flattenings exclude all but 7,409,327. Projected skew matrices exclude the rest. A smaller repair could leave some selected terms unchanged. This is a local replacement bound for the archived formula. It gives no global lower bound on ordinary rank.
+
+The same leader, after rescaling and sorting products, appears in the four snapshots. The two-error entries with ranks (2,2,2) all replace its product 25 in zero-based final file order. They consequently need at least nine further product changes. A CPU sample using the original selector drew 1,024 initial 16-product groups for each of the eight final entries. Projected tests ruled out 8,105 draws. The other 87 represented 64 different fixed complements. Removing terms independent of the remaining terms on two legs reduced these to four smaller tensors, all of full displayed rank. This excludes direct closure of all 8,192 draws with the other 31 products fixed. It leaves other groups and sequences of moves open.
+
+Extract [Matrix-rank47-repair-cuts.zip](../../proofs/Matrix-rank47-repair-cuts.zip), copy [Matrix-rank47-diverse-run.zip](../../proofs/Matrix-rank47-diverse-run.zip) into the extracted directory and follow `F7-analysis.md`. The .NET 10 and Python checks reproduce both results on CPU. The live [screen](../../src/LiveDefectCuts.cs) independently rejects all 64 of the difficult groups. It caches exclusions for the specific parent and group. Unscreened attempts remain available for exploring uphill paths.
+
+### What changed after the one-hour run
+
+- F₇ walk probes now use 256 steps. The comparison above uses 13 complete triplets, excluding unmatched batches. The former F₇ rank-49 turn draws fresh rank-48 starts. The previous 256-step result concerns sampled throughput only.
+- The archive formerly reserved its last three fresh places by taking the end of an ascending list, favoring high-error proposals. It now favors the lowest fresh errors. Non-trap neighbors sharing at least 44 products compete for one position. Proximity to a trap also removes coupled-error credit. Separate recoding donors preserve all four projection minima. Replay reduced the final pool from 24 entries to 16, retaining only one of the eight (2,2,2) siblings and demoting it.
+- The modular worker already forwarded current points to the general queue. The [new handoff](../../src/RankLiveResearch.cs) also protects the best orbit starts and keeps improving descendants from mutations, coupled windows, SAT and CUDA. The four [original orbit controls](Corrections/orbit-starts.json) are available on a clean checkout.
+- Rank-47 F₇ windows rotate independently through 16, 20, 24 and 32 products. The [nonlinear worker](../../src/LiveDefectNonlinear.cs) solves projected systems on three or four products with 4, 8, 16 and 32 left-null rows. The selector prepares the next sketch and reuses it while the parent survives. A planted two-leg repair and the mixed-mode controls at all four widths pass.
+- The scaled solver already handled multiple witnesses. It now retains up to 32 per obstruction and combines compatible changes from all three modes. The planted joint correction replays exactly modulo 16. The saved deeper branches at q = 4 and q = 8 still gave no full clearance in 16 additional trials per scale.
+- The [scheduler](../../docs/rank-search.md) starts at 30% walks, 30% defect repair, 25% independent prime starts, 10% continuous methods and 5% scaled lifting. The previous 584-second gap between defect wall time and kernel time includes upload, preparation, waits and selection. It cannot be attributed to Jacobian elimination alone. The new schedule limits the charge for defect overhead and keeps the full elapsed time visible. Sorted cyclic traces replace the product-weight intervals in the Lab heuristic. On resume this removed nine of the ten alternate donors. Neither a trace match nor a norm–error product establishes equivalence.
+
+### Isolated verification results
+
+| F₇ orbit | Original errors | After linked basis changes |
+| --- | ---: | ---: |
+| Split | 12 | 3 |
+| Skew | 16 | 4 |
+| Cycle | 17 | 17 |
+| SkewS3 | 18 | 18 |
+
+The first SAT control reduced Split from 12 errors to 8. A single linked shear reproduces those factors exactly. Repeating greedy shears takes the original to 3 errors with residual ranks (2,3,3). The Jacobian has rank 2,072 and appending the residual raises it to 2,073 before and after compression. The smaller support helps target repairs. It gives no new rank identity. A further 300 ms SAT control on the compressed input returned 3 errors.
+
+The [independent CUDA control](../../tools/ChecksDefect/DiversityControls.cs) exercised 34 trajectories through six mode solves each, including one perturbation per trajectory. The first solve used 512 restarts per fibre and the next five used 32 each. All 204 combined scores passed full CPU replay. The best rank-47 error counts outside the imported orbit controls were 32 over F₇, 33 over F₁₁ and 35 over F₁₃. The four orbit minima stayed unchanged. On an in-memory copy of the one-hour checkpoint, four 8,192-proposal F₇ batches improved the original independent starts from (48,53,416,164) to (40,53,413,160). The new code has yet to undergo a timed campaign. These controls give no estimate of long-run discovery rates.
+
+Run `build.cmd` and the following commands from the repository root. The last command uses the local live checkpoint in memory. It leaves the production databases closed.
+
+```powershell
+dotnet build -c Release tools/ChecksDefect
+Copy-Item bin/Release/net10.0/matrix_discovery.dll,bin/Release/net10.0/matrix_field.dll tmp/R9Defect/checks/bin/Release/net10.0/
+dotnet run -c Release --no-build --project tools/ChecksDefect -- --field
+dotnet run -c Release --no-build --project tools/ChecksDefect -- --prime
+dotnet run -c Release --no-build --project tools/ChecksDefect -- --resume-field results/live-20261227-diverse-1h/checkpoint.json
+```
 
 ## Research workflow
 

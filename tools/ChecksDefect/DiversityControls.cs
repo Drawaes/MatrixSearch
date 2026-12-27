@@ -1,0 +1,84 @@
+using System.IO.Compression;
+using System.Text.Json;
+
+internal static unsafe partial class RankGpu
+{
+    private sealed partial class LiveDefect
+    {
+        private static void RecentControls()
+        {
+            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-diverse-run.zip");
+            using var file = zip.GetEntry("f7.json")!.Open();
+            using var doc = JsonDocument.Parse(file);
+            using var state = new LiveState();
+            state.Defect.ImportStarts();
+            state.InitializePrimes();
+            state.ImportOrbits();
+            state.ImportOrbits();
+            var imported = state.Defect.Pool(7, 47);
+            Require(imported.Starts.Length == 8 && imported.Starts[4].Errors == 3 &&
+                imported.Starts[5].Errors == 4 && imported.Starts[4].ResidualRanks is [2, 3, 3], "orbit import");
+            var split = Cached(imported.Starts[4]).Value;
+            Require(split.Rank == 2072 && split.Rows.Length == 32 &&
+                Pairing(imported.Starts[4].Support, split.Rows[0], 7) != 0, "compressed Jacobian");
+            var pool = new Population(7, 47);
+            var entries = doc.RootElement.GetProperty("pool").EnumerateArray().Select(row =>
+                Inspect(row.GetProperty("Factors").GetBytesFromBase64(), row.GetProperty("Errors").GetInt32(), [1, 1, 1], 7)).ToArray();
+            pool.Archive = Survivors(pool, entries);
+            Require(pool.Archive.Count(e => e.ResidualRanks is [2, 2, 2]) == 1 &&
+                pool.Archive.All(e => e.Errors > 2 || e.Demoted), "one-product neighbors awarded");
+            var leader = pool.Archive[0];
+            var parent = entries.First(e => e.ResidualRanks is [2, 2, 2]);
+            var sketch = Cached(parent).Value;
+            Require(sketch.Rows.Length == 32 && sketch.Rank == 2129, "sketch rank");
+            foreach (var w in sketch.Rows)
+                for (int t = 0; t < parent.Factors.Length; t += Width)
+                    for (int a = 0; a < 3; a++)
+                        for (int i = 0; i < 16; i++)
+                        {
+                            int v = 0;
+                            for (int j = 0; j < 16; j++)
+                                for (int k = 0; k < 16; k++)
+                                    v += parent.Factors[t + 16 * ((a + 1) % 3) + j] * parent.Factors[t + 16 * ((a + 2) % 3) + k] * w[Index47(a, i, 16 * j + k)];
+                            Require(v % 7 == 0, "sketch contraction");
+                        }
+            Nonlinear(pool, parent, new Random(77));
+            Require(pool.SketchHits == 1 && pool.BundleTrials.All(n => n > 0), "bundle rotation");
+            using var proof = ZipFile.OpenRead("proofs/Matrix-rank47-repair-cuts.zip");
+            using var groups = new StreamReader(proof.GetEntry("groups.csv")!.Open());
+            groups.ReadLine();
+            int rejected = 0;
+            while (groups.ReadLine() is string row)
+            {
+                ulong mask = row.Split(',').Skip(1).Aggregate(0UL, (m, i) => m | (1UL << int.Parse(i)));
+                if (!Screen(leader, 7, mask, out _)) continue;
+                Require(Screen(leader, 7, mask, out bool cached) && cached, "cut cache");
+                rejected++;
+            }
+            Console.WriteLine($"One-hour archive 24 to {pool.Archive.Length}, cuts {rejected}/64, sketch clears {string.Join(',', pool.BundleClears)}");
+            Require(rejected == 64, "no structural cuts");
+        }
+
+        internal static void PrimeControls()
+        {
+            using var state = new LiveState();
+            state.Defect.ImportStarts();
+            state.InitializePrimes();
+            Require(state.PrimeLanes.Count == 30, "prime controls");
+            state.ImportOrbits();
+            foreach (int rank in new[] { 47, 46 })
+                for (int i = 0; i < (rank == 47 ? 19 : 15) * 6; i++)
+                {
+                    var step = state.PrimeStep(rank, 471 + i, i < (rank == 47 ? 19 : 15) ? 512 : 32);
+                    Require(step.Ms > 0, "missing prime timer");
+                }
+            foreach (var lane in state.PrimeLanes)
+                Require(lane.Visits == 6 && lane.Restarts == 1 && lane.Errors == FieldResidual(lane.Best, lane.P).Count(v => v != 0), "prime replay");
+            foreach (var lane in state.PrimeLanes.Where(l => l.Rank == 47))
+                Console.WriteLine($"F{lane.P} {lane.Origin} errors {lane.Errors}");
+            using var restored = state.Freeze();
+            Require(restored.PrimeLanes.Count == 34 && restored.PrimeLanes.All(l => l.Visits == 6), "prime checkpoint");
+            Console.WriteLine($"34 prime lanes, {state.PrimeLanes.Sum(l => l.Gains)} gains, {state.PrimeLanes.Sum(l => l.KernelMs):F2} ms CUDA");
+        }
+    }
+}

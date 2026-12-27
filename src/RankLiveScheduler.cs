@@ -23,20 +23,21 @@ internal static unsafe partial class RankGpu
 
     private sealed partial class LiveState
     {
-        private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex","scaled"];
+        private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex","scaled","prime"];
         public LiveScaled Scaled {get;set;}=new();
-        // Keep a second donor at each cap outside the known Lab weight
+        // Keep a second donor at each cap outside the known Lab trace
         // profile. This is a scheduling heuristic, never a rejection test.
         public Candidate?[] Alternate {get;set;}=new Candidate?[Caps.Length];
+        public bool ClusterBaseline {get;set;}
         public bool CoupledBaseline {get;set;}
         public long LabRecords {get;set;}
         public long AlternateRecords {get;set;}
         public LiveAllocation Allocation {get;set;}=new();
         private static readonly int[] Caps=[..NormLimits,4096];
         public int? ScheduleRound {get;set;}
-        public double[] Device {get;set;}=new double[14];
-        public double[] Wall {get;set;}=new double[7];
-        public long[] Batches {get;set;}=new long[14];
+        public double[] Device {get;set;}=new double[16];
+        public double[] Wall {get;set;}=new double[8];
+        public long[] Batches {get;set;}=new long[16];
         public long[] Repairs {get;set=>field=UpgradeRepairs(value);}=new long[4];
         public int[] RepairBest {get;set=>field=value.Length==3?[..value,4097]:value;}=[4097,4097,4097,4097];
         public long RepairRequests {get;set;}
@@ -54,6 +55,7 @@ internal static unsafe partial class RankGpu
         private double Spent(int i)=>Device[2*i]+Device[2*i+1];
         private object ScheduleSummary()=>new{
             ScheduleRound,LabRecords,AlternateRecords,
+            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Restarts,l.OrbitErrors,l.BasisErrors,l.Errors,l.KernelMs}),
             alternateErrors=Alternate.Select(c=>c==null?(double?)null:Math.Sqrt(c.Loss)/8),
             scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
             engines=Engines.Select((name,i)=>new{
@@ -66,6 +68,22 @@ internal static unsafe partial class RankGpu
                 norm=c==null?(double?)null:NormRatio(c.Factors)})
         };
 
+        internal void UpgradeScheduler()
+        {
+            int n=Wall.Length;
+            if(n is <5 or >8 || Device.Length!=2*n || Batches.Length!=2*n || Allocation.Targets.Length!=(n==7?8:n))
+                throw new InvalidDataException("Inconsistent live allocation dimensions");
+            if(n<8){
+                Device=[..Device,..new double[16-2*n]];
+                Batches=[..Batches,..new long[16-2*n]];
+                Wall=[..Wall,..new double[8-n]];
+                if(n<7)Allocation=new();
+            }
+            InitializePrimes();
+            for(int i=0;i<Alternate.Length;i++)
+                if(Alternate[i] is {} c && LabProfile(c,NormRatio(c.Factors)))Alternate[i]=null;
+        }
+
         private void InitializeSchedule(Candidate[][] population,int round){
             if(Border.Length==2 && BorderTrials.Length==2){
                 Border=[..Border,null,null,null,null];
@@ -74,16 +92,9 @@ internal static unsafe partial class RankGpu
             Walk.InitializeGraph();
             Walk.Graph.Open(directory);
             Walk.Graph.Import(directory);
-            int n=Wall.Length;
-            if(n is <5 or >7 || Device.Length!=2*n || Batches.Length!=2*n || Allocation.Targets.Length!=n)
-                throw new InvalidDataException("Inconsistent live allocation dimensions");
-            if(n<7){
-                Device=[..Device,..new double[14-2*n]];
-                Batches=[..Batches,..new long[14-2*n]];
-                Wall=[..Wall,..new double[7-n]];
-                Allocation=new();
-            }
-            if(!CoupledBaseline){
+            UpgradeScheduler();
+            if(!CoupledBaseline || !ClusterBaseline){
+                ClusterBaseline=true;
                 // The older minimum included split deletion residuals.
                 Array.Fill(Allocation.Nontrivial,4097);
                 foreach(var pool in Defect.Pools)Allocation.Measure(pool);
@@ -107,14 +118,36 @@ internal static unsafe partial class RankGpu
             for(int slot=0;slot<2;slot++)Remember(slot,population[slot]);
         }
 
+        // Each tr(A B C) is unchanged by the three linked changes of
+        // matrix bases and factor rescalings. Sort away product order.
+        internal static double[] TraceProfile(double[] f)
+        {
+            var traces=new double[f.Length/Width];
+            for(int t=0;t<f.Length;t+=Width)
+            for(int i=0;i<4;i++)
+            for(int j=0;j<4;j++)
+            for(int k=0;k<4;k++)
+                traces[t/Width]+=f[t+4*i+j]*f[t+16+4*j+k]*f[t+32+4*k+i];
+            Array.Sort(traces);
+            return traces;
+        }
+
+        private static readonly Lazy<double[]> LabTraces=new(()=>
+        {
+            using var doc=System.Text.Json.JsonDocument.Parse(File.ReadAllBytes("tools/Rank47/Lab/curve/trial-4096.json"));
+            return TraceProfile(doc.RootElement.GetProperty("corrected").EnumerateArray().Select(v=>v.GetDouble()).ToArray());
+        });
+
         internal static bool LabProfile(Candidate c,double norm)
         {
-            if(c.Rank!=47 || norm<50 || norm*Math.Sqrt(c.Loss)/8<3.5)return false;
-            Span<double> weights=stackalloc double[47];
-            for(int i=0;i<47;i++)weights[i]=LiveFamily.Weight(c.Factors,i*Width);
-            weights.Sort();
-            return weights[0]>=1.8 && weights[2]<=2.3 && weights[3]>=2.7 && weights[4]<=3.1 &&
-                weights[5]>1.5*weights[4] && weights[14]>1.2*weights[13];
+            // Allow finite-norm improvements below the observed curve.
+            // Norm times error alone would also demote unrelated families.
+            if(c.Rank!=47 || norm<50 || norm*Math.Sqrt(c.Loss)/8<3)return false;
+            var reference=LabTraces.Value;
+            var profile=TraceProfile(c.Factors);
+            double distance=0;
+            for(int i=0;i<47;i++)distance+=Math.Pow(profile[i]-reference[i],2);
+            return distance<=47*.11*.11;
         }
 
         private double Remember(int slot,IEnumerable<Candidate> fresh,int engine=-1){
@@ -238,7 +271,7 @@ internal static unsafe partial class RankGpu
                 case 1:{
                     long step=Projections[slot]++;
                     int p=Prime(step);
-                    if(Batches[index]%12==0)StartModular(slot,seed);
+                    if(Batches[index]%6==0)StartModular(slot,seed);
                     double before=Defect.KernelMs;
                     int[]? x;
                     // The consumed buffer stays immutable while the producer
@@ -258,6 +291,10 @@ internal static unsafe partial class RankGpu
                     break;
                 case 3:
                     ms=OrbitStep(slot,round,seed,fresh,out reward);
+                    break;
+                case 7:
+                    StartModular(slot,seed);
+                    (hit,ms,reward)=PrimeStep(rank,seed);
                     break;
                 case 6:
                     (ms,hit,reward)=Scaled.Step(slot,Batches[index],seed);

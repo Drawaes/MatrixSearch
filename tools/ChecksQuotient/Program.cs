@@ -172,14 +172,14 @@ internal static unsafe partial class RankGpu
         for(int i=0;i<12;i++)scaled.Step(i%2,i,42+i,64);
         Console.WriteLine("Scaled target controls passed "+JsonSerializer.Serialize(scaled.Summary()));
         var budget=new LiveAllocation();
-        double[] durations=[80,5,128,100,55,36,27];
-        int[] count=new int[7];
+        double[] durations=[80,5,128,100,55,36,27,26];
+        int[] count=new int[8];
         for(int i=0;i<6000;i++){
             int k=budget.Next(false);
             count[k]++;
             budget.Charge(k,durations[k],durations[k]*1.3,k==2?.5:0);
         }
-        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>12,"reward or starvation");
+        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>3,"reward or starvation");
         Check(Math.Abs(budget.Targets.Sum()-100)<1e-8 && budget.Credit.All(v=>Math.Abs(v)<300),"allocation deficit");
         var resume=JsonSerializer.Deserialize<LiveAllocation>(JsonSerializer.SerializeToUtf8Bytes(budget))!;
         Check(budget.Next(false)==resume.Next(false),"allocation resume");

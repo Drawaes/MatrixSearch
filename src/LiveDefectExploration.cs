@@ -30,11 +30,14 @@ internal static unsafe partial class RankGpu
             private readonly Choice?[] choices;
             private readonly Entry[] windowParents;
             private readonly Entry? independent;
+            private readonly int island = -1;
+            internal int Island(int i) => island >= 0 && Slot(i) == windowStart &&
+                choices[windowStart] != null ? island : -1;
             private readonly int windowStart;
             private readonly bool[] windows;
             private readonly WindowStats[] repairs;
             private readonly PartialWindow? partial;
-            private readonly long step;
+            private readonly long step, islandVisit;
 
             private Exploration(Population s, int start, int count)
             {
@@ -44,7 +47,12 @@ internal static unsafe partial class RankGpu
                 this.start = start;
                 windowParents = prime is 3 or 5 or 7 && s.Rank == 47
                     ? s.Archive.Where(e => e.Errors is >= 2 and <= 6 && !e.Trap).ToArray() : [];
-                if (s.Starts.Length > 0) independent = s.Starts[step % s.Starts.Length];
+                if (s.Starts.Length > 0)
+                {
+                    island = (int)(step % s.Starts.Length);
+                    independent = s.Starts[island];
+                    islandVisit = step / s.Starts.Length;
+                }
                 int available = Math.Max(0, count - start);
                 windowStart = PairLimit + 3 * ((available + Group - 1) / Group) + 2;
                 int slots = (available + 1023) / 1024;
@@ -75,7 +83,7 @@ internal static unsafe partial class RankGpu
             }
 
             internal static Exploration? Create(Population s, int offset, int count) =>
-                s.Scouts.Length == 0 && s.Complements.Length == 0 && !s.Archive.Any(e => e.Errors is > 0 and <= SupportLimit)
+                s.Starts.Length == 0 && s.Scouts.Length == 0 && s.Complements.Length == 0 && !s.Archive.Any(e => e.Errors is > 0 and <= SupportLimit)
                     ? null : new(s, offset + 14, count);
 
             // Slots 14..19 replay stored pairs once. Slots 20..22 of each
@@ -105,7 +113,15 @@ internal static unsafe partial class RankGpu
                     var parent = external ? independent! : resume ? partial!.State : windowParents[rng.Next(windowParents.Length)];
                     int[] locked = resume ? partial!.Locked : [];
                     windows[k] = true;
-                    if (!RepairWindow(parent, prime, dst, rng, out var residual, out repairs[k], locked)) return false;
+                    // One quarter of the small-error windows explicitly allow uphill moves.
+                    // Decouple the per-island cadence from the number of
+                    // starts, which may itself be a multiple of four.
+                    long turn = external ? islandVisit + island : step + k;
+                    int width = prime == 7 ? Widths[(int)(turn & 3)] : WindowSize;
+                    long phase = external ? islandVisit / 4 + island : step / 4 + k;
+                    bool direct = prime == 7 && !resume && parent.Errors <= 20 && (phase & 3) != 0;
+                    if (!RepairWindow(parent, prime, dst, rng, out var residual, out repairs[k], locked,
+                        width: width, direct: direct)) return false;
                     if (resume && residual.Length >= parent.Errors) return false;
                     choices[slot] = new(Route.Window, parent, 0, residual, 2) { Locked = repairs[k].Locked! };
                     return true;
@@ -234,6 +250,14 @@ internal static unsafe partial class RankGpu
                 if (now - s.Partial?.Born >= Lifetime) s.Partial = null;
                 foreach (var repair in repairs)
                 {
+                    if (repair.Width > 0)
+                    {
+                        int i = Array.IndexOf(Widths,repair.Width);
+                        s.WidthTrials[i]++;
+                        if (repair.Rejected) s.WidthRejected[i]++;
+                        if (repair.Cached) s.CachedCuts++;
+                        if (repair.Escape) s.EscapeWindows++;
+                    }
                     if (repair.Bridged) s.WindowBridges++;
                     if (repair.Resumed) s.WindowResumes++;
                     s.WindowPasses += repair.Passes;

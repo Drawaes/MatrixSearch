@@ -6,8 +6,8 @@ internal static unsafe partial class RankGpu
         // three counters to the event buffer without changing old callers.
         private const int BandFlag = 1, DelayFlag = 2, ProfileFlag = 4, ProfileWords = 3;
 
-        // Compare complete triplets of fresh F7 starts. Count each distinct
-        // endpoint once per batch even if another arm observed it first.
+        // Preserve historical matched-triplet telemetry separately from
+        // the additional fresh route on the fixed production cadence.
         private static readonly int[] Periods = [64, 128, 256];
         public sealed class ProbeStats
         {
@@ -21,14 +21,8 @@ internal static unsafe partial class RankGpu
         public long MatchedBatches { get; set; }
         public int MatchSeed { get; set; }
         public Dictionary<int, ProbeStats> ProbeRates { get; set; } = Periods.ToDictionary(p => p, _ => new ProbeStats());
-        public int PreferredPeriod { get; set; } = 128;
-
-        private void ChooseProbe()
-        {
-            if (MatchedBatches < 9 || MatchedBatches % 3 != 0) return;
-            PreferredPeriod = Periods.OrderByDescending(p => ProbeRates[p].EndpointRate)
-                .ThenByDescending(p => ProbeRates[p].ParentRate).ThenByDescending(p => p == 128).First();
-        }
+        public int PreferredPeriod { get; set; } = 256;
+        public ProbeStats FreshProbe { get; set; } = new();
 
         public sealed class RankStats
         {

@@ -37,9 +37,11 @@ internal static unsafe partial class RankGpu
                 errors.Support.CopyTo(spill, 0);
                 Require(Tighten(trial, spill, 1, [], p) == 0 && trial.SequenceEqual(reference),
                     "last-fibre tightening");
+                foreach(int width in Widths)
                 for (int axis = 0; axis < 3; axis++)
                 {
-                    int[] legs = Enumerable.Range(0, WindowSize).Select(h => h * Width + 16 * axis).ToArray();
+                    var windowRandom = width==16 ? rng : new Random(73*width+axis);
+                    int[] legs = Enumerable.Range(0, width).Select(h => h * Width + 16 * axis).ToArray();
                     var damaged = (byte[])reference.Clone();
                     foreach (int leg in legs)
                     {
@@ -47,16 +49,17 @@ internal static unsafe partial class RankGpu
                         damaged[leg + (start + 1) % 16] = 1;
                         damaged[leg + (start + 2) % 16] = (byte)(p - 1);
                     }
-                    var parent = Inspect(damaged, 2 * WindowSize, [], p);
-                    Require(SolveWindow(damaged, parent.Support, parent.Support.AsSpan(0, 2), legs, p, output, rng,
+                    var parent = Inspect(damaged, 2 * width, [], p);
+                    Require(!Screen(parent,p,(1UL<<width)-1,out _), "cut discarded planted repair");
+                    Require(SolveWindow(damaged, parent.Support, parent.Support.AsSpan(0, 2), legs, p, output, windowRandom,
                         out var rest) && rest.Length == 0 && output.SequenceEqual(reference), "full window planted repair");
                     Require(FieldResidual(Expand(output), p).All(x => x == 0), "planted window identity");
                     // No selected product sees (15,15,15) in the fixed legs.
                     int[] inconsistent = [.. parent.Support, (4095 << 8) | 1];
-                    Require(SolveWindow(damaged, inconsistent, parent.Support.AsSpan(0, 2), legs, p, output, rng,
+                    Require(SolveWindow(damaged, inconsistent, parent.Support.AsSpan(0, 2), legs, p, output, windowRandom,
                         out rest) && rest.Length == 1 && rest[0] == inconsistent[^1], "window falsely closed");
                     Require(!SolveWindow(damaged, inconsistent, inconsistent.AsSpan(inconsistent.Length - 2),
-                        legs, p, output, rng, out _), "invisible mandatory row accepted");
+                        legs, p, output, windowRandom, out _), "invisible mandatory row accepted");
                 }
                 // A redundant product can be removed by the exact solve.
                 // The submitted identity must still have all requested slots.
@@ -120,14 +123,14 @@ internal static unsafe partial class RankGpu
             for (int k = 0; k < w.Conflicts; k++)
             {
                 int value = 0;
-                foreach (int item in w.Witness.AsSpan(257 * k, w.Sizes[k]))
+                foreach (int item in w.Witness.AsSpan((MaxVars+1) * k, w.Sizes[k]))
                     value += (item & 255) * w.Rhs[item >> 8];
                 Require(value % p != 0, "consistent witness");
                 foreach (int leg in legs)
                 for (int x = 0; x < 16; x++)
                 {
                     int sum = 0, axis = leg % Width / 16;
-                    foreach (int item in w.Witness.AsSpan(257 * k, w.Sizes[k]))
+                    foreach (int item in w.Witness.AsSpan((MaxVars+1) * k, w.Sizes[k]))
                     {
                         int id = item >> 8, v = item & 255;
                         for (int a = 0; a < 3; a++)

@@ -1,5 +1,5 @@
 // Independent restarts of a finite-field linear mode subproblem. A block
-// owns one RHS. The Python caller checks the full tensor and rank conditions.
+// owns one RHS. Each caller checks the full tensor and rank conditions.
 #include <cuda_runtime.h>
 #include <cstdint>
 
@@ -145,14 +145,19 @@ __global__ void votes(const int *offset,const int *terms,const byte *rhs,
 
 struct Workspace {
     byte *mem=nullptr;
-    ~Workspace(){if(mem)cudaFree(mem);}
+    cudaEvent_t start=nullptr, stop=nullptr;
+    ~Workspace(){
+        if(start)cudaEventDestroy(start);
+        if(stop)cudaEventDestroy(stop);
+        if(mem)cudaFree(mem);
+    }
 };
 }
 
 #define TRY(x) do {auto rc=(x); if(rc!=cudaSuccess)return int(rc);} while(0)
 
-extern "C" __declspec(dllexport) int field_modes(int prime,int rows,int cols,int sides,int trials,
-        int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores){
+extern "C" __declspec(dllexport) int field_modes_timed(int prime,int rows,int cols,int sides,int trials,
+        int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores,float *ms){
     if(rows<1 || rows>4096 || cols<1 || cols>256 || sides<1 || sides>16 ||
        trials<1 || trials>131072 || passes<1 || passes>16 || !offset || !terms || !rhs ||
        !delta || !scores || offset[0]!=0 || (prime!=7 && prime!=11 && prime!=13))return -1;
@@ -177,6 +182,11 @@ extern "C" __declspec(dllexport) int field_modes(int prime,int rows,int cols,int
     TRY(cudaMemcpy(off,offset,(cols+1)*sizeof(int),cudaMemcpyHostToDevice));
     TRY(cudaMemcpy(nz,terms,offset[cols]*sizeof(int),cudaMemcpyHostToDevice));
     TRY(cudaMemcpy(b,rhs,rows*sides,cudaMemcpyHostToDevice));
+    if(ms){
+        TRY(cudaEventCreate(&w.start));
+        TRY(cudaEventCreate(&w.stop));
+        TRY(cudaEventRecord(w.start));
+    }
     // Bound each invocation on a display device.
     for(int i=0;i<blocks;i+=8192){
         int n=blocks-i<8192?blocks-i:8192;
@@ -185,7 +195,18 @@ extern "C" __declspec(dllexport) int field_modes(int prime,int rows,int cols,int
         #undef RUN
         TRY(cudaGetLastError());
     }
+    if(ms){
+        TRY(cudaEventRecord(w.stop));
+        TRY(cudaEventSynchronize(w.stop));
+        TRY(cudaEventElapsedTime(ms,w.start,w.stop));
+    }
     TRY(cudaMemcpy(delta,x,blocks*cols,cudaMemcpyDeviceToHost));
     TRY(cudaMemcpy(scores,result,blocks*sizeof(int),cudaMemcpyDeviceToHost));
     return 0;
+}
+
+// Preserve the original entry point for the standalone Python controls.
+extern "C" __declspec(dllexport) int field_modes(int prime,int rows,int cols,int sides,int trials,
+        int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores){
+    return field_modes_timed(prime,rows,cols,sides,trials,passes,seed,offset,terms,rhs,delta,scores,nullptr);
 }

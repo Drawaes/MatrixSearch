@@ -59,7 +59,7 @@ internal static unsafe partial class RankGpu
         private const int Steps=768;
         private sealed record RefinementResult(string Key,Stream Value,Candidate? Parent,int[]? Proof);
         private sealed record Recovery(double[] Refined,Candidate Parent,int[]? Exact);
-        private sealed record SatResult(int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants);
+        private sealed record SatResult(int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island);
 
         public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         private RankLiveUsage? usage;
@@ -114,6 +114,7 @@ internal static unsafe partial class RankGpu
             directory=path;
             InitializeSchedule(population,round);
             Defect.ImportStarts();
+            ImportOrbits();
             if(!CatalogSeeded){
                 foreach(string filename in Directory.EnumerateFiles(AuditRoot+"/ModularCatalog","*.json").Order(StringComparer.Ordinal)){
                     using var doc=JsonDocument.Parse(File.ReadAllBytes(filename));
@@ -268,6 +269,7 @@ internal static unsafe partial class RankGpu
                     continue;
                 }
                 if(result.P!=2 && HasProducts(result.Values)){
+                    if(result.Island>=0)Defect.ReturnStart(result.Island,result.Values,result.Errors);
                     Defect.Seed(result.Values,result.P);
                     if(result.Errors==1 && !Walk.Offers.Any(o=>o.P==result.P))Walk.Offer(result.P,result.Values);
                 }
@@ -282,18 +284,19 @@ internal static unsafe partial class RankGpu
 
         public long BinaryVariants {get;set;}
         private void RepairWindow(int seed,int index){
-            int prime=Primes[index];
+            int prime=Primes[index],island=-1;
             int[] x;
             if(prime==2){
                 x=Walk.Graph.RepairParent(seed);
             }else{
                 var pool=Defect.Pools.Single(s=>s.P==prime&&s.Rank==47);
                 var all=pool.Archive.Concat(pool.Pending).OrderBy(e=>e.Errors).ToArray();
-                if(all.Length==0)return;
+                if(all.Length==0 && pool.Starts.Length==0)return;
                 var diverse=all.Where(e=>!e.Demoted).Take(12).ToArray();
                 var traps=all.Where(e=>e.Trap).Take(6).ToArray();
-                var entry=prime==7 && Repairs[index]%5==1 && pool.Starts.Length>0?
-                    pool.Starts[(int)(Repairs[index]/5%pool.Starts.Length)]:
+                if(prime==7 && (all.Length==0 || Repairs[index]%3==1) && pool.Starts.Length>0)
+                    island=(int)(Repairs[index]/3%pool.Starts.Length);
+                var entry=island>=0?pool.Starts[island]:
                     traps.Length>0 && Repairs[index]%5==0?traps[seed%traps.Length]:
                     diverse.Length==0 || Repairs[index]%5==2?all[seed%all.Length]:diverse[seed%diverse.Length];
                 if(entry.Trap)TrapRepairs[Array.IndexOf(Primes,prime)]++;
@@ -307,7 +310,7 @@ internal static unsafe partial class RankGpu
                 var y=solver.Repair(x,prime,seed,3000);
                 bool changed=!x.AsSpan().SequenceEqual(y);
                 int after=changed?FieldResidual(y,m).Count(v=>v!=0):errors;
-                return new SatResult(prime,y,errors,after,changed,solver.TakeBinaryVariants());
+                return new SatResult(prime,y,errors,after,changed,solver.TakeBinaryVariants(),island);
             });
         }
 

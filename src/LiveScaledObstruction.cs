@@ -72,7 +72,7 @@ internal static unsafe partial class RankGpu
                 if(old.Modulus!=current.Modulus || old.Data.Length!=x.Length)continue;
                 foreach(var rows in old.Supports){
                     if(supports.Count==WitnessLimit)break;
-                    if(entries+rows.Length>4096 || supports.Any(a=>a.AsSpan().SequenceEqual(rows)))continue;
+                    if(entries+rows.Length>8192 || supports.Any(a=>a.AsSpan().SequenceEqual(rows)))continue;
                     if(!Compatible(x,residual,current.Modulus,rows))continue;
                     supports.Add(rows);
                     entries+=rows.Length;

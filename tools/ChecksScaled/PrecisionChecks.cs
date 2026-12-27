@@ -111,8 +111,29 @@ internal static unsafe partial class RankGpu
             "active witness should outweigh a one-error advantage");
     }
 
+    private static void JointFibres()
+    {
+        // Put the factor 4 in different modes on three independent terms.
+        // Each extra contribution is 8 at a previously empty coordinate.
+        var x=SchoolScaled(8);
+        for(int t=0;t<64;t++)
+        {
+            int axis=t==21 ? 1 : t==42 ? 2 : 0;
+            for(int j=0;j<48;j++)
+                if(x[48*t+j]!=0)x[48*t+j]=j/16==axis?4:j/16==(axis+1)%3?2:1;
+        }
+        x[15]=x[21*48+16+14]=x[42*48+32+13]=4;
+        int[][] rows=[[15*256],[256*5+16*14+5],[256*10+16*10+13]];
+        var failure=new LiveScaled.Obstruction(8,Array.ConvertAll(x,v=>(byte)v),rows[0]){Additional=rows[1..]};
+        RequireScaled(LiveScaled.VerifyObstruction(failure,8),"planted three-axis obstruction");
+        var y=LiveScaled.ProjectFiber(x,rows,8,0,new Random(81),7,true);
+        RequireScaled(y!=null && LiveScaled.Residual(y,8,16).All(v=>v==0),"joint three-axis correction");
+        Console.WriteLine("Three-axis fibre correction verified modulo 16.");
+    }
+
     private static void CheckPrecision()
     {
+        JointFibres();
         CheckWitnessSelection();
         const int q=8,n=64*48;
         var diverse=new LiveScaled.Lane();

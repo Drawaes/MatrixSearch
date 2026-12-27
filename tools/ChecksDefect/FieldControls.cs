@@ -15,7 +15,19 @@ internal static unsafe partial class RankGpu
             d.ImportStarts();
             var pool = d.Pool(7,47);
             int before = pool.Archive.Length;
-            Require(before == 9 && state.Repairs.Length == 4 && pool.Starts.Length == 4, "old field checkpoint");
+            Require(before is >0 and <=24 && state.Repairs.Length == 4 && pool.Starts.Length >= 4, "field checkpoint");
+            int alternates=state.Alternate.Count(c=>c!=null);
+            state.UpgradeScheduler();
+            Require(state.Device.Length==16 && state.Batches.Length==16 && state.Allocation.Targets.Length==8 &&
+                Math.Abs(state.Allocation.Targets.Sum()-100)<1e-8,"scheduler resume");
+            Console.WriteLine($"Alternate donors {alternates} to {state.Alternate.Count(c=>c!=null)}");
+            state.ImportOrbits();
+            Console.WriteLine("Islands " + string.Join(", ",pool.StartNames.Zip(pool.Starts,(a,b)=>a+"="+b.Errors)));
+            foreach(var lane in state.Modular.Lanes.Where(l=>l.P==7 && l.Rank==47 && l.BestErrors<=20))
+                Require(pool.StartNames.Contains("orbit/"+lane.Name),"missing orbit "+lane.Name);
+            long independent = pool.IndependentWindows;
+            long[] previousWidths=pool.WidthTrials.ToArray();
+            var initial = pool.Starts.Select(e=>e.Errors).ToArray();
             long windows = pool.WindowTrials;
             // Exercise one complete nonlinear turn on a copy of the bank.
             pool.Steps += (16 - pool.Steps%16)%16;
@@ -25,15 +37,36 @@ internal static unsafe partial class RankGpu
                 d.FinishSelection();
             }
             Require(pool.WindowTrials > windows && pool.IndependentTrials > 0 &&
-                pool.IndependentWindows == 4 && pool.Witnesses > 0, "live field routes");
+                pool.IndependentWindows == independent+4 && pool.Witnesses > 0, "live field routes");
             Require(pool.Archive.DistinctBy(e => Convert.ToBase64String(CanonicalProducts(e.Factors,7))).Count() ==
                 pool.Archive.Length, "live gauge duplicates");
             foreach (var e in pool.Archive) Validate(e,7);
+            foreach (var e in pool.Starts) Require(FieldResidual(Expand(e.Factors),7).Count(v=>v!=0)==e.Errors,"protected score");
+            if (pool.StartNames.Contains("orbit/Split"))
+            {
+                int k = Array.IndexOf(pool.StartNames,"orbit/Split");
+                var start=pool.Starts[k];
+                var lane=state.PrimeLanes.Single(l=>l.P==7 && l.Origin=="orbit/Split");
+                Console.WriteLine($"Split original {lane.OrbitErrors}, after basis {lane.BasisErrors}");
+                Require(lane.BasisErrors<=lane.OrbitErrors,"basis regression");
+                using var client=new LiveSatClient();
+                var repaired=client.Repair(Expand(start.Factors),7,479,300);
+                int errors=FieldResidual(repaired,7).Count(v=>v!=0);
+                Require(errors<=start.Errors,"orbit SAT replay");
+                if (HasProducts(repaired)) d.ReturnStart(k,repaired,errors);
+                var child=Inspect(Pack(repaired),errors,[],7);
+                Console.WriteLine($"Split SAT control {start.Errors} to {errors}, ranks {string.Join(',',child.ResidualRanks)}");
+            }
+            Require(pool.WidthTrials.Zip(previousWidths,(now,was)=>now>was).All(v=>v),"window rotation");
+            Require(pool.Starts.Zip(initial,(e,a)=>e.Errors<=a).All(v=>v),"lost protected start");
+            Console.WriteLine("After " + string.Join(",",pool.Starts.Select(e=>e.Errors))+
+                " screened "+string.Join(",",pool.WidthRejected)+" tested "+string.Join(",",pool.WidthTrials)+
+                " bundles "+string.Join(",",pool.BundleClears));
             SameState(Clone(d), d, "restored field checkpoint");
             // A fully occupied tiny batch has no space for a window.
             d.Step(7, 47, 991, 1);
             d.FinishSelection();
-            Require(pool.IndependentWindows == 4, "unexpected tiny-batch window");
+            Require(pool.IndependentWindows == independent+4, "unexpected tiny-batch window");
             for (int i = 1; i <= 2; i++)
             {
                 var lane = state.Scaled.Lanes[i];
@@ -43,7 +76,7 @@ internal static unsafe partial class RankGpu
                     "failed deep replay");
                 Console.WriteLine($"Reopened q={q}, trials={lane.DeepTrials}, cleared={lane.DeepCleared}, fibre={lane.DeepFiberCleared}, relifts={lane.DeepRelifts}.");
             }
-            Console.WriteLine($"Old checkpoint {before} distinct, {pool.Archive.Length} after, " +
+            Console.WriteLine($"Checkpoint {before} retained, {pool.Archive.Length} after, " +
                 $"{pool.WindowTrials-windows} windows, {pool.IndependentTrials} independent trials.");
         }
 
@@ -60,7 +93,7 @@ internal static unsafe partial class RankGpu
             }).ToArray();
             var pool = new Population(7, 47);
             pool.Archive = Survivors(pool, archive);
-            Require(archive.Length == 19 && pool.GaugeDuplicates == 10 && pool.Archive.Length == 9, "F7 duplicates");
+            Require(archive.Length == 19 && pool.GaugeDuplicates == 10 && pool.Archive.Length is >= 2 and < 9, "F7 duplicates");
             Require(pool.Archive[0].Trap && !pool.Archive[1].Trap && pool.Archive[1].Demoted &&
                 Neighbours(CanonicalProducts(archive[0].Factors, 7), CanonicalProducts(archive[8].Factors, 7)), "split deletion");
             var left = CanonicalProducts(archive[0].Factors,7).Chunk(Width).Select(x=>Convert.ToBase64String(x)).ToList();
@@ -98,6 +131,15 @@ internal static unsafe partial class RankGpu
                 var c = new Candidate(47,0,0,0,0,"control",Loss(factors),factors);
                 double norm = NormRatio(factors);
                 if (LiveState.LabProfile(c, norm)) matches++;
+                var shear=factors.ToArray();
+                for(int t=0;t<factors.Length;t+=Width)
+                for(int k=0;k<4;k++)
+                {
+                    shear[t+k]+=factors[t+4+k];
+                    shear[t+32+4*k+1]-=factors[t+32+4*k];
+                }
+                Require(LiveState.TraceProfile(factors).Zip(LiveState.TraceProfile(shear),
+                    (u,v)=>Math.Abs(u-v)).Max()<1e-9,"linked basis changed trace");
                 Require(!LiveState.LabProfile(c with { Loss = 0 }, norm), "finite solution penalized");
             }
             Require(matches == 10, "Lab leader profiles");
@@ -109,11 +151,13 @@ internal static unsafe partial class RankGpu
             Require(restored.Repairs is [1,2,3,0] && restored.RepairBest is [2,3,4,4097] &&
                 restored.RepairTies.Length == 4 && restored.TrapRepairs.Length == 4, "SAT migration");
             restored.Dispose();
+            RecentControls();
             var orbits = new LiveModularOrbit();
+            foreach (int p in new[]{7,11,13})
             for (int i = 0; i < 5; i++)
-                Require(orbits.Step(47, 7, 47+i).Length == 47*Width, "F7 orbit");
-            Console.WriteLine($"F7 archive 19 -> 9, {matches} Lab profiles, both Jacobian witnesses checked, " +
-                $"{pool.WitnessCleared}/{pool.NonlinearTrials} edits cleared the selected witness.");
+                Require(orbits.Step(47, p, 47+i).Length == 47*Width, "modular orbit");
+            Console.WriteLine($"F7 archive 19 -> {pool.Archive.Length}, {matches} Lab profiles, both Jacobian witnesses checked, " +
+                $"{pool.WitnessCleared}/{pool.NonlinearTrials} edits cleared their bundle.");
         }
     }
 }

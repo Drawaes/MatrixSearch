@@ -8,16 +8,17 @@ internal static unsafe partial class RankGpu
 
         private struct WindowStats
         {
-            internal bool Bridged, Resumed;
+            internal bool Bridged, Resumed, Rejected, Cached, Escape;
+            internal int Width;
             internal int[]? Locked;
             internal int Passes, Conflicts, Exchanges, Gains;
         }
 
         private sealed partial class WindowWorkspace
         {
-            internal readonly int[] Pivot = new int[256];
+            internal readonly int[] Pivot = new int[MaxVars];
             internal int Conflicts;
-            internal readonly int[] Witness = new int[ConflictLimit * 257];
+            internal readonly int[] Witness = new int[ConflictLimit * (MaxVars + 1)];
             internal readonly int[] Sizes = new int[ConflictLimit];
 
             // Replay elimination on demand. A violated row after full back
@@ -26,9 +27,9 @@ internal static unsafe partial class RankGpu
             internal void LearnConflict(int id, ReadOnlySpan<int> shifts, ReadOnlySpan<int> ends, int p)
             {
                 int vars = 16 * shifts.Length;
-                Span<int> weights = stackalloc int[256], row = stackalloc int[256];
+                Span<int> weights = stackalloc int[MaxVars], row = stackalloc int[MaxVars];
                 weights.Clear();
-                int start = Conflicts * 257, n = 0;
+                int start = Conflicts * (MaxVars + 1), n = 0;
                 for (int limit = vars; limit >= 0; limit--)
                 {
                     int scale = 1;
@@ -40,12 +41,12 @@ internal static unsafe partial class RankGpu
                     }
                     Witness[start + n++] = (id << 8) | scale;
                     row[..vars].Clear();
-                    ulong packed = Rows[id];
+                    UInt128 packed = Rows[id];
                     while (packed != 0)
                     {
-                        int h = BitOperations.TrailingZeroCount(packed) >> 2;
+                        int h = (int)UInt128.TrailingZeroCount(packed) >> 2;
                         row[16 * h + ((id >> shifts[h]) & 15)] = (int)(packed >> (4 * h)) & 15;
-                        packed &= ~(15UL << (4 * h));
+                        packed &= ~((UInt128)15 << (4 * h));
                     }
                     for (int col = 0; col < limit; col++)
                     {
@@ -54,7 +55,7 @@ internal static unsafe partial class RankGpu
                         col += skip;
                         int d = row[col];
                         weights[col] = (weights[col] + scale * d) % p;
-                        for (int j = col * 256; j < ends[col]; j++)
+                        for (int j = col * MaxVars; j < ends[col]; j++)
                         {
                             int t = Columns[j];
                             row[t] = (row[t] + (p - d) * Values[j]) % p;
@@ -76,7 +77,7 @@ internal static unsafe partial class RankGpu
                 {
                     sums.Clear();
                     int occupied = 0;
-                    foreach (int item in Witness.AsSpan(k * 257, Sizes[k]))
+                    foreach (int item in Witness.AsSpan(k * (MaxVars + 1), Sizes[k]))
                     {
                         int id = item >> 8;
                         int v = term[16 * b + ((id >> (8 - 4 * b)) & 15)] *

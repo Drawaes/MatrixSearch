@@ -134,7 +134,7 @@ internal static unsafe partial class RankGpu
                 var rng = new Random(s.P + step);
                 int pending = Prepare(s, count, rng);
                 ScoreCpu(s, count, step == 0);
-                var best = s.Archive.Select(Objectives).ToList();
+                var best = s.Archive.Concat(s.Projection).Select(Objectives).ToList();
                 for (int i = 0; i < count; i++)
                 {
                     int[] d = scores[(3*i)..(3*i+3)].Select(v => v & 31).ToArray();
@@ -144,7 +144,7 @@ internal static unsafe partial class RankGpu
                 s.Pending.RemoveRange(0, pending);
                 s.Steps++;
                 for (int a = 0; a < 5; a++)
-                    Require(best.Min(v => v[a]) == s.Archive.Min(e => Objectives(e)[a]), "lost objective");
+                    Require(best.Min(v => v[a]) == s.Archive.Concat(s.Projection).Min(e => Objectives(e)[a]), "lost objective");
                 Require(s.Archive.Select(e => Convert.ToBase64String(e.Factors)).Distinct().Count() == s.Archive.Length,
                     "duplicate survivor");
                 foreach (var e in s.Archive) Validate(e, s.P);
@@ -237,6 +237,7 @@ internal static unsafe partial class RankGpu
         internal static void Controls(string[] args)
         {
             if (args is ["--resume-field", var state]) { ResumeField(state); return; }
+            if (args is ["--prime"]) { PrimeControls(); return; }
             FieldControls();
             if (args is ["--field"]) return;
             if (args is ["--window-bench", var file])

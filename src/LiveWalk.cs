@@ -11,7 +11,7 @@ internal static unsafe partial class RankGpu
         // Keep the ten checkpoint slots. Route 3 also draws fresh binary
         // rank-48 starts, independent of the graph and its retained parents.
         private const int DiverseSlot = 14;
-        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 6, 7, 4, 3, 8, 0, 9];
+        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 6, 7, 4, 3, 8, 0, 6];
 
         public sealed record Parent(byte[] Data, int Changed, int? Failures);
         public sealed record Hit(int P, int Denominator, int[] Factors);
@@ -69,7 +69,7 @@ internal static unsafe partial class RankGpu
             DefectSent, DefectPending = ToDefect.Count, EarlyVerified, EarlyDefect, BasisMoves, SquareCaptures, SquareAccepted,
             BandBatches, BandBlocked, BandResident, BandBudget, Recorded,
             ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource, DivertedSquares,
-            MatchedBatches, ProbeRates, PreferredPeriod, Reduction, DepthBatches, LastSteps, LastLimit, LastDescent, DistinctReturns,
+            MatchedBatches, ProbeRates, PreferredPeriod, FreshProbe, Reduction, DepthBatches, LastSteps, LastLimit, LastDescent, DistinctReturns,
             ChartStarts, LaurentStarts, CompletionStarts, Offered, OfferedPending = Offers.Count,
             Routes = Routes.Select((route, i) => new
             {
@@ -328,12 +328,8 @@ internal static unsafe partial class RankGpu
             var (route, visit, diverse, diverted) = NextRoute();
             var (p, rank) = Routes[route];
             int den = p == 0 && rank == 48 ? 16 : 1;
-            bool matched = p == 7 && rank == 48 && visit % 4 == 1;
-            if (matched)
-            {
-                if (MatchedBatches % 3 == 0) MatchSeed = seed;
-                seed = MatchSeed;
-            }
+            bool freshSeven = p == 7 && Batches % Schedule.Length == Schedule.Length - 1;
+            PreferredPeriod = 256;
             var random = new Random(seed);
             var pool = Pools[route];
             if (p != 2 && rank == 49) pool.RemoveAll(x => x.Data.Length > 49 * Width);
@@ -346,7 +342,7 @@ internal static unsafe partial class RankGpu
             int depth = (visit % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
             SquarePlan plan = default;
             string origin;
-            var offer = diverse || p == 7 && visit % 4 != 0 ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
+            var offer = diverse || freshSeven || p == 7 && visit % 4 != 0 ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
                 rank == 48 && x.Factors.Length == 47 * Width));
             if (offer != null)
             {
@@ -387,7 +383,7 @@ internal static unsafe partial class RankGpu
                 origin = BlockName(blocks![0]);
                 random = new Random(seed);
             }
-            else if (!matched && visit % 3 != 0 && pool.Count > 0)
+            else if (!freshSeven && !(p == 7 && visit % 4 == 1) && visit % 3 != 0 && pool.Count > 0)
             {
                 origin = p == 2 ? "BinaryPool" : $"P{p}Pool{rank}";
                 int size = pool[(int)((visit - visit / 3 - 1) % pool.Count)].Data.Length;
@@ -410,11 +406,7 @@ internal static unsafe partial class RankGpu
                 origin = p == 2 ? "Binary47" : $"P{p}Fresh{rank}";
                 long pass = visit / 3;
                 if (p is 3 or 5 or 7 && rank == 48) pass *= 2;
-                if (matched)
-                {
-                    pass = 2 * (MatchedBatches / 3);
-                    depth = (MatchedBatches / 3 % 8) switch { 3 or 6 => 1, 7 => 2, _ => 0 };
-                }
+                if (p == 7) pass = 2 * visit;
                 seeds = Fresh(p, rank, count, pass, random);
             }
             bool independent = starts != null || blocks != null;
@@ -433,10 +425,9 @@ internal static unsafe partial class RankGpu
             if (starts != null) limit = plan.Ceiling;
             else if (blocks != null) limit = blocks[0].Rows == 2 ? 54 : 56;
             else if (band) limit = 51;
-            int period = matched ? Periods[(MatchedBatches + MatchedBatches / 3) % 3] : PreferredPeriod;
-            int oddFlags = p == 7 ? SevenBasis | (period switch { 64 => Wide64, 128 => Wide128, _ => Wide256 }) : 0;
-            var probe = matched ? ProbeRates[period] : null;
-            var returns = matched ? seeds.Select(f => Key(Pack(f), 7)).ToHashSet() : null;
+            int oddFlags = p == 7 ? SevenBasis | Wide256 : 0;
+            var probe = freshSeven ? FreshProbe : null;
+            var returns = freshSeven ? seeds.Select(f => Key(Pack(f), 7)).ToHashSet() : null;
             int flags = ProfileFlag | oddFlags | (band ? BandFlag : 0) | (plan.Delay ? DelayFlag : 0);
             if (!Sources.TryGetValue(origin, out var profile)) Sources[origin] = profile = new SourceStats();
             var journal = new Journal(this, seed, route, source, count, den, limit, descent, band, seeds,
@@ -644,8 +635,7 @@ internal static unsafe partial class RankGpu
                 {
                     probe.Batches++;
                     probe.KernelMs += KernelMs - priorMs;
-                    MatchedBatches++;
-                    ChooseProbe();
+
                 }
                 profile.Complete(minima, limit, KernelMs - priorMs, n, journal.NovelDescents);
                 if (diverted) DivertedSquares++;

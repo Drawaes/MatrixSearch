@@ -11,7 +11,7 @@ internal static unsafe partial class RankGpu
         internal static int[]? JointCorrections(int[] x,int[] residual,int m,int seed)
             =>JointCorrections(x,residual,m,seed,out _,out _,out _,false);
 
-        private const int WitnessLimit=16;
+        private const int WitnessLimit=32;
 
         internal static int[]? JointCorrections(int[] x,int[] residual,int m,int seed,
             out List<int[]> conflicts,out int[]? lower,out bool complete,bool rescue)
@@ -59,7 +59,7 @@ internal static unsafe partial class RankGpu
                         while(word<width && rows[at+word]==0)word++;
                         if(word==width){
                             rhs[h]=value;
-                            if(value!=0 && conflicts.Count<WitnessLimit && entries<4096){
+                            if(value!=0 && conflicts.Count<WitnessLimit && entries<8192){
                                 for(int prior=h-1;prior>=0;prior--){
                                     if((used[prior>>6]&(1UL<<prior))==0)continue;
                                     for(int i=0;i<=(prior>>6);i++)used[i]^=history[prior*64+i];

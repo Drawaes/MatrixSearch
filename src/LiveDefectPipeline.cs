@@ -12,7 +12,8 @@ internal static unsafe partial class RankGpu
             internal readonly Population Bank = new(source.P, source.Rank)
             {
                 Steps = source.Steps,
-                Starts = source.Starts,
+                Starts = [.. source.Starts],
+                Projection = source.Projection,
                 Transitions = source.Transitions,
                 Scouts = source.Scouts,
                 Partial = source.Partial,
@@ -211,6 +212,10 @@ internal static unsafe partial class RankGpu
             // Remove only the snapshotted prefix. All later offers survive.
             s.Pending.RemoveRange(0, job.Pending);
             s.Archive = job.Bank.Archive;
+            s.Projection = job.Bank.Projection;
+            // SAT and orbit jobs can finish after prefetch. Merge improvements only.
+            for (int k = 0; k < job.Bank.Starts.Length; k++)
+                ImproveStart(s, k, job.Bank.Starts[k]);
             s.Transitions = job.Bank.Transitions;
             s.Scouts = job.Bank.Scouts;
             s.Partial = job.Bank.Partial;
@@ -339,6 +344,17 @@ internal static unsafe partial class RankGpu
         {
             s.Seeds += delta.Seeds;
             s.GaugeDuplicates += delta.GaugeDuplicates;
+            s.ClusterSkips += delta.ClusterSkips;
+            s.CachedCuts += delta.CachedCuts;
+            s.EscapeWindows += delta.EscapeWindows;
+            s.SketchHits += delta.SketchHits;
+            for (int i = 0; i < 4; i++)
+            {
+                s.WidthTrials[i] += delta.WidthTrials[i];
+                s.WidthRejected[i] += delta.WidthRejected[i];
+                s.BundleTrials[i] += delta.BundleTrials[i];
+                s.BundleClears[i] += delta.BundleClears[i];
+            }
             s.RepeatedSupports += delta.RepeatedSupports;
             s.IndependentTrials += delta.IndependentTrials;
             s.IndependentWindows += delta.IndependentWindows;

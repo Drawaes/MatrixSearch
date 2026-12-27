@@ -21,11 +21,51 @@ internal static unsafe partial class RankGpu
             BorderProofs,border=Border.Select(f=>f==null?null:LiveBorder.Summary(f))
         };
 
+        // The four one-hour controls are also available in a clean checkout.
+        // A stronger checkpoint trajectory always wins over an imported seed.
+        internal void ImportOrbits()
+        {
+            using var doc=JsonDocument.Parse(File.ReadAllBytes("tools/Rank47/Corrections/orbit-starts.json"));
+            foreach(var row in doc.RootElement.EnumerateArray())
+                OfferOrbit(7,"orbit/"+row.GetProperty("name").GetString(),
+                    row.GetProperty("factors").Deserialize<int[]>()!,row.GetProperty("errors").GetInt32());
+            BridgeOrbits();
+        }
+
+        internal void BridgeOrbits()
+        {
+            foreach(var lane in Modular.Lanes.Where(l => l.P is 7 or 11 or 13 && l.Rank==47 && l.BestErrors is >0 and <=20))
+            {
+                string name="orbit/"+lane.Name;
+                if(PrimeLanes.Any(l=>l.Rank==47 && l.P==lane.P && l.Origin==name &&
+                    l.OrbitErrors>0 && l.OrbitErrors<=lane.BestErrors))continue;
+                var x=lane.Leader.SelectMany(b=>b.Factors.Select((v,i)=>i%Width<16?Mod(v*b.Weight,lane.P):Mod(v,lane.P))).ToArray();
+                if(HasProducts(x))OfferOrbit(lane.P,name,x,lane.BestErrors);
+            }
+        }
+
+        private void OfferOrbit(int p,string name,int[] x,int initial)
+        {
+            var (sparse,errors)=SparseOrbit(x,p,initial);
+            AddPrime(p,name,sparse,errors);
+            var start=PrimeLanes.Single(l=>l.P==p && l.Rank==47 && l.Origin==name);
+            if(start.OrbitErrors==0 || initial<start.OrbitErrors)
+            {
+                start.OrbitErrors=initial;
+                start.BasisErrors=errors;
+            }
+            if(p==7)
+            {
+                Defect.Seed(x,7);
+                Defect.Protect(name,sparse,errors,queue:false);
+            }
+        }
+
         private void StartModular(int slot,int seed)
         {
             if(modularJob!=null)return;
             workspace??=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(Modular))!;
-            int p=(ModularVisits[slot]++%3) switch {0=>5,1=>101,_=>7};
+            int p=(ModularVisits[slot]++%8) switch {0=>5,1=>101,3=>11,5=>13,_=>7};
             modularJob=Task.Run(()=>(p,workspace.Step(47-slot,p,seed)));
         }
 
@@ -120,8 +160,9 @@ internal static unsafe partial class RankGpu
                 modularJob=null;
                 var (p,x)=pending.GetAwaiter().GetResult();
                 Modular=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(workspace))!;
+                if(p is 7 or 11 or 13)BridgeOrbits();
                 if(!FieldResidual(x,p).Any(v=>v!=0))return Lift(x,p,48);
-                if(HasProducts(x))Defect.Seed(x,p);
+                if(p is not (11 or 13) && HasProducts(x))Defect.Seed(x,p);
             }
             return null;
         }
