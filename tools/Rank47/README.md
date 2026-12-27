@@ -264,7 +264,7 @@ Extract [Matrix-rank47-repair-cuts.zip](../../proofs/Matrix-rank47-repair-cuts.z
 
 The first SAT control reduced Split from 12 errors to 8. A single linked shear reproduces those factors exactly. Repeating greedy shears takes the original to 3 errors with residual ranks (2,3,3). The Jacobian has rank 2,072 and appending the residual raises it to 2,073 before and after compression. The smaller support helps target repairs. It gives no new rank identity. A further 300 ms SAT control on the compressed input returned 3 errors.
 
-The [independent CUDA control](../../tools/ChecksDefect/DiversityControls.cs) exercised 34 trajectories through six mode solves each, including one perturbation per trajectory. The first solve used 512 restarts per fibre and the next five used 32 each. All 204 combined scores passed full CPU replay. The best rank-47 error counts outside the imported orbit controls were 32 over F₇, 33 over F₁₁ and 35 over F₁₃. The four orbit minima stayed unchanged. On an in-memory copy of the one-hour checkpoint, four 8,192-proposal F₇ batches improved the original independent starts from (48,53,416,164) to (40,53,413,160). The new code has yet to undergo a timed campaign. These controls give no estimate of long-run discovery rates.
+The [independent CUDA control](../../tools/ChecksDefect/DiversityControls.cs) exercised 34 trajectories through six mode solves each, including one perturbation per trajectory. The first solve used 512 restarts per fibre and the next five used 32 each. All 204 combined scores passed full CPU replay. The best rank-47 error counts outside the imported orbit controls were 32 over F₇, 33 over F₁₁ and 35 over F₁₃. The four orbit minima stayed unchanged. On an in-memory copy of the one-hour checkpoint, four 8,192-proposal F₇ batches improved the original independent starts from (48,53,416,164) to (40,53,413,160). These controls predate the screened campaign below and give no estimate of long-run discovery rates.
 
 Run `build.cmd` and the following commands from the repository root. The last command uses the local live checkpoint in memory. It leaves the production databases closed.
 
@@ -304,6 +304,53 @@ dotnet run -c Release --project tools/ChecksOrbits -- --drops
 ```
 
 The drop controls append off-target or cancelling orbits to the schoolbook decomposition. They exercise both direct deletion and simultaneous weight elimination, then independently replay the compact endpoint. The new [background routing](../../src/RankLiveResearch.cs) and [exact endpoint handling](../../src/LiveModularOrbit/Search.cs) were added after launching the screened run. The signed subgroup experiments are separate CPU controls.
+
+## One-hour screened run
+
+The search completed **205,582 rounds** from 39,761,123 to 39,966,705, with 121,523 visits at rank 47 and 84,059 at rank 46. The final checkpoint was saved and the worker exited cleanly. No ordinary formula of rank 47 or lower was verified. The [replay archive](../../proofs/Matrix-rank47-screened-run.zip) includes the integer partial identities, field candidates, GPU samples, proof programs and CPU controls. Extract it and run `python -B verify.py --snapshots`. The archive README gives the separate .NET replacement checks and rational deformation replay.
+
+### Why the GPU was underused
+
+The first worker charged background graph work to the regular walk budget. After 57,094 rounds that ledger showed 144.6 seconds of elapsed time for just 0.155 seconds of CUDA work, with no regular walk batch dispatched. A clean checkpoint at round 39,818,217 preserved the search. The [scheduler fix](../../src/LiveAllocation.cs) charges only graph kernel time, clears excessive historical walk debt and groups up to 16 short prime solves per dispatch. The remaining 52 minutes 15 seconds ran from the same checkpoint. Compilation and testing time was outside the hour.
+
+| Segment | Revision | Rounds | GPU samples | Mean GPU use | Timed kernel share |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Before checkpoint | 9c3c3c7a | 57,094 | 31 | 18.6% | 14.2% |
+| After resume | cc1e868a | 148,488 | 206 | 42.3% | 37.1% |
+
+All eight engines ran after the restart. Device samples include other activity on the GPU. The event times cover the search kernels. The two intervals have different lengths, startup costs and workloads. After resume, defect repair occupied 1,500 seconds of elapsed time for 369 seconds of CUDA work. The pipeline recorded 948 seconds waiting for proposals and 154 seconds waiting for selection. The next scheduling experiment should dispatch ready work during those waits and measure the effect on completed proposals per second.
+
+### What changed in the search
+
+- The worker completed 10,977,280 walks, 1,027,350,528 defect proposals and 29,641 SAT runs. The 42 fresh F7 probes delivered 177 sampled parents and no new endpoints. No numerical, SAT or pipeline failure was reported.
+- The protected F7 starts finished at 17, 23, 20, 19, 3, 3, 17 and 17 errors in archive order. The independent prime lanes reached three errors over both F7 and F11. The final general F7 pool retained 24 distinct candidates. Sixteen had rank-one residuals. All 24 failed both the one-mode and full linearized repair tests.
+- Of 59,040 F7 nonlinear trials, 15,291 cleared their selected witness bundles. None improved the nonlinear score. The larger repair windows produced no exact result. All 13 new binary hits had mod-4 obstructions. The archive also checks 36 retained scaled parents and eight deeper branches. Rank 46 received 4,121 scaled turns. The live SAT and large-window routes still target rank 47.
+- At cap 768 the rank-47 numerical error fell from 0.511377% to 0.496217%. The best cap-4096 error stayed at 0.0898859%. Exact dyadic replay found all 4,096 coefficients wrong for each of the ten capped rank-47 leaders on both sides of the run.
+
+### What the three-error candidates compute
+
+The late checkpoint at round 39,942,705 contains **four exact integer identities for partial multiplication**. They compute 61 of the 64 target monomials with 47 products and introduce no off-target terms. Three use only coefficients in {-1, 0, 1}. For each product, rescale the first two legs over the field, compensate on the third and choose centered representatives minimizing the product of squared leg norms. Integer expansion of all 4,096 coefficients gives the result. Each residual has a flattening of rank three. Appending terms to these fixed products costs three more.
+
+| Candidate in the archive | Missing trace coordinates, zero-based | Minimum products that must change |
+| --- | --- | ---: |
+| Protected F7 Split | (0,1,4), (0,3,12), (10,11,14) | 11 |
+| Protected F7 Skew | (0,1,4), (2,11,12), (8,1,6) | 11 |
+| Prime lane F7 Skew | (0,1,4), (2,9,4), (2,11,12) | 10 |
+| Prime lane F11 Split | (2,9,4), (8,1,6), (10,9,6) | 10 |
+
+The bounds apply to arbitrary replacements over the indicated field, hence also to integer replacements. They leave rational repairs with bad reduction at that prime open. They give no lower bound on the rank of matrix multiplication itself.
+
+For each protected start, the CPU checker covers all 5,178,066,751 choices of ten products. It projects the selected legs modulo the residual column spaces and uses a rank inequality to prune groups. Three-slice skew matrices exclude all but 47 Split and 48 Skew groups. A further substitution test eliminates every exception. A rank-one slice S lets us subtract x tensor S to remove one of the hypothetical replacement terms. On a projection to three dimensions, all 343 possible images of x fail the reduced rank budget. For the late prime lanes the nine-product tests cover 1,362,649,145 groups each.
+
+A separate test catches hidden deletion neighbours. At the pause, F7 archive entries 4 and 11 shared only six canonical products. A linked shear raises this to 46, leaving one changed coefficient. A parent-free test is possible. For residual R, check whether R plus some old product has tensor rank at most two by examining its matrix pencil. This checks one-product reversibility even after arbitrary invertible basis changes.
+
+### Independent audit of the proposed rank-48 deformations
+
+Over the rationals the full differential has rank 2,153. Holding U fixed leaves rank 1,472 and 16 directions after V/W rescalings. All 136 second-order coefficients belong to the differential image. The replay constructs an exact four-parameter affine family by finding directions whose mixed quadratic terms vanish identically. This calculation does not establish a smooth 16-dimensional rational family.
+
+On this four-parameter family, projecting the constant legs modulo the variation columns and iterating on possible relations proves that all 16 U triples have independent V and W legs for every finite parameter value. Every pair of triples has at least one full six-dimensional leg. The U planes are disjoint for each pair, so the corresponding paired factors are also independent. Flattening therefore rules out all 16 three-to-two and 120 six-to-five collapses on this family. Other charts and more global changes remain open.
+
+The 17 signed maps of the stored seed generate 128 lifts and 32 projective classes. There are 19 nonidentity projective involutions. Six square to a negative identity on two legs. Testing all unordered pairs gives 60 that anticommute on at least one leg. Such a pair has no common eigenline on that leg outside characteristic two. Its 2-group cannot have an odd invariant multiset of products. This explains a restriction on those particular layouts. It does not show that the binary hits arose from the same symmetry.
 
 ## Research workflow
 
