@@ -1,6 +1,6 @@
 # How the search rules out 4×4 matrix multiplication algorithms
 
-The [core proofs and verifiers](proofs/) run from a fresh checkout. References to ZIP archives and campaign directories below document historical runs and require local copies.
+The [core proofs and verifiers](proofs/) run from a fresh checkout. For standalone mathematical statements with LaTeX proofs and `.NET 11` C# verification commands, see [original theorems and discoveries](docs/theorems/README.md), and see [known bounds and foundations](docs/known-bounds-and-foundations.md) for external papers and preprints. References to ZIP archives and campaign directories below document historical runs and require local copies.
 
 The campaign counts below refer to the completed five-day checkpoint of 18 December 2026. The [discovery audit](tools/Discovery/README.md) covers additional search families. The [production guide](docs/rank-search.md#live-portfolio) defines the live counters.
 

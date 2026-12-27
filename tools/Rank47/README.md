@@ -360,7 +360,7 @@ The [live scheduler](../../docs/rank-search.md) now gives the largest initial sh
 
 ### New starting points
 
-The [profile replay](Corrections/profiles.py) checks all four integer partial identities from the [screened run](../../fixtures/partial.json). Each has 35 products of trace one, 11 of trace two and one of trace four. The sum is 61. All 564 cyclic matrix products ABC, BCA and CAB are idempotent. The full target has trace 64. That scalar equation is necessary but leaves the rest of the tensor equations open.
+The [profile replay](Corrections/Profiles.cs) ([Python reference](Corrections/profiles.py)) checks all four integer partial identities from the [screened run](../../fixtures/partial.json). Each has 35 products of trace one, 11 of trace two and one of trace four. The sum is 61. All 564 cyclic matrix products ABC, BCA and CAB are idempotent. The full target has trace 64. That scalar equation is necessary but leaves the rest of the tensor equations open.
 
 The generator partitions the 64 trace cells into singles and pairs. Paired cells differ in at least two vertex indices. The two triangles then give exactly two trace contributions. Pairs sharing one vertex can produce a non-idempotent matrix product. Subsequent solves are unrestricted.
 
@@ -375,7 +375,7 @@ For the tested H2 and H4 actions all 64 target cells have trivial stabilizers. I
 
 ### Higher orders and exact paths
 
-[The fixed-U calculation](Corrections/jets.py) pins one W coefficient per term to fix the V/W rescaling. For each order n it solves the same rational linear system with right-hand side equal to the negative sum of products of V and W coefficients of positive orders adding to n. Free coordinates above first order are set to zero. All 16 basis directions and eight seeded mixtures satisfy all 4,096 equations through order 16.
+[The fixed-U and moving-U calculation](Corrections/Jets.cs) ([Python reference](Corrections/jets.py)) pins one W coefficient per term to fix the V/W rescaling. For each order n it solves the same rational linear system with right-hand side equal to the negative sum of products of V and W coefficients of positive orders adding to n. Free coordinates above first order are set to zero. All 16 basis directions and eight seeded mixtures satisfy all 4,096 equations through order 16.
 
 For each of the 16 individual directions a common-denominator fit gives a rational curve. The checker expands every coefficient of the numerator tensor and compares it to the target times the squared denominator. The eight mixtures passed the finite-order tests but yielded no such certificate at the fitted degree. This leaves the existence of a joint 16-parameter rational family open.
 
@@ -383,7 +383,7 @@ Four fixed-U gauge choices give affine charts of dimensions 4, 2, 3 and 2. Filte
 
 ### Full tangent calculation over the rationals
 
-[The intrinsic calculation](Corrections/intrinsic.py) includes all 2,304 factor coordinates. The 48 infinitesimal vertex basis changes and 96 term rescalings span 141 dimensions. Pinning their pivot coordinates leaves Jacobian rank 2,153 and ten free tangent directions. For each fixed leg we subtract the dimension of the gauge transformations leaving that leg unchanged. The dimensions are 64 − 63 = 1 for U and 65 − 63 = 2 for each of V and W. The sixteen fixed-U paths above thus have only one independent tangent modulo gauge. Nine independent directions move U modulo basis changes and term rescalings.
+[The intrinsic calculation](Corrections/Intrinsic.cs) ([Python reference](Corrections/intrinsic.py)) includes all 2,304 factor coordinates. The 48 infinitesimal vertex basis changes and 96 term rescalings span 141 dimensions. Pinning their pivot coordinates leaves Jacobian rank 2,153 and ten free tangent directions. For each fixed leg we subtract the dimension of the gauge transformations leaving that leg unchanged. The dimensions are 64 − 63 = 1 for U and 65 − 63 = 2 for each of V and W. The sixteen fixed-U paths above thus have only one independent tangent modulo gauge. Nine independent directions move U modulo basis changes and term rescalings.
 
 All 55 polarized quadratic right-hand sides lie in the rational Jacobian image. The ten individual series satisfy the coefficient equations through degree ten with all higher free coordinates set to zero in this chart. No common-denominator fit up to degree five passed the polynomial identity test. These computations leave higher mixed obstructions, other choices of coordinates and the existence of a smooth ten-dimensional family open.
 
@@ -391,17 +391,19 @@ Evaluating a truncated series at a field element can violate the identity. Over 
 
 ### What the exported curves cover
 
-[The tangent replay](Corrections/span.py) differentiates the stored numerator and denominator coefficients at zero and checks each derivative in the full Jacobian kernel. The 16 fixed-U derivatives span one dimension modulo the 141 gauge directions. The five fixed-V derivatives and seven fixed-W derivatives each span two dimensions. Together the 28 paths span five of the ten intrinsic dimensions and cover four of the nine independent U motions at the base point.
+[The tangent replay](Corrections/Span.cs) ([Python reference](Corrections/span.py)) differentiates the stored numerator and denominator coefficients at zero and checks each derivative in the full Jacobian kernel. The 16 fixed-U derivatives span one dimension modulo the 141 gauge directions. The five fixed-V derivatives and seven fixed-W derivatives each span two dimensions. Together the 28 paths span five of the ten intrinsic dimensions and cover four of the nine independent U motions at the base point.
 
-For an affine line in the pinned coordinates of `intrinsic.py`, let c be the ten tangent coefficients. The quadratic coefficient of the tensor on the line is linear in the 55 products cᵢcⱼ. Exact elimination gives rank 54. The only possible nonzero vector of products, up to scale, fills a symmetric matrix of rank two. Since ccᵀ has rank one for nonzero c, **no nonconstant straight line exists in this particular pinned chart**, even after extending the rationals. The earlier second-order solves allow a quadratic correction. Other gauges and curved paths remain open.
+For an affine line in the pinned coordinates of `Intrinsic.cs`, let c be the ten tangent coefficients. The quadratic coefficient of the tensor on the line is linear in the 55 products cᵢcⱼ. Exact elimination gives rank 54. The only possible nonzero vector of products, up to scale, fills a symmetric matrix of rank two. Since ccᵀ has rank one for nonzero c, **no nonconstant straight line exists in this particular pinned chart**, even after extending the rationals. The earlier second-order solves allow a quadratic correction. Other gauges and curved paths remain open.
 
-[The plane replay](Corrections/planes.py) checks the 12 moving-U curves over the algebraic closure of the rationals. On each curve the original 16 triples stay dependent identically. The checker forms polynomial exterior products of pairs of lines, cancels their scalar gcd and takes the exterior product of each pair of resulting planes. A common zero of all its coordinates signals an intersection. It tests infinity separately using the homogeneous degrees. To identify actual poles it cancels the gcd of all product numerators against the squared common denominator. It also checks that no product vanishes at a regular point.
+[The plane replay](Corrections/Planes.cs) ([Python reference](Corrections/planes.py)) checks the 12 moving-U curves over the algebraic closure of the rationals. On each curve the original 16 triples stay dependent identically. The checker forms polynomial exterior products of pairs of lines, cancels their scalar gcd and takes the exterior product of each pair of resulting planes. A common zero of all its coordinates signals an intersection. It tests infinity separately using the homogeneous degrees. To identify actual poles it cancels the gcd of all product numerators against the squared common denominator. It also checks that no product vanishes at a regular point.
 
 Among **1,440 curve and block-pair tests**, 176 pairs have at least one finite intersection and 132 meet at infinity. Every such intersection is at a pole of at least one product. At every regular parameter the original triples have dimension two and their pairwise sums have dimension four. This excludes the proposed plane intersection on those individual curves. It leaves other reductions and joint deformations open. Over the five sampled finite fields, 284 evaluations moved at least one plane and all 344 regular evaluations retained the same dependent triples.
 
+`Span.cs` also explains why all fixed-leg curves span only five intrinsic dimensions and preserve every U triple: the first-order U-coplanarity-breaking map Φ on the ten-dimensional intrinsic quotient has exact rank **5** and kernel dimension **5**, and vanishes identically on all 28 exported curves (`ker Φ = Fixed-U ⊕ Fixed-V ⊕ Fixed-W`). Every one of the five remaining intrinsic directions breaks coplanarity of the 16 U triples at first order. Moreover, freezing the 16-product H₃₂ orbit identically fixes all GL₄³ basis gauges (`64` term-rescaling gauges remaining on the 32-product orbit, Jacobian rank `1,467` on `1,536` coordinates) and leaves a **five-dimensional intrinsic deformation space** acting purely on the 32-product sub-tensor. See [the moduli and coplanarity-kernel theorem](../../docs/theorems/rank-48-moduli-and-coplanarity-kernel.md).
+
 ### Matrix-rank sums and signed orbits
 
-[The replay](Corrections/loops.py) groups the trace indices into rows (i, j′, k) and columns (i″, j, k″). The target becomes the 64 by 64 identity. Each nonzero simple product contributes a matrix of rank equal to the matrix rank of its U factor. The same applies cyclically to V and W. Since a single erroneous tensor entry can change the matrix rank by at most one, the error count is at least
+[The replay](Corrections/Loops.cs) ([Python reference](Corrections/loops.py)) groups the trace indices into rows (i, j′, k) and columns (i″, j, k″). The target becomes the 64 by 64 identity. Each nonzero simple product contributes a matrix of rank equal to the matrix rank of its U factor. The same applies cyclically to V and W. Since a single erroneous tensor entry can change the matrix rank by at most one, the error count is at least
 
 `max(0, 64 − min(sum rank U, sum rank V, sum rank W))`.
 
@@ -425,7 +427,7 @@ The [factored solver](../../src/LiveModularOrbit/Loop.cs) uses six four-vectors 
 
 The isolated control reconstructed the known 48-product identity from both H8 and H16 for every tested field. Across 1,170 lower-rank loop updates, H8 at rank 40 over F₇ reached 88 violated loop entries and 120 tensor errors, while H16 at rank 40 over F₇ reached **84 tensor errors** (the lowest tensor score across all loop lanes). Another 216 joint A₄ and SkewS3 updates reached 40 and 46 errors respectively. No new exact identity emerged in these short controls. On a read-only replay of the screened checkpoint, basis changes compressed the F₇ Split residual from 16 entries to four at rank 46 and from twelve to three at rank 47. One short SAT check at each rank left both scores unchanged.
 
-The [background loop worker](../../src/RankLiveLoops.cs) preserves the best factored coordinates and sectors for revisits. Its elapsed time is excluded from GPU accounting. The [pure eigenspace constructions](../../src/LiveModularOrbit/LoopEigen.cs) use two columns from the same two-dimensional eigenspace at each vertex. The isolated test covers both signs and every supported mask across 120 cases. [Two-layer CP-SAT](../../src/LiveModularOrbit/LoopSat.cs) recovered planted defects on H16 at rank 48 over F₇, F₁₁ and F₁₃. The 1,170 lower-rank updates did not reach the automatic threshold of 24 loop errors. The 88-error H8 record had 1,728 tensor errors. The 120-error tensor record came from another point in that lane.
+The [background loop worker](../../src/RankLiveLoops.cs) preserves the best factored coordinates and sectors for revisits, triggering a Grassmannian re-dualization escape after a single stalled revisit sweep. Its elapsed time is excluded from GPU accounting. The [pure eigenspace constructions](../../src/LiveModularOrbit/LoopEigen.cs) use two columns from the same two-dimensional eigenspace at each vertex on both alternating cold restarts and warm-seeded replacement orbits. The isolated test covers both signs and every supported mask across 120 cases. [Two-layer CP-SAT](../../src/LiveModularOrbit/LoopSat.cs) now activates automatically on records with 1–160 loop errors using a two-stage exact closure and top-two-orbit weighted partial descent (preserving every representative diagonal `I_d` block), recovering planted defects on H16 at rank 48 over F₇, F₁₁ and F₁₃ and descending strictly on warm rank-44 H8 partial loop states. The 88-error H8 record had 1,728 tensor errors. The 120-error tensor record came from another point in that lane.
 
 ### Repair and scheduling controls
 
@@ -436,12 +438,12 @@ Four pipeline configurations matched every committed factor, score, pending seed
 Run from the repository root after rebuilding the CUDA libraries and LiveSat with `dotnet run --file Build.cs`. The export command writes a separate copy for comparison.
 
 ```powershell
-python -B tools/Rank47/Corrections/profiles.py
-python -B tools/Rank47/Corrections/loops.py
-python -B tools/Rank47/Corrections/span.py
-python -B tools/Rank47/Corrections/planes.py
-python -B tools/Rank47/Corrections/intrinsic.py --degree 10
-python -B tools/Rank47/Corrections/jets.py --degree 16 --export "$env:TEMP/RankAffine.json"
+dotnet run --file tools/Rank47/Corrections/Profiles.cs
+dotnet run --file tools/Rank47/Corrections/Loops.cs
+dotnet run --file tools/Rank47/Corrections/Span.cs
+dotnet run --file tools/Rank47/Corrections/Planes.cs
+dotnet run --file tools/Rank47/Corrections/Intrinsic.cs -- --degree 10
+dotnet run --file tools/Rank47/Corrections/Jets.cs -- --degree 16 --export "$env:TEMP/RankAffine.json"
 Get-FileHash src/RankAffine.json, "$env:TEMP/RankAffine.json"
 $env:PATH = (Resolve-Path bin).Path + ";" + $env:PATH
 dotnet run --project tools/ChecksDefect -- --independent

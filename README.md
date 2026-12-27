@@ -6,7 +6,7 @@ The conventional algorithm uses **64**. Two levels of Strassen’s algorithm use
 
 MatrixSearch combines GPU search, finite-field algebra and symbolic computation to find exact algorithms using **40–47 bilinear products** over the rationals. Each product multiplies one linear form in the first matrix by one in the second. The count excludes additions and multiplication by fixed constants.
 
-[Verify the results](#verify-on-cpu) · [Search architecture](docs/rank-search.md) · [Proofs and verifiers](proofs/) · [Research log](docs/research-log.md)
+[Verify the results](#verify-on-cpu) · [Original theorems](docs/theorems/README.md) · [Known bounds](docs/known-bounds-and-foundations.md) · [Search architecture](docs/rank-search.md) · [Proofs and verifiers](proofs/) · [Research log](docs/research-log.md)
 
 The banner shows a two-dimensional slice through three 47-product formulas. Higher points have smaller error. The bright paths follow descent on this slice. Download the [interactive plot](docs/landscape.html) and open it in a browser to rotate the surface and inspect each formula. The [calculation](tools/Rank47/Landscape.cs) uses all 4,096 coefficients.
 
@@ -59,6 +59,8 @@ The repository includes [reference formulas](fixtures/), [proofs and verifiers](
 
 ## Further reading
 
+- [Original theorems and certified discoveries](docs/theorems/README.md)
+- [Known bounds and mathematical foundations](docs/known-bounds-and-foundations.md)
 - [Research findings and exclusions](Matrix-search-eliminations.md)
 - [Rank-47 certificates, finite-field searches and open questions](tools/Rank47/README.md)
 - [Discovery experiments](tools/Discovery/README.md)

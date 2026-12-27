@@ -6,7 +6,7 @@ The [core proofs and verifiers](../../../proofs/) run from a fresh checkout. Ref
 
 ## C# research tools
 
-Run these file-based apps from the repository root with .NET 11. The SDK builds their references to [MatrixMath](../../MatrixMath/) and the [correction solvers](Research/) automatically. The default CPU runs require no Python or CUDA.
+Run these file-based apps from the repository root with .NET 11. The SDK builds their references to [MatrixMath](../../MatrixMath/) and the [correction solvers](Research/) automatically. The default CPU runs require no Python or CUDA. See [original theorems](../../../docs/theorems/README.md) for the mathematical statements certified by these tools.
 
 ```sh
 dotnet run --file tools/CheckMath.cs
@@ -15,11 +15,17 @@ dotnet run --file tools/Rank47/Corrections/Prime.cs -- --families 0 1 63 --trial
 dotnet run --file tools/Rank47/Corrections/Symmetry.cs -- --group D4 A4 S3xC2 --trials 2 --save tmp/orbits
 dotnet run --file tools/Rank47/Corrections/Jets.cs -- --export tmp/RankAffine.json
 dotnet run --file tools/Rank47/Corrections/Intrinsic.cs -- --export tmp/intrinsic.json
+dotnet run --file tools/Rank47/Corrections/Span.cs
+dotnet run --file tools/Rank47/Corrections/Planes.cs
+dotnet run --file tools/Rank47/Corrections/Profiles.cs
+dotnet run --file tools/Rank47/Corrections/Loops.cs
 ```
 
 - [Finite](Finite.cs) checks the Jacobian by finite differences and runs damped least squares on the original and reduced certificates. The default has 262 variables. Use `--independent`, `--first-order` or `--expanded` for 786, 885 or 888 variables respectively.
 - [Prime](Prime.cs) samples the 64 parameter families over 7, 11 and 13. [Symmetry](Symmetry.cs) enforces the orbit constraints during each mode solve. Use `--prime 7` to limit the field. Both accept `--gpu 512` for CUDA restarts after the Windows build. Run `dotnet run --file tools/CheckMath.cs -- --gpu` to check planted CUDA systems.
 - [Jets](Jets.cs) reconstructs [RankAffine.json](../../../src/RankAffine.json) and verifies the polynomial identities. [Intrinsic](Intrinsic.cs) computes the gauge quotient, checks the 55 quadratic pairs, tests truncated paths for plane intersections and exports verified curves. A truncated series alone gives no certificate.
+- [Span](Span.cs) certifies the intrinsic tangent spans of all 28 exported curves, the pinned-chart straight-line exclusion, the 5D $U$-coplanarity-breaking kernel decomposition and the 5D intrinsic modulus of the isolated 32-product $H_{32}$ sub-tensor. [Planes](Planes.cs) verifies across all 1,440 curve $\times$ plane-pair exterior wedge tests over $\overline{\mathbb{Q}}$ (including $\infty$) that every plane intersection occurs at a product pole.
+- [Profiles](Profiles.cs) verifies the four 47-product 61-monomial integer identities, 564 idempotent cyclic products, trace-start generators and arithmetic orbit stabilizer checks. [Loops](Loops.cs) replays the 258 lower-rank matrix-rank error-floor leaders and the 2,304 saturated reverse-product identities $U_i V_j W_i U_j = \delta_{ij} U_i$.
 
 The Python implementations below remain independent references. Randomized C# and Python solvers use different random streams. Compare exact residuals, dimensions and symmetry checks across languages. The generated field JSON uses the same format for [ChecksWalk](../../ChecksWalk/).
 

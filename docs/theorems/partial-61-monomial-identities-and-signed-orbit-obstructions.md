@@ -1,0 +1,95 @@
+# Four 47-product 61-monomial integer identities, orbit-decoupled loop equations, and replacement lower bounds
+
+This document states and proves the **exact partial multiplication identities, cross-flattening matrix-rank error floor, orbit-decoupled loop-equation structure, exhaustive 10- and 11-product replacement bounds, and arithmetic stabilizer obstructions** established during the finite-field and signed-orbit campaigns.
+
+---
+
+## 1. Four exact 47-product integer partial multiplication algorithms
+
+Let $T_4 = \sum_{i,j,k=0}^{3} E_{ij} \otimes E_{jk} \otimes E_{ki}$ be the $4 \times 4$ matrix multiplication tensor ($64$ unit monomials and $4,032$ zero entries).
+
+**Theorem 1 (Exact 47-product 61-monomial integer decompositions and universal idempotent trace law).** *The four integer factorizations stored in [`fixtures/partial.json`](../../fixtures/partial.json) (lifted from the three-error finite-field leaders `Protected F7 Split`, `Protected F7 Skew`, `Prime lane F7 Skew`, and `Prime lane F11 Split`) each use **$47$ bilinear products over $\mathbb{Z}$**—with the first three using **exclusively ternary entries in $\{-1, 0, +1\}$**—to compute **$61$ of the $64$ multiplication monomials of $T_4$ with zero off-target terms**:*
+
+$$
+\sum_{r=1}^{47} A_r \otimes B_r \otimes C_r = T_4 - \sum_{m=1}^{3} E_{i_m, j_m} \otimes E_{j_m, k_m} \otimes E_{k_m, i_m} \in \mathbb{Z}^{16 \times 16 \times 16}.
+$$
+
+*Furthermore:*
+
+1. *Every one of the $4 \times 3 \times 47 = \mathbf{564}$ cyclic $4 \times 4$ matrix products $M_r \in \{A_r B_r C_r,\, B_r C_r A_r,\, C_r A_r B_r\}$ is strictly **idempotent** over $\mathbb{Q}$ ($M_r^2 = M_r$).*
+2. *Across all four decompositions, the $47$ scalar traces $\operatorname{tr}(A_r B_r C_r)$ follow the identical partition of $61$:*
+
+$$
+\bigl\{\operatorname{tr}(A_r B_r C_r)\bigr\}_{r=1}^{47} = \{1^{35},\; 2^{11},\; 4^{1}\}, \qquad 35 \cdot 1 + 11 \cdot 2 + 1 \cdot 4 = 61 = 64 - 3.
+$$
+
+| Partial identity in `fixtures/partial.json` | Coefficient alphabet | Missing trace triples $(4i+j,\, 4j+k,\, 4k+i)$ | Per-leg rank sums $(\sum \operatorname{rk} A,\, \sum \operatorname{rk} B,\, \sum \operatorname{rk} C)$ |
+|---|---|---|---|
+| `Protected F7 Split` | $\{-1, 0, +1\}$ | $(0, 1, 4),\; (0, 3, 12),\; (10, 11, 14)$ | $(61, 61, 61)$ |
+| `Protected F7 Skew` | $\{-1, 0, +1\}$ | $(0, 1, 4),\; (2, 11, 12),\; (8, 1, 6)$ | $(62, 62, 61)$ |
+| `Prime lane F7 Skew` | $\{-1, 0, +1\}$ | $(0, 1, 4),\; (2, 9, 4),\; (2, 11, 12)$ | $(61, 62, 61)$ |
+| `Prime lane F11 Split` | $\{-2, -1, 0, +1, +2\}$ | $(2, 9, 4),\; (8, 1, 6),\; (10, 9, 6)$ | $(62, 61, 61)$ |
+
+---
+
+## 2. Cross-flattening matrix-rank residual error floor
+
+**Theorem 2 (Matrix-rank residual support bound).** *Over every field $\mathbb{F}$, for any $R$-product candidate $P = \sum_{r=1}^{R} L_r^{(0)} \otimes L_r^{(1)} \otimes L_r^{(2)}$ with residual tensor $\mathcal{R} = T_4 - P$, the Hamming support $\|\mathcal{R}\|_0 = \#\{(u,v,w) : \mathcal{R}_{u,v,w} \ne 0\}$ satisfies*
+
+$$
+\|\mathcal{R}\|_0 \ge \max\!\left(0,\; 64 - \min_{a \in \{0, 1, 2\}} \sum_{r=1}^{R} \operatorname{rk}\bigl(L_r^{(a)}\bigr)\right).
+$$
+
+*Proof.* Under the cyclic index cross-flattening $\Psi_a : \mathbb{F}^{16 \times 16 \times 16} \to \mathbb{F}^{64 \times 64}$ governed by leg $a$, $\Psi_a(T_4) = I_{64}$ ($\operatorname{rk} = 64$), while $\operatorname{rk}(\Psi_a(P)) \le \sum_{r=1}^{R} \operatorname{rk}(L_r^{(a)})$. Each nonzero coordinate of $\mathcal{R}$ occupies a single entry of $\Psi_a(\mathcal{R}) = I_{64} - \Psi_a(P)$ and therefore contributes rank at most $1$, so $\|\mathcal{R}\|_0 \ge \operatorname{rk}(\Psi_a(\mathcal{R})) \ge 64 - \sum_{r=1}^{R} \operatorname{rk}(L_r^{(a)})$ for each $a \in \{0, 1, 2\}$. $\square$
+
+Every one of the four partial identities in Theorem 1 has $\min_a \sum_{r=1}^{47} \operatorname{rk}(L_r^{(a)}) = 61$ and $\|\mathcal{R}\|_0 = 3$, attaining Theorem 2 with equality (as do $62$ of $240$ lower-rank symmetry leaders in [`fixtures/orbits/lower.json`](../../fixtures/orbits/lower.json) and $8$ of $18$ signed subgroup leaders in [`fixtures/orbits/signed.json`](../../fixtures/orbits/signed.json)). Consequently, **no completion or single-term perturbation preserving $\min_a \sum_r \operatorname{rk}(L_r^{(a)}) = 61$ can drop below $3$ tensor errors**.
+
+---
+
+## 3. Orbit-block decoupling of factored saturated loop equations
+
+Suppose $\sum_{r=1}^{R} d_r = 64$ with $d_r \in \{1, 2\}$ under a signed projective group action $G$ partitioning $\{1, \dots, R\}$ into orbits $O_1, \dots, O_m$ ($\sum_{b=1}^{m} |O_b| d_b = 64$). Factor each $4 \times 4$ matrix on leg $U$ as $U_r = L_r R_r^T$ with $L_r, R_r \in \mathbb{F}_p^{4 \times d_r}$ of rank $d_r$ (and analogously $V_r, W_r$ from representative four-vectors via symmetry). Then the cross-flattening $\Psi_U(P) = A B \in \mathbb{F}_p^{64 \times 64}$ factors through $\mathbb{F}_p^{64}$ with $A, B \in \mathbb{F}_p^{64 \times 64}$, and because $A$ and $B$ are square:
+
+$$
+A B = I_{64} \iff B A = I_{64}, \qquad (B A)_{r, s} = R_r^T V_s W_r L_s \in \mathbb{F}_p^{d_r \times d_s} \quad (1 \le r, s \le R).
+$$
+
+**Theorem 3 (Orbit-block decoupling and rank protection on $B A = I_{64}$).**
+
+1. **Diagonal rank invariant:** *Enforcing the $d_b \times d_b$ representative diagonal block $(B A)_{r_b, r_b} = R_{r_b}^T V_{r_b} W_{r_b} L_{r_b} = I_{d_b}$ guarantees $\operatorname{rk}(U_r) = \operatorname{rk}(V_r) = \operatorname{rk}(W_r) = d_b$ across every product $r \in O_b$, preventing rank collapse below $\sum_r d_r = 64$.*
+2. **Exact single-layer orbit decoupling:** *Each of the six representative vector layers*
+   - *row layers ($R$, left factor of $W$, right factor of $W$) enters only the $|O_b| d_b$ rows of $B A$ owned by orbit $O_b$, and*
+   - *column layers ($L$, left factor of $V$, right factor of $V$) enters only the $|O_b| d_b$ columns of $B A$ owned by orbit $O_b$.*
+
+   *Therefore, holding the other five layers fixed, optimizing one layer across all $m$ orbits simultaneously **decouples completely into $m$ independent linear affine subspaces** $\mathcal{K}_b = \{x \in \mathbb{F}_p^4 : C_b x = e_b\}$ (preserving $(BA)_{r_b, r_b} = I_{d_b}$, where $\dim \mathcal{K}_b \le 3$), allowing exact exhaustive evaluation over $p^{\dim \mathcal{K}_b}$ points per orbit in [`Loop.cs`](../../src/LiveModularOrbit/Loop.cs).*
+3. **Coupled Grassmannian and two-layer bilinear escape:** *Simultaneously varying a row layer on orbit $O_b$ and a column layer on orbit $O_{b'}$ couples only through the bilinear intersection blocks $(B A)_{r, s}$ with $(r, s) \in O_b \times O_{b'}$, governed by the two-stage CP-SAT solver in [`LoopRepair.cs`](../../tools/LiveSat/LoopRepair.cs) and paired `(L, R)` dualization tunnels.*
+
+---
+
+## 4. Exhaustive replacement lower bounds and arithmetic stabilizer obstructions
+
+**Theorem 4 (Exhaustive 10- and 11-product local replacement bounds).** *Fixing the complementary products of a $47$-product candidate and permitting arbitrary replacements on any $k$ chosen product slots over $\mathbb{F}_p$ (and therefore over $\mathbb{Z}_{(p)} \subset \mathbb{Q}$ for good-reduction lifts):*
+
+1. *The archived $1$-error $\mathbb{F}_7$ defect leader (residual $E_{0,0} \otimes E_{0,2} \otimes E_{2,0}$) and both late prime-lane $3$-error leaders (`Prime lane F7 Skew` over $\mathbb{F}_7$ and `Prime lane F11 Split` over $\mathbb{F}_{11}$) require **at least $10$ changed products**: all $\binom{47}{9} = \mathbf{1,362,649,145}$ nine-product subsets per candidate are excluded via modulo-residual flattenings and projected three-slice skew matrices.*
+2. *Both protected $\mathbb{F}_7$ three-error partial algorithms (`Protected F7 Split` and `Protected F7 Skew`) require **at least $11$ changed products** over $\mathbb{F}_7$: across all $\binom{47}{10} = \mathbf{5,178,066,751}$ ten-product subsets per candidate, projected flattening and three-slice skew bounds eliminate all but $47$ (`Split`) and $48$ (`Skew`) subsets, and every remaining subset is eliminated over all $7^3 = 343$ projected rank-one slice substitutions.*
+
+**Theorem 5 (Arithmetic denominator and parity obstructions on symmetric lower-rank layouts).** *Let $G$ be a finite signed subgroup of the projective symmetry group of $T_4$ generated by the stored maps of [`src/RankOrbitSeeds.json`](../../src/RankOrbitSeeds.json):*
+
+1. **3-adic denominator requirement (`Cycle 45`, `A4 45`, `SkewS3 42`):** *Whenever $3 \mid |O_b|$ for every orbit $O_b$ in a $G$-invariant rational decomposition of $T_4$, invariance of $\operatorname{tr}(U_r V_r W_r)$ on each orbit implies $\sum_{b} |O_b| \operatorname{tr}_b = \operatorname{tr}(T_4) = 64$. Because $64 \equiv 1 \not\equiv 0 \pmod 3$, **no integral or $\mathbb{Z}_{(3)}$-rational solution exists**; at least one orbit product weight must carry a denominator divisible by $3$ (motivating the $\tfrac{1}{3} \bmod p$ seed weights over $p \in \{7, 11, 13\}$).*
+2. **2-adic $H_8$ stabilizer obstruction:** *In the projective order-$8$ group $H_8 = \langle g_{17}, g_{18}, g_{16} \rangle$, a nonidentity diagonal sign element stabilizes every one of the $64$ unit coordinates of $T_4$ with sign $+1$, pairing equal contributions inside every free $H_8$-orbit and ruling out termwise integral / $\mathbb{Z}_{(2)}$ reduction at $2$ (motivating $\tfrac{1}{2} \bmod p$ initialization on `H8 40`).*
+3. **Anticommuting projective involutions exclude odd ranks:** *Among the $19$ nonidentity projective involutions in the order-$32$ seed group ($128$ signed lifts), $6$ square to $-I_4$ on two legs (admitting no fixed rank-one line over $\mathbb{Q}$, $\mathbb{F}_7$, or $\mathbb{F}_{11}$), and **$60$ unordered pairs anticommute on at least one leg** ($g h = -h g$ on $\mathbb{F}^4$). Because anticommuting operators in $\operatorname{char}(\mathbb{F}) \ne 2$ share no common eigenline, every orbit of such a $2$-group has even size, ruling out odd total ranks (such as $R = 47$ or $45$) for decompositions invariant under those $2$-groups.*
+
+> [!NOTE]
+> Theorems 4 and 5 apply to the specified archived parents and $G$-invariant orbit layouts, respectively; they impose no lower bound on unrestricted asymmetric rational decompositions at rank $47$ or lower.
+
+---
+
+## Verification
+
+Run from the repository root with the `.NET 11` SDK:
+
+```sh
+dotnet run --file tools/Rank47/Corrections/Profiles.cs
+dotnet run --file tools/Rank47/Corrections/Loops.cs
+dotnet run --project tools/ChecksOrbits -- --drops
+```
