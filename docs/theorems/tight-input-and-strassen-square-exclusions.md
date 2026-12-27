@@ -22,7 +22,7 @@ $$
 \text{tight projective rank-one inputs per leg} \le \begin{cases} 9 & \text{if } R \le 47, \\ 8 & \text{if } R \le 44, \\ 7 & \text{if } R \le 41. \end{cases}
 $$
 
-2. *On each of the three legs, at least **$7$** factor matrices have $4 \times 4$ matrix rank $\ge 2$:*
+2. *For $R \le 47$, on each of the three legs, at least **$7$** factor matrices have $4 \times 4$ matrix rank $\ge 2$:*
 
 $$
 \#\bigl\{r \in \{1, \dots, R\} : \operatorname{rk}(U_r) \ge 2\bigr\} \ge 7
@@ -32,7 +32,15 @@ $$
 
 *Proof sketch.*
 (1) At $R \le 47$, ten distinct tight projective rank-one inputs on one leg would occupy $10 \times 4 = 40$ pairwise disjoint product slots (since four rank-one terms summing to a rank-four contraction $I_4 \otimes e$ are linearly independent and cannot overlap another minimal support without collapsing a difference combination below rank $4$), leaving at most $7$ products to represent a $6$-dimensional space of $4 \times 4$ matrices on the quotient. Taking $4 \times 4$ determinants yields a monic degree-$4$ polynomial evaluated at $7$ affinely independent linear forms: subtracting a constant over the rational function field would either produce $7 > 4$ roots of a quartic or factor the generic $4 \times 4$ determinant on that slice into at least $6 > 4$ distinct linear factors, both impossible over any field $\mathbb{F}$. The bounds $\le 8$ at $R \le 44$ ($36$ disjoint slots leaving $\le 8$ slots on a $7\text{D}$ quotient) and $\le 7$ at $R \le 41$ follow identically.
-(2) Under the cross-flattening $T_4 \cong I_{64}$, each product contributes rank at most $\operatorname{rk}(U_r)$. Having at most $6$ matrices of rank $\ge 2$ would factor a $64 \times 64$ projection cleanly so that a complementary block of rank $\ge 2$ had rank at most $1$, a contradiction. $\square$
+**Self-contained proof of (2).** Call the first factors of rank at least two exceptional. Five or fewer would give rank sum at most $47+3\cdot5=62$. With six exceptions, the other terms contribute at most 41. Hence the six have total rank at least 23, so at least five are invertible.
+
+In the [cross-flattening](../known-bounds-and-foundations.md), write $U_r=L_rR_r^T$ using one column for each ordinary term and $L_r=U_r,\ R_r=I_4$ for the six exceptions. This gives $AB=I_{64}$ through width $N=R+18\le65$. The complementary projection $I_N-BA$ has rank $N-64\le1$. On the six exceptional indices its $(r,s)$ block is
+
+$$
+\delta_{rs}I_4 - V_s W_r U_s.
+$$
+
+The diagonal blocks force each exceptional $V_s$ and $W_s$ to have rank at least three. Choose an invertible $U_s$ and a different exceptional $r$. Then $\operatorname{rk}(V_s W_r U_s)\ge3+3-4=2$, contradicting the off-diagonal block bound. Cyclic rotation handles the other legs. The length hypothesis matters. The 64-term schoolbook formula has no exceptional factors.
 
 ---
 
@@ -96,6 +104,8 @@ $$
 ---
 
 ## Verification and proof references
+
+**Archived computational exclusions.** Theorem 1(1) and Theorems 2–4 use local proof material. Theorem 1(2) is proved above. The public loop check below verifies the saturation identities on one reference. It does not enumerate tight inputs, deformations or compatibility graphs.
 
 - Local witness archive instructions and full exclusion tables: [`Matrix-search-eliminations.md`](../../Matrix-search-eliminations.md) (`Matrix-4x4-grid-proof.zip` for Theorems 1–3).
 - Saturated cross-flattening identity $L_r^{(a)} L_s^{(a+1)} L_r^{(a+2)} L_s^{(a)} = \delta_{r,s} L_r^{(a)}$ on the rational rank-$48$ reference ($2,304$ pairs $\times 3$ cyclic orientations):

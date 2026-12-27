@@ -15,7 +15,7 @@ Let $T_4 = \langle 4, 4, 4 \rangle$ denote the $4 \times 4$ matrix multiplicatio
 | $R_{\mathbb{Q}}(T_4)$ | $\le 49$ | Bilinear over $\mathbb{Z}$ | [Strassen (1969)](https://doi.org/10.1007/BF02165411), two recursive levels ($7^2 = 49$) |
 | $R_{\mathbb{Q}}(T_4)$ | $\le 48$ | Bilinear over $\mathbb{Z}[\tfrac{1}{2}]$ | [Dumas, Pernet & Sedoglavic (2025)](https://arxiv.org/abs/2506.13242), rationalized from $\mathbb{C}$ |
 | $R_{\mathbb{C}}(T_4),\, R_{\mathbb{Q}}(T_4)$ | $\ge 40$ | Bilinear over $\mathbb{C}$ (hence $\mathbb{Q}$) | [Wierenga (2026)](https://github.com/NicholasWierenga/matmul-rank-4x4-lower-40); see also [OpenAI Math Preprints](https://github.com/openai/math/tree/main/preprints) |
-| $R_{\mathbb{F}_2}(T_4)$ | $\le 47$ | Bilinear over $\mathbb{F}_2$ | [Fawzi et al. / AlphaTensor (2022)](https://doi.org/10.1038/s41586-022-05172-4); flip-graph families in [Kauers & Moosbauer](https://arxiv.org/abs/2609.17533) and [Perminov](https://github.com/dronperminov/FastMatrixMultiplication) |
+| $R_{\mathbb{F}_2}(T_4)$ | $\le 47$ | Bilinear over $\mathbb{F}_2$ | [Fawzi et al. / AlphaTensor (2022)](https://doi.org/10.1038/s41586-022-05172-4); flip-graph families in [Medley, Gokul, Luu & Manolios](https://arxiv.org/abs/2609.17533) and [Perminov](https://github.com/dronperminov/FastMatrixMultiplication) |
 | $R_{\mathbb{F}_2}(T_4)$ | $\ge 39$ | Bilinear over $\mathbb{F}_2$ | [Wu & Peng (2026)](https://hexagonmath.org/pdf/2612.00461v1#page=1) |
 | Commutative multiplications | $\le 46$ | Non-bilinear (mixes $X$ and $Y$) | [Waksman (1970)](https://ieeexplore.ieee.org/document/1671519) |
 
@@ -90,10 +90,12 @@ $$
 \sum_{r=1}^{R} \operatorname{rk}(U_r) \ge 64, \qquad \sum_{r=1}^{R} \operatorname{rk}(V_r) \ge 64, \qquad \sum_{r=1}^{R} \operatorname{rk}(W_r) \ge 64.
 $$
 
-When a decomposition is **saturated** ($\sum_{r=1}^{R} \operatorname{rk}(U_r) = 64$), factoring each $4 \times 4$ matrix $U_r = L_r R_r^T$ with $L_r, R_r \in \mathbb{F}^{4 \times d_r}$ of full column rank $d_r = \operatorname{rk}(U_r)$ expresses the cross-flattening as $A B = I_{64}$ for two square $64 \times 64$ matrices $A, B$. By elementary linear algebra on square matrices, $A B = I_{64} \iff B A = I_{64}$. Computing block $(r, s)$ of $B A$ gives $R_r^T V_s W_r L_s = \delta_{rs} I_{d_r}$, which left-multiplied by $L_r$ and right-multiplied by $R_s^T$ is equivalent (by full column rank of $L_r, R_s$) to the **saturated idempotent-loop equations**:
+When the bound is tight on the first leg ($\sum_{r=1}^{R} \operatorname{rk}(U_r) = 64$), factoring each $4 \times 4$ matrix $U_r = L_r R_r^T$ with $L_r, R_r \in \mathbb{F}^{4 \times d_r}$ of full column rank $d_r = \operatorname{rk}(U_r)$ expresses the cross-flattening as $A B = I_{64}$ for two square $64 \times 64$ matrices $A, B$. By elementary linear algebra on square matrices, $A B = I_{64} \iff B A = I_{64}$. Computing block $(r, s)$ of $B A$ gives $R_r^T V_s W_r L_s = \delta_{rs} I_{d_r}$, which left-multiplied by $L_r$ and right-multiplied by $R_s^T$ is equivalent (by full column rank of $L_r, R_s$) to the **saturated idempotent-loop equations**:
 
 $$
 U_r V_s W_r U_s = \delta_{rs} U_r \qquad \forall\, 1 \le r, s \le R.
 $$
 
-In particular, saturation on one leg forces $\operatorname{rk}(U_r) = \operatorname{rk}(V_r) = \operatorname{rk}(W_r) = d_r$ for every $r$ and saturation on all three legs. For the finite-field residual error floor, orbit-block decoupling, and computational search theorems built on this identity in MatrixSearch, see [`docs/theorems/partial-61-monomial-identities-and-signed-orbit-obstructions.md`](theorems/partial-61-monomial-identities-and-signed-orbit-obstructions.md).
+Taking $r=s$ shows that the other two factors have rank **at least** $d_r$. If all three rank sums equal 64, summing the nonnegative differences forces equality term by term. We call this case *saturated*. The same equality follows in a [factored loop layout](theorems/partial-61-monomial-identities-and-signed-orbit-obstructions.md#3-orbit-block-decoupling-of-factored-saturated-loop-equations) that explicitly caps each factor rank at $d_r$.
+
+Even two tight rank sums leave the third free to exceed 64. See the [exact example with sums 64, 64 and 65](theorems/partial-saturation.md).

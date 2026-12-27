@@ -24,7 +24,7 @@ dotnet run --file tools/Rank47/Corrections/Loops.cs
 - [Finite](Finite.cs) checks the Jacobian by finite differences and runs damped least squares on the original and reduced certificates. The default has 262 variables. Use `--independent`, `--first-order` or `--expanded` for 786, 885 or 888 variables respectively.
 - [Prime](Prime.cs) samples the 64 parameter families over 7, 11 and 13. [Symmetry](Symmetry.cs) enforces the orbit constraints during each mode solve. Use `--prime 7` to limit the field. Both accept `--gpu 512` for CUDA restarts after the Windows build. Run `dotnet run --file tools/CheckMath.cs -- --gpu` to check planted CUDA systems.
 - [Jets](Jets.cs) reconstructs [RankAffine.json](../../../src/RankAffine.json) and verifies the polynomial identities. [Intrinsic](Intrinsic.cs) computes the gauge quotient, checks the 55 quadratic pairs, tests truncated paths for plane intersections and exports verified curves. A truncated series alone gives no certificate.
-- [Span](Span.cs) certifies the intrinsic tangent spans of all 28 exported curves, the pinned-chart straight-line exclusion, the 5D $U$-coplanarity-breaking kernel decomposition and the 5D intrinsic modulus of the isolated 32-product $H_{32}$ sub-tensor. [Planes](Planes.cs) verifies across all 1,440 curve $\times$ plane-pair exterior wedge tests over $\overline{\mathbb{Q}}$ (including $\infty$) that every plane intersection occurs at a product pole.
+- [Span](Span.cs) certifies the 28 curve tangents, pinned-chart straight-line exclusion and five-dimensional kernel of the coplanarity differential. The [two rank-profile blocks](../../../docs/theorems/rank-48-restricted-tangents.md) contribute complementary images of dimensions 1 and 4, with quadratic corrections confined to each block. The block results are from a separate audit. The last `Span.cs` line concerns a mixed support. [Loops](Loops.cs) checks the signed orbit partition. [Planes](Planes.cs) verifies across all 1,440 curve $\times$ plane-pair exterior wedge tests over $\overline{\mathbb{Q}}$ (including $\infty$) that every plane intersection occurs at a product pole.
 - [Profiles](Profiles.cs) verifies the four 47-product 61-monomial integer identities, 564 idempotent cyclic products, trace-start generators and arithmetic orbit stabilizer checks. [Loops](Loops.cs) replays the 258 lower-rank matrix-rank error-floor leaders and the 2,304 saturated reverse-product identities $U_i V_j W_i U_j = \delta_{ij} U_i$.
 
 The Python implementations below remain independent references. Randomized C# and Python solvers use different random streams. Compare exact residuals, dimensions and symmetry checks across languages. The generated field JSON uses the same format for [ChecksWalk](../../ChecksWalk/).
@@ -201,7 +201,11 @@ The finite test combines tangent directions and uses the initial Jacobian to cor
 
 On the reduced point, 128 trials with seed 47 yielded **11 verified three-mode refits** passing the projected-tail check. They came from directions with stabilizer tangent motion. No inequivalence claim follows. The smallest residual support at t = ±1 was 248 entries. That count is for rational specialization. The other trials gave six one-mode and 27 two-mode refits, 41 singular frames, 20 unresolved residuals and 23 iteration limits.
 
+See the [leading-space tangent certificate](../../../docs/theorems/leading-space-tangents.md) for the chart, quotient and minimal replay.
+
 ### The 64 pair masks
+
+The [stratum dimension proof](../../../docs/theorems/border-compatibility-strata.md) gives the resulting dimensions including the 786 homogeneous directions.
 
 [The exact block check](first.py) splits off the three common directions. Use 41−69, 33−72 and 35−75 for the three difference coordinates. From low to high bits of the mask, the pairs are
 

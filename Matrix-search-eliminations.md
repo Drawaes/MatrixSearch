@@ -116,7 +116,7 @@ We use these tests over the fields of three or five elements. To cover *all* rat
 
 ### Matrix ranks within a product list
 
-On each leg, at least seven of the coefficient matrices must have matrix rank above one. Reshape the 4,096 coefficients into a 64 by 64 identity matrix. Each product contributes at most the matrix rank of its coefficient on the selected leg. Six exceptional matrices would give a factorization of width at most 65. The complementary projection would have rank at most one, contradicting a block of rank at least two. The proof in Frame.md in the accompanying package works over any field.
+For length at most 47, [at least seven coefficient matrices on each leg](docs/theorems/tight-input-and-strassen-square-exclusions.md#1-universal-upper-bounds-on-tight-rank-one-inputs-and-per-leg-factor-ranks) must have matrix rank above one. Reshape the 4,096 coefficients into a 64 by 64 identity matrix. Each product contributes at most the matrix rank of its coefficient on the selected leg. Six exceptional matrices would give a factorization of width at most 65. The complementary projection would have rank at most one, contradicting a block of rank at least two. The proof in Frame.md in the accompanying package works over any field.
 
 ### Shared active products across all three legs
 
@@ -140,7 +140,7 @@ Any smaller sum is impossible. If all sums are exactly 64, call the formula **sa
 
     Dᵢ(t) Dᵢ₊₁(s) Dᵢ₊₂(t) Dᵢ(s) = [t=s] Dᵢ(t).
 
-In particular, each product has the same matrix rank on its three legs. These extra equations require equality in all three sums.
+In particular, each product has the same matrix rank on its three legs. The loop equations on a given split require equality on that split. Equality in all three sums gives the equal-rank conclusion. [Two equalities alone are insufficient](docs/theorems/partial-saturation.md).
 
 ### Six span tests on full formulas
 
@@ -256,6 +256,8 @@ At least two reference positions remain unused by the 46 products. If the extra 
 
 ### Allowing one unrestricted product
 
+See the [two-factor theorem and replay instructions](docs/theorems/two-factor-retention.md).
+
 **Any 47-product formula over the rationals must use at least two products outside the two-factor family.** The restriction applies to the supplied reference decomposition and any simultaneous invertible change of variables preserving the target. It leaves open formulas with more extensive changes.
 
 Assign 46 products to reference positions whose two directions they keep. Two of the 48 labels must be unused. For each omitted pair, an alternating four-linear form Y that vanishes on every allowed two-factor space gives a necessary equation on the free product x ⊗ y ⊗ z. Namely, Y(x,T) = Y(x,x,y,z) = 0, where T is the target tensor. The left side is linear in x. Rotating the legs supplies constraints on y and z. A final integer functional kills the allowed spaces and the tensor product of the three remaining factor subspaces, with nonzero value on T.
@@ -279,6 +281,8 @@ The paired-direction proof and checkers (`Matrix-paired-directions.zip`) use thr
 A separate search allows six distinct changes from a library of 768 expansions. It groups their enlarged paired spaces, checks linear dependence between the groups and bounds the number of rank-one matrices required in each. Even with completely free first factors, all `C(768,6)` choices in this construction require 48 products. Other combinations of new factor spaces remain possible.
 
 ## 4. Tests on the 47-product modular candidates
+
+The [product distance](docs/theorems/modular-product-distance.md) and [position distance](docs/theorems/modular-position-distance.md) pages identify the snapshots covered by each exclusion.
 
 A **parent** is a saved approximate formula from which the worker proposes changes. The following results apply to named samples over F₃ or F₅ in their fixed coordinates. Several samples contain the same parents. A conclusion about these samples does not transfer automatically to the whole population or to arbitrary rational coefficients.
 
@@ -396,6 +400,8 @@ When the six maps on one leg each have the form P X Q, kill three blocks on the 
 For each of the 60 choices of a leg and three blocks, take the common kernel of the three maps. **At least 30 kernels must consist entirely of singular matrices.** On every other kernel the five scalar forms span at most three dimensions. The proof compares coefficients in a bordered determinant. A fourth independent form would give an input where an odd ambient rank must equal a multiple of four. A nonsingular kernel also forces both complementary kernels on the other legs to have dimension four or five and a common kernel vector or a common proper image. At equality all 30 singular spaces must have both. See `results/upgrade-106/Border.md` and `results/upgrade-107/Compression.md`.
 
 ### Normal and transposed panels
+
+See the [panel lower bound and companion exclusions](docs/theorems/thin-panels.md) for the full mixed-orientation argument and archive instructions.
 
 The thin-panel package (`Matrix-thin-panels.zip`) covers independent calls that apply linear combinations of 2×2 blocks of the first input or their transposes to vectors formed from the second input. Each call must implement the full vector map. A width d call costs at least ⌈7d/2⌉ products even with both orientations present. Restricting every input block to a multiple of the first matrix unit forces total width at least 14. The full computation therefore costs at least 49 products. Sharing products between calls remains open.
 

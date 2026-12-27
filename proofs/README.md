@@ -6,6 +6,8 @@ These checks address different mathematical questions. Run the commands from the
 |---|---|
 | 48 products suffice over the rationals | [Derivation](Family48/Family.md), [coefficients](Family48/PencilFamily.json) and [symbolic checker](Family48/ConfirmFamily.cs) |
 | Border rank is at most 47 | [Polynomial identities](../tools/Rank47/README.md#proof) and [integer verifier](../tools/Rank47/Certificate/README.md) |
+| The 48 binary references occupy five obstructed classes | [Classification audit and limits of the public replay](../docs/theorems/binary-quotient-connectivity-and-2adic-obstructions.md#verification) |
+| The two rank-profile blocks give complementary first-order motions | [Restricted Jacobian and quadratic audit](../docs/theorems/rank-48-restricted-tangents.md) |
 | The binary search connects classes 3 and 4 | [Move certificate](binary-circuit-3-4.json) and [replay code](../tools/ChecksCircuit/Program.cs) |
 | Four 47-product integer formulas each recover 61 of 64 monomials | [Coefficients](../fixtures/partial.json) and [.NET 11 C# replay](../tools/Rank47/Corrections/Profiles.cs) |
 

@@ -1,18 +1,52 @@
-# Original theorems and certified mathematical discoveries
+# Theorem catalog
 
-Each document in this directory states and proves **original mathematical theorems, exact certificates, or exhaustive structural exclusions established in MatrixSearch**, together with `.NET 11` C# reproduction commands that run on CPU from a fresh checkout.
+The strongest verified ordinary rational construction here uses **48 products**. The 47-product border certificate is a polynomial degeneration. Binary identities, partial products and local exclusions address separate questions. See [known bounds and foundations](../known-bounds-and-foundations.md) for external results.
 
-For **previously published bounds and external literature constructions** (Strassen, Waksman, Landsberg–Ottaviani, Fawzi et al., Dumas–Pernet–Sedoglavic, Wierenga, Wu–Peng, Jeserigk), see [`../known-bounds-and-foundations.md`](../known-bounds-and-foundations.md).
+## Reading the evidence
 
----
+- **Self-contained proof** means the mathematical argument appears on the linked page.
+- **Reproducible computational certificate** means the repository provides the inputs and a verification procedure. The linked pages give the CPU commands and identify any .NET 11, Python or submodule requirements.
+- **Archived computational exclusion** means a complete replay depends on local witnesses, search snapshots or exhaustive traversal records outside the public checkout. A public control run checks only the stated subclaim.
 
-## Theorem catalog
+Some pages contain more than one kind of evidence. The tables distinguish the results by what their proofs require.
 
-| Theorem file | Core results established in this repository | Primary `.NET 11` C# verification |
-|---|---|---|
-| [`border-rank-47-and-degree-four-obstruction.md`](border-rank-47-and-degree-four-obstruction.md) | Rational border rank $\underline{R}_{\mathbb{Q}}(\langle 4,4,4\rangle) \le 47$ (`33 + 9 + 5` polynomial degeneration); sharp minimum cubic support $\|R_3\|_0 = 24$ across all $786$ parameters; finite specialization identity $\Delta(P(t)-t^2 T_4) = t^4(-1+t^2\Delta F(W))$; universal degree-4 formal power-series obstruction over $\mathbb{Q}[[t]]$ and $\mathbb{Q}[P^{\pm 1}, Q^{\pm 1}]$; $888$-parameter degree-2 family. | `dotnet run --project tools/Rank47/Certificate -- tools/Rank47/ExactBorder/border47.json tools/Rank47/Geometry/exact.json tools/Rank47/Corrections/reduced.json` |
-| [`rank-48-moduli-and-coplanarity-kernel.md`](rank-48-moduli-and-coplanarity-kernel.md) | $10$-dimensional intrinsic tangent space $T_{[P_0]}(\mathcal{M}_{48}/G)$ ($\operatorname{rk} J = 2153$, $\dim\mathfrak{g} = 141$, $9$ $U$-motions, $55/55$ unobstructed quadratic pairs); $28$ exact polynomial-verified rational curves ($16$ Fixed-$U$, $5$ Fixed-$V$, $7$ Fixed-$W$); exclusion of pinned straight lines over $\overline{\mathbb{Q}}$ ($\operatorname{rk} 54/55$, kernel rank $2 \ne 1$); projective incidence proof across $1,440$ curve $\times$ plane-pair tests ($0$ regular intersections); **Coplanarity-Breaking Kernel Theorem** ($\operatorname{rk}\Phi = 5$, $\ker\Phi = \mathcal{T}_{\text{fixed-}U} \oplus \mathcal{T}_{\text{fixed-}V} \oplus \mathcal{T}_{\text{fixed-}W}$); $5$-dimensional intrinsic space of the isolated $32$-product $H_{32}$ sub-tensor. | `dotnet run --file tools/Rank47/Corrections/Span.cs` and `dotnet run --file tools/Rank47/Corrections/Planes.cs` |
-| [`rank-48-one-parameter-family-and-retained-direction-bounds.md`](rank-48-one-parameter-family-and-retained-direction-bounds.md) | Infinite family of pairwise inequivalent rational rank-$48$ algorithms $P(b)$ ($b \in \mathbb{Q}^\times$, interface cross-ratio $-b$); universal $44$-retained-direction upper bound per leg and $32$-retained-product bound ($\ge 16$ changes across $\ge 3$ blocks); $8$-direction tail bound via anticommuting conic involutions ($a \ne 1$) and Laurent Koszul flattenings ($a = 1$); rational-square conditions $a, b(b-a+1) \in \mathbb{Q}^{\times 2}$ at equality. | `cd proofs/Family48 && dotnet run --file ConfirmFamily.cs -- PencilFamily.json Reference.json` |
-| [`tight-input-and-strassen-square-exclusions.md`](tight-input-and-strassen-square-exclusions.md) | Universal tight rank-one input bound ($\le 9$ per leg at $R \le 47$, $\le 8$ at $R \le 44$, $\le 7$ at $R \le 41$ over *any* field $\mathbb{F}$); exclusion of simultaneous $9$ tight inputs on all three legs over $\mathbb{Q}$; $\ge 5$ changed products required in the $36$-term $\mathrm{Strassen}^{\otimes 2}$ core and exclusion of all $4,096$ deformed $9$-tight-input pairs; $\ge 7$ rank-$\ge 2$ factors per leg; saturated $\mathbb{F}_3 / \mathbb{Z}_{(3)}$ graph exclusions ($\ge 7.17708 \times 10^{1679}$ normalized dyadic formulas). | `dotnet run --file tools/Rank47/Corrections/Loops.cs` (see [`Matrix-search-eliminations.md`](../../Matrix-search-eliminations.md) for local witness archives) |
-| [`partial-61-monomial-identities-and-signed-orbit-obstructions.md`](partial-61-monomial-identities-and-signed-orbit-obstructions.md) | Four exact $47$-product integer partial algorithms computing $61$ of $64$ monomials with zero off-target error ($3$ strictly ternary in $\{-1,0,+1\}$) and $564$ idempotent cyclic products with trace law $\{1^{35}, 2^{11}, 4^1\}$; matrix-rank error floor $\|\mathcal{R}\|_0 \ge \max(0, 64 - \min_a \sum_r \operatorname{rk} L_r^{(a)})$; orbit-block decoupling of single-layer solves on $BA = I_{64}$; exhaustive $10$- and $11$-product replacement bounds over $\mathbb{F}_7, \mathbb{F}_{11}$; $2$-adic ($H_8$), $3$-adic (`Cycle`/`A4`/`SkewS3`), and anticommuting involution parity obstructions. | `dotnet run --file tools/Rank47/Corrections/Profiles.cs` and `dotnet run --file tools/Rank47/Corrections/Loops.cs` |
-| [`binary-quotient-connectivity-and-2adic-obstructions.md`](binary-quotient-connectivity-and-2adic-obstructions.md) | Classification of the $48$ reference $\mathbb{F}_2$ rank-$47$ schemes into $5$ $\mathrm{GL}_4(\mathbb{F}_2)^{\times 3} \rtimes D_3$ equivalence classes, each universally obstructed modulo $4$; explicit pair-exchange circuit connectivity across all $20$ ordered class pairs (including the $180$-move `binary-circuit-3-4.json` certificate through rank-$48$ vertex $172$); $68,455$-move constructive dyadic reachability from $\mathrm{Strassen}^{\otimes 2}$ ($49$) to rational rank $48$. | `dotnet run --project tools/ChecksCircuit` and `dotnet bin/MatrixSearch.dll dyadic-test` |
+## Self-contained proofs
+
+| Result | Scope |
+|---|---|
+| [Two tight sums and a third sum of 65](partial-saturation.md) | Explicit 64-term counterexample over any field. |
+| [At least seven higher-rank factors on each leg](tight-input-and-strassen-square-exclusions.md) | Theorem 1(2), length at most 47 over any field. |
+| [Independent thin panels cost at least 49 products](thin-panels.md) | Full independent calls on normal or transposed two-vectors over the rationals. |
+| [Rank-sum error floor and decoupled loop layers](partial-61-monomial-identities-and-signed-orbit-obstructions.md) | Theorems 2–3. The factored layout caps the ranks of all three factors. |
+
+## Reproducible computational certificates
+
+| Result | Inputs and replay |
+|---|---|
+| [Border rank at most 47 and the degree-four obstruction](border-rank-47-and-degree-four-obstruction.md) | .NET certificate for the polynomial identities. Python checks for the cubic support minimum of 24 and formal obstruction at fixed starting blocks. |
+| [64 compatibility strata](border-compatibility-strata.md) | Python symbolic elimination. Dimensions 888, 887, 886 and 885 after adding homogeneous directions. |
+| [Leading-space tangent rigidity](leading-space-tangents.md) | Python elimination at the original and reduced points in the fixed-circuit chart. |
+| [Rational rank-48 family and retained directions](rank-48-one-parameter-family-and-retained-direction-bounds.md) | .NET family, first-list determinant and tail certificates in [Family48](../../proofs/Family48/Family.md). |
+| [Rank-48 tangents and plane incidence](rank-48-moduli-and-coplanarity-kernel.md) | .NET checks for the ten-dimensional tangent quotient, 55 quadratic pairs, 28 curves and 1,440 plane-pair tests. |
+| [Four 61-monomial partial identities and signed symmetries](partial-61-monomial-identities-and-signed-orbit-obstructions.md) | `Profiles.cs` and `Loops.cs` check the integer decompositions, cyclic idempotents, subgroup layouts and reference loop identities. |
+| [Binary paths and lift obstructions](binary-quotient-connectivity-and-2adic-obstructions.md) | `ChecksCircuit` replays 20 ordered paths between five representatives and tests the two endpoints of the stored bridge modulo four. |
+
+## Additional audit results and replay requirements
+
+- [Restricted rank-48 tangents](rank-48-restricted-tangents.md) gives the exact procedure and results for the two rank profiles. The final line of `Span.cs` uses a mixed set of products. The page explains why that line cannot verify the two blocks.
+- [Binary classification and dyadic reachability](binary-quotient-connectivity-and-2adic-obstructions.md#verification) separates the 48-input audit from the five-representative replay. The 68,455-move path needs [additional input files](../dyadic-search.md#commands).
+- [Signed involution counts](partial-61-monomial-identities-and-signed-orbit-obstructions.md#verification) require enumeration beyond the subgroup checks in `Profiles.cs`.
+
+## Archived computational exclusions
+
+| Result | Scope of the archived work |
+|---|---|
+| [Tight inputs and Strassen-square exclusions](tight-input-and-strassen-square-exclusions.md) | Tight-input counts, simultaneous nine-input exclusions, deformed inputs and saturated profiles over the field of three elements. |
+| [Retained directions and products](rank-48-one-parameter-family-and-retained-direction-bounds.md) | Complete three-leg bound of 44 retained reference directions and rational bound of 32 retained weighted products. |
+| [Two-factor retention](two-factor-retention.md) | At least two products must leave the stated reference family at length 47. |
+| [Modular product distance](modular-product-distance.md) | At least 13 product changes for parents in three snapshots. |
+| [Modular position distance](modular-position-distance.md) | At least four positions on one leg for parents in five snapshots. |
+| [Ten- and eleven-product replacement bounds](partial-61-monomial-identities-and-signed-orbit-obstructions.md) | Theorem 4 concerns specific parents over the fields of seven and eleven elements. |
+| [Mixed-column companion exclusions](thin-panels.md#archived-companion-exclusions) | At most 23 weighted terms or 24 reweighted directions in the supplied coordinates. |
+
+The [exclusion record](../../Matrix-search-eliminations.md) gives the snapshot and archive references. The [research log](../research-log.md) records campaign outcomes separately.

@@ -41,11 +41,26 @@ The reproducible witness has 68,455 moves, peaks at 3,750 term slots, and uses c
 
 The construction reads the known target to produce the path. It is a reachability audit, not blind rediscovery. `dyadic_verify.py` independently checks the complete initial and target tensors with `Fraction`, every local tensor delta with exact integer arithmetic, rule legality, multiset consumption and all intermediate bounds. It also rejects a corrupted move. The certificate is approximately 28 MB.
 
-The target is pinned to PLinOpt revision `d327daa9454dbfb103cd9de816c9d9cca3808442`. Source URLs and SHA-256 hashes are in `results/dyadic-reference/provenance.json`. The original algorithm is described by [Dumas, Pernet and Sedoglavic](https://arxiv.org/abs/2506.13242); the coefficient files are in [PLinOpt](https://github.com/jgdumas/plinopt/tree/d327daa9454dbfb103cd9de816c9d9cca3808442/data).
+The target is pinned to PLinOpt revision `d327daa9454dbfb103cd9de816c9d9cca3808442`. The [replay code](../src/DyadicReachability.cs) checks the local coefficient files against the hashes supplied in the local provenance manifest. The original algorithm is described by [Dumas, Pernet and Sedoglavic](https://arxiv.org/abs/2506.13242); the coefficient files are in [PLinOpt](https://github.com/jgdumas/plinopt/tree/d327daa9454dbfb103cd9de816c9d9cca3808442/data).
 
 ## Commands
 
-Run from the repository root:
+Run from the repository root. The replay reads two inputs under the ignored `results/` directory. A fresh clone requires preparation.
+
+1. **49-product start.** The first side-four, length-49 entry of `results/imported-schemes.json` comes from `upstream/schemes/schemes/known/alpha_tensor/4x4x4_m49_ZT.json`. With the schemes submodule initialized and the managed build complete, `dotnet bin/MatrixSearch.dll formulas` creates this file. Run that step in a disposable checkout if needed because [the generator](../src/Formulas.cs) also rewrites generated C# sources.
+2. **48-product target.** Place the three original `.sms` files from the [pinned PLinOpt data directory](https://github.com/jgdumas/plinopt/tree/d327daa9454dbfb103cd9de816c9d9cca3808442/data) in `results/dyadic-reference/` without converting line endings. That directory also needs `provenance.json`. Its `files` array must include the three filenames and uppercase SHA-256 digests. The verifier reads the following fields.
+
+```json
+{
+  "files": [
+    {"name":"4x4x4_48_rational_L.sms","sha256":"8EBA3256D1012FE794B90C2A1FCEAD5CCC0DB966CC388C2A51609845406B8617"},
+    {"name":"4x4x4_48_rational_R.sms","sha256":"4BC68B6DD3C8125AA59EBB7DE706A54520876CFABCC83A4F5DC84EBFD60C1FE5"},
+    {"name":"4x4x4_48_rational_P.sms","sha256":"F67FAA68030D6AC4E625E800800F60FE74722188B7189B86B34B34D8A4833F1D"}
+  ]
+}
+```
+
+The [CPU certificate instructions](theorems/binary-quotient-connectivity-and-2adic-obstructions.md#verification) use the managed build only. With the inputs prepared, the full sequence including GPU experiments is
 
 ```powershell
 dotnet run --file Build.cs

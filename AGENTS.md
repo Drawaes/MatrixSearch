@@ -40,7 +40,7 @@ MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix mult
 
 1. **Exact 4,096-entry rational verification is mandatory for rank claims.** Every claimed rational rank-$R$ algorithm must pass exact arbitrary-precision integer or rational (`BigInteger` / `Rational`) verification across all $16 \times 16 \times 16 = 4,096$ coordinates of $\operatorname{tr}(XYZ)$.
 2. **Keep mathematical categories strictly separate:**
-   - **Border rank** ($\underline{R}_{\mathbb{Q}}(T_4) \le 47$, polynomial identity mod $t^3$ after dividing by $t^2$) does **not** establish ordinary rank $R_{\mathbb{Q}}(T_4) \le 47$.
+   - **Border rank** ($\underline{R}_{\mathbb{Q}}(T_4) \le 47$, $P(t) \equiv t^2 T_4 \pmod{t^3}$ before division, hence $t^{-2}P(t) = T_4 + O(t)$) does **not** establish ordinary rank $R_{\mathbb{Q}}(T_4) \le 47$.
    - **Finite-field identities** ($\mathbb{F}_2$, $\mathbb{F}_p$) require a verified exact lift to $\mathbb{Q}$ before implying anything in characteristic zero.
    - **Partial monomial identities** (e.g., $61$ of $64$ monomials in [`fixtures/partial.json`](fixtures/partial.json)) and **floating-point stationary points** are research diagnostics, not rank upper bounds.
    - **Local or restricted-family exclusions** (fixed binary reductions mod $4$, fixed starting blocks $(X, M, S)$, fixed parent replacement bounds, or specific $G$-invariant orbit layouts) must always state their exact hypotheses and never be overstated as unrestricted lower bounds on $R_{\mathbb{Q}}(T_4)$.

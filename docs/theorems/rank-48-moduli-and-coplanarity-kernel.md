@@ -4,7 +4,7 @@ Let $P_0 = \sum_{t=0}^{47} U_t^{(0)} \otimes V_t^{(0)} \otimes W_t^{(0)} = T_4$ 
 
 ---
 
-## 1. Ten-dimensional intrinsic tangent quotient and unobstructed Kuranishi map
+## 1. Ten-dimensional tangent quotient and second-order solvability
 
 **Theorem 1 (Intrinsic tangent space and second-order solvability at $P_0$).**
 
@@ -32,7 +32,7 @@ At $P_0$, the $48$ factor vectors $\{U_t^{(0)}\}_{t=0}^{47}$ contain no dependen
 **Theorem 2 (Exact fixed-leg rational curves and algebraic straight-line exclusion).**
 
 1. *Integrating higher-order jets and verifying exact polynomial identities over $\mathbb{Q}[s]$ yields **$28$ exact rational curves** $P(s) \in \mathcal{M}_{48}(\mathbb{Q}(s))$ exported in [`src/RankAffine.json`](../../src/RankAffine.json): $16$ Fixed-$U$ curves (plus four affine subspaces of dimensions $4, 2, 3, 2$) and **$12$ non-gauge moving-$U$ curves** ($5$ Fixed-$V$ moving $(U, W)$ and $7$ Fixed-$W$ moving $(U, V)$, plus two $1\text{D}$ moving-$U$ affine charts). Evaluating all $28$ curves across $\mathbb{P}^1(\mathbb{F}_p)$ for $p \in \{3, 5, 7, 11, 13\}$ yields $574 + 344 = 918$ regular specializations (including $284$ moving-$U$ points that deform the $U$-plane spans), all satisfying $T_4$ identically.*
-2. *In the pinned gauge slice of [`Intrinsic.cs`](../../tools/Rank47/Corrections/Intrinsic.cs) ($141$ gauge pivot coordinates set to zero), let $c \in \overline{\mathbb{Q}}^{10}$ parameterize a candidate affine straight line $P(s) = P_0 + s \sum_{i=0}^{9} c_i d_i$. Because $d_i \in \ker(J)$, the cubic term vanishes only after the quadratic coefficient $\sum_{0 \le i \le j \le 9} c_i c_j Q_{ij} = 0$ holds. Over $\mathbb{Q}$, the $55$ tensors $\{Q_{ij}\}$ have rank **$54$**, and the unique homogeneous kernel vector fills a $10 \times 10$ symmetric matrix $K$ of rank **$2$**. Because $\operatorname{rk}(c c^T) = 1 \ne 2$ for every $c \ne 0$, **no nonconstant affine straight line exists in this pinned coordinate chart over $\overline{\mathbb{Q}}$**.*
+2. *In the pinned gauge slice of [`Intrinsic.cs`](../../tools/Rank47/Corrections/Intrinsic.cs) ($141$ gauge pivot coordinates set to zero), let $c \in \overline{\mathbb{Q}}^{10}$ parameterize a candidate affine straight line $P(s) = P_0 + s \sum_{i=0}^{9} c_i d_i$. Because $d_i \in \ker(J)$, an exact line must in particular satisfy the quadratic condition $\sum_{0 \le i \le j \le 9} c_i c_j Q_{ij} = 0$ holds. Over $\mathbb{Q}$, the $55$ tensors $\{Q_{ij}\}$ have rank **$54$**, and the unique homogeneous kernel vector fills a $10 \times 10$ symmetric matrix $K$ of rank **$2$**. Because $\operatorname{rk}(c c^T) = 1 \ne 2$ for every $c \ne 0$, **no nonconstant affine straight line exists in this pinned coordinate chart over $\overline{\mathbb{Q}}$**.*
 
 **Theorem 3 (Projective plane-incidence exclusion on the 12 moving-$U$ curves).** *Over the algebraic closure $\overline{\mathbb{Q}}$ (including $s = \infty \in \mathbb{P}^1(\overline{\mathbb{Q}})$), along every one of the $12$ exported moving-$U$ curves:*
 
@@ -47,9 +47,9 @@ $$
 
 ---
 
-## 3. The $U$-coplanarity-breaking kernel and the 32-product $H_{32}$ sub-tensor
+## 3. First-order coplanarity
 
-Theorem 4 explains structurally why all fixed-leg curves span exactly $5$ of the $10$ intrinsic moduli ($4$ of $9$ $U$-motions) and preserve all $16$ coplanar $U$-triples.
+The 28 exported curves cover five intrinsic tangent dimensions, including four of the nine independent $U$-motions.
 
 For each coplanar triple $B_q = \{i_q, j_q, k_q\}$ with $U_{k_q}^{(0)} = \alpha_q U_{i_q}^{(0)} + \beta_q U_{j_q}^{(0)}$, differentiating $U_{i_q} \wedge U_{j_q} \wedge U_{k_q} = 0$ at $P_0$ defines the **first-order $U$-coplanarity-breaking linear map**
 
@@ -59,7 +59,7 @@ $$
 
 (Note that $\mathfrak{gl}_4^{\times 3}$ basis gauges preserve linear relations on $U$ and product scalings are compensated within $\mathfrak{g}$, so $\Phi$ descends modulo $\mathfrak{g}$ on the $10$-dimensional intrinsic quotient.)
 
-**Theorem 4 (Coplanarity-breaking kernel decomposition and 32-product $H_{32}$ sub-tensor modulus).**
+**Theorem 4 (Kernel of the coplanarity differential).**
 
 1. *On the $10$-dimensional intrinsic tangent space $T_{[P_0]}(\mathcal{M}_{48}/G)$, the map $\Phi$ has exact rank $\operatorname{rk}(\Phi) = \mathbf{5}$, so $\dim \ker(\Phi) = \mathbf{5}$.*
 2. *Differentiating the $28$ exported rational curves at $s = 0$ spans $\mathcal{T}_{\text{fixed-}U} \oplus \mathcal{T}_{\text{fixed-}V} \oplus \mathcal{T}_{\text{fixed-}W}$ of intrinsic dimension $1 + 2 + 2 = 5$, and every exported curve satisfies $\Phi(\dot{P}(0)) = 0$ (`0/28`). Consequently,*
@@ -68,12 +68,11 @@ $$
 \ker(\Phi) = \mathcal{T}_{\text{fixed-}U} \oplus \mathcal{T}_{\text{fixed-}V} \oplus \mathcal{T}_{\text{fixed-}W}.
 $$
 
-*Every deformation holding one global leg fixed stays inside the $5$-dimensional coplanarity-preserving subvariety, whereas **all $5$ complementary intrinsic directions break coplanarity of the $16$ $U$-triples at first order**.*
-3. *Under the projective order-$32$ stabilizer group $H_{32}$, $P_0$ splits into a free $32$-product orbit $T_{32}$ and a stabilized $16$-product orbit $T_{16}$ ($T_4 = T_{32} + T_{16}$). Freezing all $16 \times 48 = 768$ coordinates of $T_{16}$ identically restricts $\mathfrak{g}$ to an exact $64$-dimensional space (solely the $2 \times 32 = 64$ leg rescalings on $T_{32}$, fixing all $\mathrm{GL}_4^{\times 3}$ frames) and yields restricted Jacobian rank $1,467$ on the $1,536$ coordinates of $T_{32}$, establishing a **$5$-dimensional intrinsic deformation space acting purely on the $32$-product sub-tensor $T_{32}$** (including coplanarity-breaking directions).*
+Each tangent direction outside this kernel changes at least one of the 16 triple relations to first order. This calculation alone establishes neither a smooth five-dimensional family nor coplanarity at higher orders. Theorem 3 checks the full polynomial identities separately for the twelve moving-$U$ curves.
 
-### Implications for rank-$47$ search
+The [two rank-profile blocks](rank-48-restricted-tangents.md) contribute complementary images of dimensions **one and four** under $\Phi$. In particular, moving the 16 products with rank-two factors accesses four of the five directions while the other 32 products stay fixed.
 
-Theorem 2(2) explains why `Intrinsic.cs` / `intrinsic.py` found zero Padé curves when setting free tangent coordinates to zero at orders $n \ge 2$: prescribing one coordinate of a quadratic variety linearly ($x(s) = x_0 + s$) introduces $\sqrt{\cdot}$ algebraic branch points whose Taylor expansions are non-rational even on rational varieties. Extracting exact rational curves in the $5$-dimensional coplanarity-breaking quotient $T_{[P_0]}(\mathcal{M}_{48}/G)/\ker(\Phi)$ requires nonzero higher-order free tangent corrections $c^{(n)}$ (stereographic parameterization), starting on the isolated $32$-product $H_{32}$ sub-tensor $T_{32}$.
+The absence of affine lines in the pinned chart does not explain the outcome of a finite Padé search. Curved rational paths can exist without affine lines. Whether these five directions extend to exact rational paths remains open here.
 
 ---
 

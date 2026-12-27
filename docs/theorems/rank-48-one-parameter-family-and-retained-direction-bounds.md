@@ -82,7 +82,11 @@ with $c^2 - 4 \ne 0$. Hence $J = X Y - Y X$ is invertible and swaps the $\pm s$ 
 
 ## Verification
 
-Run from `proofs/Family48` with the `.NET 11` SDK:
+**Reproducible computational certificates.** The commands below check the family, the fixed first-list determinant certificates and the tail calculations. Read [Family.md](../../proofs/Family48/Family.md) and [Directions.md](../../proofs/Family48/Directions.md) for the linear algebra and exact hypotheses.
+
+**Archived computational exclusions.** The full three-leg coverage of Theorem 2 and the replacement and block counts of Theorem 3 use [additional proof material](../../Matrix-search-eliminations.md#3-how-much-of-the-48-product-reference-can-survive). The commands below do not traverse all the subsets counted in Theorem 3. See also the [two-factor restriction](two-factor-retention.md).
+
+Run from the repository root with .NET 11. The scripts generate `Rebuilt.json` and `Check.log` locally.
 
 ```sh
 cd proofs/Family48

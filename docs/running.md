@@ -17,6 +17,10 @@ On Windows the build restores the locked LiveSat dependencies and compiles 15 CU
 - For a Windows build without CUDA, run `dotnet run --file Build.cs -- --managed-only`.
 - To select a different GPU architecture, append `-- --arch sm_90` to the build command, replacing `sm_90` with your target.
 
+### CPU proof checks
+
+See the [theorem catalog](theorems/README.md) for public verification commands, separate audit results and archive requirements. The [dyadic proof replay](dyadic-search.md#commands) requires two prepared endpoint inputs.
+
 ### Windows GPU test
 
 The rank verifier launches `python` from `PATH`. Keep [dyadic_gpu_verify.py](../dyadic_gpu_verify.py) and [replay.py](../replay.py) together in the project root. The default control is the [exact 48-product formula](../fixtures/rank48.json).

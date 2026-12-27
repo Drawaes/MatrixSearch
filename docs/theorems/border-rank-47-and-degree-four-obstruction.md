@@ -2,7 +2,7 @@
 
 ## 1. Explicit integer certificate for border rank at most 47
 
-**Theorem 1 (Rational border rank 47).** *Over $\mathbb{Q}$ (and hence over $\mathbb{R}$, $\mathbb{C}$, and formally over every prime field $\mathbb{F}_p$), the $4 \times 4$ matrix multiplication tensor $T_4$ has border rank at most $47$:*
+**Theorem 1 (Rational border rank at most 47).** *Over $\mathbb{Q}$ (and hence over $\mathbb{R}$, $\mathbb{C}$, and formally over every prime field $\mathbb{F}_p$), the $4 \times 4$ matrix multiplication tensor $T_4$ has border rank at most $47$:*
 
 $$
 \underline{R}_{\mathbb{Q}}\bigl(\langle 4, 4, 4 \rangle\bigr) \le 47.
@@ -28,7 +28,7 @@ $$
 \end{aligned}
 $$
 
-1. **Connected 33-term leading cancellation.** In the cyclic certificate [`border47.json`](../../tools/Rank47/ExactBorder/border47.json), $F(X)$ expands into $84$ signed unit tensors occupying $42$ coordinates in cancelar $+1/-1$ pairs whose incidence graph is connected; for fixed projective lines of $X$, the cancelling weights are unique up to a global scalar.
+1. **Connected 33-term leading cancellation.** In the cyclic certificate [`border47.json`](../../tools/Rank47/ExactBorder/border47.json), $F(X)$ expands into $84$ signed unit tensors occupying $42$ coordinates in cancelling $+1/-1$ pairs whose incidence graph is connected; for fixed projective lines of $X$, the cancelling weights are unique up to a global scalar.
 2. **Quadratic vanishing ($Q(X, Y) = 0$).** The $9$ middle products form three cyclic orbits canceling single-leg perturbations $Y$ on two leading orbits, so at most one leg of each leading product varies at order $t$ and $Q(X, Y) = 0$ identically.
 3. **Exact linear degree-2 closure.** With $(X, Y, M, S)$ fixed, the degree-$2$ equation is an exact linear system over $\mathbb{Q}$ in $(W, D)$ ($410$ pivots in $672$ cyclic columns; $1,230$ pivots in $2,016$ unrestricted columns).
 
@@ -69,7 +69,9 @@ $$
 
 *Proof sketch.* Every $Y'$ satisfying $J(X, Y') + F(M) = 0$ differs from $Y$ by $\ker J(X, \cdot)$ ($\dim = 642$). Infinitesimal mode transformations $\mathfrak{gl}_{16}^{\oplus 3}$ act on $X$ with dimension $528$; quotienting by formal gauge transformations $I + t L_i + t^2 N_i + O(t^3) \in \mathrm{GL}_{16}[[t]]^{\times 3}$ reduces $\ker J(X, \cdot)$ to a $114$-dimensional complement while replacing $t^2 T_4$ by $t^2 \bigl(\bigotimes_{i=0}^{2}(I + tL_i + t^2 N_i)\bigr) T_4$. Solving the degree-$2$ pivot equations polynomially in the $114$ parameters reveals $17$ cubic witness coordinates where the normalized LHS equals $(p, -p, 0, \dots, 0)$ while coordinate $(1, 12, 10)$ lies identically outside the $\mathfrak{gl}_{16}^{\oplus 3}$-tangent image on $T_4$, forcing $p = 0$ and $(L_0, L_1, L_2) \cdot T_4 = 0$ on all $17$ coordinates. At degree $4$, the difference between coordinates $(2, 8, 13)$ and $(1, 4, 13)$ has normalized LHS equal to $-1 + p\,D'_{23,13} = -1$, whereas the second-order maps $N_i$ cancel identically on the RHS and all first-order triples $(L_0, L_1, L_2)$ surviving the $17$ cubic equations evaluate to $0$, yielding $-1 = 0$. $\square$
 
-**Theorem 4 (888-parameter degree-two compatibility family).** *Within the $114$-dimensional gauge-reduced first-order complement, eliminating $(W', D')$ produces $24$ linearly independent homogeneous quadratic compatibility equations $A(u)v = 0$ splitting $(u, v) \in \mathbb{Q}^{15} \times \mathbb{Q}^{99}$. Across generic $v$, $\operatorname{rk} A(u) \le 15$ with a $3$-dimensional common kernel in $u$ spanned by coordinate sums at pairs $(41, 69)$, $(33, 72)$, and $(35, 75)$. Combining these $3 + 99 = 102$ exact first-order parameters with all $786$ homogeneous $(W, D)$ kernel directions yields an explicit **$888$-parameter rational family** satisfying $R_0 = R_1 = R_2 = 0$ identically, stratified into $64$ support-pair masks of dimensions $102, 101, 100, 99$ (with counts $1, 9, 27, 27$).*
+**Theorem 4 (Degree-two compatibility).** Eliminating $(W',D')$ in the 114-dimensional first-order complement gives 24 independent bilinear equations $A(u)v=0$ with $u\in\mathbb Q^{15}$ and $v\in\mathbb Q^{99}$. For generic $u$ the rank is 15. Three directions in $u$ annihilate $A$ for all $v$. On this common kernel, the 99 free $v$ coordinates and 786 homogeneous $(W,D)$ directions give a family of dimension $3+99+786=888$. The other 63 masks give smaller strata of the broader compatibility locus. See the [rank formula and proof for all 64 masks](border-compatibility-strata.md).
+
+A separate [linearization with three moving frames](leading-space-tangents.md) measures the possible first-order motion of the leading spaces at two certificate points.
 
 ### Scope and limitations
 
@@ -87,7 +89,7 @@ dotnet run --file tools/Rank47/Corrections/Finite.cs -- --q 2 --iterations 2 --e
 dotnet run --file tools/Rank47/Corrections/Prime.cs -- --families 0 1 63 --trials 1 --save tmp/prime
 ```
 
-Independent symbolic Python checks (standard library only, run from `tools/Rank47`):
+The certificate checks the displayed polynomial identities. The finite and prime commands exercise sample specializations. For the general symbolic obstructions and the compatibility equations, run the Python checks (standard library only) from `tools/Rank47`.
 
 ```sh
 python -B Corrections/search.py
