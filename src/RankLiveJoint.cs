@@ -48,7 +48,7 @@ internal static unsafe partial class RankGpu
         fixed (int* off = offsets, terms = nz.ToArray(), costs = scores)
         fixed (byte* target = rhs, d = delta)
         {
-            int rc = FieldModes(p, 4096, n, 1, trials, 2, (uint)seed, off, terms, target, d, costs, out ms);
+            int rc = MatrixMath.FieldKernels.FieldModes(p, 4096, n, 1, trials, 2, (uint)seed, off, terms, target, d, costs, out ms);
             if (rc != 0) throw new InvalidOperationException($"CUDA joint field solve failed ({rc})");
         }
         var y = new int[x.Length];

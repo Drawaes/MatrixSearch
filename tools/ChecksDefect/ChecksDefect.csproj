@@ -5,10 +5,6 @@
   </PropertyGroup>
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <StartupObject>RankGpu</StartupObject>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -22,9 +18,9 @@
     <Compile Include="../../src/LiveDefect*.cs;*.cs" />
     <EmbeddedResource Include="../../src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" />
     <EmbeddedResource Include="../../src/RankCutStarts.txt" LogicalName="RankCutStarts.txt" />
-    <None Include="../../bin/Release/net10.0/matrix_discovery.dll" Condition="Exists('../../bin/Release/net10.0/matrix_discovery.dll')" Link="matrix_discovery.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../bin/Release/net10.0/matrix_field.dll" Condition="Exists('../../bin/Release/net10.0/matrix_field.dll')" Link="matrix_field.dll" CopyToOutputDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+    <None Include="../../bin/matrix_discovery.dll" Condition="Exists('../../bin/matrix_discovery.dll')" Link="matrix_discovery.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../bin/matrix_field.dll" Condition="Exists('../../bin/matrix_field.dll')" Link="matrix_field.dll" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 </Project>

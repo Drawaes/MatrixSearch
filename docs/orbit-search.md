@@ -6,15 +6,15 @@ The solver targets exactly 48 bilinear products. It uses the subgroup, orbit siz
 
 For 34–48 terms use the [direct GPU solver](rank-search.md). It supports unrestricted factors and paired sign symmetries.
 
-Run from the project root. Use a fresh directory for each search. The CPU solver requires .NET 10 and Python with the standard library. The benchmark requires the CUDA build, GPU and imported 49-product control.
+Run from the project root. Use a fresh directory for each search. The CPU solver requires .NET 11 and Python with the standard library. The benchmark requires the CUDA build, GPU and imported 49-product control.
 
 ```powershell
-dotnet build -c Release
-dotnet bin/Release/net10.0/MatrixSearch.dll orbit-search --seed 1234 --trials 24 --output results/orbit-trial
+dotnet build
+dotnet bin/MatrixSearch.dll orbit-search --seed 1234 --trials 24 --output results/orbit-trial
 python -I -B dyadic_gpu_verify.py results/orbit-trial
-.\build.cmd
-dotnet bin/Release/net10.0/MatrixSearch.dll orbit-benchmark results/orbit-trial --smoke
-dotnet bin/Release/net10.0/MatrixSearch.dll orbit-benchmark results/orbit-trial
+dotnet run --file Build.cs
+dotnet bin/MatrixSearch.dll orbit-benchmark results/orbit-trial --smoke
+dotnet bin/MatrixSearch.dll orbit-benchmark results/orbit-trial
 ```
 
 The search calls the independent verifier automatically. The separate Python command rechecks a saved run. To isolate the solve, place only `MatrixSearch.dll`, `MatrixSearch.runtimeconfig.json`, `MatrixSearch.deps.json`, `dyadic_gpu_verify.py` and `replay.py` in an empty directory and run `dotnet MatrixSearch.dll orbit-search` there.

@@ -42,7 +42,7 @@ The scheduler follows two anchors for six visits each per 15 selections and rese
 
 The [analytical reconstruction](rank-search.md#analytical-reconstruction) fits all 4,096 residual coefficients across five same-origin norm limits. It prioritizes rank 47, tests Laurent expansions against the exact order equations and searches for complementary errors without increasing the product count. The beam search also samples structurally different rank-48 roots with no recorded return to the five reference classes. See the [offline checks](../tools/ChecksExpansion/Program.cs) to export a fitted residual and polynomial coefficients without starting a campaign.
 
-The [class 3–4 certificate](../proofs/binary-circuit-3-4.json) gives a path through rank-48 vertex 172 with 47 splits, 86 flips and 47 merges. The path reaches at most 62 products. The checker also constructs elementary paths for all 20 ordered pairs of the five reference classes, using at most 63 products. All five endpoints remain obstructed modulo four. Run `dotnet run -c Release --project tools/ChecksCircuit` to verify the moves and the two endpoint classes.
+The [class 3–4 certificate](../proofs/binary-circuit-3-4.json) gives a path through rank-48 vertex 172 with 47 splits, 86 flips and 47 merges. The path reaches at most 62 products. The checker also constructs elementary paths for all 20 ordered pairs of the five reference classes, using at most 63 products. All five endpoints remain obstructed modulo four. Run `dotnet run --project tools/ChecksCircuit` to verify the moves and the two endpoint classes.
 
 ## Restricted families
 

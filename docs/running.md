@@ -2,14 +2,27 @@
 
 ## Build and test
 
-Run the PowerShell commands from the project root. The Windows [build script](../build.cmd) targets CUDA compute capability 12.0 (`sm_120`). It uses the installation paths for CUDA 13.4, Visual Studio 2022 Enterprise and MSVC 14.44.35207. Adjust those paths and the GPU target for other systems. The [project](../MatrixSearch.csproj) uses .NET 10 and C# 14. [global.json](../global.json) requests SDK 10.0.403 with patch roll-forward.
+Run the [C# build app](../Build.cs) from the repository root with the .NET 11 SDK. [global.json](../global.json) selects the latest installed patch in the 11.0.1xx band, starting at 11.0.100. The [shared build settings](../Directory.Build.props) select .NET 11, C# 15, nullable reference types and implicit usings for all projects. The [central package list](../Directory.Packages.props) pins direct dependency versions. Each project declares only the packages it uses.
+
+```sh
+dotnet run --file Build.cs
+```
+
+Projects and [solutions](../Directory.Solution.props) default to Release. Each project writes to its own `bin/` directory. Launch MatrixSearch with `dotnet bin/MatrixSearch.dll`. An explicit `dotnet build MatrixSearch.csproj -c Debug` writes to `bin/Debug/`. Runtime-specific builds keep their own subdirectory, such as `tools/LiveSat/bin/win-x64/`.
+
+The command builds MatrixSearch and the [research libraries](../tools/Rank47/Corrections/README.md#c-research-tools) in Release mode. On Linux and macOS the build ends there. The CPU tools and certificate checks need no GPU. The live search requires Windows x64 for its CUDA libraries and isolated SAT worker.
+
+On Windows the build restores the locked LiveSat dependencies and compiles 15 CUDA libraries. Install the Visual Studio C++ x64 tools and the CUDA toolkit. The tested combination is Visual Studio 2022, CUDA 13.4 and an NVIDIA GPU with compute capability 12.0. The build uses `vswhere` or `VCToolsInstallDir` for MSVC and looks for `nvcc` using `CUDACXX`, `CUDA_PATH` and then `PATH`. Set `MATRIX_PTXAS_VERBOSE=1` for assembler diagnostics.
+
+- For a Windows build without CUDA, run `dotnet run --file Build.cs -- --managed-only`.
+- To select a different GPU architecture, append `-- --arch sm_90` to the build command, replacing `sm_90` with your target.
+
+### Windows GPU test
 
 The rank verifier launches `python` from `PATH`. Keep [dyadic_gpu_verify.py](../dyadic_gpu_verify.py) and [replay.py](../replay.py) together in the project root. The default control is the [exact 48-product formula](../fixtures/rank48.json).
 
 ```powershell
-.\build.cmd
-if ($LASTEXITCODE) { throw "Build failed" }
-$app = 'bin/Release/net10.0/MatrixSearch.dll'
+$app = 'bin/MatrixSearch.dll'
 dotnet $app rank-gpu-test
 ```
 
@@ -20,7 +33,7 @@ The test checks CPU and CUDA scores, recovers a damaged 48-product control, reje
 For the integrated search, run from the repository root. The release build compiles the CUDA kernels, the search executable and the SAT worker. Keep the three pinned repositories in `upstream/` available. On a fresh checkout use `git submodule update --init --recursive`. A fresh checkout includes the mathematical inputs. The search creates large SQLite files and checkpoints under the chosen output directory. Keep these local and allow for growth during a long run.
 
 ```powershell
-$app = 'bin/Release/net10.0/MatrixSearch.exe'
+$app = 'bin/MatrixSearch.exe'
 & $app rank-campaign --live --days 1 --output results/live-new
 ```
 
@@ -29,7 +42,7 @@ To give a stopped or completed exploratory portfolio a new duration, add `--resu
 Use a new or empty output directory. These commands start a short run and then continue it for one additional round. Use `--minutes 15` in place of `--rounds 1` for a timed run.
 
 ```powershell
-$app = 'bin/Release/net10.0/MatrixSearch.dll'
+$app = 'bin/MatrixSearch.dll'
 dotnet $app rank-gpu --rank portfolio --core --rounds 1 --output results/smoke
 dotnet $app rank-gpu --resume --rounds 1 --output results/smoke
 ```
@@ -50,7 +63,7 @@ The default `rank-gpu` portfolio targets 47 down to 40 products. It uses seed `2
 For a supervised run, choose a separate output directory.
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-campaign --core --days 3 --output results/three-days
+dotnet bin/MatrixSearch.dll rank-campaign --core --days 3 --output results/three-days
 ```
 
 The supervisor stores the deadline and worker state in `campaign.json`. It retries failed workers up to its failure limit. Use `--recover` for a pending campaign, or `--resume --keep-deadline` for a stopped or failed campaign with time remaining. The optional `--on-logon` flag registers Windows sign-in recovery. See [supervised runs](rank-search.md#supervised-multi-day-runs) for the recovery commands.
@@ -79,7 +92,7 @@ After generating the local results in the next section, the independent replay c
 
 ```powershell
 python -I -B replay.py --all-improvements
-dotnet bin/Release/net10.0/MatrixSearch.dll generated-test
+dotnet bin/MatrixSearch.dll generated-test
 ```
 
 ### Run the certificate and integer searches
@@ -89,30 +102,30 @@ Run the following workflow after building. It uses the local `upstream/` sources
 ```powershell
 New-Item -ItemType Directory -Path results -Force | Out-Null
 python -I -B verify.py --baseline --output results/baselines.json
-dotnet bin/Release/net10.0/MatrixSearch.dll test
-dotnet bin/Release/net10.0/MatrixSearch.dll formulas
-dotnet build -c Release
-dotnet bin/Release/net10.0/MatrixSearch.dll generated-test
-dotnet bin/Release/net10.0/MatrixSearch.dll order-dp
-dotnet bin/Release/net10.0/MatrixSearch.dll recurrence
-dotnet bin/Release/net10.0/MatrixSearch.dll search --minutes 45
-dotnet bin/Release/net10.0/MatrixSearch.dll flips --minutes 15
-dotnet bin/Release/net10.0/MatrixSearch.dll generate
-dotnet build -c Release
-dotnet bin/Release/net10.0/MatrixSearch.dll generated-test
-dotnet bin/Release/net10.0/MatrixSearch.dll benchmark
+dotnet bin/MatrixSearch.dll test
+dotnet bin/MatrixSearch.dll formulas
+dotnet build
+dotnet bin/MatrixSearch.dll generated-test
+dotnet bin/MatrixSearch.dll order-dp
+dotnet bin/MatrixSearch.dll recurrence
+dotnet bin/MatrixSearch.dll search --minutes 45
+dotnet bin/MatrixSearch.dll flips --minutes 15
+dotnet bin/MatrixSearch.dll generate
+dotnet build
+dotnet bin/MatrixSearch.dll generated-test
+dotnet bin/MatrixSearch.dll benchmark
 python -I -B replay.py --all-improvements
-dotnet bin/Release/net10.0/MatrixSearch.dll report
+dotnet bin/MatrixSearch.dll report
 ```
 
 The `search` and `flips` commands use seed `20261211` for a fresh run. The duration applies to each invocation. Resume them from their respective checkpoints with the following commands.
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll search --resume --minutes 10
-dotnet bin/Release/net10.0/MatrixSearch.dll flips --resume --minutes 10
+dotnet bin/MatrixSearch.dll search --resume --minutes 10
+dotnet bin/MatrixSearch.dll flips --resume --minutes 10
 ```
 
-Use `dotnet bin/Release/net10.0/MatrixSearch.dll replay-flip results/flip-improvement-1.json` to replay the first flip witness if your search saved one. Ctrl+C or a stop file (`results/stop-family` for `search`, `results/stop-flips` for `flips`) requests a stop at a batch boundary. Remove the stop file before resuming. The family checkpoint stores the random state, iteration count, beam, screened frontier and timing counters. The flip checkpoint stores the next seed, counters and verified winners.
+Use `dotnet bin/MatrixSearch.dll replay-flip results/flip-improvement-1.json` to replay the first flip witness if your search saved one. Ctrl+C or a stop file (`results/stop-family` for `search`, `results/stop-flips` for `flips`) requests a stop at a batch boundary. Remove the stop file before resuming. The family checkpoint stores the random state, iteration count, beam, screened frontier and timing counters. The flip checkpoint stores the next seed, counters and verified winners.
 
 ## Shifted-chain certificates
 
@@ -173,12 +186,13 @@ The saved benchmark includes the following medians for random 4,096×4,096 input
 ### Additional checks and benchmarks
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll orderbench
-dotnet bin/Release/net10.0/MatrixSearch.dll scorebench
-dotnet bin/Release/net10.0/MatrixSearch.dll cpu-flips
-dotnet bin/Release/net10.0/MatrixSearch.dll benchmark --smoke
-python -I -B interpolation_check.py
-dotnet build -c Release -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+dotnet bin/MatrixSearch.dll orderbench
+dotnet bin/MatrixSearch.dll scorebench
+dotnet bin/MatrixSearch.dll cpu-flips
+dotnet bin/MatrixSearch.dll benchmark --smoke
+dotnet run --file tools/InterpolationCheck.cs
+dotnet run --file tools/Rank47/Landscape.cs
+dotnet build -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
 dotnet format style MatrixSearch.csproj --diagnostics IDE0005 --verify-no-changes --no-restore
 ```
 

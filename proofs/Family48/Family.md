@@ -6,7 +6,7 @@ The product count matches the campaign reference. The formula is a change of bas
 
 ## Use
 
-Run with a .NET 10 SDK in the extracted directory.
+Run with a .NET 11 SDK in the extracted directory.
 
     dotnet run --file Multiply.cs -c Release -- PencilFamily.json 2 1
     dotnet run --file Multiply.cs -c Release -- PencilFamily.json -3 5 left.json right.json

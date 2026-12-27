@@ -1,12 +1,12 @@
 # CPU schedule search for 4×4 multiplication
 
-Run from the repository root with .NET 10. The project embeds `src/RankCore.json` and has no package dependencies. Choose empty output directories. The default benchmark takes about four minutes on a Ryzen 9 9950X with two workers.
+Run from the repository root with .NET 11. The project embeds `src/RankCore.json` and has no package dependencies. Choose empty output directories. The default benchmark takes about four minutes on a Ryzen 9 9950X with two workers.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = '2'
 $project = 'tools/Discovery/Learning/Learning.csproj'
-dotnet build $project -c Release -p:UseSharedCompilation=false -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
-$app = 'tools/Discovery/Learning/bin/Release/net10.0/Learning.dll'
+dotnet build $project -p:UseSharedCompilation=false -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+$app = 'tools/Discovery/Learning/bin/Learning.dll'
 dotnet $app control
 dotnet $app results/discovery-audit/Learning/repro 5
 dotnet $app cycle results/discovery-audit/Learning/repro results/discovery-audit/Learning/cycle-repro

@@ -2,13 +2,13 @@
 
 The target is an exact rational decomposition of the 4×4 multiplication tensor with 47 or fewer products. See the [research log](../../docs/research-log.md) for campaign outcomes. These historical experiments refer to local paths under `results/`. Some analyses require saved campaigns that are excluded from Git. The [main verifiers](../../README.md#verify-on-cpu) run independently of them.
 
-The [production portfolio](../../docs/rank-search.md#live-portfolio) uses the benchmark inputs and selected algorithms. `build.cmd` builds that worker and its SAT helper. The isolated benchmark build below only supplies the experiment commands. To regenerate the compressed projection maps after reproducing the CPU and GPU catalog files, run `dotnet run -c Release --project tools/Discovery/GpuCatalog -- --export`.
+The [production portfolio](../../docs/rank-search.md#live-portfolio) uses the benchmark inputs and selected algorithms. `dotnet run --file Build.cs` builds that worker and its SAT helper. The isolated benchmark build below only supplies the experiment commands. To regenerate the compressed projection maps after reproducing the CPU and GPU catalog files, run `dotnet run --project tools/Discovery/GpuCatalog -- --export`.
 
 ## CPU projects
 
 For the production CUDA and CPU controls, follow the [live route tests](../../docs/rank-search.md#live-route-tests). The standalone benchmark commands use their own batch sizes and search budgets.
 
-From the project root use .NET 10. Each project has its own command line and tests.
+From the project root use .NET 11. Each project has its own command line and tests.
 
 - [Inverse pairs and equivariant Gram systems](Symmetry/README.md)
 - [Integral subgroup catalog and FP64 orbit optimization](Catalog/README.md)
@@ -36,10 +36,10 @@ foreach ($seed in 9422,9423) {
 }
 & $app rank-polish "$gpu/polish" 128 80
 & $app rank-polish "$gpu/cross" 4 512 results/discovery-audit
-dotnet run -c Release --project tools/Discovery/GpuCatalog -- results/discovery-audit/GpuCatalog 128 256
+dotnet run --project tools/Discovery/GpuCatalog -- results/discovery-audit/GpuCatalog 128 256
 $env:DOTNET_PROCESSOR_COUNT = '2'
-dotnet build tools/Discovery/Complex -c Release
-$complex = 'tools/Discovery/Complex/bin/Release/net10.0/ComplexSearch.dll'
+dotnet build tools/Discovery/Complex
+$complex = 'tools/Discovery/Complex/bin/ComplexSearch.dll'
 dotnet $complex results/discovery-audit/LongQR 1 98304 0 qr elite
 dotnet $complex verify results/discovery-audit/LongQR
 & $app rank-polish "$gpu/long-cross" 4 512 results/discovery-audit LongQR

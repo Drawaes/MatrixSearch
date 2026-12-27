@@ -1,13 +1,13 @@
 # Sparse tensor SAT benchmark
 
-Run from the repository root on Windows x64 with the .NET 10 SDK. NuGet restores the locked Z3 and OR-Tools packages into this project's ignored `obj/packages`. Each invocation runs up to two simultaneous single-worker searches.
+Run from the repository root on Windows x64 with the .NET 11 SDK. NuGet restores the locked Z3 and OR-Tools packages into this project's ignored `obj/packages`. Each invocation runs up to two simultaneous single-worker searches.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = 2
 $proj = 'tools/Discovery/Sat/Sat.csproj'
 dotnet restore $proj --locked-mode --disable-parallel
-dotnet build $proj -c Release --no-restore -m:1
-$app = 'tools/Discovery/Sat/bin/Release/net10.0/win-x64/Sat.dll'
+dotnet build $proj --no-restore -m:1
+$app = 'tools/Discovery/Sat/bin/win-x64/Sat.dll'
 dotnet $app run demo 800 '^(f2-planted-2|f3-flex-5|f3-corrupt)$' sat,cp,smt,maxsat,local,repair,pairs 47
 dotnet $app verify demo
 dotnet $app inspect repair f3-flex-5 repair

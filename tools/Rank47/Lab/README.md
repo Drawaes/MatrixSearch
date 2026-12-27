@@ -10,13 +10,13 @@ Each `corrected` array stores 47 terms in order, with three consecutive 16-entry
 
 ## Build and exact replay
 
-Run in PowerShell from `tools/Rank47/Lab` with .NET 10. Audit uses only managed code.
+Run in PowerShell from `tools/Rank47/Lab` with .NET 11. Audit uses only managed code.
 
 ```powershell
-dotnet build Lab.slnx -c Release -m:1 -p:UseSharedCompilation=false -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
+dotnet build Lab.slnx -m:1 -p:UseSharedCompilation=false -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
 Push-Location next/verify
 $files = Import-Csv replay.csv | Where-Object grid -eq '-1' | Select-Object -ExpandProperty file
-$actual = dotnet bin/Release/net10.0/Audit.dll $files
+$actual = dotnet bin/Audit.dll $files
 if ($LASTEXITCODE -or ($actual -join "`n") -cne ((Get-Content replay.csv) -join "`n")) { throw "Replay mismatch" }
 Pop-Location
 ```
@@ -32,19 +32,19 @@ $blas = Resolve-Path ../../../tmp/cancel26/linalg/numpy.libs
 $env:OPENBLAS_NUM_THREADS = $env:OMP_NUM_THREADS = $env:DOTNET_PROCESSOR_COUNT = '2'
 $curve = Resolve-Path curve
 $next = Resolve-Path next
-dotnet "$next/jets/bin/Release/net10.0/Jets.dll" $blas $curve
+dotnet "$next/jets/bin/Jets.dll" $blas $curve
 $trials = Get-ChildItem "$curve/trial-*.json" | Select-Object -ExpandProperty FullName
-dotnet "$next/limit/bin/Release/net10.0/Limit.dll" $blas $trials "$next/lower/point-24414.json"
+dotnet "$next/limit/bin/Limit.dll" $blas $trials "$next/lower/point-24414.json"
 ```
 
 Branch writes points in the working directory. Use separate folders for overlapping norms. Mode 2 accepts decreases, −2 follows signed Newton corrections and a final 0 refines at the current norm. Free writes a gain file only for a measured improvement. The escape command uses the saved finite step.
 
 ```powershell
-$branch = "$next/branch/bin/Release/net10.0/Branch.dll"
+$branch = "$next/branch/bin/Branch.dll"
 $out = New-Item -ItemType Directory -Path "obj/run-$([guid]::NewGuid())"
 Push-Location $out
 dotnet $branch $blas "$curve/trial-4096.json" 2 5120 6400 8000 0
-dotnet "$next/free/bin/Release/net10.0/Free.dll" $blas "$next/branch/point-6400.json"
+dotnet "$next/free/bin/Free.dll" $blas "$next/branch/point-6400.json"
 foreach ($dir in 'signed','escape','lower','sym') { New-Item -ItemType Directory $dir }
 Set-Location signed
 dotnet $branch $blas "$next/branch/point-6400.json" -2 8000 10000 12500 0
@@ -53,7 +53,7 @@ dotnet $branch $blas "$next/free/gain-6400.json" 2 0
 Set-Location ../lower
 dotnet $branch $blas "$next/branch/point-8000.json" 2 10000 12500 15625 19531 24414 0
 Set-Location ../sym
-$sym = "$next/sym/bin/Release/net10.0/Sym.dll"
+$sym = "$next/sym/bin/Sym.dll"
 # First term (zero-based), contrast, push, hold and release limits
 dotnet $sym $blas $curve 33 -400 14 10 25
 dotnet $sym $blas $curve 33 400 14 10 25

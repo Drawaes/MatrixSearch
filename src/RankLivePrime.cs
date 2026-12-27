@@ -1,12 +1,7 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    [LibraryImport("matrix_field", EntryPoint = "field_modes_timed")]
-    private static partial int FieldModes(int prime, int rows, int cols, int sides, int trials, int passes,
-        uint seed, int* offsets, int* terms, byte* rhs, byte* delta, int* scores, out float ms);
-
     private sealed partial class LiveState
     {
         // Keep a separate best and a restartable trajectory for every origin.
@@ -158,7 +153,7 @@ internal static unsafe partial class RankGpu
             fixed (int* start = offsets, nz = terms, costs = scores)
             fixed (byte* target = rhs, d = delta)
             {
-                int rc = FieldModes(p, 256, rank, 16, trials, 2, (uint)seed, start, nz, target, d, costs, out ms);
+                int rc = MatrixMath.FieldKernels.FieldModes(p, 256, rank, 16, trials, 2, (uint)seed, start, nz, target, d, costs, out ms);
                 if (rc != 0) throw new InvalidOperationException($"CUDA field mode failed ({rc})");
             }
             int[] y = x.ToArray();

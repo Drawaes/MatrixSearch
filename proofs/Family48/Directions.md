@@ -2,7 +2,7 @@
 
 Consider an exact bilinear formula for ordinary 4×4 matrix multiplication over the rationals. Call its first list B by cyclically rotating tr(XYZ). Suppose it uses all 32 rank-one directions of the first list in Reference.json, any 13 of its 16 rank-two directions, and two arbitrary B matrices F and H. All A and C factors are free. We show this impossible, including all four pairs of ranks for F,H. This bound concerns overlap with a fixed reference. It gives no absolute lower bound of 48.
 
-Run with a .NET 10 SDK in the extracted directory.
+Run with a .NET 11 SDK in the extracted directory.
 
     dotnet run --file All.cs -c Release -- Reference.json > Check.log
     dotnet run --file Symbolic.cs -c Release -- Reference.json Check.log

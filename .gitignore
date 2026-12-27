@@ -1,3 +1,6 @@
+/.dotnet/
+/sdk/
+/sdk.tgz
 bin/
 obj/
 node_modules/

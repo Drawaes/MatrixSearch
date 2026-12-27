@@ -1,6 +1,6 @@
 # LiveSat CPU controls
 
-Run from the repository root in PowerShell on Windows x64 with .NET 10.
+Run from the repository root in PowerShell on Windows x64 with .NET 11.
 The checks use the local AlphaTensor submodule and archived CPU inputs.
 Both builds and all worker copies stay under `tmp/R6Sat`.
 
@@ -8,7 +8,7 @@ Both builds and all worker copies stay under `tmp/R6Sat`.
 $root = Join-Path $PWD 'tmp/R6Sat'
 function Build-SatControl([string]$project, [string]$name) {
     $obj = "$root/obj/$name/"
-    dotnet build $project -c Release -m:1 --no-incremental `
+    dotnet build $project -m:1 --no-incremental `
         -p:BaseIntermediateOutputPath=$obj -p:MSBuildProjectExtensionsPath=$obj `
         -p:BaseOutputPath="$root/bin/$name/" '-p:DefaultItemExcludes=obj/**' `
         -p:RestoreLockedMode=true -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
@@ -16,8 +16,8 @@ function Build-SatControl([string]$project, [string]$name) {
 }
 Build-SatControl tools/LiveSat/LiveSat.csproj worker
 Build-SatControl tools/ChecksSat/ChecksSat.csproj checks
-$out = "$root/bin/checks/Release/net10.0"
-$worker = "$root/bin/worker/Release/net10.0/win-x64"
+$out = "$root/bin/checks"
+$worker = "$root/bin/worker/win-x64"
 New-Item -ItemType Directory -Force "$out/LiveSat" | Out-Null
 Copy-Item "$worker/*" "$out/LiveSat"
 & "$out/ChecksSat.exe"

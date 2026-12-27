@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>15</LangVersion>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- Keep file-based apps in the SDK cache. Real projects each target one framework. -->
+  <PropertyGroup Condition="Exists('$(MSBuildProjectFullPath)') and '$(UseArtifactsOutput)' != 'true' and '$(ArtifactsPath)' == ''">
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <BaseOutputPath Condition="'$(BaseOutputPath)' == ''">bin/</BaseOutputPath>
+    <OutputPath Condition="'$(Configuration)' == 'Release' and '$(OutputPath)' == ''">$(BaseOutputPath)</OutputPath>
+  </PropertyGroup>
+</Project>

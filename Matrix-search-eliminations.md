@@ -491,7 +491,7 @@ Paths below are relative to the project root. The [core proofs](proofs/) ship wi
 
 ### Recompute the two normalized 47-product counts
 
-Run from the project root in PowerShell with the .NET 10 SDK. The commands write to a new temporary directory and leave the recorded integers untouched.
+Run from the project root in PowerShell with the .NET 11 SDK. The commands write to a new temporary directory and leave the recorded integers untouched.
 
 ```powershell
 $source = 'results/upgrade-105'

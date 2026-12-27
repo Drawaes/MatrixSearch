@@ -49,19 +49,19 @@ The host overlaps analysis with the next GPU batch when that batch uses an immut
 Build and validate before launching:
 
 ```powershell
-.\build.cmd
-dotnet bin/Release/net10.0/MatrixSearch.dll structural-test
-dotnet bin/Release/net10.0/MatrixSearch.dll flip-parallel-bench
-dotnet bin/Release/net10.0/MatrixSearch.dll structural --batches 4 --output results/structural/smoke
-dotnet bin/Release/net10.0/MatrixSearch.dll structural --minutes 15 --walks 65536 --workers 4 --output results/structural/main
+dotnet run --file Build.cs
+dotnet bin/MatrixSearch.dll structural-test
+dotnet bin/MatrixSearch.dll flip-parallel-bench
+dotnet bin/MatrixSearch.dll structural --batches 4 --output results/structural/smoke
+dotnet bin/MatrixSearch.dll structural --minutes 15 --walks 65536 --workers 4 --output results/structural/main
 ```
 
 Existing output directories require `--resume`. `--minutes` grants additional time to that invocation; preparation and final independent replay have separately observable wall time. `--batches` limits additional batches. A file named `stop` inside the run directory requests a checkpoint and independent verification at the next batch boundary. Remove it before resuming.
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll structural --resume --minutes 15 --output results/structural/main
+dotnet bin/MatrixSearch.dll structural --resume --minutes 15 --output results/structural/main
 python -I -B structural_verify.py results/structural/main
-dotnet bin/Release/net10.0/MatrixSearch.dll replay-flip results/structural/main/improvement-000001.json
+dotnet bin/MatrixSearch.dll replay-flip results/structural/main/improvement-000001.json
 Get-Content results/structural/main/status.json
 ```
 
@@ -74,7 +74,7 @@ Invocation manifests record batch size, worker count, pipeline setting and sourc
 On the RTX PRO 6000 Blackwell, a 512-batch run at 65,536 walks and four CPU workers processed 34.36 billion proposals in 11.22 seconds, approximately 3.06 billion proposals/second, including host analysis and checkpointing but excluding seed preparation and final independent replay. GPU event time was 10.50 seconds. All 113 seeds were visited. This is a short run, not a sustained discovery-rate estimate. Reproduce with a fresh output directory:
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll structural --batches 512 --walks 65536 --workers 4 --output results/structural/throughput-check
+dotnet bin/MatrixSearch.dll structural --batches 512 --walks 65536 --workers 4 --output results/structural/throughput-check
 ```
 
 `flip-parallel-bench` checks compacted selection against full GPU output for both encodings, including the maximum batch size, then measures several batch sizes with warmups and repeated trials. It saves `results/parallel-flip-benchmarks.json`. These fixed-parent microbenchmarks include host checks but disable GPU/CPU overlap; whole-search measurements include varying parents and the configured pipeline.

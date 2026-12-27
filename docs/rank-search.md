@@ -10,10 +10,10 @@ The deployment snapshot at round 35,312,447 attributes 16.946% of historical dev
 
 ## Live portfolio
 
-Run `build.cmd` from the root. The build targets Windows x64, .NET 10 and CUDA sm_120. It also restores the locked SAT packages and builds `tools/LiveSat`. The search uses [reference formulas](../fixtures/) and optionally reads previous benchmark inputs under `results/discovery-audit`, the exported orbit matrices under `tools/Discovery/GpuCatalog/templates`, the signed seeds under `tools/Discovery/Sat` and the binary factors in the pinned schemes submodule. Run the executable from the repository root.
+Run `dotnet run --file Build.cs` from the root. The build targets Windows x64, .NET 11 and CUDA sm_120. It also restores the locked SAT packages and builds `tools/LiveSat`. The search uses [reference formulas](../fixtures/) and optionally reads previous benchmark inputs under `results/discovery-audit`, the exported orbit matrices under `tools/Discovery/GpuCatalog/templates`, the signed seeds under `tools/Discovery/Sat` and the binary factors in the pinned schemes submodule. Run the executable from the repository root.
 
 ```powershell
-$app = 'bin/Release/net10.0/MatrixSearch.exe'
+$app = 'bin/MatrixSearch.exe'
 & $app rank-gpu --live --rounds 16 --output results/live-check
 & $app rank-gpu --resume --rounds 8 --output results/live-check
 & $app rank-campaign --resume --live --days 1 --output results/live-check
@@ -27,7 +27,7 @@ To continue independently from your own stopped run, copy its entire directory. 
 $dest = 'results/live-reproduction'
 if (Test-Path -LiteralPath $dest) { throw 'Choose an unused output directory' }
 Copy-Item -LiteralPath results/live-check -Destination $dest -Recurse
-& bin/Release/net10.0/MatrixSearch.exe rank-campaign --live --resume --days 1 --output $dest
+& bin/MatrixSearch.exe rank-campaign --live --resume --days 1 --output $dest
 ```
 
 ### Rank-47 Lab starts
@@ -54,7 +54,7 @@ The [live scheduler](../src/RankLiveScheduler.cs) gives the next batch to the en
 
 The scheduler normally charges the greater of CUDA event time and elapsed engine time. For a defect, independent field or signed batch with positive kernel time it caps that charge at 1.35 times the kernel time, while reporting full wall time and using it to estimate reward rates.
 
-Background circuit and beam work runs alongside every dispatch. Only its measured CUDA time spends walk credit. The full cost remains in the walk totals and the reward denominator. The separate `GraphWallMs` and `GraphKernelMs` counters in `live.scheduler.adaptive` start with this change. On resume, a walk deficit exceeding one full allocation window clears the dispatch credits while preserving histories and partial windows. One prime batch now executes up to 16 mode solves, each with its own lane selection and seed. Use the prime lane visit counts for individual solves. Run `dotnet run -c Release --project tools/ChecksQuotient -- --allocation` for the CPU scheduling controls.
+Background circuit and beam work runs alongside every dispatch. Only its measured CUDA time spends walk credit. The full cost remains in the walk totals and the reward denominator. The separate `GraphWallMs` and `GraphKernelMs` counters in `live.scheduler.adaptive` start with this change. On resume, a walk deficit exceeding one full allocation window clears the dispatch credits while preserving histories and partial windows. One prime batch now executes up to 16 mode solves, each with its own lane selection and seed. Use the prime lane visit counts for individual solves. Run `dotnet run --project tools/ChecksQuotient -- --allocation` for the CPU scheduling controls.
 
 The background modular orbit worker uses one in eight visits per slot to start directly at ranks 40 through 45. Every 144 visits cover all 18 smaller-rank and prime combinations over F7, F11 and F13. A further one in 16 visits starts a denominator-sensitive layout. Cyclic 45, A₄ 45 and SkewS3 42 use initial weights of 1/3. The free H8 layout at 40 uses 1/2. All four rotate through primes 7, 11 and 13, so the weights are defined and the ordinary rational reconstruction path remains available. Other visits retain the rank-47 and rank-46 paths.
 
@@ -88,7 +88,7 @@ The [binary circuit certificate](../proofs/binary-circuit-3-4.json) connects arc
 
 For the [pair exchange](../src/LivePairCircuit.cs), choose products whose first two factors have a rank-one sum of outer products. XOR the third factor of a pivot into each selected third factor and replace the cancelled pivot by the factored sum paired with its original third factor. The two changes cancel in the binary tensor. The worker also tries rotating the roles of the three factors. To expand the exchange, split off the pivot vector and eliminate dependent rows or columns among the terms sharing that vector. At most 16 independent terms and one incoming term coexist alongside the other 47 products. The certificate supplies both the five-step route with an exchange and its elementary expansion. It proves connectivity for the permitted moves. It does not identify the random trajectory of any particular GPU lane.
 
-Run `dotnet run -c Release --project tools/ChecksCircuit` from the repository root. The checker constructs local paths for the 20 ordered pairs of the five reference classes. It distinguishes their sorted matrix-rank profiles, rediscovers the exchange through vertex 172, compares the endpoint classes, verifies every intermediate sum on all 256 pairs of basis matrices and checks both mod-4 obstructions. Products use three consecutive 16-bit blocks in the low 48 bits of an unsigned integer. Moves use zero-based indices into the sorted multiset before each operation.
+Run `dotnet run --project tools/ChecksCircuit` from the repository root. The checker constructs local paths for the 20 ordered pairs of the five reference classes. It distinguishes their sorted matrix-rank profiles, rediscovers the exchange through vertex 172, compares the endpoint classes, verifies every intermediate sum on all 256 pairs of basis matrices and checks both mod-4 obstructions. Products use three consecutive 16-bit blocks in the low 48 bits of an unsigned integer. Moves use zero-based indices into the sorted multiset before each operation.
 
 On the ordinary binary rank-47 route two of every three batches start from one representative. A directed edge records a sampled path from that origin to a verified sum. A path can contain several moves. Mixed starts can add vertices without creating edges. The checkpoint keeps reduced formulas and up to 256 intermediate vertices of ranks 48–54. The [SQLite archive](../src/LiveGraphArchive.cs) keeps representatives and directed edge counts across eviction. The worker samples archived vertices, skips repeat edge rewards and compares full representatives within a matching signature bucket. The first opening imports the checkpoint's retained graph. Earlier evictions cannot be reconstructed. An interrupted run can leave committed graph observations ahead of checkpoint counters.
 
@@ -168,7 +168,7 @@ Apply the [13-product repair bound](../Matrix-search-eliminations.md#at-least-13
 
 Two distinctions matter for pruning. A [tight input](../Matrix-search-eliminations.md#a-limit-on-tight-inputs) is a rank-one input matrix activating exactly four products. Counting rank-one coefficient matrices in the product list measures something else. A bound on the number of retained reference products also requires that they remain fixed. Deletion seeds allow every surviving product to move during refinement.
 
-Continuous search tracks ten caps from 64 to 4,096 on the sum of product norms divided by the target norm. For each L-BFGS stage the penalty multiplier equals the lane's initial squared error divided by its initial sum of squared product norms, times 0.01 or 0.001. Every sixth unrestricted polishing batch uses zero penalty. Each stage has 12 history pairs. Both stages contribute candidates, which the CPU scores without the penalty. The [projected engine](../src/RankLiveOrbit.cs) selects among two layouts for each of 13 group actions per rank. Every fifth layout selection explores the catalogue. Other selections use residual error, recent progress per kernel millisecond and time since the last visit. [Symmetry release](../src/LiveRelease.cs) scores orbits using the squared gradient component removed by the symmetry constraints. Each stage frees the strongest contributors and keeps previous releases. When the transverse gradient is within numerical noise, mixed second derivatives guide a smaller release. Complex proposals feed a real projected solver, with unrestricted polishing available to completed paths. Check `live.scheduler.release` for outcomes. Run `dotnet run -c Release --project tools/Discovery/GpuCatalog -- --export` to generate the 52 projection maps.
+Continuous search tracks ten caps from 64 to 4,096 on the sum of product norms divided by the target norm. For each L-BFGS stage the penalty multiplier equals the lane's initial squared error divided by its initial sum of squared product norms, times 0.01 or 0.001. Every sixth unrestricted polishing batch uses zero penalty. Each stage has 12 history pairs. Both stages contribute candidates, which the CPU scores without the penalty. The [projected engine](../src/RankLiveOrbit.cs) selects among two layouts for each of 13 group actions per rank. Every fifth layout selection explores the catalogue. Other selections use residual error, recent progress per kernel millisecond and time since the last visit. [Symmetry release](../src/LiveRelease.cs) scores orbits using the squared gradient component removed by the symmetry constraints. Each stage frees the strongest contributors and keeps previous releases. When the transverse gradient is within numerical noise, mixed second derivatives guide a smaller release. Complex proposals feed a real projected solver, with unrestricted polishing available to completed paths. Check `live.scheduler.release` for outcomes. Run `dotnet run --project tools/Discovery/GpuCatalog -- --export` to generate the 52 projection maps.
 
 At rank 47 the scheduler [tracks a second leader per cap](../src/RankLiveScheduler.cs) outside the Lab profile. It compares sorted values of tr(A B C) on all 47 products with the trial at 4,096. Each trace is invariant under linked basis changes and term rescaling. The scheduling heuristic requires RMS distance at most 0.11, norm at least 50 and norm times relative error at least 3. The latter two gates depend on the representation. Profile matches remain eligible for records and reconstruction and receive a factor of 0.1 on bounded gain. A quarter of constrained and variable-projection starts per tier draw on the alternate bank or use a random restart. Check `LabRecords`, `AlternateRecords` and `alternateErrors`.
 
@@ -261,50 +261,50 @@ For each lane in `live.scheduler.scaled`, `CoupledAttempts` counts parents tried
 
 ### Live route tests
 
-The following checks run from the repository root on CPU with .NET 10. Lines using a ZIP file require an optional local archive. The archived deletion replay checks the batch plan, checkpoint counters and actual changed products. The walk check expands every step modulo 2³¹−1 and tests rational recovery on returns. To compare the Lab points with an existing stopped live population, append `-- --lab PATH_TO_CHECKPOINT` to the first command. Neither replay writes the source checkpoint.
+The following checks run from the repository root on CPU with .NET 11. Lines using a ZIP file require an optional local archive. The archived deletion replay checks the batch plan, checkpoint counters and actual changed products. The walk check expands every step modulo 2³¹−1 and tests rational recovery on returns. To compare the Lab points with an existing stopped live population, append `-- --lab PATH_TO_CHECKPOINT` to the first command. Neither replay writes the source checkpoint.
 
 ```powershell
-dotnet run -c Release --project tools/ChecksPipeline
-dotnet run -c Release --project tools/ChecksScaled
+dotnet run --project tools/ChecksPipeline
+dotnet run --project tools/ChecksScaled
 if (Test-Path proofs/Matrix-rank47-scaled-repairs.zip) {
-    dotnet run -c Release --project tools/ChecksScaled -- --coupled proofs/Matrix-rank47-scaled-repairs.zip
+    dotnet run --project tools/ChecksScaled -- --coupled proofs/Matrix-rank47-scaled-repairs.zip
 }
-dotnet run -c Release --project tools/ChecksWalk -- --coplanar 100
+dotnet run --project tools/ChecksWalk -- --coplanar 100
 ```
 
-For isolated CUDA controls, build the current DLLs using the relevant commands in `build.cmd` after the .NET projects have built. The checks below run from the repository root. The wide probe test uses 120 planted cases over 3, 5, 7, 11 and 13, including 17- and 64-column circuits. The cadence test verifies historical replay, the new F₇ moves and a partial second chunk. The shortlist comparison feeds identical batches to both selectors. The defect test compares expanded and single-copy device scoring and checks synchronous and asynchronous selection.
+For isolated CUDA controls, build the current DLLs with `dotnet run --file Build.cs`. The checks below run from the repository root. The wide probe test uses 120 planted cases over 3, 5, 7, 11 and 13, including 17- and 64-column circuits. The cadence test verifies historical replay, the new F₇ moves and a partial second chunk. The shortlist comparison feeds identical batches to both selectors. The defect test compares expanded and single-copy device scoring and checks synchronous and asynchronous selection.
 
 ```powershell
-Copy-Item bin/Release/net10.0/matrix_discovery.dll tools/ChecksWalk/bin/Release/net10.0
-Copy-Item bin/Release/net10.0/matrix_scaled.dll tools/ChecksScaled/bin/Release/net10.0
-dotnet build -c Release tools/ChecksDefect
-Copy-Item bin/Release/net10.0/matrix_discovery.dll tmp/R9Defect/checks/bin/Release/net10.0
-Copy-Item bin/Release/net10.0/matrix_field.dll tmp/R9Defect/checks/bin/Release/net10.0
-dotnet run -c Release --project tools/ChecksDefect -- --prime
-dotnet run -c Release --project tools/ChecksWalk -- --wide
-dotnet run -c Release --project tools/ChecksWalk -- --cadence
+Copy-Item bin/matrix_discovery.dll tools/ChecksWalk/bin
+Copy-Item bin/matrix_scaled.dll tools/ChecksScaled/bin
+dotnet build tools/ChecksDefect
+Copy-Item bin/matrix_discovery.dll tmp/R9Defect/checks/bin
+Copy-Item bin/matrix_field.dll tmp/R9Defect/checks/bin
+dotnet run --project tools/ChecksDefect -- --prime
+dotnet run --project tools/ChecksWalk -- --wide
+dotnet run --project tools/ChecksWalk -- --cadence
 if (Test-Path proofs/Matrix-rank47-coplanar-run.zip) {
-    dotnet run -c Release --project tools/ChecksScaled -- --shortlist proofs/Matrix-rank47-coplanar-run.zip
+    dotnet run --project tools/ChecksScaled -- --shortlist proofs/Matrix-rank47-coplanar-run.zip
 }
-dotnet run -c Release --project tools/ChecksDefect -- --gpu-ab
+dotnet run --project tools/ChecksDefect -- --gpu-ab
 ```
 
 #### Full route suite
 
-Run `build.cmd` first. From the repository root in PowerShell, use the same CUDA library and SAT executable as the production worker. The tests use the pinned submodules and discovery inputs. The SAT tests create and terminate isolated worker processes.
+Run `dotnet run --file Build.cs` first. From the repository root in PowerShell, use the same CUDA library and SAT executable as the production worker. The tests use the pinned submodules and discovery inputs. The SAT tests create and terminate isolated worker processes.
 
 ```powershell
-$release = 'bin/Release/net10.0'
+$release = 'bin'
 New-Item -ItemType Directory -Force tmp/FixWalk | Out-Null
 foreach ($name in 'Circuit','CircuitDevice','Span','Diversity','Wide','Beam','Family','Expansion','Complement','ResidualDiversity','Arc','Crossing','TrajectoryDevice','Continuation','Collective','NullEscape','Poles','Pipeline','SharedResidual','Constrained','Scaled','Equivalence','Quotient','GpuComplex','Reconstruction','Border','Complex','Polish','Orbits','Sat','Defect','Walk') {
     $project = "Checks$name"
     $out = "tmp/checks/$name"
-    dotnet build "tools/$project/$project.csproj" -c Release -o $out -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+    dotnet build "tools/$project/$project.csproj" -o $out -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
     if ($LASTEXITCODE) { throw "$name build failed" }
     Copy-Item "$release/matrix_discovery.dll","$release/matrix_complex.dll","$release/matrix_scaled.dll","$release/matrix_circuits.dll","$release/matrix_trajectory.dll" $out -Force
     if ($name -eq 'Sat') {
         New-Item -ItemType Directory -Force "$out/LiveSat" | Out-Null
-        Copy-Item 'tools/LiveSat/bin/Release/net10.0/win-x64/*' "$out/LiveSat" -Force
+        Copy-Item 'tools/LiveSat/bin/win-x64/*' "$out/LiveSat" -Force
     }
     & "$out/$project.exe"
     if ($LASTEXITCODE) { throw "$name checks failed" }
@@ -341,16 +341,16 @@ Use `tmp/checks/Polish/ChecksPolish.exe --release` for progressive symmetry chec
 Run from the repository root with the CUDA toolchain and Python installed. The default seed formula is `fixtures/rank48.json`. To create one, run `orbit-search --output results/my-orbit` and pass `--source results/my-orbit/best.json`. The test accepts the formula path as its first positional argument. Use `--source none` to search without a formula.
 
 ```powershell
-.\build.cmd
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu-test
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --rank portfolio --minutes 15 --output results/direct-portfolio
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu-blind --rounds 24 --output results/blind-trial
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --rank all --walks 1024 --sweeps 256 --minutes 15 --output results/direct-all
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --resume --minutes 15 --output results/direct-all
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --rank portfolio --seed 20261216 --warm-start results/direct-portfolio/checkpoint.json --warm-start results/direct-all/checkpoint.json --parents results/direct-all/checkpoint.json --minutes 15 --output results/direct-warm
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --rank 46 --source none --parents results/direct-all/checkpoint.json --rounds 1 --output results/reduce-47
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --rank 34-36,46,47 --source none --rounds 2 --output results/direct-subset
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --rank 34-47 --seed 20261220 --walks 256 --sweeps 128 --rounds 6 --warm-start results/direct-portfolio/checkpoint.json --explore on --output results/exploration-check
+dotnet run --file Build.cs
+dotnet bin/MatrixSearch.dll rank-gpu-test
+dotnet bin/MatrixSearch.dll rank-gpu --rank portfolio --minutes 15 --output results/direct-portfolio
+dotnet bin/MatrixSearch.dll rank-gpu-blind --rounds 24 --output results/blind-trial
+dotnet bin/MatrixSearch.dll rank-gpu --rank all --walks 1024 --sweeps 256 --minutes 15 --output results/direct-all
+dotnet bin/MatrixSearch.dll rank-gpu --resume --minutes 15 --output results/direct-all
+dotnet bin/MatrixSearch.dll rank-gpu --rank portfolio --seed 20261216 --warm-start results/direct-portfolio/checkpoint.json --warm-start results/direct-all/checkpoint.json --parents results/direct-all/checkpoint.json --minutes 15 --output results/direct-warm
+dotnet bin/MatrixSearch.dll rank-gpu --rank 46 --source none --parents results/direct-all/checkpoint.json --rounds 1 --output results/reduce-47
+dotnet bin/MatrixSearch.dll rank-gpu --rank 34-36,46,47 --source none --rounds 2 --output results/direct-subset
+dotnet bin/MatrixSearch.dll rank-gpu --rank 34-47 --seed 20261220 --walks 256 --sweeps 128 --rounds 6 --warm-start results/direct-portfolio/checkpoint.json --explore on --output results/exploration-check
 ```
 
 `--rank portfolio` is the default. Each round runs one ordinary batch or one compression batch. An ordinary batch has `--walks` starts (4–8,192, default 1,024). CUDA events measure time spent on optimization and scoring, including higher-rank fits, extra sweeps and batched Jacobian solves. The scheduler selects the group furthest below its accumulated time target after allowing for the expected duration of the next batch. Host preparation, verification and file I/O fall outside this budget. A single compression batch can take several seconds, so measured shares fluctuate during short runs.
@@ -381,9 +381,9 @@ Use an empty output directory for a new run. Ctrl+C or a file named `stop` in th
 `rank-campaign` starts a default portfolio or resumes an existing search in the specified directory. It uses a UTC deadline, including downtime, and launches a worker with the same deadline on recovery. Choose one of these commands, depending on whether the directory is new, contains a checkpoint or has an interrupted campaign.
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-campaign --output results/three-days --days 3
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-campaign --resume --output results/continued --days 3
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-campaign --recover --output results/three-days
+dotnet bin/MatrixSearch.dll rank-campaign --output results/three-days --days 3
+dotnet bin/MatrixSearch.dll rank-campaign --resume --output results/continued --days 3
+dotnet bin/MatrixSearch.dll rank-campaign --recover --output results/three-days
 ```
 
 The supervisor records its deadline, attempts, worker process ID, failures and phase in `campaign.json`. It retries failed worker processes after 2, 4 and 8 seconds. Four consecutive short failures end the campaign. A worker that ran at least five minutes resets the failure count before its failure is recorded. The supervisor respects a `stop` file. Ctrl+C creates one. A stopped campaign stays stopped. Remove the file and use `--resume` with a new duration to start again.
@@ -394,10 +394,10 @@ To resume a stopped or failed campaign with its existing UTC deadline and sign-i
 
 ### Fifteen-product core search
 
-Build with `build.cmd` to include `matrix_core.dll`. The optional `--core` switch enables the reduced problem in the exploratory portfolio. For a stopped campaign with an unexpired deadline and its stop file removed, run
+Build with `dotnet run --file Build.cs` to include `matrix_core.dll`. The optional `--core` switch enables the reduced problem in the exploratory portfolio. For a stopped campaign with an unexpired deadline and its stop file removed, run
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-campaign --resume --keep-deadline --core --output DIR
+dotnet bin/MatrixSearch.dll rank-campaign --resume --keep-deadline --core --output DIR
 ```
 
 The checkpoint retains the core schedule, leaders and selected product subsets. Subsequent resumes load them automatically. The embedded `src/RankCore.json` contains a rational 48-product control, its split into 32 fixed and 16 variable products, and three expansion maps. Startup checks the 512 reduced entries and all 4,096 entries of the full tensor. Shortening the variable part to 15 products gives a 47-product candidate. Failure to shorten this particular decomposition says nothing about the global minimum.
@@ -440,7 +440,7 @@ The worker uses first and second derivatives at exact 48-product points to gener
 
 `pivotIdentity.motion.Fields` counts rational and linear endpoints, changes relative to the parent, newly admitted profiles and reuse in pivot searches. The active pool holds eight profiles per field. The worker keeps the list of admitted profiles in its checkpoint. At least two admissions can move up to four percentage points from general search to pivots. After 120 attempts the rate must be at least one admission per sixteen attempts. The general target stays at or above 12%.
 
-After 10,000 endpoint visits without a record, the scheduler caps this search at half a percentage point if repeats exceed 50 times the number of unique sources. The endpoint sampler uses one of 189 nonzero rational parameters every sixteenth call. Each parameter gives a 48-product formula. `endpoints.Laurent` counts those calls. Run `dotnet run -c Release -- rank-gpu-test` with the CUDA libraries installed to check every parameter and reject a corruption.
+After 10,000 endpoint visits without a record, the scheduler caps this search at half a percentage point if repeats exceed 50 times the number of unique sources. The endpoint sampler uses one of 189 nonzero rational parameters every sixteenth call. Each parameter gives a 48-product formula. `endpoints.Laurent` counts those calls. Run `dotnet run -- rank-gpu-test` with the CUDA libraries installed to check every parameter and reject a corruption.
 
 The endpoint sampler reads a point from a grid of 864 exact rational coefficient arrays every sixteenth call, offset from the Laurent samples. `endpoints.Charts` counts these calls. The worker checks every coefficient array against the 4,096 entries of tr(ABC) using 128-bit integer arithmetic before using the grid. Two coefficient arrays can represent equivalent formulas.
 
@@ -518,7 +518,7 @@ The balanced solver removes 31 products from the target and forms a contraction 
 
 ### Singular slice audit
 
-Run `dotnet bin/Release/net10.0/MatrixSearch.dll rank-singular-audit 0` to screen the fixed ternary residual. A positive argument caps the mixed cases per orientation and uses a sample for the all-singular cases. The default cap is 2,048. The full audit checks rank-seven adjugate compatibility in three orientations. Lower ranks give no restriction from this test. With an invertible slice the audit also tests the span of rank-two alternating matrices when the alternating space has dimension seven. A surviving triple still needs a decomposition. The campaign does not repeat this fixed audit.
+Run `dotnet bin/MatrixSearch.dll rank-singular-audit 0` to screen the fixed ternary residual. A positive argument caps the mixed cases per orientation and uses a sample for the all-singular cases. The default cap is 2,048. The full audit checks rank-seven adjugate compatibility in three orientations. Lower ranks give no restriction from this test. With an invertible slice the audit also tests the span of rank-two alternating matrices when the alternating space has dimension seven. A surviving triple still needs a decomposition. The campaign does not repeat this fixed audit.
 
 In ternary block searches the GPU tests all 15 single and 105 double deletions. It computes the three flattening ranks of the missing tensor. The CPU reconstructs simple matrices or tests the four projective lines of a two-dimensional row space when the ranks permit a solution. `TailOne` and `TailTwo` count checks on existing starts. `TailPass` counts necessary-condition passes. `TailSolved` counts batches with exact reconstructions. The lifting routine also tries support-restricted first corrections and three choices of which leg carries a product's scale, retaining the unrestricted search.
 
@@ -601,19 +601,19 @@ The CUDA coordinate solver locks the first k coefficients of every term and both
 Run `rank-structural-test` to check planted CUDA completions, fixed rank-48 controls and checkpoint compatibility. The scalar replay requires the matching `RankCore.json`, `RankTriples.csv` and `orbit.csv` in the audit directory. To generate the catalogue also provide `representatives.csv` and `results.csv`. The catalogue tools write intermediate files in the audit directory.
 
 ```powershell
-dotnet run -c Release --file tools/PrepareRankReplay.cs -- $audit
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-screen-audit "$audit/replay.csv"
-dotnet run -c Release --file tools/BuildRankCodes.cs -- "$audit/RankCodes.csv"
-dotnet run -c Release --file tools/VerifyTriples.cs -- $audit --nine
-dotnet run -c Release --file tools/VerifyTriples.cs -- $audit --deep
-dotnet run -c Release --file tools/PackRankNine.cs -- $audit "$audit/packed.br" "$audit/nines.csv" "$audit/Extend.csv"
-dotnet run -c Release --file tools/GroupRankNine.cs -- "$audit/packed.br" "$audit/duplicates.csv" "$audit/RankNine.br"
-dotnet run -c Release --file tools/CheckRankNine.cs -- "$audit/RankNine.br" "$audit/RankTriples.csv"
+dotnet run --file tools/PrepareRankReplay.cs -- $audit
+dotnet bin/MatrixSearch.dll rank-screen-audit "$audit/replay.csv"
+dotnet run --file tools/BuildRankCodes.cs -- "$audit/RankCodes.csv"
+dotnet run --file tools/VerifyTriples.cs -- $audit --nine
+dotnet run --file tools/VerifyTriples.cs -- $audit --deep
+dotnet run --file tools/PackRankNine.cs -- $audit "$audit/packed.br" "$audit/nines.csv" "$audit/Extend.csv"
+dotnet run --file tools/GroupRankNine.cs -- "$audit/packed.br" "$audit/duplicates.csv" "$audit/RankNine.br"
+dotnet run --file tools/CheckRankNine.cs -- "$audit/RankNine.br" "$audit/RankTriples.csv"
 ```
 
 ### Fixed pencil exclusions
 
-The worker retains `coreSearch.pencil` for checkpoint compatibility and `coreSearch.retiredPencils` for the census. The archived screens concern the fixed residual over F₃. They cover 1,357 queued two-full-mode pencils and 13,562 one-full-mode cases. The full-mode replay tests projected exterior ranks on the remaining branches. Run `dotnet run -c Release --file tools/VerifyPencils.cs -- results/upgrade-73/audit` with the extracted evidence to check the 128 maps, orbit membership and the final 17 one-full-mode decisions. This independent checker covers those steps. Other stages share code with the census. The exclusions do not rule out a different complement or a rational formula whose denominators are divisible by three.
+The worker retains `coreSearch.pencil` for checkpoint compatibility and `coreSearch.retiredPencils` for the census. The archived screens concern the fixed residual over F₃. They cover 1,357 queued two-full-mode pencils and 13,562 one-full-mode cases. The full-mode replay tests projected exterior ranks on the remaining branches. Run `dotnet run --file tools/VerifyPencils.cs -- results/upgrade-73/audit` with the extracted evidence to check the 128 maps, orbit membership and the final 17 one-full-mode decisions. This independent checker covers those steps. Other stages share code with the census. The exclusions do not rule out a different complement or a rational formula whose denominators are divisible by three.
 
 ### Archived full matrix space trials
 
@@ -623,9 +623,9 @@ The archived wide counters distinguish rank-one directions out of 47, slice cove
 
 The projected-minor check applies to one chosen hyperplane and one left factor. The kernel of the projection contributes to the known span. A tight bound limits gains only for that projection.
 
-The audit inputs for the embedded catalogues are under `results/upgrade-75/audit`. Run `dotnet run -c Release --file tools/VerifyBorders.cs -- results/upgrade-75/audit` for the scalar exclusion check. In an extracted copy of the audit directory, `VerifyTriples.cs` regenerates the three-slice catalogue, and `ResampleBorders.cs` followed by `PackBorders.cs` regenerates the two-slice catalogue. Each file takes the audit directory as its argument.
+The audit inputs for the embedded catalogues are under `results/upgrade-75/audit`. Run `dotnet run --file tools/VerifyBorders.cs -- results/upgrade-75/audit` for the scalar exclusion check. In an extracted copy of the audit directory, `VerifyTriples.cs` regenerates the three-slice catalogue, and `ResampleBorders.cs` followed by `PackBorders.cs` regenerates the two-slice catalogue. Each file takes the audit directory as its argument.
 
-Run `dotnet bin/Release/net10.0/MatrixSearch.dll rank-structural-test` to check planted reconstruction, full-space controls, checkpoint migration, scheduling and one sampled traversal of the pencil list.
+Run `dotnet bin/MatrixSearch.dll rank-structural-test` to check planted reconstruction, full-space controls, checkpoint migration, scheduling and one sampled traversal of the pencil list.
 
 ### Space and block search
 
@@ -640,7 +640,7 @@ Block parents compete on equation errors, residual unfolding ranks, sampled cont
 `rank-analytic` reads a snapshot of the 12-pair leaders. It leaves the GPU worker and its checkpoint unchanged. Run from the repository root with a fresh output directory. Python runs the independent rational verifier.
 
 ```powershell
-dotnet build MatrixSearch.csproj -c Release -o results/analytic/build
+dotnet build MatrixSearch.csproj -o results/analytic/build
 dotnet results/analytic/build/MatrixSearch.dll rank-analytic --checkpoint results/rank-5d-20261213-1410/search/checkpoint.json --keep 6 --threads 6 --samples 32 --output results/analytic/batch
 dotnet results/analytic/build/MatrixSearch.dll rank-analytic --input results/analytic/batch/input.json --keep 6 --output results/analytic/replay
 ```
@@ -663,7 +663,7 @@ The test uses membership in the full reduced span, including directions implied 
 
 The rebuild route takes two to five directions from a certified leader or active parent and factors a fresh slice to supply new directions. Every route passes through the same membership test. In `coreSearch.spaces`, `PairChecked` counts proposals screened on certified axes, `PairPruned` counts excluded proposals, `Rebuilt` counts accepted rebuild proposals and `Retired` counts excluded parents removed on resume. `Best` includes historical results. The per-field ranks describe active parents.
 
-To repeat the proof on the exact embedded inputs, run `dotnet bin/Release/net10.0/MatrixSearch.dll rank-analytic --certified --keep 6 --threads 8 --output results/analytic/certified-replay` from the repository root. This command requires a fresh output directory.
+To repeat the proof on the exact embedded inputs, run `dotnet bin/MatrixSearch.dll rank-analytic --certified --keep 6 --threads 8 --output results/analytic/certified-replay` from the repository root. This command requires a fresh output directory.
 
 ### Reading a checkpoint
 
@@ -676,7 +676,7 @@ To repeat the proof on the exact embedded inputs, run `dotnet bin/Release/net10.
 ### Recovery benchmark
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-space-bench
+dotnet bin/MatrixSearch.dll rank-space-bench
 dotnet run --file output/CoreRepairBound.cs
 ```
 
@@ -690,7 +690,7 @@ The two commands below read the checkpoint without opening its database or modif
 
 ```powershell
 $saved = 'results/live-check/checkpoint.json'
-dotnet run --project tools/ChecksPipeline -c Release -- --lower $saved
+dotnet run --project tools/ChecksPipeline -- --lower $saved
 $env:OPENBLAS_NUM_THREADS = '1'
 python -B tools/ChecksPipeline/lower.py $saved
 ```
@@ -713,9 +713,9 @@ When both exact checkers accept a portfolio result, the solver preserves `improv
 Run the CPU checks from the repository root. The promotion test uses a temporary directory and a rank-48 control with reciprocal scales 25, 27 and 65537. The shadow test includes a basis shear, and the border test includes rational roots and the three stored rank-47 degenerations.
 
 ```powershell
-dotnet run --project tools/ChecksPipeline -c Release
-dotnet run --project tools/ChecksWalk -c Release -- --shadow
-dotnet run --project tools/ChecksBorder -c Release
+dotnet run --project tools/ChecksPipeline
+dotnet run --project tools/ChecksWalk -- --shadow
+dotnet run --project tools/ChecksBorder
 ```
 
 After promotion the scheduler targets 60% of CUDA time for ordinary work at the next lower rank when compression is pending, or 70% otherwise. It reserves 10% for structural search at that rank, 10% for eligible pending compression and 20% for exploration of still lower ranks. Each of those lower ranks receives at least one percentage point of the target schedule. The solver distributes the remaining exploration time by measured progress. If only rank 40 remains, it receives the exploration allocation too. Within a shared group the solver approximates the split with weighted batch counts. Propagation can temporarily override the schedule.
@@ -735,8 +735,8 @@ New-Item -ItemType Directory results/continued
 Get-ChildItem results/direct-portfolio -File |
     Where-Object { $_.Name -in 'checkpoint.json','source.json','best.json' -or $_.Name -like 'starts.sqlite*' -or $_.Name -like 'improvement-*.json' } |
     Copy-Item -Destination results/continued/
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --resume --output results/continued --minutes 15 --inject results/direct-subset/checkpoint.json
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-gpu --resume --output results/continued --minutes 15
+dotnet bin/MatrixSearch.dll rank-gpu --resume --output results/continued --minutes 15 --inject results/direct-subset/checkpoint.json
+dotnet bin/MatrixSearch.dll rank-gpu --resume --output results/continued --minutes 15
 ```
 
 Resume expands a four-limit checkpoint to nine limits. It preserves existing counters and fits, initializes new counters at zero and evaluates saved candidates against the additional limits.
@@ -773,14 +773,14 @@ The embedded library in `src/RankOrbitSeeds.json` stores the 48-product seed in 
 
 The rank-47 worker also walks exact finite-field identities on the CPU. It stores representatives of free orbits, keeps fixed terms intact and moves two distinct orbits together. It allows up to 56 products, skips recent states and verifies the expanded tensor after every batch. Recursive seeds use primes 2, 3 and 5. Dyadic 48-product seeds use only 3 and 5. The worker tests binary hits for consistency modulo four and searches for signs satisfying exact per-equation counts. The sign search stops after 2,048 search nodes or four million contribution checks. The prime-power solver also tries general corrections and rational reconstruction. Failed bounded lifting leaves other possible lifts open.
 
-Under `history.orbitFields`, `Reductions` includes contractions after expansion. `Hits` counts modular results below 48, `Blocked4` counts binary hits excluded modulo four and `Lifts` counts exact reconstructions. Only independently verified rational formulas qualify for promotion. Run `dotnet bin/Release/net10.0/MatrixSearch.dll rank-orbit-test` for the finite-field controls, recovery tests, matched comparisons and rank-48 calibration. The calibration perturbs balanced factors at 5%, 10% and 15% relative Euclidean noise before projection and uses the known symmetry. It does not measure blind discovery rates.
+Under `history.orbitFields`, `Reductions` includes contractions after expansion. `Hits` counts modular results below 48, `Blocked4` counts binary hits excluded modulo four and `Lifts` counts exact reconstructions. Only independently verified rational formulas qualify for promotion. Run `dotnet bin/MatrixSearch.dll rank-orbit-test` for the finite-field controls, recovery tests, matched comparisons and rank-48 calibration. The calibration perturbs balanced factors at 5%, 10% and 15% relative Euclidean noise before projection and uses the known symmetry. It does not measure blind discovery rates.
 
 #### Timed symmetry trial
 
 Use `--symmetry-seconds 180` on `rank-gpu` or `rank-campaign` with an exploratory portfolio and a 48-product source. The option also works on resume. For example, start a short comparison in an empty directory with the following command.
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll rank-campaign --minutes 5 --symmetry-seconds 180 --output results/symmetry-comparison
+dotnet bin/MatrixSearch.dll rank-campaign --minutes 5 --symmetry-seconds 180 --output results/symmetry-comparison
 ```
 
 During the trial the worker spends the full GPU search budget on the four matched arms, including the free controls. Successive batches rotate through reversal, cyclic and paired deletions. The paired batches cycle through all 17 actions. CPU release checks, modular walks, checkpoints and independent verification remain active. The worker charges each batch to its target rank without accumulating a scheduling deficit for paused work.
@@ -934,11 +934,11 @@ Under `research.groups`, `EscapeNovel` counts changed residual directions, `Esca
 
 `GroupStarts` counts local starts separately from ordinary starts. `LocalVolume` gives the last reduced tensor size. `Promising` counts local losses below 0.01, `Wins` counts improvements in grid energy and `StructuralWins` counts improvements in the structural score. The scheduler rewards structural and grid records, fewer incorrect equations, absolute loss, improvement over the rank's local record and coefficient quality. Surviving descendants carry their originating selection method and can earn credit for numerical or bounded records. `StepReduction` sums intermediate decreases in squared loss, including alternate branches. It measures work inside fits and cannot establish an improvement in the best formula. When a deletion repeats a known structure, the solver can divert the visit to a group search. The hourly report separates gains from small repairs and group fits. `LocalGains` and `ReleaseGains` measure numerical decreases within one fit. `Competitive` counts fits that end below half their initial squared error.
 
-Run `dotnet bin/Release/net10.0/MatrixSearch.dll rank-repair-bench` with an optional control path. The benchmark uses 12 deterministic cases for each small damage pattern. It also runs eight cases per group size from 7 to 20, perturbing all three legs at shared coordinates. The group tests supply the damaged product indices. Four cases per size use a larger perturbation. Recovery does not measure discovery probability at lower ranks.
+Run `dotnet bin/MatrixSearch.dll rank-repair-bench` with an optional control path. The benchmark uses 12 deterministic cases for each small damage pattern. It also runs eight cases per group size from 7 to 20, perturbing all three legs at shared coordinates. The group tests supply the damaged product indices. Four cases per size use a larger perturbation. Recovery does not measure discovery probability at lower ranks.
 
-Run `dotnet bin/Release/net10.0/MatrixSearch.dll rank-discovery-bench` with an optional control path. Twelve deterministic cases per family test shuffled rank-49 and rank-50 expansions, including expansions disguised by an elementary transformation. The reduction test searches for compatible product merges with up to one transformation per merge. These formulas have a planted reduction. Hidden repairs compare gradient selection and residual pursuit on the same damaged products before and after basis changes. Both select 16 products without the damage indices. `localized` counts groups containing all damaged terms. `recovered` requires an exact formula. The known-location comparison uses the transformed cases. The adaptive hidden cases retry an unsuccessful 16-product fit with a 24-product group and 256 starts. These retries use the same damaged cases and are reported separately.
+Run `dotnet bin/MatrixSearch.dll rank-discovery-bench` with an optional control path. Twelve deterministic cases per family test shuffled rank-49 and rank-50 expansions, including expansions disguised by an elementary transformation. The reduction test searches for compatible product merges with up to one transformation per merge. These formulas have a planted reduction. Hidden repairs compare gradient selection and residual pursuit on the same damaged products before and after basis changes. Both select 16 products without the damage indices. `localized` counts groups containing all damaged terms. `recovered` requires an exact formula. The known-location comparison uses the transformed cases. The adaptive hidden cases retry an unsuccessful 16-product fit with a 24-product group and 256 starts. These retries use the same damaged cases and are reported separately.
 
-Run `dotnet bin/Release/net10.0/MatrixSearch.dll rank-group-bench path/to/candidate.json` on one saved `History[].RepairPool[]` object to measure 96 group visits with a fresh index. This command reads the candidate independently of the campaign. Any exact discovery goes to a separate `results/group-proof-*` directory for verification.
+Run `dotnet bin/MatrixSearch.dll rank-group-bench path/to/candidate.json` on one saved `History[].RepairPool[]` object to measure 96 group visits with a fresh index. This command reads the candidate independently of the campaign. Any exact discovery goes to a separate `results/group-proof-*` directory for verification.
 
 On every fourth modular search on average, the solver samples three distinct products and changes a different leg in each. It scores all simultaneous increments involving at least two products over GF(2), GF(3) or GF(5). A sweep may refine a temporarily worse assignment. `JointTrials` and `JointWins` count attempts and reductions from the selected modular parent.
 

@@ -18,10 +18,10 @@ Y varies one leg each in X products 18–20 and 24–26 (zero-based). Its 96-col
 
 ## Reproduce
 
-Run from this directory with .NET 10. The verifier reads only exact.json and expands every coefficient through degree two using checked integers. The last command regenerates exact.json from ../Remainder/joint.json after verification.
+Run from this directory with .NET 11. The verifier reads only exact.json and expands every coefficient through degree two using checked integers. The last command regenerates exact.json from ../Remainder/joint.json after verification.
 
 ```powershell
-dotnet build -c Release -p:UseSharedCompilation=false -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
-dotnet bin/Release/net10.0/Geometry.dll --verify
-dotnet bin/Release/net10.0/Geometry.dll
+dotnet build -p:UseSharedCompilation=false -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
+dotnet bin/Geometry.dll --verify
+dotnet bin/Geometry.dll
 ```

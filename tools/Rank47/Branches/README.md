@@ -27,15 +27,15 @@ The tool checks that all input factors are multiples of 2⁻¹²⁸, computes tr
 
 ## Reproduction
 
-Use .NET 10 and the Windows x64 NumPy ILP64 OpenBLAS directory with a single `*blas*.dll`. Run from this directory and set `$blas` to the external directory. The tool uses CPU routines only.
+Use .NET 11 and the Windows x64 NumPy ILP64 OpenBLAS directory with a single `*blas*.dll`. Run from this directory and set `$blas` to the external directory. The tool uses CPU routines only.
 
 ```powershell
 $blas = 'D:\path\to\numpy.libs'
 $env:OPENBLAS_NUM_THREADS = '2'
 $env:OMP_NUM_THREADS = '2'
 $env:DOTNET_PROCESSOR_COUNT = '2'
-dotnet build Branches.csproj -c Release -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
-$app = 'bin/Release/net10.0/Branches.dll'
+dotnet build Branches.csproj -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+$app = 'bin/Branches.dll'
 dotnet $app $blas ../Lab/next check results
 dotnet $app $blas ../Lab/next solve obj/repro
 ```

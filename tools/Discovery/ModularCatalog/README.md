@@ -1,13 +1,13 @@
 # Modular orbit search
 
-Run from the repository root with the .NET 10 SDK and a fresh output directory. The project links the [catalog](../Catalog/README.md) action and orbit code, including its Fit dependency. It regenerates the group descriptions under bin and reads type IDs and integer anchors from results/discovery-audit/Catalog. The search uses integer arithmetic, two CPU workers and no external packages.
+Run from the repository root with the .NET 11 SDK and a fresh output directory. The project links the [catalog](../Catalog/README.md) action and orbit code, including its Fit dependency. It regenerates the group descriptions under bin and reads type IDs and integer anchors from results/discovery-audit/Catalog. The search uses integer arithmetic, two CPU workers and no external packages.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = '2'
 $p = 'tools/Discovery/ModularCatalog'
 $o = "$p/obj/example"
-dotnet build $p -c Release -m:1
-$exe = "$p/bin/Release/net10.0/ModularCatalog.exe"
+dotnet build $p -m:1
+$exe = "$p/bin/ModularCatalog.exe"
 & $exe $o 12 8
 & $exe refine $o 24
 & $exe verify $o "$o/profile.csv"

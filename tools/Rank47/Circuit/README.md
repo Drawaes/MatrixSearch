@@ -20,8 +20,8 @@ The measured factors have finite nonzero residuals. For each sample, project the
 
 [frame.json](frame.json) contains the projected coefficients relative to unit pivot directions and measured leg lengths, with exponent directions for varying the two parameters multiplicatively. [The joint solver](../Remainder/JointFit.cs) uses that file. The [final integral construction](../ExactBorder/Program.cs) has its own independent proof in the full 16-dimensional coordinates. No proof of convergence of the numerical path is required.
 
-Run from this directory with .NET 10 on CPU.
+Run from this directory with .NET 11 on CPU.
 
 ```powershell
-dotnet run -c Release -- ../Lab/next circuit.json frame.json
+dotnet run -- ../Lab/next circuit.json frame.json
 ```

@@ -8,7 +8,7 @@ MatrixSearch combines GPU search, finite-field algebra and symbolic computation 
 
 [Verify the results](#verify-on-cpu) · [Search architecture](docs/rank-search.md) · [Proofs and verifiers](proofs/) · [Research log](docs/research-log.md)
 
-The banner shows a two-dimensional slice through three 47-product formulas. Higher points have smaller error. The bright paths follow descent on this slice. Download the [interactive plot](docs/landscape.html) and open it in a browser to rotate the surface and inspect each formula. The [calculation](tools/Rank47/landscape.py) uses all 4,096 coefficients.
+The banner shows a two-dimensional slice through three 47-product formulas. Higher points have smaller error. The bright paths follow descent on this slice. Download the [interactive plot](docs/landscape.html) and open it in a browser to rotate the surface and inspect each formula. The [calculation](tools/Rank47/Landscape.cs) uses all 4,096 coefficients.
 
 ## Results
 
@@ -24,12 +24,12 @@ The [five-day GPU campaign](docs/research-log.md#five-day-gpu-campaign) recorded
 
 ## Verify on CPU
 
-Run from the repository root with the [.NET 10 SDK](global.json). The checks below work without CUDA, submodules or campaign files.
+Run from the repository root with the [.NET 11 SDK](global.json). The checks below work without CUDA, submodules or campaign files.
 
 ### Border rank at most 47
 
 ```sh
-dotnet run --project tools/Rank47/Certificate -c Release -- tools/Rank47/ExactBorder/border47.json tools/Rank47/Geometry/exact.json tools/Rank47/Corrections/reduced.json
+dotnet run --project tools/Rank47/Certificate -- tools/Rank47/ExactBorder/border47.json tools/Rank47/Geometry/exact.json tools/Rank47/Corrections/reduced.json
 ```
 
 The [verifier](tools/Rank47/Certificate/README.md) expands each certificate using arbitrary-precision integers and checks the coefficients. See the [derivation and controls](tools/Rank47/README.md) for the precise identities.
@@ -40,8 +40,8 @@ Reconstruct the [family](proofs/Family48/Family.md) and check the symbolic ident
 
 ```sh
 cd proofs/Family48
-dotnet run --file PencilFamily.cs -c Release -- Reference.json Rebuilt.json
-dotnet run --file ConfirmFamily.cs -c Release -- Rebuilt.json Reference.json
+dotnet run --file PencilFamily.cs -- Reference.json Rebuilt.json
+dotnet run --file ConfirmFamily.cs -- Rebuilt.json Reference.json
 cd ../..
 ```
 
@@ -50,9 +50,10 @@ cd ../..
 ```sh
 git clone --recurse-submodules https://github.com/benaadams/MatrixSearch.git
 cd MatrixSearch
+dotnet run --file Build.cs
 ```
 
-The [Windows build](build.cmd) targets .NET 10, Visual Studio 2022 and CUDA 13.4 on `sm_120`. See the [build and run guide](docs/running.md) for prerequisites and a short test, or the [live portfolio](docs/rank-search.md#live-portfolio) for long runs and recovery.
+The [build app](Build.cs) compiles the managed search and research tools with .NET 11. On Windows it also builds the SAT worker and CUDA libraries using Visual Studio C++ and CUDA (tested with VS 2022 and CUDA 13.4 on `sm_120`). Append `-- --managed-only` to skip CUDA. See the [build and run guide](docs/running.md) for prerequisites and a short test, or the [live portfolio](docs/rank-search.md#live-portfolio) for long runs and recovery.
 
 The repository includes [reference formulas](fixtures/), [proofs and verifiers](proofs/) and selected replay cases. Campaign databases, checkpoints and generated reports stay local under `results/`, `output/` and `tmp/`. The [research log](docs/research-log.md) records the outcomes and limitations of the runs.
 

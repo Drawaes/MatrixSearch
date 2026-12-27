@@ -45,13 +45,13 @@ The four-argument mode uses the sparse frame exported by [Circuit](../Circuit/RE
 
 ## Reproduce
 
-Run from this directory with .NET 10 and a Windows x64 ILP64 OpenBLAS DLL exporting scipy_LAPACKE_dgesdd64_. Set $blas to its containing directory. The CPU tool writes the JSON files in the working directory.
+Run from this directory with .NET 11 and a Windows x64 ILP64 OpenBLAS DLL exporting scipy_LAPACKE_dgesdd64_. Set $blas to its containing directory. The CPU tool writes the JSON files in the working directory.
 
 ```powershell
 $env:OPENBLAS_NUM_THREADS = '2'
 $env:OMP_NUM_THREADS = '2'
 $env:DOTNET_PROCESSOR_COUNT = '2'
-dotnet build -c Release -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
-dotnet bin/Release/net10.0/Remainder.dll ../Lab/next/lower $blas | Tee-Object results.txt
-dotnet bin/Release/net10.0/Remainder.dll ../Lab/next/lower $blas ../Circuit/frame.json 12 | Tee-Object joint.txt
+dotnet build -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+dotnet bin/Remainder.dll ../Lab/next/lower $blas | Tee-Object results.txt
+dotnet bin/Remainder.dll ../Lab/next/lower $blas ../Circuit/frame.json 12 | Tee-Object joint.txt
 ```

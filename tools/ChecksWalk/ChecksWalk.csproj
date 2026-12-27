@@ -1,9 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <StartupObject>RankGpu</StartupObject>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -15,6 +11,6 @@
     <EmbeddedResource Include="../../src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" />
     <EmbeddedResource Include="../../src/RankCore.json" LogicalName="RankCore.json" />
     <EmbeddedResource Include="../../src/RankChartPoints.br" LogicalName="RankChartPoints.br" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
 </Project>

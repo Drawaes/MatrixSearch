@@ -1,13 +1,13 @@
 # Fixed-pair Segre search
 
-Run from the repository root with .NET 10. The program uses a single CPU search thread, no packages and no campaign services.
+Run from the repository root with .NET 11. The program uses a single CPU search thread, no packages and no campaign services.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = 2
-dotnet run -c Release --project tools/Discovery/Segre
-dotnet run -c Release --project tools/Discovery/Segre -- --pilot
-dotnet run -c Release --project tools/Discovery/Segre -- --controls
-dotnet run -c Release --project tools/Discovery/Segre -- --binary
+dotnet run --project tools/Discovery/Segre
+dotnet run --project tools/Discovery/Segre -- --pilot
+dotnet run --project tools/Discovery/Segre -- --controls
+dotnet run --project tools/Discovery/Segre -- --binary
 ```
 
 The full run writes `runs.json`, `binary.json`, two modular matches and `rational.json` under `results/discovery-audit/Segre`. The pilot command regenerates the matches. Controls print to stdout. All indices start at zero. Each term stores three 16-vectors in trace order. The rational witness divides A alone by `denominator`.

@@ -11,7 +11,8 @@ from exact import check
 
 @cache
 def native():
-    path = Path(__file__).resolve().parents[3]/"bin"/"Release"/"net10.0"/"matrix_field.dll"
+    root = Path(__file__).resolve().parents[3]
+    path = root / "bin" / "matrix_field.dll"
     library = ctypes.CDLL(str(path))
     fn = library.field_modes
     fn.argtypes = [ctypes.c_int]*6+[ctypes.c_uint]+[ctypes.c_void_p]*5

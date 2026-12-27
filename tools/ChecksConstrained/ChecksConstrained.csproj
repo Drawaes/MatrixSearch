@@ -1,17 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <StartupObject>RankGpu</StartupObject>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseSharedCompilation>false</UseSharedCompilation>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs;../../src/**/*.cs" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
     <EmbeddedResource Include="../../src/Rank*.json;../../src/Rank*.csv;../../src/Rank*.br;../../src/Rank*.txt;../../src/Rank*.bin">
       <LogicalName>%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

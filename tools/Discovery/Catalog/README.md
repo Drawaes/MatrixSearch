@@ -1,12 +1,12 @@
 # Integral symmetry catalog for 4×4 multiplication
 
-From the repository root, use the .NET 10 SDK. The app uses two CPU workers at most for fits, no GPU and no package references. It writes results under the supplied directory. Use a fresh directory for a new run.
+From the repository root, use the .NET 11 SDK. The app uses two CPU workers at most for fits, no GPU and no package references. It writes results under the supplied directory. Use a fresh directory for a new run.
 
 ```powershell
 $p = 'tools/Discovery/Catalog'
 $o = 'results/discovery-audit/Catalog'
-dotnet run -c Release --project $p -- $o 24 2400 16
-dotnet run -c Release --project $p -- verify $o
+dotnet run --project $p -- $o 24 2400 16
+dotnet run --project $p -- verify $o
 ```
 
 Supply just `$o` to emit the catalog alone. Three numbers give the short iteration limit, long iteration limit and long runs per action and rank. The verifier reads the saved symplectic rank-49 control and numerical best, cut and hit files independently. It checks the rank-49 integer coefficients and symmetry exactly. It checks numerical residuals to absolute tolerance 1e-9.

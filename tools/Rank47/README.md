@@ -6,20 +6,20 @@ The [core proofs and verifiers](../../proofs/) run from a fresh checkout. Refere
 
 ## Verify the result
 
-From this directory with .NET 10, the following command verifies both original certificates and the [reduced correction](Corrections/reduced.json) on CPU. No numerical library, search data or GPU is needed. A successful limit verification returns exit code 0.
+From this directory with .NET 11, the following command verifies both original certificates and the [reduced correction](Corrections/reduced.json) on CPU. No numerical library, search data or GPU is needed. A successful limit verification returns exit code 0.
 
 ```powershell
-dotnet run --project Certificate -c Release -- ExactBorder/border47.json Geometry/exact.json Corrections/reduced.json
+dotnet run --project Certificate -- ExactBorder/border47.json Geometry/exact.json Corrections/reduced.json
 ```
 
 The [independent verifier](Certificate/README.md) reads consecutive triples of length-16 rows. It computes all Laurent coefficients with arbitrary-precision integers and compares direct multiplication with the expansion at eleven dyadic parameters. The supplied certificates contain only small integers. The [cyclic generator](ExactBorder/Program.cs) also performs checked integer arithmetic. Regenerate and check it from this directory with
 
 ```powershell
 Push-Location ExactBorder
-dotnet run -c Release
+dotnet run
 Pop-Location
-dotnet run --project Certificate -c Release -- --self-test
-dotnet run --project Certificate -c Release -- ExactBorder/border47.json
+dotnet run --project Certificate -- --self-test
+dotnet run --project Certificate -- ExactBorder/border47.json
 ```
 
 ## Proof
@@ -198,12 +198,12 @@ F₇ completions already included fresh neighbors in the previous code. The new 
 Run the following checks from the repository root after building. The first uses the committed archives. The optional last check reads a local copy of the two-hour checkpoint in memory and leaves its databases closed.
 
 ```powershell
-dotnet run -c Release --project tools/ChecksDefect -- --field
-dotnet build -c Release tools/ChecksWalk
-Copy-Item bin/Release/net10.0/matrix_discovery.dll tools/ChecksWalk/bin/Release/net10.0
-dotnet run -c Release --project tools/ChecksWalk -- --cadence
-Copy-Item bin/Release/net10.0/matrix_discovery.dll tmp/R9Defect/checks/bin/Release/net10.0
-dotnet run -c Release --project tools/ChecksDefect -- --resume-field results/live-20261226-field-2h/checkpoint.json
+dotnet run --project tools/ChecksDefect -- --field
+dotnet build tools/ChecksWalk
+Copy-Item bin/matrix_discovery.dll tools/ChecksWalk/bin
+dotnet run --project tools/ChecksWalk -- --cadence
+Copy-Item bin/matrix_discovery.dll tmp/R9Defect/checks/bin
+dotnet run --project tools/ChecksDefect -- --resume-field results/live-20261226-field-2h/checkpoint.json
 ```
 
 ## One-hour diversity run
@@ -244,7 +244,7 @@ For an optional local replay, extract `Matrix-rank47-diverse-run.zip` and run `p
 
 The same leader, after rescaling and sorting products, appears in the four snapshots. The two-error entries with ranks (2,2,2) all replace its product 25 in zero-based final file order. They consequently need at least nine further product changes. A CPU sample using the original selector drew 1,024 initial 16-product groups for each of the eight final entries. Projected tests ruled out 8,105 draws. The other 87 represented 64 different fixed complements. Removing terms independent of the remaining terms on two legs reduced these to four smaller tensors, all of full displayed rank. This excludes direct closure of all 8,192 draws with the other 31 products fixed. It leaves other groups and sequences of moves open.
 
-For an optional local replay, extract `Matrix-rank47-repair-cuts.zip`, copy `Matrix-rank47-diverse-run.zip` into the extracted directory and follow `F7-analysis.md`. The .NET 10 and Python checks reproduce both results on CPU. The live [screen](../../src/LiveDefectCuts.cs) independently rejects all 64 of the difficult groups. It caches exclusions for the specific parent and group. Unscreened attempts remain available for exploring uphill paths.
+For an optional local replay, extract `Matrix-rank47-repair-cuts.zip`, copy `Matrix-rank47-diverse-run.zip` into the extracted directory and follow `F7-analysis.md`. The .NET 11 and Python checks reproduce both results on CPU. The live [screen](../../src/LiveDefectCuts.cs) independently rejects all 64 of the difficult groups. It caches exclusions for the specific parent and group. Unscreened attempts remain available for exploring uphill paths.
 
 ### What changed after the one-hour run
 
@@ -268,14 +268,14 @@ The first SAT control reduced Split from 12 errors to 8. A single linked shear r
 
 The [independent CUDA control](../../tools/ChecksDefect/DiversityControls.cs) exercised 34 trajectories through six mode solves each, including one perturbation per trajectory. The first solve used 512 restarts per fibre and the next five used 32 each. All 204 combined scores passed full CPU replay. The best rank-47 error counts outside the imported orbit controls were 32 over F₇, 33 over F₁₁ and 35 over F₁₃. The four orbit minima stayed unchanged. On an in-memory copy of the one-hour checkpoint, four 8,192-proposal F₇ batches improved the original independent starts from (48,53,416,164) to (40,53,413,160). These controls predate the screened campaign below and give no estimate of long-run discovery rates.
 
-Run `build.cmd` and the following commands from the repository root. The last command uses the local live checkpoint in memory. It leaves the production databases closed.
+Run `dotnet run --file Build.cs` and the following commands from the repository root. The last command uses the local live checkpoint in memory. It leaves the production databases closed.
 
 ```powershell
-dotnet build -c Release tools/ChecksDefect
-Copy-Item bin/Release/net10.0/matrix_discovery.dll,bin/Release/net10.0/matrix_field.dll tmp/R9Defect/checks/bin/Release/net10.0/
-dotnet run -c Release --no-build --project tools/ChecksDefect -- --field
-dotnet run -c Release --no-build --project tools/ChecksDefect -- --prime
-dotnet run -c Release --no-build --project tools/ChecksDefect -- --resume-field results/live-20261227-diverse-1h/checkpoint.json
+dotnet build tools/ChecksDefect
+Copy-Item bin/matrix_discovery.dll,bin/matrix_field.dll tmp/R9Defect/checks/bin/
+dotnet run --no-build --project tools/ChecksDefect -- --field
+dotnet run --no-build --project tools/ChecksDefect -- --prime
+dotnet run --no-build --project tools/ChecksDefect -- --resume-field results/live-20261227-diverse-1h/checkpoint.json
 ```
 
 ## Direct symmetry controls at ranks 40 through 47
@@ -285,7 +285,7 @@ dotnet run -c Release --no-build --project tools/ChecksDefect -- --resume-field 
 From the repository root, choose a new output filename and run the CPU comparison with eight trials per layout.
 
 ```powershell
-dotnet run -c Release --project tools/ChecksOrbits -- --lower results/lower-orbits.json 8
+dotnet run --project tools/ChecksOrbits -- --lower results/lower-orbits.json 8
 ```
 
 The 1,920 trials covered five actions over F7, F11 and F13. In 288 pairs where the free orbit size divided the rank, the all-free layout won 228 times on residual support, tied 26 times and lost 34 times. SplitS3 went against the aggregate with 6 wins and 13 losses in 24 pairs. This comparison measures a short search with these initializations. It does not estimate the existence of formulas by rank.
@@ -301,8 +301,8 @@ The [signed control](../ChecksOrbits/Signed.cs) uses generators 17, 18 and 16 in
 Each control starts from scratch. After the short search, six joint solves each free one leg from every representative simultaneously. Across 144 starts over F7, F11 and F13, the joint solves improved 15 scores. The best errors were 18 at 23 pairs, 20 at 11 four-term orbits, 44 at five eight-term orbits, 28 for the A4 layout of three twelves and three triples, 19 for 15 cyclic triples and 22 for seven free SkewS3 orbits. None beat the support count obtained by simply omitting schoolbook products at its rank.
 
 ```powershell
-dotnet run -c Release --project tools/ChecksOrbits -- --signed results/signed-orbits.json 8
-dotnet run -c Release --project tools/ChecksOrbits -- --drops
+dotnet run --project tools/ChecksOrbits -- --signed results/signed-orbits.json 8
+dotnet run --project tools/ChecksOrbits -- --drops
 ```
 
 The drop controls append off-target or cancelling orbits to the schoolbook decomposition. They exercise both direct deletion and simultaneous weight elimination, then independently replay the compact endpoint. The new [background routing](../../src/RankLiveResearch.cs) and [exact endpoint handling](../../src/LiveModularOrbit/Search.cs) were added after launching the screened run. The signed subgroup experiments are separate CPU controls.
@@ -433,7 +433,7 @@ The four integer partial formulas have separate repair records over each of F₇
 
 Four pipeline configurations matched every committed factor, score, pending seed and non-timing counter over 56 batches each. Isolating pool readiness per population and auto-staging deferred slots cut cumulative producer wait time across 56 batches from 49.24 ms (one asynchronous producer) to 32.23 ms (two) and 15.77 ms (four), with mean eight-batch bursts falling from 44.48 ms to 41.59 ms and 38.60 ms. The live scheduler dispatches another engine while the target defect pool is still preparing or selecting. A repeat measured median bursts of 41.41 ms with two producers and 44.23 ms with four. The isolated tests show no consistent speed advantage for four producers. A separate selection-overlap control forces a delayed same-pool request and checks that an unrelated ready pool proceeds. Sustained utilization still needs a timed campaign.
 
-Run from the repository root after rebuilding the CUDA libraries and LiveSat with `build.cmd`. The export command writes a separate copy for comparison.
+Run from the repository root after rebuilding the CUDA libraries and LiveSat with `dotnet run --file Build.cs`. The export command writes a separate copy for comparison.
 
 ```powershell
 python -B tools/Rank47/Corrections/profiles.py
@@ -443,20 +443,20 @@ python -B tools/Rank47/Corrections/planes.py
 python -B tools/Rank47/Corrections/intrinsic.py --degree 10
 python -B tools/Rank47/Corrections/jets.py --degree 16 --export "$env:TEMP/RankAffine.json"
 Get-FileHash src/RankAffine.json, "$env:TEMP/RankAffine.json"
-$env:PATH = (Resolve-Path bin/Release/net10.0).Path + ";" + $env:PATH
-dotnet run -c Release --project tools/ChecksDefect -- --independent
-dotnet run -c Release --project tools/ChecksDefect -- --loops
-dotnet run -c Release --project tools/ChecksDefect -- --prime
-dotnet run -c Release --project tools/ChecksDefect -- --gpu-ab
-dotnet run -c Release --project tools/ChecksQuotient -- --allocation
+$env:PATH = (Resolve-Path bin).Path + ";" + $env:PATH
+dotnet run --project tools/ChecksDefect -- --independent
+dotnet run --project tools/ChecksDefect -- --loops
+dotnet run --project tools/ChecksDefect -- --prime
+dotnet run --project tools/ChecksDefect -- --gpu-ab
+dotnet run --project tools/ChecksQuotient -- --allocation
 ```
 
 ## Research workflow
 
-The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with
+The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build the twelve programs and two shared libraries from here with
 
 ```powershell
-dotnet build Rank47.slnx -c Release -m:1 -p:UseSharedCompilation=false -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
+dotnet build Rank47.slnx -m:1 -p:UseSharedCompilation=false -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
 ```
 
 1. [Lab](Lab/README.md) contains the input factors, curvature and continuation solvers and exact replay for the unequal and nearly equal weight families. Look at the stationary point at [N = 24,414](Lab/next/lower/point-24414.json). Its observed relative error is 0.000148437139365. Numerical continuation alone gives no certificate.

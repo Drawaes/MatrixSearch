@@ -1,11 +1,11 @@
 # Exact replay of the rank-47 family
 
-Run from this directory with .NET 10 on CPU. Pass one or more paths relative to the working directory or absolute paths.
+Run from this directory with .NET 11 on CPU. Pass one or more paths relative to the working directory or absolute paths.
 
 ```powershell
-dotnet build -c Release -p:UseSharedCompilation=false -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
-dotnet bin/Release/net10.0/Certificate.dll --self-test | Tee-Object results.txt
-dotnet bin/Release/net10.0/Certificate.dll ../Remainder/joint.json | Tee-Object -Append results.txt
+dotnet build -p:UseSharedCompilation=false -p:RestoreSources="$pwd" -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -warnaserror:IDE0005
+dotnet bin/Certificate.dll --self-test | Tee-Object results.txt
+dotnet bin/Certificate.dll ../Remainder/joint.json | Tee-Object -Append results.txt
 ```
 
 Exit code 0 means every input has the exact target limit. Code 1 means at least one input fails the limit equations. Code 2 indicates a usage or input error and takes precedence. The tool continues with subsequent files after an input error. Each report includes the SHA-256 of the bytes parsed. See [results.txt](results.txt) for the recorded run.

@@ -48,17 +48,17 @@ The target is pinned to PLinOpt revision `d327daa9454dbfb103cd9de816c9d9cca38084
 Run from the repository root:
 
 ```powershell
-.\build.cmd
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-test
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-reachability
+dotnet run --file Build.cs
+dotnet bin/MatrixSearch.dll dyadic-test
+dotnet bin/MatrixSearch.dll dyadic-reachability
 python -I -B dyadic_verify.py results/dyadic-reachability
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-search --steps 512 --seed 20261211 --output results/dyadic-trial
+dotnet bin/MatrixSearch.dll dyadic-search --steps 512 --seed 20261211 --output results/dyadic-trial
 python -I -B dyadic_verify.py results/dyadic-trial
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu-test
+dotnet bin/MatrixSearch.dll dyadic-gpu-test
 python -I -B dyadic_gpu_verify.py results/dyadic-gpu-test
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu-bench
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu --minutes 15 --output results/dyadic-gpu-trial
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu-replay results/dyadic-gpu-trial/best-witness.json
+dotnet bin/MatrixSearch.dll dyadic-gpu-bench
+dotnet bin/MatrixSearch.dll dyadic-gpu --minutes 15 --output results/dyadic-gpu-trial
+dotnet bin/MatrixSearch.dll dyadic-gpu-replay results/dyadic-gpu-trial/best-witness.json
 python -I -B dyadic_gpu_verify.py results/dyadic-gpu-trial
 ```
 
@@ -105,8 +105,8 @@ Ctrl+C or a file named `stop` inside that run directory stops at the next batch 
 Run a short blind trial from the integer seed with a fresh output directory. To use a prior blind candidate, append `--start-witness <path>`. For a matched trial, use `--policy guided` with another output directory and keep the seed, starting witness and time budget fixed.
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu --policy bridge --capacity 64 --walks 8192 --steps 512 --minutes 0.5 --output results/dyadic-bridge-trial
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu --policy bridge-tabu --capacity 64 --walks 8192 --steps 512 --minutes 15 --seed 312121509 --start-witness results/dyadic-gpu-four-hours-20261211-152856/best-witness.json --output results/dyadic-bridge-tabu-trial
+dotnet bin/MatrixSearch.dll dyadic-gpu --policy bridge --capacity 64 --walks 8192 --steps 512 --minutes 0.5 --output results/dyadic-bridge-trial
+dotnet bin/MatrixSearch.dll dyadic-gpu --policy bridge-tabu --capacity 64 --walks 8192 --steps 512 --minutes 15 --seed 312121509 --start-witness results/dyadic-gpu-four-hours-20261211-152856/best-witness.json --output results/dyadic-bridge-tabu-trial
 ```
 
 Use `bestRank` to track the multiplication count. The `rankReductions` counter includes moves that undo temporary increases. Accepted flips can revisit the same formula. Neither counter measures distinct formulas or predicts the probability of finding rank 48.
@@ -114,7 +114,7 @@ Use `bestRank` to track the multiplication count. The `rankReductions` counter i
 The recovery benchmark generates 96 rank-49 inputs by splitting a term of the published rank-48 formula, applying one or two flips and shuffling the terms. It rejects inputs with zero terms or an immediately mergeable pair. Each policy gets 128 walks of 64 steps per input with the same seeds. A trial succeeds if at least one walk reaches rank 48 or lower. The benchmark checks and replays each batch winner. The report records each recovered rank and GPU time. Files named `improvement-*` in this benchmark directory contain all trial winners, including those still at rank 49.
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu-recovery
+dotnet bin/MatrixSearch.dll dyadic-gpu-recovery
 python -I -B dyadic_gpu_verify.py results/dyadic-gpu-recovery-20261213
 ```
 
@@ -127,8 +127,8 @@ Device state uses approximately `walks × (capacity × 216 + initialRank × 192)
 `dyadic-gpu-bench` measures 256-step fresh exploratory walks with one warm-up and four trials, including exact checks of returned formulas in wall time. Results and allocation estimates are saved in `results/dyadic-gpu-benchmarks.json`. Measure sustained behavior across at least one restart with:
 
 ```powershell
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu --walks 4096 --steps 1024 --batches 160 --output results/dyadic-gpu-sustained
-dotnet bin/Release/net10.0/MatrixSearch.dll dyadic-gpu --policy portfolio --portfolio-period-seconds 1200 --walks 8192 --minutes 240 --output results/dyadic-gpu-four-hours
+dotnet bin/MatrixSearch.dll dyadic-gpu --walks 4096 --steps 1024 --batches 160 --output results/dyadic-gpu-sustained
+dotnet bin/MatrixSearch.dll dyadic-gpu --policy portfolio --portfolio-period-seconds 1200 --walks 8192 --minutes 240 --output results/dyadic-gpu-four-hours
 ```
 
 Read `status.json` for end-to-end throughput and per-rule acceptance. Proposal counts include rejected moves and provide no discovery-rate guarantee. These search costs are separate from the runtime of executing a matrix multiplication formula.

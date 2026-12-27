@@ -1,13 +1,13 @@
 # Exact quadratic walks and projective completion
 
-Run from the repository root with .NET 10. The executable uses one CPU worker and the BCL. The two optional integers specify trials per ordinary start and maximum moves per trial. Output goes under the directory argument.
+Run from the repository root with .NET 11. The executable uses one CPU worker and the BCL. The two optional integers specify trials per ordinary start and maximum moves per trial. Output goes under the directory argument.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = '2'
 $app = 'tools/Discovery/Quadratic'
-$exe = "$app/bin/Release/net10.0/Quadratic.dll"
+$exe = "$app/bin/Quadratic.dll"
 $out = "$app/obj/demo"
-dotnet build $app -c Release -m:2 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -p:UseSharedCompilation=false
+dotnet build $app -m:2 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -p:UseSharedCompilation=false
 dotnet $exe walk "$out/greedy" 64 384
 dotnet $exe explore "$out/explore" 64 384
 dotnet $exe dyadic "$out/dyadic" 64 384

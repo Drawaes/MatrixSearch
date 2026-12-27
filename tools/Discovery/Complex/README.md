@@ -1,12 +1,12 @@
 # Complex 4×4 multiplication search
 
-Run from the repository root with .NET 10. The project uses the BCL and two CPU workers. The real arm uses identical complex-double kernels on real inputs. Each run checks zero imaginary output in that arm.
+Run from the repository root with .NET 11. The project uses the BCL and two CPU workers. The real arm uses identical complex-double kernels on real inputs. Each run checks zero imaginary output in that arm.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = '2'
 $app = 'tools/Discovery/Complex'
-$exe = "$app/bin/Release/net10.0/ComplexSearch.dll"
-dotnet build $app -c Release -m:2 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -p:UseSharedCompilation=false
+$exe = "$app/bin/ComplexSearch.dll"
+dotnet build $app -m:2 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -p:UseSharedCompilation=false
 dotnet $exe
 dotnet $exe "$app/obj/demo/trials" 2 512 32 qr,full,lm,ridge random,drop
 dotnet $exe verify "$app/obj/demo/trials"

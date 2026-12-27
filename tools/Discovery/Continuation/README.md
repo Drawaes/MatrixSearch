@@ -1,12 +1,12 @@
 # Real continuation for 4 × 4 multiplication
 
-Run from the repository root with .NET 10. The project uses the runtime libraries and two CPU workers. It reads the local rational control, panel archive and campaign checkpoint. It writes benchmark files under `results/discovery-audit/Continuation`.
+Run from the repository root with .NET 11. The project uses the runtime libraries and two CPU workers. It reads the local rational control, panel archive and campaign checkpoint. It writes benchmark files under `results/discovery-audit/Continuation`.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = "2"
 $p = "tools/Discovery/Continuation"
-dotnet build $p -c Release -m:2 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
-$dll = "$p/bin/Release/net10.0/Continuation.dll"
+dotnet build $p -m:2 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+$dll = "$p/bin/Continuation.dll"
 dotnet $dll
 dotnet $dll 12 16 64 4
 dotnet $dll 12 16 64 4 tiers

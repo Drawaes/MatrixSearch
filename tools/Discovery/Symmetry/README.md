@@ -1,11 +1,11 @@
 # Saturated cuts and twisted Gram search
 
-Run from `tools/Discovery/Symmetry` in PowerShell with the .NET 10 SDK. The console app uses one CPU search thread and no external packages. Each command writes to stdout. The filenames in comments match the saved runs in the report.
+Run from `tools/Discovery/Symmetry` in PowerShell with the .NET 11 SDK. The console app uses one CPU search thread and no external packages. Each command writes to stdout. The filenames in comments match the saved runs in the report.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT='2'
-dotnet build -c Release -m:1
-$exe='bin/Release/net10.0/Symmetry.exe'
+dotnet build -m:1
+$exe='bin/Symmetry.exe'
 & $exe core                                    # core.txt
 & $exe cross                                   # cross.txt
 & $exe collapse                                # collapse.txt

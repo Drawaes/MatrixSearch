@@ -1,11 +1,11 @@
 # Laurent border diagnostic
 
-Run from the repository root with .NET 10. The console app uses one computation thread, no GPU and no package dependencies.
+Run from the repository root with .NET 11. The console app uses one computation thread, no GPU and no package dependencies.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = 2
-dotnet run -c Release --project tools/Discovery/Border
-dotnet run -c Release --project tools/Discovery/Border --no-build -- --verify
+dotnet run --project tools/Discovery/Border
+dotnet run --project tools/Discovery/Border --no-build -- --verify
 ```
 
 The first command reads the final rank-46 and rank-47 records and checkpoint in `results/rank-5d-20261213-1410/search` and the top records in `results/upgrade-{77,79..116}/restore/records`. It checks run IDs, payload digests, saved losses and final factors, runs controls and writes CSV files and two curves under `results/discovery-audit/Border`. The second command needs only the saved curves and `exact.csv`. It verifies both residues and recomputes the three recorded rational losses per projected curve.

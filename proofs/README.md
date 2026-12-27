@@ -1,6 +1,6 @@
 # Proofs and verification
 
-These checks address different mathematical questions. Run the commands from the repository root with .NET 10.
+These checks address different mathematical questions. Run the commands from the repository root with .NET 11.
 
 | Claim | Evidence |
 |---|---|

@@ -101,13 +101,6 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private static double NormRatio(ReadOnlySpan<double> factors)
-    {
-        double sum = 0;
-        for (int offset = 0; offset < factors.Length; offset += Width) sum += TermNorm(factors, offset);
-        return sum / 8;
-    }
-
     // The CUDA pressure is a soft penalty. Only measured, feasible results qualify here.
     private static Candidate?[] NormLeaders(IEnumerable<Candidate> candidates)
     {

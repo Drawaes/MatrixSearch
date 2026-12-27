@@ -156,7 +156,7 @@ internal sealed class LiveSatClient : IDisposable
         Stop();
         string exe = Path.Combine(AppContext.BaseDirectory, "LiveSat", "LiveSat.exe");
         if (!File.Exists(exe))
-            exe = Path.GetFullPath("tools/LiveSat/bin/Release/net10.0/win-x64/LiveSat.exe");
+            exe = Path.GetFullPath(Path.Combine("tools", "LiveSat", "bin", "win-x64", "LiveSat.exe"));
         if (!File.Exists(exe)) throw new FileNotFoundException("Build LiveSat first", exe);
 
         // The worker waits for its first frame until assigned. Closing the only job

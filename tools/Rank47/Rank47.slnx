@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="../MatrixMath/MatrixMath.csproj" />
+  <Project Path="Corrections/Research/Research.csproj" />
   <Project Path="Branches/Branches.csproj" />
   <Project Path="Certificate/Certificate.csproj" />
   <Project Path="Circuit/Circuit.csproj" />

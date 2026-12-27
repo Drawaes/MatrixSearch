@@ -4,9 +4,28 @@ The [core proofs and verifiers](../../../proofs/) run from a fresh checkout. Ref
 
 **No ordinary 47-product algorithm was found.** The [reduced formula](reduced.json) uses only −1, 0 and 1 in its factor arrays. It eliminates degrees five and six and attains the smallest possible number of nonzero degree-three entries with X, Y, M and S fixed. Changing Y as well can cancel degree three, but the starting X, M and S already obstruct cancellation through degree four.
 
+## C# research tools
+
+Run these file-based apps from the repository root with .NET 11. The SDK builds their references to [MatrixMath](../../MatrixMath/) and the [correction solvers](Research/) automatically. The default CPU runs require no Python or CUDA.
+
+```sh
+dotnet run --file tools/CheckMath.cs
+dotnet run --file tools/Rank47/Corrections/Finite.cs -- --q 2 --iterations 2 --expanded
+dotnet run --file tools/Rank47/Corrections/Prime.cs -- --families 0 1 63 --trials 1 --save tmp/prime
+dotnet run --file tools/Rank47/Corrections/Symmetry.cs -- --group D4 A4 S3xC2 --trials 2 --save tmp/orbits
+dotnet run --file tools/Rank47/Corrections/Jets.cs -- --export tmp/RankAffine.json
+dotnet run --file tools/Rank47/Corrections/Intrinsic.cs -- --export tmp/intrinsic.json
+```
+
+- [Finite](Finite.cs) checks the Jacobian by finite differences and runs damped least squares on the original and reduced certificates. The default has 262 variables. Use `--independent`, `--first-order` or `--expanded` for 786, 885 or 888 variables respectively.
+- [Prime](Prime.cs) samples the 64 parameter families over 7, 11 and 13. [Symmetry](Symmetry.cs) enforces the orbit constraints during each mode solve. Use `--prime 7` to limit the field. Both accept `--gpu 512` for CUDA restarts after the Windows build. Run `dotnet run --file tools/CheckMath.cs -- --gpu` to check planted CUDA systems.
+- [Jets](Jets.cs) reconstructs [RankAffine.json](../../../src/RankAffine.json) and verifies the polynomial identities. [Intrinsic](Intrinsic.cs) computes the gauge quotient, checks the 55 quadratic pairs, tests truncated paths for plane intersections and exports verified curves. A truncated series alone gives no certificate.
+
+The Python implementations below remain independent references. Randomized C# and Python solvers use different random streams. Compare exact residuals, dimensions and symmetry checks across languages. The generated field JSON uses the same format for [ChecksWalk](../../ChecksWalk/).
+
 ## Reproduce on CPU
 
-Run from `tools/Rank47` with Python 3.10+ and .NET 10. The exact checks use dictionaries of polynomial coefficients, integer arithmetic and rational elimination from the standard library. The default commands do not write any certificates.
+Run from `tools/Rank47` with Python 3.10+ and .NET 11. The exact checks use dictionaries of polynomial coefficients, integer arithmetic and rational elimination from the standard library. The default commands do not write any certificates.
 
 ```powershell
 python Corrections/search.py
@@ -14,7 +33,7 @@ python Corrections/lift.py
 python Corrections/circuit.py
 python Corrections/first.py
 python Corrections/scaled.py
-dotnet run --project Certificate -c Release -- ExactBorder/border47.json Corrections/reduced.json
+dotnet run --project Certificate -- ExactBorder/border47.json Corrections/reduced.json
 ```
 
 Use `python Corrections/search.py --write` to regenerate only `Corrections/reduced.json`. The independent .NET verifier expands all 4,096 coordinates and compares with direct evaluations at eleven dyadic parameters. Its exit code tests the limit. A successful limit check allows higher-order errors.
@@ -154,7 +173,7 @@ python tools/Rank47/Corrections/deform.py --coupled 128
 python tools/Rank47/Corrections/islands.py
 python tools/Rank47/Corrections/prime.py --save tmp/Rank47/prime
 python tools/Rank47/Corrections/symmetry.py --save tmp/Rank47/groups
-dotnet run --project tools/ChecksWalk -c Release -- --field tmp/Rank47/prime/p7.json
+dotnet run --project tools/ChecksWalk -- --field tmp/Rank47/prime/p7.json
 ```
 
 [Leading spaces](deform.py) computes exact action ranks of 721 on T and 528 on X. The 47-dimensional infinitesimal stabilizer of T acts with rank 47 on X. The difference 528 − 47 = 481 counts tangent directions in that quotient. It does not establish 481 independent extra parameters for a finite specialization.
@@ -196,7 +215,7 @@ At each nonzero t the solver alternates 256 × 47 mode systems with 16 right han
 
 ### Field controls
 
-The optional [CUDA mode solver](../../../native/field.cu) batches randomized restarts of each inconsistent linear subproblem. Even-numbered restarts use coordinate voting with random order, frozen fraction and occasional perturbations. Odd-numbered restarts first solve a random minor of up to 47 rows and 47 columns by modular Gauss–Jordan elimination. All right-hand sides use the same sampled rows and columns. Wider orbit systems rotate the active columns. Free coefficients start at zero and every update is scored on the whole system, including equations omitted from the minor. The subsequent voting passes can make further strict improvements. [The host](batch.py) replays shortlisted deltas and the searches replay the full tensor. A restart is one proposed mode update. Many share the same starting formula. The CPU solvers work without CUDA. For GPU checks, build `matrix_field.dll` with the command in the repository's `build.cmd` and keep it in `bin/Release/net10.0`. Run from the repository root with NumPy.
+The optional [CUDA mode solver](../../../native/field.cu) batches randomized restarts of each inconsistent linear subproblem. Even-numbered restarts use coordinate voting with random order, frozen fraction and occasional perturbations. Odd-numbered restarts first solve a random minor of up to 47 rows and 47 columns by modular Gauss–Jordan elimination. All right-hand sides use the same sampled rows and columns. Wider orbit systems rotate the active columns. Free coefficients start at zero and every update is scored on the whole system, including equations omitted from the minor. The subsequent voting passes can make further strict improvements. [The host](batch.py) replays shortlisted deltas and the searches replay the full tensor. A restart is one proposed mode update. Many share the same starting formula. The CPU solvers work without CUDA. For GPU checks, build `matrix_field.dll` with `dotnet run --file Build.cs` and keep it in `bin`. Run from the repository root with NumPy.
 
 ```powershell
 python tools/Rank47/Corrections/batch.py
@@ -204,7 +223,7 @@ python tools/Rank47/Corrections/prime.py --save tmp/Rank47/field
 python tools/Rank47/Corrections/prime.py --sparse --trials 1 --save tmp/Rank47/sparse
 python tools/Rank47/Corrections/prime.py --sparse --trials 1 --gpu 512 --save tmp/Rank47/allgpu
 python tools/Rank47/Corrections/symmetry.py --trials 4 --sweeps 3 --gpu 1024 --save tmp/Rank47/groups
-dotnet run --project tools/ChecksWalk -c Release -- --field tmp/Rank47/sparse/p11.json
+dotnet run --project tools/ChecksWalk -- --field tmp/Rank47/sparse/p11.json
 ```
 
 All 64 masks yielded usable starts at each prime. The two unrestricted trials gave 766, 1,280 and 1,536 usable specializations. One sparse trial gave 362, 614 and 744. Each sparse CUDA mode received 512 restarts, for 5,283,840 proposals over the three primes. The orbit experiment used 331,776 proposals. No complete mode solve occurred outside the planted controls.

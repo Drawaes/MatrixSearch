@@ -1,12 +1,12 @@
 # Gauge reconstruction
 
-This .NET 10 CPU tool recovers rational 4×4 matrix multiplication formulas from floating-point factors in an unknown real basis. Run from the repository root in PowerShell.
+This .NET 11 CPU tool recovers rational 4×4 matrix multiplication formulas from floating-point factors in an unknown real basis. Run from the repository root in PowerShell.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = '2'
 dotnet restore tools/Discovery/Gauge --source "$HOME/.nuget/packages/mathnet.numerics/5.0.0"
-dotnet build tools/Discovery/Gauge -c Release --no-restore -m:1 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
-$app = 'tools/Discovery/Gauge/bin/Release/net10.0/Gauge.dll'
+dotnet build tools/Discovery/Gauge --no-restore -m:1 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+$app = 'tools/Discovery/Gauge/bin/Gauge.dll'
 dotnet $app 12 12
 dotnet $app --verify
 ```
