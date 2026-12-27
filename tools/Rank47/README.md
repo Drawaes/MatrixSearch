@@ -204,6 +204,38 @@ Copy-Item bin/Release/net10.0/matrix_discovery.dll tmp/R9Defect/checks/bin/Relea
 dotnet run -c Release --project tools/ChecksDefect -- --resume-field results/live-20261226-field-2h/checkpoint.json
 ```
 
+## One-hour diversity run
+
+Revision `396ac8fa` resumed a copy of the two-hour checkpoint on 27 December 2026 at 07:16:44 UTC. The one-hour budget ended at 08:16:44 UTC. The worker exited successfully after saving round 39,761,123 at 08:16:46 UTC. It completed **115,992 rounds**, including 65,893 at rank 47 and 50,099 at rank 46. No ordinary rank-47 identity was verified. The original checkpoint is unchanged.
+
+### What the search learned
+
+**The eight best coupled F₇ candidates all replace the same product.** All 24 final archive entries were distinct after product reordering and factor rescaling. The leader missed one tensor entry and had a rank-one residual. Of the 20 entries with two errors, ten had rank-one residuals, two had a rank-one flattening and eight had ranks (2, 2, 2). Each of those eight shared the same 46 products with the leader. The same pattern held for all 13, 12 and 10 qualifying entries in the snapshots near 15, 30 and 45 minutes respectively. The comparison uses the leader of each snapshot.
+
+Every final candidate with at most two errors had a residual outside its full Jacobian image. For the eight coupled candidates the rank rose from 2,129 to 2,130 after appending the residual. This rules out a direct correction changing only one leg per term on these particular parents. A useful next experiment is to reserve archive and repair slots by the set of products changed from the leader. The current overlap filter diversifies some donor choices while many archive slots can still represent changes to a single term.
+
+The F₇ worker tested 182,280,192 rank-47 proposals, including 11,369,116 independent-start mutations. It ran 178,008 windows, including 22,251 on the independent starts. The F₇ SAT client completed 3,158 requests. Of 66,768 nonlinear trial edits, 33,401 cleared the selected witness. Eighteen solver calls yielded sideways or uphill candidates and none improved the parent error count. These counts motivate testing several independent witnesses per edit.
+
+### Matched wide probes
+
+The last complete comparison in `progress.json` is at round 39,757,636. Each period had 13 matched batches. The partial fourteenth triplet is excluded here. Each batch counts distinct sampled rank-48 returns outside its own starting set.
+
+| Period in steps | Sampled parents | Kernel seconds | Parents per GPU second |
+|---:|---:|---:|---:|
+| 64 | 70 | 24.80 | 2.82 |
+| 128 | 67 | 16.75 | 4.00 |
+| 256 | 65 | 13.60 | 4.78 |
+
+The scheduler selected 256 steps. This supplied 69% more sampled parents per kernel second than 64 steps. No matched walk reached rank 47. The F₇ rank-48 routes ran 68 fresh, 53 pooled and 41 completion batches, compared with 0, 2 and 129 in the two-hour experiment.
+
+### Verification and numerical results
+
+- Across 21,266,432 walks the worker found 32 more binary rank-47 representations. The quotient archive still contains five rank-47 classes. Each new representation has a fixed-factor mod-4 obstruction with a witness of 281–720 entries.
+- The best scaled deletion counts stayed at 7, 4 and 4 for q = 2, 4 and 8. The 36 final deletion parents and eight retained deeper failures have fixed-digit witnesses. Neither scale cleared a full deep bundle in 61 reopening trials per scale. These obstructions leave other lower digits open.
+- The largest relative improvement at rank 47 was 0.7763% at norm cap 1,024, from 0.374150% to 0.371245% error. The leader came from the Lab trial at 4,096. The 4,096 cap stayed at 0.08988588%. All 32 final leaders checked across both ranks had 4,096 nonzero residual entries in exact dyadic arithmetic.
+
+Extract [Matrix-rank47-diverse-run.zip](../../proofs/Matrix-rank47-diverse-run.zip) and run `python -B verify.py --snapshots` with Python 3.10 or newer. The standalone replay checks the ten rank-47 caps before and after, 76 obstruction witnesses and all four saved F₇ pools. It takes several minutes. Run `python -B overlap.py` in the same directory to check the shared 46 products within each snapshot. The local continuation state is in `results/live-20261227-diverse-1h`. Preserve its checkpoint and both SQLite databases together.
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with
