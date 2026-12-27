@@ -292,6 +292,19 @@ Only one trial beat the error count of retaining the same number of schoolbook p
 
 An exact formula with fewer terms can be padded to 47 by splitting terms. A prescribed symmetry can forbid the split, which is why the control tests smaller orbit layouts directly. The primality of 47 alone imposes no obstruction to an unrestricted sum or to a mixture of orbit sizes.
 
+### Signed orbit and rank-drop controls
+
+The [signed control](../ChecksOrbits/Signed.cs) uses generators 17, 18 and 16 in that order from the zero-based map list of [RankOrbitSeeds](../../src/RankOrbitSeeds.json). They generate nested projective subgroups of orders two, four and eight. The order-two generator squares to negative identity on two legs. Over the rationals and fields of 7 or 11 elements it cannot fix a nonzero simple product. An invariant multiset must therefore have even cardinality. This restriction concerns this action. The live reflection named `Skew` exchanges legs and is a different action.
+
+Each control starts from scratch. After the short search, six joint solves each free one leg from every representative simultaneously. Across 144 starts over F7, F11 and F13, the joint solves improved 15 scores. The best errors were 18 at 23 pairs, 20 at 11 four-term orbits, 44 at five eight-term orbits, 28 for the A4 layout of three twelves and three triples, 19 for 15 cyclic triples and 22 for seven free SkewS3 orbits. None beat the support count obtained by simply omitting schoolbook products at its rank.
+
+```powershell
+dotnet run -c Release --project tools/ChecksOrbits -- --signed results/signed-orbits.json 8
+dotnet run -c Release --project tools/ChecksOrbits -- --drops
+```
+
+The drop controls append off-target or cancelling orbits to the schoolbook decomposition. They exercise both direct deletion and simultaneous weight elimination, then independently replay the compact endpoint. The new [background routing](../../src/RankLiveResearch.cs) and [exact endpoint handling](../../src/LiveModularOrbit/Search.cs) were added after launching the screened run. The signed subgroup experiments are separate CPU controls.
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with

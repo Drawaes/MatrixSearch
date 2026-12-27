@@ -41,7 +41,7 @@ internal static unsafe partial class RankGpu
 
             // Signed, one-based column images. The reflection transposes
             // all three matrices, exchanges B and C, then conjugates.
-            internal Field(string name, int p)
+            internal Field(string name, int p, int[][]? subgroup = null, Sector[]? sectors = null)
             {
                 P = p;
                 Inv = Enumerable.Range(0, p).Select(i => i == 0 ? 0 : Reciprocal(i, p)).ToArray();
@@ -63,6 +63,11 @@ internal static unsafe partial class RankGpu
                 actions = Types == Cyclic ? [identity, cycle, Compose(cycle, cycle)]
                     : Types == Reflection ? [identity, flip]
                     : [identity, cycle, flip, Compose(cycle, cycle), Compose(cycle, flip), Compose(flip, cycle)];
+                if (subgroup != null)
+                {
+                    actions = subgroup;
+                    Types = sectors ?? throw new ArgumentNullException(nameof(sectors));
+                }
                 Maps = Types.Select(type => Enumerable.Range(0, 48).Select(i => Project(type, i)).ToArray()).ToArray();
                 FixedLegs = Types.Select(type => Enumerable.Range(0, 3).Where(leg =>
                     Enumerable.Range(0, actions.Length).All(g => type.Signs[g] < 0 ||

@@ -4,11 +4,11 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveModularOrbit
     {
-        private sealed class Workspace
+        private sealed class Workspace(int batchSize = 4)
         {
-            internal const int BatchSize = 4;
+            internal int BatchSize { get; } = batchSize;
             internal readonly int[] Order = new int[4096];
-            private readonly int[] rows = new int[4096 * (16 * BatchSize + 1)];
+            private readonly int[] rows = new int[4096 * (16 * batchSize + 1)];
 
             internal int[] ClearRows(int columns)
             {
@@ -81,13 +81,66 @@ internal static unsafe partial class RankGpu
                 int offset = 0;
                 foreach (var b in B)
                 {
-                    field.Check(b);
+                    // A zero weight, zero leg or shortened orbit is allowed only
+                    // at an exact endpoint. Replay the compact sum independently.
+                    if (Errors != 0) field.Check(b);
                     for (int i = 0; i < b.Factors.Length; i++)
                         x[offset++] = i % 48 < 16 ? b.Factors[i] * b.Weight % p : b.Factors[i];
                 }
-                if (!HasProducts(x) ||
+                if (Errors == 0)
+                {
+                    x = Compact(x);
+                    if (x.Length == rank * 48) foreach (var b in B) field.Check(b);
+                }
+                if (x.Length == 0 || !HasProducts(x) ||
                     !FieldResidual(x, p).AsSpan().SequenceEqual(residual) || Errors != residual.Count(v => v != 0))
                     throw new InvalidDataException("Modular orbit residual mismatch");
+                return x;
+            }
+
+            // Normalize a pair of legs and add the remaining vectors. Repeat
+            // in every mode because a merge can expose a new proportional pair.
+            private int[] Compact(int[] x)
+            {
+                int previous;
+                do
+                {
+                    previous = x.Length;
+                    for (int a = 0; a < 3; a++)
+                    {
+                        var groups = new Dictionary<string, int[]>();
+                        foreach (int[] t in x.Chunk(48))
+                        {
+                            int weight = 1;
+                            Span<byte> key = new byte[32];
+                            for (int j = 0; j < 2; j++)
+                            {
+                                var leg = t.AsSpan(16 * ((a + j + 1) % 3), 16);
+                                int i = leg.IndexOfAnyExcept(0);
+                                if (i < 0) { weight = 0; break; }
+                                int pivot = leg[i];
+                                weight = weight * pivot % p;
+                                for (int h = 0; h < 16; h++)
+                                {
+                                    leg[h] = leg[h] * field.Inv[pivot] % p;
+                                    key[16 * j + h] = (byte)leg[h];
+                                }
+                            }
+                            if (weight == 0) continue;
+                            string id = Convert.ToHexString(key);
+                            if (!groups.TryGetValue(id, out var target))
+                            {
+                                target = (int[])t.Clone();
+                                Array.Clear(target, 16 * a, 16);
+                                groups.Add(id, target);
+                            }
+                            for (int j = 16 * a; j < 16 * a + 16; j++)
+                                target[j] = (target[j] + weight * t[j]) % p;
+                        }
+                        x = groups.Values.Where(t => t.AsSpan(16 * a, 16).ContainsAnyExcept(0))
+                            .SelectMany(t => t).ToArray();
+                    }
+                } while (x.Length < previous);
                 return x;
             }
 
@@ -118,6 +171,11 @@ internal static unsafe partial class RankGpu
                 Block old = B[slot], next = old;
                 int best = Errors;
                 Change(old, true);
+                if (Errors == 0)
+                {
+                    B[slot] = old with { Weight = 0 };
+                    return;
+                }
                 void Try(int[] f)
                 {
                     var (e, w) = Score(f);
@@ -145,7 +203,7 @@ internal static unsafe partial class RankGpu
                         {
                             int a = steps == p - 1 ? k : k == 1 ? 1 : k == 2 ? p - 1 : rng.Next(1, p);
                             for (int j = 0; j < d.Length; j++) f[j] = (old.Factors[j] + a * d[j]) % p;
-                            if (field.Valid(f)) Try(f);
+                            if (field.Valid(f) || Score(f).score == 0) Try(f);
                         }
                     }
                 }
@@ -176,7 +234,7 @@ internal static unsafe partial class RankGpu
                 for (int j = 0; j < m; j++)
                     if (delta[j] != 0) Change(B[j] with { Weight = delta[j] }, false);
                 bool zero = B.Where((b, j) => (b.Weight + delta[j]) % p == 0).Any();
-                if (Errors < before && !zero)
+                if (Errors < before && (!zero || Errors == 0))
                 {
                     Joint++;
                     for (int j = 0; j < m; j++) B[j] = B[j] with { Weight = (B[j].Weight + delta[j]) % p };
@@ -241,7 +299,7 @@ internal static unsafe partial class RankGpu
                     int leg = legs[rng.Next(legs.Length)];
                     foreach (var d in field.Maps[id].AsSpan(16 * leg, 16))
                         if (d.Any(x => x != 0)) dirs.Add((j, d));
-                    if (++used == Workspace.BatchSize) break;
+                    if (++used == work.BatchSize) break;
                 }
                 int m = dirs.Count;
                 if (m == 0) return;
@@ -275,11 +333,10 @@ internal static unsafe partial class RankGpu
                     var v = candidate[j].Factors;
                     for (int i = 0; i < d.Length; i++) v[i] = (v[i] + delta[c] * d[i]) % p;
                 }
-                if (candidate.Any(b => !field.Valid(b.Factors))) return;
                 int old = Errors;
                 foreach (var b in B) Change(b, true);
                 foreach (var b in candidate) Change(b, false);
-                if (Errors < old)
+                if (Errors < old && (Errors == 0 || candidate.All(b => field.Valid(b.Factors))))
                 {
                     BatchWins++;
                     candidate.CopyTo(B, 0);

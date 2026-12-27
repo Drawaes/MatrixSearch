@@ -8,9 +8,12 @@ internal static class ChecksOrbits
     public static void Main(string[] args)
     {
         if (args.Length == 0) RankGpu.CheckModularOrbits();
+        else if (args is ["--drops"]) RankGpu.CheckOrbitDrops();
         else if (args.Length == 3 && args[0] == "--lower")
             RankGpu.CheckLowerOrbits(args[1], int.Parse(args[2]));
-        else throw new ArgumentException("Usage: ChecksOrbits [--lower output.json trials]");
+        else if (args.Length == 3 && args[0] == "--signed")
+            RankGpu.CheckSignedOrbits(args[1], int.Parse(args[2]));
+        else throw new ArgumentException("Usage: ChecksOrbits [--drops | --lower output.json trials | --signed output.json trials]");
     }
 }
 

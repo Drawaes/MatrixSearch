@@ -61,12 +61,23 @@ internal static unsafe partial class RankGpu
             }
         }
 
+        internal static (int Rank, int P) ModularRoute(int slot,long visit)
+        {
+            // Every eighth background job starts directly at a smaller rank.
+            // Rotate primes independently of rank across complete cycles.
+            if(visit%8==7){
+                long turn=visit/8;
+                return (40+(int)((turn+3*slot)%6),((turn/6+slot)%3) switch {0=>7,1=>11,_=>13});
+            }
+            return (47-slot,(visit%8) switch {0=>5,1=>101,3=>11,5=>13,_=>7});
+        }
+
         private void StartModular(int slot,int seed)
         {
             if(modularJob!=null)return;
             workspace??=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(Modular))!;
-            int p=(ModularVisits[slot]++%8) switch {0=>5,1=>101,3=>11,5=>13,_=>7};
-            modularJob=Task.Run(()=>(p,workspace.Step(47-slot,p,seed)));
+            var (rank,p)=ModularRoute(slot,ModularVisits[slot]++);
+            modularJob=Task.Run(()=>(p,workspace.Step(rank,p,seed)));
         }
 
         private void StartResearch(int slot,int seed)
@@ -162,7 +173,7 @@ internal static unsafe partial class RankGpu
                 Modular=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(workspace))!;
                 if(p is 7 or 11 or 13)BridgeOrbits();
                 if(!FieldResidual(x,p).Any(v=>v!=0))return Lift(x,p,48);
-                if(p is not (11 or 13) && HasProducts(x))Defect.Seed(x,p);
+                if(x.Length / Width is 46 or 47 && p is not (11 or 13) && HasProducts(x))Defect.Seed(x,p);
             }
             return null;
         }

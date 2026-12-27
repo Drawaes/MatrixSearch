@@ -23,6 +23,7 @@ internal static unsafe partial class RankGpu
             public long Cuts { get; set; }
             public long Solves { get; set; }
             public long Joint { get; set; }
+            public long ExactDrops { get; set; }
             public long Batches { get; set; }
             public long BatchWins { get; set; }
             public double Ms { get; set; }
@@ -43,12 +44,12 @@ internal static unsafe partial class RankGpu
         public object Summary() => Lanes.Where(s => s.Steps != 0).Select(s => new
         {
             s.Rank, s.P, s.Name, s.Steps, s.Ms, s.Tested, s.Moves, s.Rewrites, s.Flips, s.Cuts,
-            s.Solves, s.Joint, s.Batches, s.BatchWins, s.InitialErrors, s.LastErrors, s.BestErrors
+            s.Solves, s.Joint, s.ExactDrops, s.Batches, s.BatchWins, s.InitialErrors, s.LastErrors, s.BestErrors
         }).ToArray();
 
         public int[] Step(int rank, int p, int seed)
         {
-            if (rank is not (46 or 47)) throw new ArgumentOutOfRangeException(nameof(rank));
+            if (rank is < 40 or > 47) throw new ArgumentOutOfRangeException(nameof(rank));
             if (p is not (5 or 7 or 11 or 13 or 101)) throw new ArgumentOutOfRangeException(nameof(p));
             long start = Stopwatch.GetTimestamp();
             if (!Lanes.Any(s => s.Rank == rank && s.P == p))
@@ -64,7 +65,11 @@ internal static unsafe partial class RankGpu
             lane.InitialErrors = search.Errors;
             search.Run(start);
             int[] values = search.Verify(rank);
-            if (search.Errors <= lane.BestErrors)
+            // The caller sends a shorter exact result to Lift at its actual
+            // length. It must never replace the fixed-layout restart state.
+            if (values.Length < rank * 48)
+                lane.ExactDrops++;
+            else if (search.Errors <= lane.BestErrors)
             {
                 lane.Leader = blocks;
                 lane.BestErrors = search.Errors;
@@ -167,7 +172,8 @@ internal static unsafe partial class RankGpu
             foreach (var size in field.Types.Select(t => t.Size).Distinct().OrderDescending())
             {
                 int[] ids = Enumerable.Range(0, field.Types.Length).Where(i => field.Types[i].Size == size).ToArray();
-                int n = size == 1 || lane.Steps % 4 == 2 ? left / size : rng.Next(left / size + 1);
+                bool maximal = lane.Steps % 4 == 2 || lane.Rank < 46 && lane.Steps == 0;
+                int n = size == 1 || maximal ? left / size : rng.Next(left / size + 1);
                 for (int j = 0; j < n; j++) fresh.Add(field.Draw(ids[rng.Next(ids.Length)], rng));
                 left -= n * size;
             }
