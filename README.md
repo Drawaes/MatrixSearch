@@ -53,7 +53,7 @@ cd MatrixSearch
 dotnet run --file Build.cs
 ```
 
-The [build app](Build.cs) compiles the managed search and research tools with .NET 11. On Windows it also builds the SAT worker and CUDA libraries using Visual Studio C++ and CUDA (tested with VS 2022 and CUDA 13.4 on `sm_120`). Append `-- --managed-only` to skip CUDA. See the [build and run guide](docs/running.md) for prerequisites and a short test, or the [live portfolio](docs/rank-search.md#live-portfolio) for long runs and recovery.
+The [build app](Build.cs) compiles the managed search and research tools with .NET 11. On Windows and Linux it also builds the SAT worker and CUDA libraries, using Visual Studio C++ or the system GCC with CUDA 13.4. The GPU architecture is read from the driver, with `sm_120` as the fallback, and a [Dockerfile](docker/linux-cuda.Dockerfile) provides the Linux toolchain for x64 and arm64. Append `-- --managed-only` to skip CUDA. See the [build and run guide](docs/running.md) for prerequisites and a short test, or the [live portfolio](docs/rank-search.md#live-portfolio) for long runs and recovery.
 
 The repository includes [reference formulas](fixtures/), [proofs and verifiers](proofs/) and selected replay cases. Campaign databases, checkpoints and generated reports stay local under `results/`, `output/` and `tmp/`. The [research log](docs/research-log.md) records the outcomes and limitations of the runs.
 

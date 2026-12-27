@@ -196,7 +196,7 @@ internal static partial class DyadicGpuSearch
 
     internal static void Verify(string directory)
     {
-        ProcessStartInfo info = new("python") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        ProcessStartInfo info = new(Program.Python) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         string bundledVerifier = Path.Combine(AppContext.BaseDirectory, "dyadic_gpu_verify.py");
         foreach (string argument in new[] { "-I", "-B", File.Exists(bundledVerifier) ? bundledVerifier : "dyadic_gpu_verify.py", directory }) info.ArgumentList.Add(argument);
         using Process process = Process.Start(info)!;

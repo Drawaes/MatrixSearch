@@ -1,3 +1,4 @@
+#include "export.h"
 namespace {
 constexpr int groupPrime = 1000003;
 // Each input plane is an integer 16 x 16 projection of one unfolding.
@@ -107,7 +108,7 @@ __global__ void fitGroup(float* starts, const float* target, float* loss, int k,
 }
 }
 
-extern "C" __declspec(dllexport) int rank_groups(const int* planes, const int* slots, int rank, int k,
+extern "C" EXPORT int rank_groups(const int* planes, const int* slots, int rank, int k,
                                                  int count, int* result, float* ms) {
     if (!planes || !slots || !result || !ms || rank < 12 || rank > 48 || k < 1 || k > 15 ||
         count < 1 || count > 65536) return -1;
@@ -128,7 +129,7 @@ extern "C" __declspec(dllexport) int rank_groups(const int* planes, const int* s
     return 0;
 }
 
-extern "C" __declspec(dllexport) int rank_group_fit(float* starts, const float* target, float* loss, int k,
+extern "C" EXPORT int rank_group_fit(float* starts, const float* target, float* loss, int k,
         int x, int y, int z, int count, int sweeps, float* ms) {
     if (!starts || !target || !loss || !ms || k < 1 || k > 32 || x < 1 || x > 16 || y < 1 || y > 16 ||
         z < 1 || z > 16 || count < 1 || count > 4096 || sweeps < 1 || sweeps > 96) return -1;

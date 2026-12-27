@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <climits>
 #include <cmath>
@@ -375,30 +376,30 @@ int run(double *data,double *stats,int r,int count,int steps,int history,float *
     return 0;
 }
 }
-extern "C" __declspec(dllexport) int polish_constrained(double *data,double *stats,int r,int count,
+extern "C" EXPORT int polish_constrained(double *data,double *stats,int r,int count,
         int steps,int history,float *ms,const double *limits){
     if(!limits)return int(cudaErrorInvalidValue);
     return run(data,stats,r,count,steps,history,ms,0,false,0,nullptr,nullptr,nullptr,limits);
 }
-extern "C" __declspec(dllexport) int polish_matched(double *data,double *stats,int r,int count,
+extern "C" EXPORT int polish_matched(double *data,double *stats,int r,int count,
         int steps,int history,float *ms,double fraction){
     return run(data,stats,r,count,steps,history,ms,fraction,true);
 }
-extern "C" __declspec(dllexport) int polish_projected_matched(double *data,double *stats,int r,int count,
+extern "C" EXPORT int polish_projected_matched(double *data,double *stats,int r,int count,
         int steps,int history,float *ms,int dim,int *offset,int *index,double *weight,double fraction){
     return run(data,stats,r,count,steps,history,ms,fraction,true,dim,offset,index,weight);
 }
-extern "C" __declspec(dllexport) int polish_projected_regularized(double *data,double *stats,int r,int count,
+extern "C" EXPORT int polish_projected_regularized(double *data,double *stats,int r,int count,
         int steps,int history,float *ms,int dim,int *offset,int *index,double *weight,double lambda){
     return run(data,stats,r,count,steps,history,ms,lambda,false,dim,offset,index,weight);
 }
-extern "C" __declspec(dllexport) int polish_projected(double *data,double *stats,int r,int count,int steps,int history,float *ms,
+extern "C" EXPORT int polish_projected(double *data,double *stats,int r,int count,int steps,int history,float *ms,
                 int dim,int *offset,int *index,double *weight){
     return run(data,stats,r,count,steps,history,ms,0,false,dim,offset,index,weight);
 }
-extern "C" __declspec(dllexport) int polish_regularized(double *data,double *stats,int r,int count,int steps,int history,float *ms,double lambda){
+extern "C" EXPORT int polish_regularized(double *data,double *stats,int r,int count,int steps,int history,float *ms,double lambda){
     return run(data,stats,r,count,steps,history,ms,lambda);
 }
-extern "C" __declspec(dllexport) int polish(double *data,double *stats,int r,int count,int steps,int history,float *ms){
+extern "C" EXPORT int polish(double *data,double *stats,int r,int count,int steps,int history,float *ms){
     return run(data,stats,r,count,steps,history,ms,0);
 }

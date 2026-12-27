@@ -323,7 +323,7 @@ internal static class StructuralSearch
         }
         if (pending != null) { pending.GetAwaiter().GetResult(); discardedPrefetches++; }
         Save(batchLimit == 0 ? "prepared" : "verifying");
-        ProcessStartInfo info = new("python") { UseShellExecute = false };
+        ProcessStartInfo info = new(Program.Python) { UseShellExecute = false };
         foreach (string argument in new[] { "-I", "-B", "structural_verify.py", directory }) info.ArgumentList.Add(argument);
         using Process verificationProcess = Process.Start(info)!;
         verificationProcess.WaitForExit();

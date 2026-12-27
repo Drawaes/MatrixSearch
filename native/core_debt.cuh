@@ -1,3 +1,4 @@
+#include "export.h"
 // Complete ternary single-leg minimization with a contraction penalty.
 // Only for the fixed tensor, in the original coordinates, after a guarded solve.
 namespace {
@@ -121,7 +122,7 @@ __global__ void refineSupport(float* values,const float* target,float* scores,in
     if(!tid){info[2*job]=before;info[2*job+1]=after;scores[job]=(float)wrong;}
 }
 }
-extern "C" __declspec(dllexport) int core_refine_support(float* values,const float* target,float* scores,
+extern "C" EXPORT int core_refine_support(float* values,const float* target,float* scores,
         int* info,const int* table,int size,int count,int passes,int frozen,int alpha,float* ms){
     if(!values||!target||!scores||!info||!table||!ms||size!=supportSize||count<1||count>8192||
         passes<1||passes>8||frozen<0||frozen>3||alpha<0||alpha>4)return -1;

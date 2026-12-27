@@ -144,9 +144,12 @@ internal static class Program
         }
     }
 
+    // The independent verifiers are invoked as python3 on Linux hosts.
+    internal static string Python => OperatingSystem.IsWindows() ? "python" : "python3";
+
     internal static void Verify(string input, string output)
     {
-        ProcessStartInfo info = new("python") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        ProcessStartInfo info = new(Python) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string argument in new[] { "-I", "-B", "verify.py", input, "--output", output }) info.ArgumentList.Add(argument);
         using Process process = Process.Start(info)!;
         string text = process.StandardOutput.ReadToEnd();

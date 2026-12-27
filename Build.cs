@@ -1,18 +1,20 @@
 #:property PublishAot=false
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 if (args is ["--help"] or ["-h"])
 {
     Console.WriteLine("dotnet run --file Build.cs -- [--managed-only | --arch sm_120]");
-    Console.WriteLine("Builds managed tools on all hosts. Windows also builds LiveSat and, unless --managed-only is specified, CUDA libraries.");
+    Console.WriteLine("Builds managed tools on all hosts. Windows and Linux also build LiveSat and, unless --managed-only is specified, CUDA libraries.");
     return 0;
 }
 bool windows = OperatingSystem.IsWindows();
-bool managedOnly = args is ["--managed-only"] || (!windows && args.Length == 0);
+bool cuda = args is not ["--managed-only"] && (windows || OperatingSystem.IsLinux());
 string arch = args switch
 {
-    [] or ["--managed-only"] => "sm_120",
+    [] or ["--managed-only"] => DetectArchitecture() ?? "sm_120",
     ["--arch", var value] when value.StartsWith("sm_") && value.Length > 3 => value,
     _ => ""
 };
@@ -27,55 +29,61 @@ try
     Directory.SetCurrentDirectory(SourceRoot());
     // A developer command prompt can otherwise redirect outputs into bin/x64.
     Environment.SetEnvironmentVariable("Platform", "AnyCPU");
-    if (!managedOnly && !windows)
-        throw new PlatformNotSupportedException("--arch selects a Windows CUDA build. Omit it for a CPU build.");
+    if (!cuda && args.Length > 0)
+        throw new PlatformNotSupportedException("--arch selects a Windows or Linux CUDA build. Omit it for a CPU build.");
 
     string[] checks = ["-c", "Release", "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"];
     Run("dotnet", ["build", "MatrixSearch.csproj", .. checks]);
     Run("dotnet", ["build", "tools/Rank47/Corrections/Research/Research.csproj", .. checks]);
-    if (windows)
+    if (cuda)
     {
-        // The isolated SAT process uses Windows job objects and a win-x64 apphost.
+        // The isolated SAT process needs the apphost and native solver libraries of its host.
         const string sat = "tools/LiveSat/LiveSat.csproj";
+        string rid = windows ? "win-x64" : $"linux-{RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()}";
         Run("dotnet", ["restore", sat, "--locked-mode"]);
-        Run("dotnet", ["build", sat, "--no-restore", .. checks]);
+        Run("dotnet", ["build", sat, "--no-restore", "-r", rid, .. checks]);
     }
-    if (managedOnly)
+    if (!cuda)
     {
-        Console.WriteLine("Managed build complete. Skipped Windows CUDA libraries.");
+        Console.WriteLine("Managed build complete. Skipped CUDA libraries.");
         return 0;
     }
-
-    string compiler = FindHostCompiler();
-    string nvcc = Environment.GetEnvironmentVariable("CUDACXX") ??
-        (Environment.GetEnvironmentVariable("CUDA_PATH") is string cuda ? Path.Combine(cuda, "bin", "nvcc.exe") : "nvcc.exe");
 
     string target = Run("dotnet", ["msbuild","MatrixSearch.csproj","-nologo",
         "-getProperty:TargetDir","-p:Configuration=Release"], capture: true);
     if (!Path.IsPathFullyQualified(target) || !File.Exists(Path.Combine(target, "MatrixSearch.dll")))
         throw new InvalidDataException($"Invalid build directory '{target}'");
+    string nvcc = FindNvcc();
+    if (!Path.IsPathFullyQualified(nvcc))
+        nvcc = Locate(nvcc) ?? throw new FileNotFoundException($"Install the CUDA toolkit or set CUDACXX. '{nvcc}' is not on PATH.");
 
     string[] modules = ["trajectory","circuits","scaled","field","complex_varpro","discovery",
         "search","benchmark","flips","dyadic","rank","repair","support","core","orders"];
     // nvcc launches cmd.exe internally. A long developer PATH can exceed its
     // 8191-character limit once the Visual Studio tools are added.
-    if (!Path.IsPathFullyQualified(nvcc))
-        nvcc = Run("where.exe", [nvcc], true).Split(Environment.NewLine)[0];
-    Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator,
-        Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-        Path.GetDirectoryName(nvcc)));
-    Environment.SetEnvironmentVariable("Platform", null);
-    LoadCompilerEnvironment(compiler);
-    Console.WriteLine($"MSVC environment {Environment.GetEnvironmentVariable("VCToolsInstallDir")} SDK {Environment.GetEnvironmentVariable("WindowsSDKVersion")}");
-    Console.WriteLine($"Building {modules.Length} CUDA modules for {arch} with {compiler}");
+    string? compiler = null;
+    if (windows)
+    {
+        compiler = FindHostCompiler();
+        Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator,
+            Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Path.GetDirectoryName(nvcc)));
+        Environment.SetEnvironmentVariable("Platform", null);
+        LoadCompilerEnvironment(compiler);
+        Console.WriteLine($"MSVC environment {Environment.GetEnvironmentVariable("VCToolsInstallDir")} SDK {Environment.GetEnvironmentVariable("WindowsSDKVersion")}");
+    }
+    Console.WriteLine($"Building {modules.Length} CUDA modules for {arch} with {compiler ?? nvcc}");
     foreach (string module in modules)
     {
         string name = module switch { "complex_varpro" => "complex", "search" => "cuda", "benchmark" => "bench", _ => module };
-        List<string> flags = ["-ccbin", compiler, "-O3", "-std=c++17", $"-arch={arch}", "--shared", "-Xcompiler", "/MD"];
+        // Linux resolves LibraryImport("matrix_x") to libmatrix_x.so beside the application.
+        List<string> flags = windows
+            ? ["-ccbin", compiler!, "-O3", "-std=c++17", $"-arch={arch}", "--shared", "-Xcompiler", "/MD"]
+            : ["-O3", "-std=c++17", $"-arch={arch}", "--shared", "-Xcompiler", "-fPIC"];
         if (Environment.GetEnvironmentVariable("MATRIX_PTXAS_VERBOSE") == "1") flags.Add("-Xptxas=-v");
         flags.Add($"native/{module}.cu");
         if (module == "discovery") flags.Add("native/discovery_polish.cu");
-        flags.AddRange(["-o", Path.Combine(target, $"matrix_{name}.dll")]);
+        flags.AddRange(["-o", Path.Combine(target, windows ? $"matrix_{name}.dll" : $"libmatrix_{name}.so")]);
         if (module is "benchmark" or "search") flags.Add("-lcublas");
         Run(nvcc, flags);
     }
@@ -98,6 +106,50 @@ static string Run(string file, IEnumerable<string> args, bool capture = false)
     child.WaitForExit();
     if (child.ExitCode != 0) throw new InvalidOperationException($"{file} failed ({child.ExitCode}) {output}");
     return output;
+}
+
+// The first PATH match, or null when the executable is not installed.
+static string? Locate(string executable)
+{
+    var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "where.exe" : "which")
+    { UseShellExecute = false, RedirectStandardOutput = true };
+    start.ArgumentList.Add(executable);
+    using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not query PATH");
+    string? line = child.StandardOutput.ReadToEnd().Split('\n').Select(entry => entry.Trim()).FirstOrDefault(entry => entry.Length > 0);
+    child.WaitForExit();
+    return child.ExitCode == 0 ? line : null;
+}
+
+// CUDACXX selects one installation; otherwise CUDA_HOME or CUDA_PATH, then the PATH.
+static string FindNvcc()
+{
+    if (Environment.GetEnvironmentVariable("CUDACXX") is string selected) return selected;
+    string executable = OperatingSystem.IsWindows() ? "nvcc.exe" : "nvcc";
+    foreach (string variable in new[] { "CUDA_HOME", "CUDA_PATH" })
+        if (Environment.GetEnvironmentVariable(variable) is string home && File.Exists(Path.Combine(home, "bin", executable)))
+            return Path.Combine(home, "bin", executable);
+    return executable;
+}
+
+// The driver reports the compute capability of each GPU, such as 10.3 for sm_103.
+static string? DetectArchitecture()
+{
+    try
+    {
+        var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "nvidia-smi.exe" : "nvidia-smi")
+        { UseShellExecute = false, RedirectStandardOutput = true };
+        foreach (string argument in new[] { "--query-gpu=compute_cap", "--format=csv,noheader" }) start.ArgumentList.Add(argument);
+        using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not query the driver");
+        string capability = child.StandardOutput.ReadToEnd().Split('\n').Select(line => line.Trim())
+            .FirstOrDefault(line => Regex.IsMatch(line, @"^\d+\.\d+$")) ?? "";
+        child.WaitForExit();
+        return child.ExitCode == 0 && capability.Length > 0 ? "sm_" + capability.Replace(".", "") : null;
+    }
+    catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+    {
+        // No driver on this host; the documented default applies.
+        return null;
+    }
 }
 
 static string FindHostCompiler()

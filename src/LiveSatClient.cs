@@ -165,23 +165,32 @@ internal sealed class LiveSatClient : IDisposable
     private void Start()
     {
         Stop();
-        string exe = Path.Combine(AppContext.BaseDirectory, "LiveSat", "LiveSat.exe");
+        // Build.cs writes the apphost of the current host beside its native solver libraries.
+        bool windows = OperatingSystem.IsWindows();
+        string executable = windows ? "LiveSat.exe" : "LiveSat";
+        string rid = windows ? "win-x64" : $"linux-{RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()}";
+        string exe = Path.Combine(AppContext.BaseDirectory, "LiveSat", executable);
         if (!File.Exists(exe))
-            exe = Path.GetFullPath(Path.Combine("tools", "LiveSat", "bin", "win-x64", "LiveSat.exe"));
+            exe = Path.GetFullPath(Path.Combine("tools", "LiveSat", "bin", rid, executable));
         if (!File.Exists(exe)) throw new FileNotFoundException("Build LiveSat first", exe);
 
         // The worker waits for its first frame until assigned. Closing the only job
         // handle also terminates a native solve if the search process dies abruptly.
-        job = CreateJobObjectW(0, 0);
-        var limits = new ExtendedLimits { LimitFlags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if (job.IsInvalid || !SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<ExtendedLimits>()))
-            throw new Win32Exception();
+        // Linux has no job objects; there the worker exits on the closed pipe before
+        // its next request.
+        if (windows)
+        {
+            job = CreateJobObjectW(0, 0);
+            var limits = new ExtendedLimits { LimitFlags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if (job.IsInvalid || !SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<ExtendedLimits>()))
+                throw new Win32Exception();
+        }
         child = Process.Start(new ProcessStartInfo(exe, "--worker")
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true
         }) ?? throw new IOException("LiveSat did not start");
-        if (!AssignProcessToJobObject(job, child.SafeHandle)) throw new Win32Exception();
+        if (job != null && !AssignProcessToJobObject(job, child.SafeHandle)) throw new Win32Exception();
     }
 
     private void Stop()

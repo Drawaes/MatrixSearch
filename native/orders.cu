@@ -1,8 +1,9 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <cmath>
 #include <vector>
-#define API extern "C" __declspec(dllexport)
+#define API extern "C" EXPORT
 struct Order {unsigned long long first,second;int length,padding;};
 struct Bounds {double lower,upper;};
 struct Power {double low[4],high[4];};

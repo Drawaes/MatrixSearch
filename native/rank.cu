@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cmath>
 
@@ -372,7 +373,7 @@ struct TimerEvent {
 #include "rank_exterior.cuh"
 #include "rank_blocks.cuh"
 
-extern "C" __declspec(dllexport) int rank_orbit(double* factors, const int* masks, const int* policies, int rank, int count,
+extern "C" EXPORT int rank_orbit(double* factors, const int* masks, const int* policies, int rank, int count,
     int sweeps, int cycles, double penalty, double* losses, int* steps, float* milliseconds, double* endpoint, double* endpointLoss, const int* orbit) {
     if (!factors || !masks || !policies || !milliseconds || !losses || !steps || rank < 34 || rank > maxRank ||
         count < 1 || count > 8192 || sweeps < 0 || sweeps > 4096 || !(penalty >= 0 && penalty <= 1)) return -1;
@@ -438,7 +439,7 @@ extern "C" __declspec(dllexport) int rank_orbit(double* factors, const int* mask
     return 0;
 }
 
-extern "C" __declspec(dllexport) int rank_refine(double* factors, const int* masks, const int* policies, int rank, int count,
+extern "C" EXPORT int rank_refine(double* factors, const int* masks, const int* policies, int rank, int count,
     int sweeps, int cycles, double penalty, double* losses, int* steps, float* milliseconds, double* endpoint, double* endpointLoss) {
     return rank_orbit(factors, masks, policies, rank, count, sweeps, cycles, penalty, losses, steps,
         milliseconds, endpoint, endpointLoss, nullptr);

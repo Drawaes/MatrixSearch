@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <cstring>
@@ -206,7 +207,7 @@ Workspace& workspace(int device) {
 
 #define CHECK(call) do { auto rc = (call); if (rc != cudaSuccess) return int(rc); } while (0)
 
-extern "C" __declspec(dllexport) int circuit_enumerate(const Mask* roots, int count, int bits,
+extern "C" EXPORT int circuit_enumerate(const Mask* roots, int count, int bits,
         int capacity, Word* counts, Mask* masks, float* ms) {
     if (!roots || !counts || !masks || !ms || count < 1 || count > RootBatch ||
         capacity < 1 || capacity > 256 || (bits != 6 && bits != 8)) return int(cudaErrorInvalidValue);
@@ -246,7 +247,7 @@ extern "C" __declspec(dllexport) int circuit_enumerate(const Mask* roots, int co
 
 // flags has ceil(count/32) output words. The trailing validity word stays
 // in the native workspace. Event time covers table construction and search.
-extern "C" __declspec(dllexport) int circuit_search(const Mask* terms, int axis, const Mask* masks,
+extern "C" EXPORT int circuit_search(const Mask* terms, int axis, const Mask* masks,
                                                     int count, Word* flags, float* ms) {
     if (!terms || unsigned(axis) >= 3 || !masks || count <= 0 || !flags || !ms)
         return int(cudaErrorInvalidValue);

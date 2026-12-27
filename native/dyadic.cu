@@ -1,8 +1,9 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <climits>
 
-#define API extern "C" __declspec(dllexport)
+#define API extern "C" EXPORT
 #define CUDA_RETURN(call) do { cudaError_t error = (call); if (error != cudaSuccess) return (int)error; } while (0)
 
 struct DyadicOperation {

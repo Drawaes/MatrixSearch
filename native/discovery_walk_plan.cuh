@@ -1,3 +1,4 @@
+#include "export.h"
 #pragma once
 
 // Live state belongs to one synchronous sequence of segments on one host
@@ -121,7 +122,7 @@ static int launchPlan(int p,int rank,int limit,int steps,int mode,
 }
 #undef PLAN_CHECK
 
-extern "C" __declspec(dllexport) int discover_walk_plan(int p,int rank,int limit,int steps,int mode,
+extern "C" EXPORT int discover_walk_plan(int p,int rank,int limit,int steps,int mode,
         int count,int seeds,unsigned random,const Form *input,Form *out,WalkStats *stats,float *ms,
         int *index,const uint64_t *known,int rows,int offset,int descent){
     return launchPlan(p,rank,limit,steps,mode,count,seeds,random,input,out,stats,ms,index,known,rows,offset,descent,nullptr);
@@ -129,7 +130,7 @@ extern "C" __declspec(dllexport) int discover_walk_plan(int p,int rank,int limit
 
 // Six counters per launch: tests, circuits per free axis, terms dropped,
 // maximum circuit size. Hit=2 denotes an already emitted terminal lane.
-extern "C" __declspec(dllexport) int discover_walk_circuits(int p,int rank,int limit,int steps,int mode,
+extern "C" EXPORT int discover_walk_circuits(int p,int rank,int limit,int steps,int mode,
         int count,int seeds,unsigned random,const Form *input,Form *out,WalkStats *stats,float *ms,
         int *index,const uint64_t *known,int rows,int offset,int descent,unsigned *metrics){
     if(!metrics || steps<1 || steps>1024 || offset>65536-steps)return -1;
@@ -146,7 +147,7 @@ extern "C" __declspec(dllexport) int discover_walk_circuits(int p,int rank,int l
 // Positions use (one-based local step << 16) | zero-based walk ID.
 // Optional replay runs one original walk in isolated buffers. Each trace
 // word encodes opcode, i, j, axis, t+1, q+1 and drop count (3/6/6/2/3/3/4 bits).
-extern "C" __declspec(dllexport) int discover_walk_capture(int p,int rank,int limit,int steps,int mode,
+extern "C" EXPORT int discover_walk_capture(int p,int rank,int limit,int steps,int mode,
         int count,int seeds,unsigned random,const Form *input,Form *out,WalkStats *stats,float *ms,
         int *index,const uint64_t *known,int rows,int offset,int descent,unsigned *metrics,
         int band,int logical,int *events,Form *early,unsigned *trace){
