@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cmath>
 #include <map>
@@ -425,12 +426,12 @@ static int run(double* re, double* im, int rank, int count, int steps, double ri
     return 0;
 }
 
-extern "C" __declspec(dllexport) int complex_varpro(double* re, double* im, int rank, int count,
+extern "C" EXPORT int complex_varpro(double* re, double* im, int rank, int count,
                                                     int steps, double ridge, float* ms) {
     return run(re,im,rank,count,steps,ridge,ms,nullptr,nullptr);
 }
 
-extern "C" __declspec(dllexport) int complex_varpro_stats(double* re, double* im, int rank, int count,
+extern "C" EXPORT int complex_varpro_stats(double* re, double* im, int rank, int count,
                                                          int steps, double ridge, float* ms, double* metrics,
                                                          const double* ridges) {
     if (!metrics) return int(cudaErrorInvalidValue);

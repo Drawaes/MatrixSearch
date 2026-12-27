@@ -1,0 +1,7 @@
+#pragma once
+// Entry points are resolved by the C# LibraryImport callers on Windows and Linux.
+#if defined(_WIN32) || defined(__CYGWIN__)
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT __attribute__((visibility("default")))
+#endif

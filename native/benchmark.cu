@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
 #include <vector>
@@ -5,7 +6,7 @@
 #include <cmath>
 #include <algorithm>
 
-#define API extern "C" __declspec(dllexport)
+#define API extern "C" EXPORT
 #define CUDA_CHECK(call) do { cudaError_t status=(call); if(status!=cudaSuccess) return (int)status; } while(0)
 #define BLAS_CHECK(call) do { cublasStatus_t status=(call); if(status!=CUBLAS_STATUS_SUCCESS) return 10000+(int)status; } while(0)
 

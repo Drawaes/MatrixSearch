@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <algorithm>
@@ -170,7 +171,7 @@ struct DeviceData {
 };
 }
 
-extern "C" __declspec(dllexport) int rank_pair_repair(unsigned char *source,unsigned char *starts,
+extern "C" EXPORT int rank_pair_repair(unsigned char *source,unsigned char *starts,
     int *scores,int p,int count,int sweeps,unsigned seed) {
     if(count<=0||count>4096||(count&1)||sweeps<=0||sweeps>32||(p!=3&&p!=5))return -1;
     DeviceData buf;
@@ -221,7 +222,7 @@ __global__ void comm3rank(const int *data,const int *dirs,unsigned char *out,int
     out[blockIdx.y*n+j]=rank;
 }
 }
-extern "C" __declspec(dllexport) int rank_comm3(int *data,int *dirs,unsigned char *out,int m,int n){
+extern "C" EXPORT int rank_comm3(int *data,int *dirs,unsigned char *out,int m,int n){
     if(m<=0||m>3280||n<=0||n>3280)return -1;
     DeviceData buf;
     #ifndef CHECK
@@ -315,23 +316,23 @@ static int runFree47(unsigned char *source,unsigned char *starts,
     #undef TRY47
     return 0;
 }
-extern "C" __declspec(dllexport) int rank_modes47(unsigned char *source,unsigned char *starts,
+extern "C" EXPORT int rank_modes47(unsigned char *source,unsigned char *starts,
     int *scores,int p,int count,int sweeps,unsigned seed,unsigned char *locks,unsigned char *weights,int bonus,int matched,int *modes){
     if(bonus<1||bonus>256||!modes)return -1;
     return runFree47(source,starts,scores,p,count,sweeps,seed,locks,weights,bonus,matched!=0,modes);
 }
-extern "C" __declspec(dllexport) int rank_free47(unsigned char *source,unsigned char *starts,
+extern "C" EXPORT int rank_free47(unsigned char *source,unsigned char *starts,
     int *scores,int p,int count,int sweeps,unsigned seed,unsigned char *locks,unsigned char *weights){
     return runFree47(source,starts,scores,p,count,sweeps,seed,locks,weights,0);
 }
-extern "C" __declspec(dllexport) int rank_corner47(unsigned char *source,unsigned char *starts,
+extern "C" EXPORT int rank_corner47(unsigned char *source,unsigned char *starts,
     int *scores,int p,int count,int sweeps,unsigned seed,unsigned char *locks,unsigned char *weights,int bonus){
     if(bonus<1||bonus>256)return -1;
     return runFree47(source,starts,scores,p,count,sweeps,seed,locks,weights,bonus);
 }
 // Both sides protect the same determinant blocks. Locks still apply
 // only on the perturbed treatment side.
-extern "C" __declspec(dllexport) int rank_matched47(unsigned char *source,unsigned char *starts,
+extern "C" EXPORT int rank_matched47(unsigned char *source,unsigned char *starts,
     int *scores,int p,int count,int sweeps,unsigned seed,unsigned char *locks,unsigned char *weights,int bonus){
     if(bonus<1||bonus>256)return -1;
     return runFree47(source,starts,scores,p,count,sweeps,seed,locks,weights,bonus,true);
@@ -372,7 +373,7 @@ template<int P> __global__ void rankShifts(const unsigned char *data,const int *
     if(row==0)ranks[slot]=rank;
 }
 }
-extern "C" __declspec(dllexport) int rank_shifts(unsigned char *data,int *codes,int n,int prime,unsigned char *ranks){
+extern "C" EXPORT int rank_shifts(unsigned char *data,int *codes,int n,int prime,unsigned char *ranks){
     if(n<=0||n>65536||(prime!=3&&prime!=5&&prime!=7))return -1;
     DeviceData buf;
     #define TRYSHIFT(x) do{cudaError_t rc=(x);if(rc!=cudaSuccess)return int(rc);}while(0)
@@ -467,7 +468,7 @@ __global__ void tail3(const float *starts,const unsigned char *target,unsigned *
     if(tid<6)result[6*blockIdx.x+tid]=tid<2?best[tid]:flags[tid-2];
 }
 }
-extern "C" __declspec(dllexport) int rank_tail3(float *starts,unsigned char *target,int n,unsigned *result){
+extern "C" EXPORT int rank_tail3(float *starts,unsigned char *target,int n,unsigned *result){
     if(n<=0||n>65536)return -1;
     DeviceData buf;
     #define TRYT(x) do{cudaError_t rc=(x);if(rc!=cudaSuccess)return int(rc);}while(0)
@@ -538,7 +539,7 @@ __global__ void scanWords47(const Signed47 *data,const int *unit,int *out){
     }
 }
 }
-extern "C" __declspec(dllexport) int rank_support47(unsigned char *terms,int *unit,int *out){
+extern "C" EXPORT int rank_support47(unsigned char *terms,int *unit,int *out){
     DeviceData buf;
     #define SUPPORT(x) do{cudaError_t rc=(x);if(rc!=cudaSuccess)return int(rc);}while(0)
     const size_t bytes=6*6561*sizeof(Signed47);
@@ -671,7 +672,7 @@ __global__ void watch47(const unsigned char *target,unsigned char *starts,const 
     if(tid%32==0){atomicAdd(out+2*lane,bad);atomicAdd(out+2*lane+1,pen);}
 }
 }
-extern "C" __declspec(dllexport) int rank_watch47(unsigned char *parent,int *unit,unsigned char *target,
+extern "C" EXPORT int rank_watch47(unsigned char *parent,int *unit,unsigned char *target,
     unsigned char *starts,int count,int *selected,int *scores,unsigned seed,int strength,int steps){
     if(count<2||count>4096||count%2||strength< -256||strength>256||steps<1||steps>1024)return -1;
     DeviceData buf;
@@ -767,7 +768,7 @@ __global__ void sliceLines(const unsigned char* input,int* output){
     }
 }
 }
-extern "C" __declspec(dllexport) int rank_slice_lines(unsigned char* input,int* output,int count,int p){
+extern "C" EXPORT int rank_slice_lines(unsigned char* input,int* output,int count,int p){
     if(!input||!output||count<1||count>128||(p!=3&&p!=5&&p!=7))return -1;
     int biggest=0;
     for(int i=0;i<count;i++){

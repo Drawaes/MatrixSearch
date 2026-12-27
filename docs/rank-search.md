@@ -10,7 +10,7 @@ The deployment snapshot at round 35,312,447 attributes 16.946% of historical dev
 
 ## Live portfolio
 
-Run `dotnet run --file Build.cs` from the root. The build targets Windows x64, .NET 11 and CUDA sm_120. It also restores the locked SAT packages and builds `tools/LiveSat`. The search uses [reference formulas](../fixtures/) and optionally reads previous benchmark inputs under `results/discovery-audit`, the exported orbit matrices under `tools/Discovery/GpuCatalog/templates`, the signed seeds under `tools/Discovery/Sat` and the binary factors in the pinned schemes submodule. Run the executable from the repository root.
+Run `dotnet run --file Build.cs` from the root. The build targets Windows x64 or Linux x64 and arm64, .NET 11 and the CUDA architecture reported by the driver (`sm_120` without one). It also restores the locked SAT packages and builds `tools/LiveSat`. The search uses [reference formulas](../fixtures/) and optionally reads previous benchmark inputs under `results/discovery-audit`, the exported orbit matrices under `tools/Discovery/GpuCatalog/templates`, the signed seeds under `tools/Discovery/Sat` and the binary factors in the pinned schemes submodule. Run the executable from the repository root.
 
 ```powershell
 $app = 'bin/MatrixSearch.exe'

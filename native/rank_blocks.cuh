@@ -1,3 +1,4 @@
+#include "export.h"
 namespace {
 // Each half enumerates one or two complete triples of coefficient changes.
 // Return both modular signatures and exact deltas for a deterministic host join.
@@ -66,7 +67,7 @@ __global__ void blockScores(const int* f,const int* r,int products,int jump,int 
 }
 }
 
-extern "C" __declspec(dllexport) int rank_blocks(const int* f,const int* r,int products,int d,int jump,
+extern "C" EXPORT int rank_blocks(const int* f,const int* r,int products,int d,int jump,
         int a,int b,int* halves,const int* ids,int count,long long* scores,float* ms) {
     if(!f||!r||!ms||products<3||products>4||d<1||d>16||jump<2||jump>16||
         (unsigned)a>=4096||(unsigned)b>=4096||count<0||count>2048||

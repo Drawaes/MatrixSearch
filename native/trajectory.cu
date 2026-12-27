@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cmath>
 
@@ -262,7 +263,7 @@ struct Run {
 
 #define CHECK(call) do { cudaError_t e = (call); if (e != cudaSuccess) return int(e); } while (0)
 
-extern "C" __declspec(dllexport) int trajectory_refine(int rank, int steps, int lanes,
+extern "C" EXPORT int trajectory_refine(int rank, int steps, int lanes,
     double* factors, const double* targets, const Mask* masks, float* ms)
 {
     if (rank < 1 || rank > 64 || steps < 1 || lanes < 1 || lanes > 65535 ||

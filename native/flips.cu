@@ -1,8 +1,9 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <algorithm>
 
-#define API extern "C" __declspec(dllexport)
+#define API extern "C" EXPORT
 using Word=unsigned long long;
 struct Triple {Word a,b,c;};
 

@@ -1,3 +1,4 @@
+#include "export.h"
 // Each half of a word is a mask of coordinates equal to 1 or 2 over F3.
 namespace {
 template<int N> __device__ unsigned neg3(unsigned x){
@@ -76,7 +77,7 @@ __global__ void wideLines(const unsigned* data,const unsigned* directions,unsign
     }
 }
 }
-extern "C" __declspec(dllexport) int core_pencil(const int* input,const int* points,unsigned* output,int n){
+extern "C" EXPORT int core_pencil(const int* input,const int* points,unsigned* output,int n){
     if(!input||!points||!output||n<1||n>4096)return -1;
     Allocation<int> a,b;
     Allocation<unsigned> c;
@@ -88,7 +89,7 @@ extern "C" __declspec(dllexport) int core_pencil(const int* input,const int* poi
     GPU(cudaMemcpy(output,c.data,n*104*4,cudaMemcpyDeviceToHost));
     return 0;
 }
-extern "C" __declspec(dllexport) int core_wide(const unsigned* input,const unsigned* directions,unsigned* output,int n){
+extern "C" EXPORT int core_wide(const unsigned* input,const unsigned* directions,unsigned* output,int n){
     if(!input||!directions||!output||n<1||n>4096||input[0]>48)return -1;
     Allocation<unsigned> a,b,c;
     constexpr int bytes=(49+256*48)*4;

@@ -1,3 +1,4 @@
+#include "export.h"
 // Independent restarts of finite-field linear mode subproblems. A block
 // owns one RHS. Persistent thread-local device and pinned host buffers
 // avoid per-call WDDM cudaMalloc/cudaFree stalls and batch multiple systems.
@@ -193,7 +194,7 @@ struct PersistentWorkspace {
 thread_local PersistentWorkspace tlsWorkspace;
 }
 
-extern "C" __declspec(dllexport) int field_modes_batch(
+extern "C" EXPORT int field_modes_batch(
         int count,const int *primes,const int *rowsArr,const int *colsArr,
         const int *sidesArr,const int *trialsArr,const int *passesArr,const unsigned *seeds,
         const int *allOffsets,const int *allTerms,const byte *allRhs,
@@ -292,13 +293,13 @@ extern "C" __declspec(dllexport) int field_modes_batch(
     return 0;
 }
 
-extern "C" __declspec(dllexport) int field_modes_timed(int prime,int rows,int cols,int sides,int trials,
+extern "C" EXPORT int field_modes_timed(int prime,int rows,int cols,int sides,int trials,
         int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores,float *ms){
     return field_modes_batch(1,&prime,&rows,&cols,&sides,&trials,&passes,&seed,offset,terms,rhs,delta,scores,ms);
 }
 
 // Preserve the original entry point for the standalone Python controls.
-extern "C" __declspec(dllexport) int field_modes(int prime,int rows,int cols,int sides,int trials,
+extern "C" EXPORT int field_modes(int prime,int rows,int cols,int sides,int trials,
         int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores){
     return field_modes_timed(prime,rows,cols,sides,trials,passes,seed,offset,terms,rhs,delta,scores,nullptr);
 }

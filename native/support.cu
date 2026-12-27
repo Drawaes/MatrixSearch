@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <stdint.h>
 using U=unsigned long long;
@@ -205,12 +206,12 @@ static int scan_support(Word* source,int rows,int* res,int axis,int step,bool sh
  return 0;
 }
 
-extern "C" __declspec(dllexport) int rank_support_scan(Word* source,int rows,int* res,int axis,int step){
+extern "C" EXPORT int rank_support_scan(Word* source,int rows,int* res,int axis,int step){
  return scan_support(source,rows,res,axis,step,false);
 }
-extern "C" __declspec(dllexport) int rank_support_shear(Word* source,int rows,int* res,int axis){
+extern "C" EXPORT int rank_support_shear(Word* source,int rows,int* res,int axis){
  return scan_support(source,rows,res,axis,0,true);
 }
-extern "C" __declspec(dllexport) int rank_support_gradient(Word* source,int rows,int* res){
+extern "C" EXPORT int rank_support_gradient(Word* source,int rows,int* res){
  return rank_support_scan(source,rows,res,-1,0);
 }

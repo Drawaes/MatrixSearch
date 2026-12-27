@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <stdint.h>
 
@@ -167,7 +168,7 @@ __global__ void solve(Word* starts,const Word* target,int* report,int count,int 
     if(!lane){report[3*id]=initial;report[3*id+1]=cost==dv&&cost==dw?cost:-1;report[3*id+2]=__popc(share);}
 }
 }
-extern "C" __declspec(dllexport) int coupled_fit(unsigned* seeds,const unsigned* target,int* scores,int count,int rank,int passes,int force,int tie){
+extern "C" EXPORT int coupled_fit(unsigned* seeds,const unsigned* target,int* scores,int count,int rank,int passes,int force,int tie){
     if(!seeds||!target||!scores||count<=0||count>65536||rank<1||rank>32||passes<0||passes>100||force<0||force>32*passes||(force>3*passes&&rank!=23)||tie<0||tie>1000000)return -1;
     size_t a=sizeof(unsigned)*3*rank*count,b=sizeof(unsigned)*(force>2*passes?840:768),c=sizeof(int)*count*3;
     unsigned* buf=nullptr;cudaError_t rc=cudaMalloc(&buf,a+b+c);
@@ -246,7 +247,7 @@ __global__ void rankCheck(const Word* data,const Word* target,int* report,int co
     if(!lane)report[slot*count+id]=quotient?rx+rt-24:rt+32*rx;
 }
 }
-extern "C" __declspec(dllexport) int coupled_stats(unsigned* seeds,const unsigned* target,int* scores,int count,int rank){
+extern "C" EXPORT int coupled_stats(unsigned* seeds,const unsigned* target,int* scores,int count,int rank){
     if(!seeds||!target||!scores||count<=0||count>65536||rank<1||rank>32)return -1;
     size_t a=sizeof(unsigned)*3*rank*count,b=sizeof(unsigned)*840,c=sizeof(int)*count*4;
     unsigned* buf=nullptr;cudaError_t rc=cudaMalloc(&buf,a+b+c);
