@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -7,8 +6,7 @@ internal static unsafe partial class RankGpu
     {
         private static void RecentControls()
         {
-            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-diverse-run.zip");
-            using var file = zip.GetEntry("f7.json")!.Open();
+            using var file = File.OpenRead("fixtures/checks/diverse-f7.json");
             using var doc = JsonDocument.Parse(file);
             using var state = new LiveState();
             state.Defect.ImportStarts();
@@ -22,7 +20,7 @@ internal static unsafe partial class RankGpu
             Require(split.Rank == 2072 && split.Rows.Length == 32 &&
                 Pairing(imported.Starts[4].Support, split.Rows[0], 7) != 0, "compressed Jacobian");
             var pool = new Population(7, 47);
-            var entries = doc.RootElement.GetProperty("pool").EnumerateArray().Select(row =>
+            var entries = doc.RootElement.EnumerateArray().Select(row =>
                 Inspect(row.GetProperty("Factors").GetBytesFromBase64(), row.GetProperty("Errors").GetInt32(), [1, 1, 1], 7)).ToArray();
             pool.Archive = Survivors(pool, entries);
             Require(pool.Archive.Count(e => e.ResidualRanks is [2, 2, 2]) == 1 &&
@@ -46,8 +44,7 @@ internal static unsafe partial class RankGpu
                         }
             Nonlinear(pool, parent, new Random(77));
             Require(pool.SketchHits == 1 && pool.BundleTrials.All(n => n > 0), "bundle rotation");
-            using var proof = ZipFile.OpenRead("proofs/Matrix-rank47-repair-cuts.zip");
-            using var groups = new StreamReader(proof.GetEntry("groups.csv")!.Open());
+            using var groups = File.OpenText("fixtures/checks/groups.csv");
             groups.ReadLine();
             int rejected = 0;
             while (groups.ReadLine() is string row)

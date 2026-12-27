@@ -2,7 +2,6 @@
 
 from base64 import b64decode
 from collections import Counter
-from zipfile import ZipFile
 from itertools import product
 from pathlib import Path
 import json
@@ -143,39 +142,38 @@ def main():
                     assert sum(sign(g[j]) for j in range(i, i + 16) if abs(g[j]) == j + 1) == 0
         print("group", len(group), dict(counts))
 
-    with ZipFile("proofs/Matrix-rank47-screened-run.zip") as archive:
-        for row in json.loads(archive.read("partial.json")):
-            terms = row["terms"]
-            assert verify(terms) == 3 and min(sums(terms)) == 61
-            print("partial sums", sums(terms))
-        for name in ("lower", "signed"):
-            scores = Counter()
-            tight = 0
-            rows = json.loads(archive.read(name + ".json"))
-            for row in rows:
-                p, n = row["P"], row["Rank"]
-                x = b64decode(row["Factors"])
-                assert len(x) == 48 * n and max(x) < p
-                terms = [[x[t + i : t + i + 16] for i in (0, 16, 32)] for t in range(0, len(x), 48)]
-                ranks = sums(terms, p)
-                errors = verify(terms, p)
-                assert errors == row["Errors"] == min(row["scores"])
-                floor = max(0, 64 - min(ranks))
-                assert errors >= floor
-                tight += errors == floor
-                for e in row["scores"]:
-                    scores[(e > 64 - n) - (e < 64 - n)] += 1
-                if errors < 64 - n:
-                    print("below 64-R", row["Origin"], p, n, errors, ranks)
-            print(
-                name,
-                "below/equal/above 64-R",
-                *[scores[i] for i in (-1, 0, 1)],
-                "winners at matrix-rank floor",
-                tight,
-                "of",
-                len(rows),
-            )
+    for row in json.loads(Path("fixtures/partial.json").read_bytes()):
+        terms = row["terms"]
+        assert verify(terms) == 3 and min(sums(terms)) == 61
+        print("partial sums", sums(terms))
+    for name in ("lower", "signed"):
+        scores = Counter()
+        tight = 0
+        rows = json.loads(Path(f"fixtures/orbits/{name}.json").read_bytes())
+        for row in rows:
+            p, n = row["P"], row["Rank"]
+            x = b64decode(row["Factors"])
+            assert len(x) == 48 * n and max(x) < p
+            terms = [[x[t + i : t + i + 16] for i in (0, 16, 32)] for t in range(0, len(x), 48)]
+            ranks = sums(terms, p)
+            errors = verify(terms, p)
+            assert errors == row["Errors"] == min(row["scores"])
+            floor = max(0, 64 - min(ranks))
+            assert errors >= floor
+            tight += errors == floor
+            for e in row["scores"]:
+                scores[(e > 64 - n) - (e < 64 - n)] += 1
+            if errors < 64 - n:
+                print("below 64-R", row["Origin"], p, n, errors, ranks)
+        print(
+            name,
+            "below/equal/above 64-R",
+            *[scores[i] for i in (-1, 0, 1)],
+            "winners at matrix-rank floor",
+            tight,
+            "of",
+            len(rows),
+        )
 
 
 if __name__ == "__main__":

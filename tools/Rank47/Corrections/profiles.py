@@ -28,9 +28,7 @@ def rank(x):
     return len(basis)
 
 target = {(4*i+j,4*j+k,4*k+i) for i,j,k in product(range(4),repeat=3)}
-with ZipFile("proofs/Matrix-rank47-screened-run.zip") as archive:
-    rows = json.loads(archive.read("partial.json"))
-    stats = json.loads(archive.read("metrics.json"))
+rows = json.loads(Path("fixtures/partial.json").read_bytes())
 
 count=0
 for row in rows:
@@ -103,8 +101,13 @@ g = compose(gen(16),gen(17))
 check(normalize(g)!=identity and all(abs(x)==j+1 for j,x in enumerate(g)))
 check(all(g[i]*g[16+j]*g[32+k]>0 for i,j,k in target))
 
-lanes=[l for l in stats['primeLanes'] if l['Rank']==47 and l['Origin'].startswith('orbit/')]
-zero=[l for l in lanes if l['Gains']==0]
-print('Orbit lanes without a strict local gain',len(zero),'of',len(lanes),
-      'mode solves on those lanes',sum(l['Visits'] for l in zero))
+# Optional campaign telemetry is separate from the identity checks.
+report = Path("proofs/Matrix-rank47-screened-run.zip")
+if report.exists():
+    with ZipFile(report) as archive:
+        stats = json.loads(archive.read("metrics.json"))
+    lanes=[l for l in stats['primeLanes'] if l['Rank']==47 and l['Origin'].startswith('orbit/')]
+    zero=[l for l in lanes if l['Gains']==0]
+    print('Orbit lanes without a strict local gain',len(zero),'of',len(lanes),
+          'mode solves on those lanes',sum(l['Visits'] for l in zero))
 print('All checks passed.')

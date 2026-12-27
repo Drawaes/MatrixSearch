@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -90,8 +89,7 @@ internal static unsafe partial class RankGpu
         internal void ImportPartial()
         {
             if (Targets.Length != 0) return;
-            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-screened-run.zip");
-            using var file = zip.GetEntry("partial.json")!.Open();
+            using var file = File.OpenRead("fixtures/partial.json");
             using var doc = JsonDocument.Parse(file);
             var targets = new List<PartialTarget>();
             foreach (var row in doc.RootElement.EnumerateArray())

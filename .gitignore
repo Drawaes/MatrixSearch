@@ -16,3 +16,6 @@ run.lock
 campaign.lock
 /results/
 /output/
+/proofs/*.zip
+/proofs/Family48/Rebuilt.json
+/proofs/Family48/Check.log

@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -57,9 +56,8 @@ internal static unsafe partial class RankGpu
 
         private void InitializeIndependent()
         {
-            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-screened-run.zip");
             ImportLower();
-            using var file = zip.GetEntry("signed.json")!.Open();
+            using var file = File.OpenRead("fixtures/orbits/signed.json");
             using var controls = JsonDocument.Parse(file);
             foreach (int p in new[] { 7, 11, 13 })
             {
@@ -95,8 +93,7 @@ internal static unsafe partial class RankGpu
 
         private void ImportLower()
         {
-            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-screened-run.zip");
-            using var file = zip.GetEntry("lower.json")!.Open();
+            using var file = File.OpenRead("fixtures/orbits/lower.json");
             using var controls = JsonDocument.Parse(file);
             foreach (var row in controls.RootElement.EnumerateArray()
                 .Where(r => r.GetProperty("Rank").GetInt32() <= 46 && r.GetProperty("Errors").GetInt32() <= 20)

@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -83,10 +82,9 @@ internal static unsafe partial class RankGpu
 
         internal static void FieldControls()
         {
-            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-field-run.zip");
-            using var file = zip.GetEntry("f7.json")!.Open();
+            using var file = File.OpenRead("fixtures/checks/field-f7.json");
             using var doc = JsonDocument.Parse(file);
-            var archive = doc.RootElement.GetProperty("pool").EnumerateArray().Select(row =>
+            var archive = doc.RootElement.EnumerateArray().Select(row =>
             {
                 var f = row.GetProperty("Factors").GetBytesFromBase64();
                 var defects = Enumerable.Range(0,3).Select(a => RankSpanProjection.Axis(Expand(f),7,a,new Random(47))).ToArray();
@@ -122,13 +120,13 @@ internal static unsafe partial class RankGpu
             var d = new LiveDefect();
             ExploreOnly(d, pool, 479, 2048);
             Require(pool.WindowTrials > 0, "F7 exploration");
-            using var leaders = zip.GetEntry("leaders.json")!.Open();
+            using var leaders = File.OpenRead("fixtures/checks/lab.json");
             using var report = JsonDocument.Parse(leaders);
-            var last = report.RootElement.EnumerateArray().Where(e => e.GetProperty("side").GetString() == "after");
+            var last = report.RootElement.EnumerateArray();
             int matches = 0;
             foreach (var row in last)
             {
-                var factors = row.GetProperty("factors").Deserialize<double[]>()!;
+                var factors = row.Deserialize<double[]>()!;
                 var c = new Candidate(47,0,0,0,0,"control",Loss(factors),factors);
                 double norm = NormRatio(factors);
                 if (LiveState.LabProfile(c, norm)) matches++;

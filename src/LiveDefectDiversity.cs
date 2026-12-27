@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -155,11 +154,10 @@ internal static unsafe partial class RankGpu
                     if (s.StartNames.Length != s.Starts.Length) throw new InvalidDataException("Field start labels");
                     return;
                 }
-                using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-field-controls.zip");
                 List<Entry> entries = [];
                 foreach (string name in s.StartNames)
                 {
-                    using var file = zip.GetEntry(name + "/p7.json")!.Open();
+                    using var file = File.OpenRead($"fixtures/field/{name}/p7.json");
                     using var doc = JsonDocument.Parse(file);
                     var row = doc.RootElement;
                     int[] x = row.GetProperty("factors").Deserialize<int[]>()!;

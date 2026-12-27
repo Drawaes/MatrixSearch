@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -117,11 +116,10 @@ internal static unsafe partial class RankGpu
         {
             InitializeIndependent();
             if (PrimeLanes.Any(l => l.Origin == "allgpu")) return;
-            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-field-controls.zip");
             foreach (int p in new[] { 7, 11, 13 })
                 foreach (string name in new[] { "allgpu", "sparse", "groups/D4", "groups/S3xC2", "groups/A4" })
                 {
-                    using var file = zip.GetEntry($"{name}/p{p}.json")!.Open();
+                    using var file = File.OpenRead($"fixtures/field/{name}/p{p}.json");
                     using var doc = JsonDocument.Parse(file);
                     var row = doc.RootElement;
                     int[] x = row.GetProperty("factors").Deserialize<int[]>()!;
