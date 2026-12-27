@@ -638,10 +638,19 @@ internal static unsafe partial class RankGpu
                     chosen[i] = bag[slot];
                 }
             }
-            // Alternate the two pure eigenspace choices on unseeded
-            // layouts. The low four bits always identify the sign sector.
-            if (!useSeed && paired > 0 && restart % 12 is 5 or 8)
-                chosen[0] += restart % 12 == 5 ? 16 : 32;
+            // Sample pure-eigenspace rank-two orbits on every second seeded
+            // layout's replacement slot (outside the Sixteenths prefix) and on
+            // alternating cold restarts, keeping sparse standard-basis cold draws too.
+            if (useSeed && paired > prefix && restart % 3 == 1)
+            {
+                int slot = prefix + (int)((restart / 3) % (paired - prefix));
+                chosen[slot] += (restart / 3) % 2 == 0 ? 16 : 32;
+            }
+            else if (!useSeed && paired > 0 && restart % 6 == 5)
+            {
+                chosen[0] += (restart / 6) % 2 == 0 ? 16 : 32;
+                if (paired > 1) chosen[1] += (restart / 6) % 2 == 0 ? 32 : 16;
+            }
             return [.. new int[free], .. chosen];
         }
     }
@@ -688,9 +697,11 @@ internal static unsafe partial class RankGpu
                 lane.Current = revisit ? lane.BestZ : plan.Draw(rng, out warm, useSeed);
                 if (revisit) lane.Revisits++;
                 lane.TrajBest = (int[])lane.Current.Clone();
-                lane.TrajErrors = 4097;
-                lane.CurrentErrors = 4097;
-                lane.LocalStall = 0;
+                lane.TrajErrors = revisit ? lane.Errors : 4097;
+                lane.CurrentErrors = revisit ? lane.Errors : 4097;
+                // BestZ is typically a 6-layer optimum; trigger Escape after
+                // checking one axis unless that axis immediately improves.
+                lane.LocalStall = revisit ? 5 : 0;
                 lane.TrajStall = 0;
                 lane.Warm += warm;
                 lane.Restarts++;

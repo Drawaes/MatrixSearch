@@ -322,10 +322,10 @@ internal static unsafe partial class RankGpu
                     break;
                 case 8:
                     ms=0;
-                    StartLoops(Enumerable.Range(2,12).Select(i=>unchecked(seed+i*1000000007)&int.MaxValue).ToArray());
-                    for(int i=0;i<2 && hit==null;i++){
+                    StartLoops(Enumerable.Range(4,12).Select(i=>unchecked(seed+i*1000000007)&int.MaxValue).ToArray());
+                    for(int i=0;i<4 && hit==null;i++){
                         int draw=unchecked(seed+i*1000000007)&int.MaxValue;
-                        var next=i==0?SignedStep(draw):TiedStep(draw);
+                        var next=(i&1)==0?SignedStep(draw):TiedStep(draw);
                         ms+=next.Ms;
                         reward+=next.Reward;
                         hit=next.Hit;

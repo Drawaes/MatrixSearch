@@ -95,7 +95,57 @@ def straight():
     assert rank == 2  # cannot equal c c^T for any nonzero c
 
 
+def coplanarity_kernel():
+    from itertools import combinations
+    from intrinsic import U
+
+    blocks = [
+        b
+        for b in combinations(range(48), 3)
+        if len(elim([integers({j: U[i][j] for j in range(16) if U[i][j]}) for i in b])) == 2
+    ]
+    assert len(blocks) == 16
+
+    def phi(d_row):
+        out = {}
+        for q, (i, j, k) in enumerate(blocks):
+            piv2 = elim(
+                [
+                    integers({h: U[i][h] for h in range(16) if U[i][h]}),
+                    integers({h: U[j][h] for h in range(16) if U[j][h]}),
+                ]
+            )
+            c0, c1 = sorted(piv2)[:2]
+            det = U[i][c0] * U[j][c1] - U[i][c1] * U[j][c0]
+            alpha = (U[k][c0] * U[j][c1] - U[k][c1] * U[j][c0]) / det
+            beta = (U[i][c0] * U[k][c1] - U[i][c1] * U[k][c0]) / det
+            comb = [
+                d_row.get(16 * k + h, 0) - alpha * d_row.get(16 * i + h, 0) - beta * d_row.get(16 * j + h, 0)
+                for h in range(16)
+            ]
+            lam_i = (comb[c0] * U[j][c1] - comb[c1] * U[j][c0]) / det
+            lam_j = (U[i][c0] * comb[c1] - U[i][c1] * comb[c0]) / det
+            for h in range(16):
+                val = comb[h] - lam_i * U[i][h] - lam_j * U[j][h]
+                if val:
+                    out[16 * q + h] = val
+        return integers(out) if out else {}
+
+    assert all(not phi(d) for _, _, d in tangents())
+    _, directions = geometry()
+    rows = []
+    for d in directions:
+        flat = {768 * a + 16 * t + j: d[a][t][j] for a in range(3) for t in range(48) for j in range(16) if d[a][t][j]}
+        r = phi(flat)
+        if r:
+            rows.append(r)
+    rk = len(elim([dict(r) for r in rows]))
+    print("coplanarity-breaking rank", rk, "kernel", 10 - rk, flush=True)
+    assert rk == 5
+
+
 if __name__ == "__main__":
     coverage()
     specializations(json.loads(Path("src/RankAffine.json").read_bytes())["MovingCurves"])
     straight()
+    coplanarity_kernel()

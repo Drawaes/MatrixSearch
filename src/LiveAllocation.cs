@@ -9,8 +9,8 @@ internal static unsafe partial class RankGpu
         private const double WindowDurationMs=8000;
         public double GraphWallMs {get;set;}
         public double GraphKernelMs {get;set;}
-        private static readonly double[] Baseline=[15,20,1.5,1.5,.5,1.5,5,25,30];
-        private static readonly double[] Floors=[9,12,.5,.5,.25,.5,0,15,18];
+        private static readonly double[] Baseline=[15,26,1.5,1.5,.5,1.5,5,31,18];
+        private static readonly double[] Floors=[9,15,.5,.5,.25,.5,0,18,10];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
         public long ScaledUntilWindow { get; set; }

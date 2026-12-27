@@ -5,7 +5,7 @@ namespace MatrixResearch;
 // Mode-major ordering for the 48-product reference. A sparse vector indexes
 // 3*48*16 factor entries, distinct from a tensor's 4096 coefficients.
 /// <summary>Exact tangent and rational path computations at the rank-48 reference.</summary>
-public sealed class Deformations
+public sealed partial class Deformations
 {
     private static readonly int[] axes = [0, 1, 2];
     private readonly Sparse origin = [];

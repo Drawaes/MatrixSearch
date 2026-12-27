@@ -59,7 +59,7 @@ internal static unsafe partial class RankGpu
         private const int Steps=768;
         private sealed record RefinementResult(string Key,Stream Value,Candidate? Parent,int[]? Proof);
         private sealed record Recovery(double[] Refined,Candidate Parent,int[]? Exact);
-        private sealed record SatResult(int Slot,int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island,string? PrimeOrigin=null,int Partial=-1);
+        private sealed record SatResult(int Slot,int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island,string? PrimeOrigin=null,int Partial=-1,int LoopIndex=-1,int[]? LoopZ=null,int[]? LoopSectors=null,int LoopTensorErrors=4097);
 
         public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         private RankLiveUsage? usage;
@@ -279,7 +279,9 @@ internal static unsafe partial class RankGpu
                     continue;
                 }
                 if(result.P!=2 && HasProducts(result.Values)){
-                    if(result.Partial>=0){
+                    if(result.LoopIndex>=0 && result.LoopZ!=null && result.LoopSectors!=null){
+                        ApplyLoopSat(result.LoopIndex,result.LoopZ,result.LoopSectors,result.Errors,result.Values,result.LoopTensorErrors);
+                    }else if(result.Partial>=0){
                         Defect.ReturnPartial(result.Partial,result.Values,result.Errors);
                     }else if(result.PrimeOrigin!=null){
                         if(result.Errors<=20)OfferOrbit(result.P,result.PrimeOrigin,result.Values,result.Errors);

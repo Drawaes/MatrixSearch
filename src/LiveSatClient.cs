@@ -49,7 +49,7 @@ internal sealed class LiveSatClient : IDisposable
         int rank = original.Length / 48;
         bool invalid = loop == null
             ? original.Length % 48 != 0 || rank is < 40 or > 47 || (p == 2 && rank != 47)
-            : p is not (7 or 11 or 13) || original.Length % 8 != 0 || original.Length is < 8 or > 512 || loop.Length != 64 + 4096 * 16;
+            : p is not (7 or 11 or 13) || original.Length % 8 != 0 || original.Length is < 8 or > 512 || loop.Length != 128 + 4096 * 16;
         if (invalid || original.Any(v => (uint)v >= p))
             throw new ArgumentException("Expected canonical residues for a supported rank", nameof(original));
 

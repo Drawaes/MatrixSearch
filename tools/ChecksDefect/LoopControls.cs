@@ -27,9 +27,21 @@ internal static unsafe partial class RankGpu
                         // A repair may choose any equivalent representative.
                         int pair = p == 7 ? 0 : p == 11 ? 4 : 8;
                         Array.Clear(z, 4 * (pair == 0 ? 1 : pair == 4 ? 4 : 5), 4);
-                        Require(plan.Errors(z)>0, "planted loop defect");
-                        var hit=plan.Coupled(z, pair, client, p, 3000);
-                        Require(hit!=null && FieldResidual(hit,p).All(v=>v==0),"coupled loop recovery");
+                        Require(plan.Errors(z) > 0, "planted loop defect");
+                        var hit = plan.Coupled(z, pair, client, p, 3000);
+                        Require(hit != null && hit.LoopErrors == 0 && FieldResidual(hit.Expanded, p).All(v => v == 0), "coupled loop recovery");
+                        if (p == 7)
+                        {
+                            // A warm rank-44 H8 draw satisfies every diagonal block while
+                            // carrying off-diagonal errors on its replacement orbit; verify
+                            // Stage-2 partial CP-SAT descent reduces loop violations.
+                            var plan44 = new LiveModularOrbit.LoopPlan("H8", p, [0, 0, 0, 1, 6, 1, 6, 1]);
+                            var start44 = plan44.Draw(new Random(744), out int warm44);
+                            int partialBefore = plan44.Errors(start44);
+                            var partialHit = plan44.Coupled(start44, 0, client, p, 3000);
+                            Require(warm44 == 7 && partialHit != null && partialHit.LoopErrors > 0 &&
+                                partialHit.LoopErrors < partialBefore, "partial coupled loop descent");
+                        }
                     }
                 }
             }
