@@ -58,11 +58,11 @@ internal static unsafe partial class RankGpu
             ScheduleRound,LabRecords,AlternateRecords,
             Sat46,SatLower,SatRoutes,LoopSatAttempts,ExtraRequests,PartialRequests,PrimeDispatches,SignedDispatches,
             partialTargets=Defect.Targets.Select(t=>new{t.Id,t.P,t.Visits,t.Solves,t.Leader.Errors}),
-            Defect.JointTried,Defect.Joint47,Defect.JointPrimeSelected,Defect.JointPoolSelected,Defect.JointEscapes,Defect.JointScreened,Defect.JointSolves,Defect.JointGains,Defect.JointStructGains,Defect.JointMs,
+            Defect.JointTried,Defect.Joint47,Defect.JointPrimeSelected,Defect.JointPoolSelected,Defect.JointEscapes,Defect.JointScreened,Defect.JointExactWindows,Defect.JointExactViable,Defect.JointExactExchanged,Defect.JointExactFallback,Defect.JointExploratoryWindows,Defect.JointSolves,Defect.JointGains,Defect.JointStructGains,Defect.JointMs,
             TiedVisits,tied=TiedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Errors,l.Visits,l.Gains,l.Reseeds,l.KernelMs}),
             LoopVisits,LoopBatches,LoopBusy,loops=Loops.Select(l=>new{l.P,l.Rank,l.Name,l.Sectors,l.BestSectors,l.TensorBestSectors,l.FeasibleTensorBestSectors,l.Errors,l.TensorErrors,l.MinTensor,spanMinTensor=l.SpanMinTensor>4096?(int?)null:l.SpanMinTensor,feasibleMinTensor=l.FeasibleMinTensor>4096?(int?)null:l.FeasibleMinTensor,l.TensorBestLoop,l.Visits,l.Gains,l.LoopSatGains,l.TensorSatGains,l.Restarts,l.Revisits,l.Escapes,l.Warm,cpuWallMs=l.Ms}),
             signedLanes=SignedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.FeasibleGains,l.Reseeds,l.Errors,feasibleErrors=l.FeasibleErrors>4096?(int?)null:l.FeasibleErrors,l.KernelMs}),
-            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,priorityFrontier=l.IsPriorityFrontier,l.Visits,l.SatRequests,l.JointVisits,l.Gains,l.FeasibleGains,l.CrossRankGains,l.TargetRecoveryGains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,baselineErrors=l.BaselineErrors>0?(int?)l.BaselineErrors:null,baselineMinCrossRank=l.BaselineMinCrossRank>0?(int?)l.BaselineMinCrossRank:null,baselineTargetHoles=l.BaselineTargetHoles>=64?(int?)null:l.BaselineTargetHoles,feasibleErrors=l.FeasibleErrors>4096?(int?)null:l.FeasibleErrors,feasibleCrossFloor=l.FeasibleBest.Length>0?(int?)l.FeasibleCrossFloor:null,feasibleInherited=l.FeasibleInherited>4096?(int?)null:l.FeasibleInherited,feasibleTargetHoles=l.FeasibleTargetHoles>=64?(int?)null:l.FeasibleTargetHoles,minRepairBound=l.MinRepairBound>=48?(int?)null:l.MinRepairBound,repairErrors=l.RepairErrors>4096?(int?)null:l.RepairErrors,crossBestMinRank=l.CrossBest.Length>0?(int?)l.CrossBestMinRank:null,crossBestInherited=l.CrossBestInherited>4096?(int?)null:l.CrossBestInherited,crossBestTargetHoles=l.CrossBestTargetHoles>=64?(int?)null:l.CrossBestTargetHoles,crossBestErrors=l.CrossBestErrors>4096?(int?)null:l.CrossBestErrors,l.Absorptions,l.PendingBurst,spans=l.Best.Length>0?LegSpans(l.Best,l.P):[],paired=l.Best.Length>0?PairedRanks(l.Best,l.P):[],rankSums=l.Best.Length>0?MatrixRankSums(l.Best,l.P):[],feasibleRankSums=l.FeasibleBest.Length>0?MatrixRankSums(l.FeasibleBest,l.P):[],feasibleCrossRanks=l.FeasibleBest.Length>0?(l.FeasibleCrossRanks.Length==3?l.FeasibleCrossRanks:CrossFlatteningRanks(l.FeasibleBest,l.P)):[],l.KernelMs}),
+            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,priorityFrontier=l.IsPriorityFrontier,l.Visits,l.SatRequests,l.JointVisits,l.Gains,l.FeasibleGains,l.CrossRankGains,l.TargetRecoveryGains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,baselineErrors=l.BaselineErrors>0?(int?)l.BaselineErrors:null,baselineMinCrossRank=l.BaselineMinCrossRank>0?(int?)l.BaselineMinCrossRank:null,baselineTargetHoles=l.BaselineTargetHoles>=64?(int?)null:l.BaselineTargetHoles,feasibleErrors=l.FeasibleErrors>4096?(int?)null:l.FeasibleErrors,feasibleCrossFloor=l.FeasibleBest.Length>0?(int?)l.FeasibleCrossFloor:null,feasibleInherited=l.FeasibleInherited>4096?(int?)null:l.FeasibleInherited,feasibleTargetHoles=l.FeasibleTargetHoles>=64?(int?)null:l.FeasibleTargetHoles,minRepairBound=l.MinRepairBound>=48?(int?)null:l.MinRepairBound,repairErrors=l.RepairErrors>4096?(int?)null:l.RepairErrors,crossBestMinRank=l.CrossBest.Length>0?(int?)l.CrossBestMinRank:null,crossBestInherited=l.CrossBestInherited>4096?(int?)null:l.CrossBestInherited,crossBestTargetHoles=l.CrossBestTargetHoles>=64?(int?)null:l.CrossBestTargetHoles,crossBestErrors=l.CrossBestErrors>4096?(int?)null:l.CrossBestErrors,widthTested=l.WidthTested,widthExcluded=l.WidthExcluded,l.Absorptions,l.PendingBurst,spans=l.Best.Length>0?LegSpans(l.Best,l.P):[],paired=l.Best.Length>0?PairedRanks(l.Best,l.P):[],rankSums=l.Best.Length>0?MatrixRankSums(l.Best,l.P):[],feasibleRankSums=l.FeasibleBest.Length>0?MatrixRankSums(l.FeasibleBest,l.P):[],feasibleCrossRanks=l.FeasibleBest.Length>0?(l.FeasibleCrossRanks.Length==3?l.FeasibleCrossRanks:CrossFlatteningRanks(l.FeasibleBest,l.P)):[],l.KernelMs}),
             alternateErrors=Alternate.Select(c=>c==null?(double?)null:Math.Sqrt(c.Loss)/8),
             scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
             engines=Engines.Select((name,i)=>new{
@@ -197,12 +197,21 @@ internal static unsafe partial class RankGpu
         private static int Prime(long step)=>(step%5) switch {0=>3,1=>5,3=>101,_=>7};
         private static int ProposalSeed(int campaignSeed,int slot,long projection)=>
             unchecked(campaignSeed+slot*1000000007+(int)projection*1640531527)&int.MaxValue;
+        private static int JointBatchSeed(int campaignSeed,int slot,long batchCount)=>
+            unchecked(campaignSeed+slot*1000000007+(int)(batchCount>>3)*1640531527+0x3c6ef372)&int.MaxValue;
 
         private void PrefetchDefect(int campaignSeed,int? verified){
             for(int offset=0;offset<2;offset++)
             for(int i=verified==47?1:0;i<2;i++){
                 long next=Projections[i]+offset;
                 Defect.StageBatch(2*i+(int)(next&1),Prime(next),47-i,ProposalSeed(campaignSeed,i,next),8192);
+            }
+            for(int s=verified==47?1:0;s<2;s++){
+                long b=Batches[2+s];
+                if((b&7) is 0 or >=2){
+                    long target=(b&7)==0?b:((b>>3)+1)<<3;
+                    Defect.StageJointBatch(s,47-s,JointBatchSeed(campaignSeed,s,target),4,4096,PrimeLanes);
+                }
             }
         }
 
@@ -228,10 +237,15 @@ internal static unsafe partial class RankGpu
             // engine once and keep the population slot chosen by NextSlot.
             if(engine==1){
                 PrefetchDefect(settings.Seed,verified);
-                long nextStep=Projections[slot];
-                int nextPrime=Prime(nextStep);
-                if(Defect.Preparing(nextPrime,rank,8192,2*slot+(int)(nextStep&1),ProposalSeed(settings.Seed,slot,nextStep)))
-                    engine=Allocation.ReadyAlternative();
+                if(Batches[2+slot]%8==0){
+                    if(Defect.JointPreparing(slot))
+                        engine=Allocation.ReadyAlternative();
+                }else{
+                    long nextStep=Projections[slot];
+                    int nextPrime=Prime(nextStep);
+                    if(Defect.Preparing(nextPrime,rank,8192,2*slot+(int)(nextStep&1),ProposalSeed(settings.Seed,slot,nextStep)))
+                        engine=Allocation.ReadyAlternative();
+                }
             }
             int index=2*engine+slot;
             Visits[slot]++;
@@ -288,7 +302,7 @@ internal static unsafe partial class RankGpu
                 case 1:{
                     if(Batches[index]%8==0){
                         long gains=Defect.JointGains;
-                        var joint=Defect.JointRepairBatch(rank,seed,batchSize:4,trials:4096,feasibleLanes:PrimeLanes);
+                        var joint=Defect.ConsumeOrRunJointBatch(slot,rank,JointBatchSeed(settings.Seed,slot,Batches[index]),batchSize:4,trials:4096,feasibleLanes:PrimeLanes);
                         if(joint.Ms>0 || joint.Hit!=null){
                             ms=joint.Ms;
                             reward=Defect.JointGains-gains;

@@ -9,7 +9,7 @@ internal static unsafe partial class RankGpu
         // after changing the parent, including in exchanges and later steps.
         private static readonly ConditionalWeakTable<Entry, HashSet<ulong>> Cuts = new();
 
-        private static bool Screen(Entry parent, int p, ulong mask, out bool cached)
+        internal static bool Screen(Entry parent, int p, ulong mask, out bool cached)
         {
             var cuts = Cuts.GetOrCreateValue(parent);
             lock (cuts) cached = cuts.Contains(mask);
@@ -25,20 +25,20 @@ internal static unsafe partial class RankGpu
 
         // A column is indispensable iff it occurs in no kernel vector.
         // Track the original columns participating in each pivot expansion.
-        private static ulong Indispensable(byte[] f, ulong terms, int axis, int p)
+        private static UInt128 Indispensable(byte[] f, UInt128 terms, int axis, int p)
         {
             Span<int> basis = stackalloc int[256], v = stackalloc int[16];
-            Span<ulong> paths = stackalloc ulong[16];
+            Span<UInt128> paths = stackalloc UInt128[16];
             paths.Clear();
-            ulong dependent = 0;
+            UInt128 dependent = 0;
             int[] inv = InverseFor(p);
-            for (ulong bits = terms; bits != 0; bits &= bits - 1)
+            for (UInt128 bits = terms; bits != 0; bits &= bits - 1)
             {
-                int t = BitOperations.TrailingZeroCount(bits);
+                int t = (int)UInt128.TrailingZeroCount(bits);
                 for (int j = 0; j < 16; j++) v[j] = f[Width * t + 16 * axis + j];
                 // Paths store supports only. A union can overestimate the
                 // dependent columns, which can only weaken the bound.
-                ulong path = 1UL << t;
+                UInt128 path = UInt128.One << t;
                 for (int i = 0; i < 16; i++)
                 {
                     if (v[i] == 0) continue;
@@ -68,36 +68,37 @@ internal static unsafe partial class RankGpu
             // the second leg to kill the peeled product, fixing the rest.
             byte[] f = parent.Factors;
             int n = f.Length / Width;
-            bool expand = n + parent.Errors <= 64;
+            bool expand = n + parent.Errors <= 128;
+            UInt128 mask128 = mask;
             if (expand)
             {
                 f = new byte[(n + parent.Errors) * Width];
                 parent.Factors.CopyTo(f, 0);
                 foreach (int h in parent.Support)
                 {
-                    mask |= 1UL << n;
+                    mask128 |= UInt128.One << n;
                     f[n * Width + (h >> 16)] = (byte)(h & 255);
                     f[n * Width + 16 + ((h >> 12) & 15)] = 1;
                     f[n * Width + 32 + ((h >> 8) & 15)] = 1;
                     n++;
                 }
-                while (mask != 0)
+                while (mask128 != 0)
                 {
-                    ulong a = Indispensable(f, mask, 0, p), b = Indispensable(f, mask, 1, p);
-                    ulong separate = (a & b) | ((a | b) & Indispensable(f, mask, 2, p));
+                    UInt128 a = Indispensable(f, mask128, 0, p), b = Indispensable(f, mask128, 1, p);
+                    UInt128 separate = (a & b) | ((a | b) & Indispensable(f, mask128, 2, p));
                     if (separate == 0) break;
-                    limit -= BitOperations.PopCount(separate);
+                    limit -= (int)UInt128.PopCount(separate);
                     if (limit < 0) return true;
-                    mask &= ~separate;
+                    mask128 &= ~separate;
                 }
             }
             // At rank >= 26 neither projected matrix can exceed its bound.
             if (limit >= 26) return false;
             var goal = new int[4096];
             if (!expand) foreach (int h in parent.Support) goal[h >> 8] = h & 255;
-            for (; mask != 0; mask &= mask - 1)
+            for (; mask128 != 0; mask128 &= mask128 - 1)
             {
-                int t = Width * BitOperations.TrailingZeroCount(mask);
+                int t = Width * (int)UInt128.TrailingZeroCount(mask128);
                 for (int i = 0; i < 16; i++) if (f[t + i] != 0)
                     for (int j = 0; j < 16; j++) if (f[t + 16 + j] != 0)
                         for (int k = 0; k < 16; k++)

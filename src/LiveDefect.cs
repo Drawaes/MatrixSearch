@@ -234,7 +234,7 @@ internal static unsafe partial class RankGpu
             s.Seeds++;
         }
 
-        private static byte[] Pack(int[] x) => Array.ConvertAll(x, v => checked((byte)v));
+        internal static byte[] Pack(int[] x) => Array.ConvertAll(x, v => checked((byte)v));
         private static int[] Expand(byte[] x) => Array.ConvertAll(x, v => (int)v);
 
         private static int[] Sparse(int[] residual)
@@ -247,7 +247,7 @@ internal static unsafe partial class RankGpu
         }
 
         // At most 47 products of residues <= 100. Reduce once after accumulation.
-        private static Entry Inspect(byte[] f, int? errors, int[] defects, int p)
+        internal static Entry Inspect(byte[] f, int? errors, int[] defects, int p)
         {
             int[] residual = Formulas.Target(4);
             for (int t = 0; t < f.Length; t += Width)

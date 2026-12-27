@@ -148,25 +148,64 @@ internal static unsafe partial class RankGpu
                 Require(hitSet.Count == 4, "NextExtra shadowed a champion slot");
             }
 
-            // Verify 3-orientation matrix-rank flat exclusion proves >= 14 replacements on F7 R47 SkewS3,
+            // Verify 3-orientation matrix-rank flat exclusion + Screen subset screening proves >= 14 replacements
+            // on F7 R47 SkewS3 and strengthens F7 R47 Split beyond the unscreened 4-product flat bound,
             // and verify atomic frozen baseline consistency across all prime lanes.
             var skewS3 = state.PrimeLanes.Single(l => l.P == 7 && l.Rank == 47 && l.Origin == "orbit/SkewS3");
             Require(LiveState.MinReplacementBound(skewS3.FeasibleBest, 7) >= 14, "three-mode SkewS3 replacement bound");
+            Require(LiveState.MinReplacementBound(split47.FeasibleBest, 7) >= 5, "Screen-strengthened Split47 replacement bound");
             Require(state.PrimeLanes.All(l => l.BaselineErrors == l.BaselineSupport.Length &&
                 l.BaselineErrors > 0 && l.BaselineTargetHoles <= l.BaselineErrors &&
                 64 - l.BaselineMinCrossRank <= l.BaselineErrors), "inconsistent baseline measurements");
 
-            // Verify rank-47 JointRepairBatch exercises all three sources (Targets, PrimeLanes, and ordinary Pool)
-            // and visits all four base window widths {12, 16, 20, 24} across prime-lane turns.
+            // Verify width-24 quotient window diversification on R46 F11 allgpu (>= 24 distinct windows across 32 seeds)
+            // and adaptive exact-closure width selection (>= 20 on Split/Skew, promoting >=87.5%-excluded buckets).
+            var allgpu46 = state.PrimeLanes.Single(l => l.P == 11 && l.Rank == 46 && l.Origin == "allgpu");
+            int[] allgpuRes = FieldResidual(allgpu46.FeasibleBest, 11);
+            var distinct24 = new HashSet<ulong>();
+            for (int s = 0; s < 32; s++)
+            {
+                var wRng = new Random(s ^ 0x5bd1e995);
+                int[] win = LiveState.SelectQuotientWindow(allgpu46.FeasibleBest, allgpuRes, 11, 24, wRng, out _);
+                distinct24.Add(win.Aggregate(0UL, (bits, t) => bits | (1UL << t)));
+            }
+            Require(distinct24.Count >= 24, $"insufficient width-24 window diversity ({distinct24.Count}/32)");
+            Require(split47.SelectExactWidthIndex(0, 0) >= 2 && split47.SelectExactWidthIndex(1, 1) >= 2,
+                "Split/Skew exact width priority");
+            var promLane = new LiveState.PrimeLane { P = 7, Rank = 47, Origin = "prom-control", MinRepairBound = 10 };
+            for (int k = 0; k < 4; k++) promLane.RecordWindowScreen(1, firstExcluded: true, foundViable: false);
+            Require(promLane.SelectExactWidthIndex(1, 2) >= 2, "adaptive width promotion on excluded bucket");
+
+            // Verify PrepareJoint zero-sort fast path matches general identity-image path across all three axes.
+            int[][] idImages = Enumerable.Range(0, Width).Select(c =>
+            {
+                int[] row = new int[Width];
+                row[c] = 1;
+                return row;
+            }).ToArray();
+            var fastPrep = PrepareJoint(split47.FeasibleBest, 7, [0, Width, 2 * Width], [0, 1, 2], null, 19, 16);
+            var slowPrep = PrepareJoint(split47.FeasibleBest, 7, [0, Width, 2 * Width], [0, 1, 2], idImages, 19, 16);
+            Require(fastPrep.Offsets.AsSpan().SequenceEqual(slowPrep.Offsets) &&
+                fastPrep.Terms.AsSpan().SequenceEqual(slowPrep.Terms) &&
+                fastPrep.Rhs.AsSpan().SequenceEqual(slowPrep.Rhs), "PrepareJoint fast path mismatch");
+
+            // Verify rank-47 JointRepairBatch exercises all three sources (Targets, PrimeLanes, and ordinary Pool),
+            // separates exact-closure (3/4) from exploratory (1/4) prime-lane windows, and visits all 4x4 (champion, width) pairs.
             state.Defect.ImportPartial();
             state.Defect.Seed(split47.FeasibleBest, 7);
             long beforePartials = state.Defect.Joint47;
             long beforePrimes = state.Defect.JointPrimeSelected;
             long beforePool = state.Defect.JointPoolSelected;
-            state.Defect.JointRepairBatch(47, 7711, batchSize: 4, trials: 32, feasibleLanes: state.PrimeLanes);
-            Require(state.Defect.Joint47 == beforePartials + 2 &&
-                state.Defect.JointPrimeSelected == beforePrimes + 1 &&
-                state.Defect.JointPoolSelected == beforePool + 1, "rank-47 joint source parity bug");
+            long beforeExact = state.Defect.JointExactWindows;
+            long beforeExpl = state.Defect.JointExploratoryWindows;
+            for (int b = 0; b < 4; b++)
+                state.Defect.JointRepairBatch(47, 7711 + 37 * b, batchSize: 4, trials: 32, feasibleLanes: state.PrimeLanes);
+            Require(state.Defect.Joint47 == beforePartials + 8 &&
+                state.Defect.JointPrimeSelected == beforePrimes + 4 &&
+                state.Defect.JointPoolSelected == beforePool + 4, "rank-47 joint source parity bug");
+            Require(state.Defect.JointExactWindows + state.Defect.JointExploratoryWindows == beforeExact + beforeExpl + 4 &&
+                state.Defect.JointExactWindows > beforeExact && state.Defect.JointExploratoryWindows > beforeExpl,
+                "prime joint exact vs exploratory split");
             var latinWidths = Enumerable.Range(0, 16).Select(jv => (jv % 4, 12 + 4 * (((jv >> 2) + jv) & 3))).Distinct().Count();
             Require(latinWidths == 16, "joint champion-width schedule not orthogonal");
 

@@ -462,6 +462,7 @@ internal static unsafe partial class RankGpu
         }
 
         public List<int[]> Drain(Candidate[][] population,Progress[] history,int round){
+            Defect.DrainStagedJoint();
             List<int[]> proofs=[];
             Walk.Graph.Survey(round,true,Walk.Pending);
             Walk.Graph.WideTick(round,true,Walk.Pending);

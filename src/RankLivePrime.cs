@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -63,6 +64,14 @@ internal static unsafe partial class RankGpu
             public long Absorptions { get; set; }
             public int PendingBurst { get; set; }
             public double KernelMs { get; set; }
+            public int[] WidthTested { get; set => field = value is { Length: 4 } ? value : new int[4]; } = new int[4];
+            public int[] WidthExcluded { get; set => field = value is { Length: 4 } ? value : new int[4]; } = new int[4];
+
+            private readonly object windowGate = new();
+            private readonly bool[] widthHasViable = new bool[4];
+            private readonly ulong[] recentMasks = new ulong[16];
+            private int recentCursor;
+            private readonly (int[]? Factors, LiveDefect.Entry? Entry)[] cachedEntries = new (int[]?, LiveDefect.Entry?)[4];
 
             internal bool IsPriorityFrontier =>
                 P is 7 or 11 && FeasibleBest.Length == Rank * Width && FeasibleErrors is > 0 and <= 28 &&
@@ -85,6 +94,102 @@ internal static unsafe partial class RankGpu
                 if (FeasibleBest.Length == width)
                     return (FeasibleBest, FeasibleErrors);
                 return (Best, Errors);
+            }
+
+            internal (int[] Factors, int Errors, LiveDefect.Entry Entry) SelectFeasibleParentEntry(long turn)
+            {
+                int width = Rank * Width;
+                int slot;
+                int[] factors;
+                int errors;
+                if (turn % 4 == 2 && CrossBest.Length == width) { slot = 2; factors = CrossBest; errors = CrossBestErrors; }
+                else if (turn % 4 == 3 && RepairBest.Length == width) { slot = 3; factors = RepairBest; errors = RepairErrors; }
+                else if (FeasibleBest.Length == width) { slot = 1; factors = FeasibleBest; errors = FeasibleErrors; }
+                else { slot = 0; factors = Best; errors = Errors; }
+
+                lock (windowGate)
+                {
+                    var cached = cachedEntries[slot];
+                    if (ReferenceEquals(cached.Factors, factors) && cached.Entry != null)
+                        return (factors, errors, cached.Entry);
+                    var entry = LiveDefect.Inspect(LiveDefect.Pack(factors), errors, [], P);
+                    cachedEntries[slot] = (factors, entry);
+                    return (factors, errors, entry);
+                }
+            }
+
+            internal bool SeenRecentWindow(ulong mask)
+            {
+                lock (windowGate)
+                {
+                    for (int i = 0; i < recentMasks.Length; i++)
+                        if (recentMasks[i] == mask) return true;
+                    return false;
+                }
+            }
+
+            internal void RememberWindow(ulong mask)
+            {
+                if (mask == 0) return;
+                lock (windowGate)
+                {
+                    recentMasks[recentCursor] = mask;
+                    recentCursor = (recentCursor + 1) & 15;
+                }
+            }
+
+            internal void RecordWindowScreen(int widthIdx, bool firstExcluded, bool foundViable)
+            {
+                if ((uint)widthIdx >= 4) return;
+                lock (windowGate)
+                {
+                    WidthTested[widthIdx]++;
+                    if (firstExcluded) WidthExcluded[widthIdx]++;
+                    if (foundViable) widthHasViable[widthIdx] = true;
+                    if (WidthTested[widthIdx] >= 256)
+                    {
+                        WidthTested[widthIdx] >>= 1;
+                        WidthExcluded[widthIdx] >>= 1;
+                    }
+                }
+            }
+
+            internal bool HasKnownAllExcludedMaxWidth
+            {
+                get
+                {
+                    lock (windowGate)
+                        return WidthTested[3] >= 4 && !widthHasViable[3] && WidthExcluded[3] == WidthTested[3];
+                }
+            }
+
+            internal void ResetWindowStats()
+            {
+                lock (windowGate)
+                {
+                    Array.Clear(WidthTested);
+                    Array.Clear(WidthExcluded);
+                    Array.Clear(widthHasViable);
+                }
+            }
+
+            internal int SelectExactWidthIndex(int baseWidthIdx, long turn)
+            {
+                int w = Math.Clamp(baseWidthIdx, 0, 3);
+                if (MinRepairBound is >= 1 and <= 47)
+                    w = Math.Max(w, Math.Clamp((MinRepairBound - 9) / 4, 0, 3));
+                // Prioritize widths 20-24 on Split and Skew where narrower windows are excluded.
+                if (Origin is "orbit/Split" or "orbit/Skew" && w < 2)
+                    w = 2 + (int)(turn & 1);
+                lock (windowGate)
+                {
+                    while (w < 3 && WidthTested[w] >= 4 && WidthExcluded[w] * 8 >= WidthTested[w] * 7)
+                    {
+                        if ((turn & 15) == 15) break;
+                        w++;
+                    }
+                }
+                return w;
             }
         }
 
@@ -274,14 +379,74 @@ internal static unsafe partial class RankGpu
             surviving = [.. sets];
         }
 
+        private static bool BinomExceeds(int n, int k, int limit)
+        {
+            if (k < 0 || k > n) return false;
+            k = Math.Min(k, n - k);
+            long c = 1;
+            for (int i = 1; i <= k; i++)
+            {
+                c = c * (n - k + i) / i;
+                if (c > limit) return true;
+            }
+            return false;
+        }
+
+        private static bool TryEnumerateFlatSubsets(List<ulong> flats, int k, int maxSets, out List<ulong> subsets)
+        {
+            foreach (ulong m in flats)
+                if (BinomExceeds(BitOperations.PopCount(m), k, maxSets))
+                {
+                    subsets = [];
+                    return false;
+                }
+            var seen = new HashSet<ulong>();
+            bool overflow = false;
+            void Recurse(ulong pool, ulong cur, int need)
+            {
+                if (overflow) return;
+                if (need == 0)
+                {
+                    if (seen.Add(cur) && seen.Count > maxSets) overflow = true;
+                    return;
+                }
+                while (BitOperations.PopCount(pool) >= need)
+                {
+                    ulong bit = pool & (~pool + 1);
+                    pool ^= bit;
+                    Recurse(pool, cur | bit, need - 1);
+                    if (overflow) return;
+                }
+            }
+            foreach (ulong m in flats)
+            {
+                Recurse(m, 0, k);
+                if (overflow)
+                {
+                    subsets = [];
+                    return false;
+                }
+            }
+            subsets = [.. seen];
+            return true;
+        }
+
         // Universal local lower bound on single-step product replacements over F_p
         // holding untouched products fixed: combines cross-flattening deficit,
-        // paired-span quotient co-loop/girth deficit, residual quotient rank, and
-        // three-orientation matrix-rank flat intersection across all three legs.
+        // paired-span quotient co-loop/girth deficit, residual quotient rank,
+        // three-orientation matrix-rank flat intersection across all three legs,
+        // and exhaustive Koszul/substitution/peeling screening on small surviving families.
         private static int AnalyzeThreeModeReplacement(int[] x, int p, int[] res, int? precomputedCfMin,
-            int[][]? quotOut, int[]? needDropOut, int[]? residualRowTouch, out List<ulong>? survivingFlats)
+            int[][]? quotOut, int[]? needDropOut, int[]? residualRowTouch, out List<ulong>? survivingFlats) =>
+            AnalyzeThreeModeReplacementCore(x, p, res, precomputedCfMin, quotOut, null, needDropOut,
+                residualRowTouch, out survivingFlats, out _, screenMaxSets: 256, cachedEntry: null);
+
+        private static int AnalyzeThreeModeReplacementCore(int[] x, int p, int[] res, int? precomputedCfMin,
+            int[][]? quotOut, int[]? rkQOut, int[]? needDropOut, int[]? residualRowTouch,
+            out List<ulong>? survivingFlats, out List<ulong>? guideFlats, int screenMaxSets, LiveDefect.Entry? cachedEntry)
         {
             survivingFlats = null;
+            guideFlats = null;
             int n = x.Length / Width;
             if (res.All(v => v == 0)) return 0;
             int cfMin = precomputedCfMin ?? CrossFlatteningRanks(x, p, res).Min();
@@ -330,7 +495,6 @@ internal static unsafe partial class RankGpu
                             quot[supp[q] * n + t] = Mod(quot[supp[q] * n + t] - dot, p);
                     }
                 }
-                if (quotOut != null) Array.Copy(quot, quotOut[a], 256 * n);
 
                 int rkM = 0;
                 for (int col = 0; col < n && rkM < 256; col++)
@@ -427,6 +591,12 @@ internal static unsafe partial class RankGpu
                     }
                     qPivCol[rkQ++] = col;
                 }
+                if (quotOut != null)
+                {
+                    if (rkQOut == null) Array.Clear(quotOut[a]);
+                    else rkQOut[a] = rkQ;
+                    Array.Copy(quot, quotOut[a], rkQ * n);
+                }
                 if (needDropOut != null) needDropOut[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
                 int miss = Math.Max(0, 16 - (rkM - rkQ));
                 bound = Math.Max(bound, miss);
@@ -458,11 +628,36 @@ internal static unsafe partial class RankGpu
             if (allFullPaired)
             {
                 Array.Sort(modes, (u, v) => v.BasisCount.CompareTo(u.BasisCount));
+                LiveDefect.Entry? entry = cachedEntry;
+                int? errCount = null;
+                bool canScreen = screenMaxSets > 0 && HasProducts(x);
                 while (bound < n)
                 {
                     TryThreeModeFlats(modes, n, bound, p, maxStates: 4096, out var flats, out bool exact);
                     if (!exact) break;
-                    if (flats.Count > 0) { survivingFlats = flats; break; }
+                    if (flats.Count > 0)
+                    {
+                        guideFlats = flats;
+                        if (canScreen && bound < 26 && TryEnumerateFlatSubsets(flats, bound, screenMaxSets, out var subsets))
+                        {
+                            errCount ??= res.Count(v => v != 0);
+                            entry ??= LiveDefect.Inspect(LiveDefect.Pack(x), errCount, [], p);
+                            var viable = new List<ulong>(subsets.Count);
+                            foreach (ulong sub in subsets)
+                                if (!LiveDefect.Screen(entry, p, sub, out _))
+                                    viable.Add(sub);
+                            if (viable.Count == 0)
+                            {
+                                bound++;
+                                continue;
+                            }
+                            survivingFlats = viable;
+                            guideFlats = viable;
+                            break;
+                        }
+                        survivingFlats = flats;
+                        break;
+                    }
                     bound++;
                 }
             }
@@ -472,17 +667,64 @@ internal static unsafe partial class RankGpu
         internal static int MinReplacementBound(int[] x, int p, int[]? residual = null, int? precomputedCfMin = null) =>
             AnalyzeThreeModeReplacement(x, p, residual ?? FieldResidual(x, p), precomputedCfMin, null, null, null, out _);
 
-        // Select a replacement window S combining 3-orientation matrix-rank flats,
-        // 3-mode paired-span quotient cocircuits (M_a mod T_a), and residual projections.
-        internal static int[] SelectQuotientWindow(int[] x, int[] residual, int p, int desiredWidth, Random rng, out int coverBound)
+        internal sealed record QuotientProfile(
+            ulong ContentHash,
+            int P,
+            int N,
+            int[] Factors,
+            int[] Residual,
+            int[] ErrorCells,
+            int[] Touch,
+            int[] ResidualRowTouch,
+            int[][] QuotRows,
+            int[] RkQ,
+            int[] NeedDrop,
+            int ThreeModeBound,
+            List<ulong>? SurvivingFlats,
+            List<ulong>? GuideFlats);
+
+        private static readonly ConditionalWeakTable<int[], QuotientProfile> ArrayQuotientProfiles = new();
+        private static readonly ConditionalWeakTable<LiveDefect.Entry, QuotientProfile> EntryQuotientProfiles = new();
+
+        private static ulong HashFactors(ReadOnlySpan<int> x, int p)
+        {
+            ulong h = 14695981039346656037UL ^ (ulong)p;
+            for (int i = 0; i < x.Length; i++)
+                h = unchecked((h ^ (ulong)(uint)x[i]) * 1099511628211UL);
+            return h;
+        }
+
+        internal static QuotientProfile GetQuotientProfile(int[]? x, int[]? residual, int p, LiveDefect.Entry? cachedEntry = null)
+        {
+            if (cachedEntry != null)
+            {
+                return EntryQuotientProfiles.GetValue(cachedEntry, entry =>
+                {
+                    int[] xf = Array.ConvertAll(entry.Factors, b => (int)b);
+                    int[] res = FieldResidual(xf, p);
+                    return BuildQuotientProfile(xf, res, p, HashFactors(xf, p), entry);
+                });
+            }
+            ArgumentNullException.ThrowIfNull(x);
+            ulong hash = HashFactors(x, p);
+            if (ArrayQuotientProfiles.TryGetValue(x, out var existing) && existing.ContentHash == hash && existing.P == p)
+                return existing;
+            int[] r = residual ?? FieldResidual(x, p);
+            var built = BuildQuotientProfile(x.ToArray(), r, p, hash, null);
+            ArrayQuotientProfiles.AddOrUpdate(x, built);
+            return built;
+        }
+
+        private static QuotientProfile BuildQuotientProfile(int[] x, int[] residual, int p, ulong hash, LiveDefect.Entry? cachedEntry)
         {
             int n = x.Length / Width;
-            int width = Math.Clamp(desiredWidth, 1, n);
             int[] touch = new int[n];
             int[] residualRowTouch = new int[n];
+            var errCells = new List<int>(64);
             for (int u = 0; u < 4096; u++)
             {
                 if (residual[u] == 0) continue;
+                errCells.Add(u);
                 int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
                 for (int t = 0; t < n; t++)
                 {
@@ -492,59 +734,119 @@ internal static unsafe partial class RankGpu
                     if (m >= 2) touch[t] += m == 3 ? 3 : 1;
                 }
             }
-
-            int[][] quotBase = [new int[256 * n], new int[256 * n], new int[256 * n]];
+            int[][] quotRows = [new int[256 * n], new int[256 * n], new int[256 * n]];
+            int[] rkQ = new int[3];
             int[] needDrop = new int[3];
-            int threeModeBound = AnalyzeThreeModeReplacement(x, p, residual, null, quotBase, needDrop, residualRowTouch, out var survivingFlats);
+            int threeModeBound = AnalyzeThreeModeReplacementCore(x, p, residual, null, quotRows, rkQ, needDrop,
+                residualRowTouch, out var survivingFlats, out var guideFlats, screenMaxSets: 256, cachedEntry: cachedEntry);
+            for (int a = 0; a < 3; a++)
+                if (rkQ[a] * n < quotRows[a].Length)
+                    Array.Resize(ref quotRows[a], rkQ[a] * n);
+            return new(hash, p, n, x, residual, [.. errCells], touch, residualRowTouch, quotRows, rkQ, needDrop, threeModeBound, survivingFlats, guideFlats);
+        }
+
+        // Select a replacement window S combining 3-orientation matrix-rank flats,
+        // 3-mode paired-span quotient cocircuits (M_a mod T_a), and residual projections.
+        internal static int[] SelectQuotientWindow(int[] x, int[] residual, int p, int desiredWidth, Random rng, out int coverBound) =>
+            SelectQuotientWindowCore(GetQuotientProfile(x, residual, p, null), p, desiredWidth, rng, out coverBound, diversify: false);
+
+        internal static int[] SelectQuotientWindowCore(QuotientProfile prof, int p, int desiredWidth, Random rng,
+            out int coverBound, bool diversify)
+        {
+            int n = prof.N;
+            int width = Math.Clamp(desiredWidth, 1, n);
+            int[] touch = prof.Touch;
+            int[] residualRowTouch = prof.ResidualRowTouch;
+            int[] x = prof.Factors;
+            int[] errCells = prof.ErrorCells;
+
+            Span<int> focusTouch = stackalloc int[n];
+            focusTouch.Clear();
+            if (errCells.Length > 0)
+            {
+                int picks = Math.Min(2, errCells.Length);
+                for (int q = 0; q < picks; q++)
+                {
+                    int u = errCells[rng.Next(errCells.Length)];
+                    int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
+                    for (int t = 0; t < n; t++)
+                    {
+                        int m = (x[Width * t + u0] != 0 ? 1 : 0) +
+                            (x[Width * t + 16 + u1] != 0 ? 1 : 0) +
+                            (x[Width * t + 32 + u2] != 0 ? 1 : 0);
+                        if (m >= 2) focusTouch[t] += m == 3 ? 6 : 2;
+                    }
+                }
+            }
+
+            int maxPermBase = 4;
+            for (int t = 0; t < n; t++)
+                maxPermBase = Math.Max(maxPermBase, 2 * residualRowTouch[t] + touch[t]);
 
             ulong bestCover = 0;
             int bestCoverSize = n + 1;
-            int[] work = new int[256 * n];
+            int minCoverSeen = n + 1;
+            int maxRkQ = Math.Max(1, Math.Max(prof.RkQ[0], Math.Max(prof.RkQ[1], prof.RkQ[2])));
+            int[] work = new int[maxRkQ * n];
             int[] perm = new int[n];
-            ulong[] cocircuits = new ulong[n];
-            bool[] usedRow = new bool[n];
+            Span<int> permKeys = stackalloc int[n];
+            ulong[] cocircuits = new ulong[maxRkQ];
+            bool[] usedRow = new bool[maxRkQ];
             int[] modeOrder = [0, 1, 2];
-            Array.Sort(modeOrder, (u, v) => needDrop[v].CompareTo(needDrop[u]));
+            Array.Sort(modeOrder, (u, v) => prof.NeedDrop[v].CompareTo(prof.NeedDrop[u]));
+            if (prof.NeedDrop[modeOrder[0]] == prof.NeedDrop[modeOrder[1]] && rng.Next(2) == 0)
+                (modeOrder[0], modeOrder[1]) = (modeOrder[1], modeOrder[0]);
 
-            for (int trial = 0; trial < 4; trial++)
+            for (int trial = 0; trial < 2; trial++)
             {
                 for (int t = 0; t < n; t++) perm[t] = t;
-                if (trial == 0)
+                if (trial == 1 && diversify)
                 {
-                    Array.Sort(perm, (u, v) => (2 * residualRowTouch[u] + touch[u]).CompareTo(2 * residualRowTouch[v] + touch[v]));
+                    rng.Shuffle(perm);
                 }
                 else
                 {
-                    rng.Shuffle(perm);
-                    if (trial == 1)
-                        Array.Sort(perm, (u, v) => ((residualRowTouch[u] > 0 ? 1 : 0) * 4 + (u & 1)).CompareTo((residualRowTouch[v] > 0 ? 1 : 0) * 4 + (v & 1)));
+                    int permJitter = trial == 0
+                        ? Math.Max(8, maxPermBase / 3 + 1)
+                        : Math.Max(18, (maxPermBase * 2) / 3 + 6);
+                    for (int t = 0; t < n; t++)
+                        permKeys[t] = 2 * residualRowTouch[t] + touch[t] + focusTouch[t] + rng.Next(permJitter);
+                    for (int i = 1; i < n; i++)
+                    {
+                        int pt = perm[i], kt = permKeys[pt], j = i - 1;
+                        while (j >= 0 && permKeys[perm[j]] > kt) { perm[j + 1] = perm[j]; j--; }
+                        perm[j + 1] = pt;
+                    }
                 }
 
                 ulong cover = 0;
                 foreach (int a in modeOrder)
                 {
-                    int drop = needDrop[a];
-                    if (drop == 0) continue;
-                    var qm = quotBase[a];
-                    for (int h = 0; h < 256; h++)
+                    int drop = prof.NeedDrop[a];
+                    int rowsA = prof.RkQ[a];
+                    if (drop == 0 || rowsA == 0) continue;
+                    var qm = prof.QuotRows[a];
+                    for (int h = 0; h < rowsA; h++)
                         for (int col = 0; col < n; col++)
                             work[h * n + col] = qm[h * n + perm[col]];
 
                     int rk = 0;
-                    for (int col = 0; col < n && rk < 256; col++)
+                    for (int col = 0; col < n && rk < rowsA; col++)
                     {
                         int piv = rk;
-                        while (piv < 256 && work[piv * n + col] == 0) piv++;
-                        if (piv == 256) continue;
+                        while (piv < rowsA && work[piv * n + col] == 0) piv++;
+                        if (piv == rowsA) continue;
                         if (piv != rk)
                             for (int j = col; j < n; j++) (work[rk * n + j], work[piv * n + j]) = (work[piv * n + j], work[rk * n + j]);
                         int inv = Reciprocal(work[rk * n + col], p);
-                        for (int j = col; j < n; j++) work[rk * n + j] = work[rk * n + j] * inv % p;
-                        for (int i = 0; i < 256; i++)
+                        work[rk * n + col] = 1;
+                        for (int j = col + 1; j < n; j++) work[rk * n + j] = work[rk * n + j] * inv % p;
+                        for (int i = 0; i < rowsA; i++)
                         {
                             if (i == rk || work[i * n + col] == 0) continue;
                             int f = work[i * n + col];
-                            for (int j = col; j < n; j++) work[i * n + j] = Mod(work[i * n + j] - f * work[rk * n + j], p);
+                            work[i * n + col] = 0;
+                            for (int j = col + 1; j < n; j++) work[i * n + j] = Mod(work[i * n + j] - f * work[rk * n + j], p);
                         }
                         rk++;
                     }
@@ -558,6 +860,7 @@ internal static unsafe partial class RankGpu
                         cocircuits[r] = mask;
                     }
 
+                    int rowJitter = Math.Max(16, maxPermBase / 2 + 1);
                     for (int step = 0; step < drop && step < rk; step++)
                     {
                         int bestRow = -1, bestAdd = int.MaxValue, bestWeight = int.MinValue;
@@ -565,11 +868,11 @@ internal static unsafe partial class RankGpu
                         {
                             if (usedRow[r]) continue;
                             int add = BitOperations.PopCount(cocircuits[r] & ~cover);
-                            int w = 0;
+                            int w = rng.Next(rowJitter);
                             for (ulong bits = cocircuits[r]; bits != 0; bits &= bits - 1)
                             {
                                 int t = BitOperations.TrailingZeroCount(bits);
-                                w += 4 * residualRowTouch[t] + touch[t];
+                                w += 4 * residualRowTouch[t] + touch[t] + focusTouch[t];
                             }
                             if (add < bestAdd || (add == bestAdd && w > bestWeight))
                             {
@@ -585,22 +888,43 @@ internal static unsafe partial class RankGpu
                 }
 
                 int sz = BitOperations.PopCount(cover);
-                if (sz < bestCoverSize)
+                if (sz < minCoverSeen) minCoverSeen = sz;
+                if (sz < bestCoverSize || (sz <= bestCoverSize + 1 && rng.Next(2) == 0))
                 {
                     bestCoverSize = sz;
                     bestCover = cover;
                 }
             }
 
-            coverBound = Math.Max(bestCoverSize <= n ? bestCoverSize : 0, threeModeBound);
-            ulong flatMask = survivingFlats is { Count: > 0 } ? survivingFlats[rng.Next(survivingFlats.Count)] : 0UL;
-            int[] candidates = Enumerable.Range(0, n)
-                .OrderByDescending(t => ((flatMask & (1UL << t)) != 0 ? 2_000_000 : 0) +
-                    ((bestCover & (1UL << t)) != 0 ? 1_000_000 : 0) +
-                    64 * residualRowTouch[t] + 4 * touch[t] + rng.Next(4))
-                .Take(width)
-                .ToArray();
-            return candidates;
+            coverBound = Math.Max(minCoverSeen <= n ? minCoverSeen : 0, prof.ThreeModeBound);
+            var flatSource = prof.SurvivingFlats is { Count: > 0 } ? prof.SurvivingFlats : prof.GuideFlats;
+            ulong flatMask = flatSource is { Count: > 0 } ? flatSource[rng.Next(flatSource.Count)] : 0UL;
+            Span<int> hScores = stackalloc int[n];
+            int maxH = 32;
+            for (int t = 0; t < n; t++)
+            {
+                int hs = 48 * residualRowTouch[t] + 4 * touch[t] + 12 * focusTouch[t];
+                hScores[t] = hs;
+                if (hs > maxH) maxH = hs;
+            }
+            int jitterSpan = diversify ? Math.Max(220, maxH + 64) : Math.Max(112, (maxH * 3) / 4 + 24);
+            int coverBonus = diversify ? maxH / 2 + 128 : 1_000_000;
+            int[] candidates = new int[n];
+            Span<int> totalKeys = stackalloc int[n];
+            for (int t = 0; t < n; t++)
+            {
+                candidates[t] = t;
+                totalKeys[t] = ((flatMask & (1UL << t)) != 0 ? 2_000_000 : 0) +
+                    ((bestCover & (1UL << t)) != 0 ? coverBonus : 0) +
+                    hScores[t] + rng.Next(jitterSpan);
+            }
+            for (int i = 1; i < n; i++)
+            {
+                int ct = candidates[i], kt = totalKeys[ct], j = i - 1;
+                while (j >= 0 && totalKeys[candidates[j]] < kt) { candidates[j + 1] = candidates[j]; j--; }
+                candidates[j + 1] = ct;
+            }
+            return candidates[..width];
         }
 
         // Freeze all baseline measurements atomically once initialized consistently.
@@ -660,6 +984,8 @@ internal static unsafe partial class RankGpu
                     reward = Math.Max(reward, Math.Log((lane.FeasibleErrors + 1.0) / (errors + 1)));
                 if (lane.FeasibleBest.Length > 0 && lane.FeasibleTargetHoles < 64 && targetHoles < lane.FeasibleTargetHoles)
                     reward += 0.5 * (lane.FeasibleTargetHoles - targetHoles);
+                if (!lane.FeasibleBest.AsSpan().SequenceEqual(y))
+                    lane.ResetWindowStats();
                 lane.FeasibleBest = y;
                 lane.FeasibleCrossRanks = cfRanks;
                 lane.FeasibleErrors = errors;

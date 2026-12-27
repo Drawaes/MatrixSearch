@@ -115,8 +115,9 @@ internal static unsafe partial class RankGpu
                                 quotient[id] = (goal[id] + scale * goal[Index47(b, k, h)]) % p;
                             }
                         }
+                        int subTrials = limit >= 22 ? 1 : 3;
                         if (RankLineCover.Koszul(quotient, p, limit - 1, 3) ||
-                            RankLineCover.KoszulFive(quotient, p, limit - 1, 3)) return true;
+                            RankLineCover.KoszulFive(quotient, p, limit - 1, subTrials)) return true;
                     }
                     break;
                 }

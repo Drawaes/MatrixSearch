@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -8,10 +9,113 @@ internal static unsafe partial class RankGpu
         Func<int[], bool>? Accept, int MaxDistinct = 24);
 
     internal static JointPrepared PrepareJoint(int[] x, int p, int[] starts, int[] axes, int[][]? images,
-        int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null, int maxDistinct = 24)
+        int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null, int maxDistinct = 24,
+        int[]? knownSparseSupport = null)
     {
         int n = 16 * starts.Length;
-        int[] offsets = new int[n + 1], sum = new int[4096], touched = new int[4096];
+        int[] offsets = new int[n + 1];
+        byte[] rhs;
+        if (knownSparseSupport != null)
+        {
+            rhs = new byte[4096];
+            foreach (int h in knownSparseSupport) rhs[h >> 8] = (byte)(h & 255);
+        }
+        else
+        {
+            rhs = Array.ConvertAll(FieldResidual(x, p), v => (byte)v);
+        }
+        if (images == null && blocks == null)
+        {
+            Span<int> invTable = stackalloc int[Math.Max(16, p)];
+            for (int v = 1; v < p; v++) invTable[v] = Reciprocal(v, p);
+            int m = starts.Length;
+            Span<int> pairCounts = stackalloc int[m];
+            int totalPairs = 0;
+            for (int k = 0; k < m; k++)
+            {
+                int start = starts[k], mode = axes[k];
+                int b = start + 16 * ((mode + 1) % 3), c = start + 16 * ((mode + 2) % 3);
+                int nzB = 0, nzC = 0;
+                for (int u = 0; u < 16; u++)
+                {
+                    if (Mod(x[b + u], p) != 0) nzB++;
+                    if (Mod(x[c + u], p) != 0) nzC++;
+                }
+                pairCounts[k] = nzB * nzC;
+                totalPairs += nzB * nzC;
+            }
+            int[] terms = new int[totalPairs * 16];
+            Span<int> pairH = stackalloc int[256];
+            Span<int> pairVal = stackalloc int[256];
+            int cur = 0;
+            for (int k = 0; k < m; k++)
+            {
+                int start = starts[k], mode = axes[k];
+                int b = start + 16 * ((mode + 1) % 3), c = start + 16 * ((mode + 2) % 3);
+                int pc = 0;
+                if (mode == 1)
+                {
+                    // For mode 1, Index47(1, i, 16*v + w) = (w << 8) | (i << 4) | v is strictly increasing in (w, v).
+                    for (int w = 0; w < 16; w++)
+                    {
+                        int cw = Mod(x[c + w], p);
+                        if (cw == 0) continue;
+                        for (int v = 0; v < 16; v++)
+                        {
+                            int bv = Mod(x[b + v], p);
+                            if (bv == 0) continue;
+                            int prod = bv * cw % p;
+                            pairH[pc] = (w << 8) | v;
+                            pairVal[pc] = (prod << 4) | invTable[prod];
+                            pc++;
+                        }
+                    }
+                    for (int i = 0; i < 16; i++)
+                    {
+                        int iMid = i << 4;
+                        for (int q = 0; q < pc; q++)
+                            terms[cur++] = ((pairH[q] | iMid) << 8) | pairVal[q];
+                        offsets[16 * k + i + 1] = cur;
+                    }
+                }
+                else
+                {
+                    // For modes 0 and 2, Index47(mode, i, h) is strictly increasing in h = 16*v + w.
+                    for (int v = 0; v < 16; v++)
+                    {
+                        int bv = Mod(x[b + v], p);
+                        if (bv == 0) continue;
+                        for (int w = 0; w < 16; w++)
+                        {
+                            int cw = Mod(x[c + w], p);
+                            if (cw == 0) continue;
+                            int prod = bv * cw % p;
+                            pairH[pc] = (v << 4) | w;
+                            pairVal[pc] = (prod << 4) | invTable[prod];
+                            pc++;
+                        }
+                    }
+                    for (int i = 0; i < 16; i++)
+                    {
+                        if (mode == 0)
+                        {
+                            int iHigh = i << 8;
+                            for (int q = 0; q < pc; q++)
+                                terms[cur++] = ((iHigh | pairH[q]) << 8) | pairVal[q];
+                        }
+                        else
+                        {
+                            for (int q = 0; q < pc; q++)
+                                terms[cur++] = (((pairH[q] << 4) | i) << 8) | pairVal[q];
+                        }
+                        offsets[16 * k + i + 1] = cur;
+                    }
+                }
+            }
+            return new(x, p, starts, axes, null, null, n, trials, (uint)seed, offsets, terms, rhs, accept, maxDistinct);
+        }
+
+        int[] sum = new int[4096], touched = new int[4096];
         var nz = new List<int>();
         for (int j = 0; j < n; j++)
         {
@@ -43,7 +147,6 @@ internal static unsafe partial class RankGpu
             }
             offsets[j + 1] = nz.Count;
         }
-        byte[] rhs = Array.ConvertAll(FieldResidual(x, p), v => (byte)v);
         return new(x, p, starts, axes, images, blocks, n, trials, (uint)seed, offsets, [.. nz], rhs, accept, maxDistinct);
     }
 
@@ -205,6 +308,11 @@ internal static unsafe partial class RankGpu
         public long JointTried { get; set; }
         public long JointEscapes { get; set; }
         public long JointScreened { get; set; }
+        public long JointExactWindows { get; set; }
+        public long JointExactViable { get; set; }
+        public long JointExactExchanged { get; set; }
+        public long JointExactFallback { get; set; }
+        public long JointExploratoryWindows { get; set; }
         public long JointSolves { get; set; }
         public long JointGains { get; set; }
         public long JointStructGains { get; set; }
@@ -249,22 +357,77 @@ internal static unsafe partial class RankGpu
             IReadOnlyList<LiveState.PrimeLane>? feasibleLanes = null) =>
             JointRepairBatch(rank, seed, 1, trials, feasibleLanes);
 
-        internal (int[]? Hit, double Ms, int P) JointRepairBatch(int rank, int seed, int batchSize = 4, int trials = 2048,
-            IReadOnlyList<LiveState.PrimeLane>? feasibleLanes = null)
+        private readonly record struct PlannedJointJob(
+            int SourceKind, // 0 = Target, 1 = PrimeLane, 2 = Pool
+            int Target,
+            int P,
+            int ParentRank,
+            int WidthIdx,
+            bool Perturb,
+            bool UseQuotient,
+            bool Exploratory,
+            long CutTurn,
+            Entry Parent,
+            LiveState.PrimeLane? PrimeLane,
+            int Seed);
+
+        private sealed class PreparedJointBatch
+        {
+            internal required int Rank;
+            internal required int RequestedCount;
+            internal required PlannedJointJob[] Jobs;
+            internal required (int JobIdx, int P, int ParentRank, Entry Parent, LiveState.PrimeLane? PrimeLane,
+                int[] X, int[] Starts, int[] Axes, Func<int[], bool>? Accept, Random Rng, int Best, int[]? Winner,
+                int[]? StructWinner, int StructErrors)[] ActiveStates;
+            internal required bool[] Alive;
+            internal required bool[] Escaped;
+            internal required bool[] Screened;
+            internal required bool[] ExactMode;
+            internal required bool[] ExactViable;
+            internal required bool[] ExactExchanged;
+            internal required bool[] ExactFallback;
+            internal required bool[] ExploratoryMode;
+            internal required int[] LiveMap;
+            internal required JointPrepared[] Pass0Preps;
+        }
+
+        private readonly Task<PreparedJointBatch>?[] stagedJoint = new Task<PreparedJointBatch>?[2];
+
+        internal bool JointPreparing(int slot) =>
+            (uint)slot < 2 && stagedJoint[slot] is { IsCompleted: false };
+
+        internal void DrainStagedJoint()
+        {
+            for (int s = 0; s < 2; s++)
+            {
+                if (stagedJoint[s] is { } task)
+                {
+                    stagedJoint[s] = null;
+                    task.GetAwaiter().GetResult();
+                }
+            }
+        }
+
+        private (int RequestedCount, PlannedJointJob[] Jobs) PlanJointJobsReadOnly(
+            int rank, int seed, int batchSize, IReadOnlyList<LiveState.PrimeLane>? feasibleLanes, int slotBias = 0)
         {
             int count = Math.Clamp(batchSize, 1, 8);
             var pickedLanes = count > 1 && feasibleLanes != null ? new HashSet<LiveState.PrimeLane>(count) : null;
             var pickedTargets = count > 1 ? new HashSet<int>(count) : null;
-            var jobs = new List<(int Target, int P, int ParentRank, int WidthIdx, bool Perturb, bool UseQuotient, long CutTurn,
-                Entry Parent, LiveState.PrimeLane? PrimeLane, int Seed)>(count);
+            var jobs = new List<PlannedJointJob>(count);
+
+            long simTried = JointTried + slotBias * 4;
+            long sim47 = Joint47;
+            long simPrime = JointPrimeSelected + slotBias;
+            long simPoolTurn = JointPoolTurn + slotBias;
 
             for (int s = 0; s < count; s++)
             {
                 int itemSeed = s == 0 ? seed : unchecked(seed + s * 1000000007) & int.MaxValue;
                 var rng = new Random(itemSeed);
-                int target = -1, p = 7, parentRank = rank, widthIdx;
-                bool perturb, useQuotient;
-                long slotTurn = JointTried++, cutTurn;
+                int sourceKind, target = -1, p = 7, parentRank = rank, widthIdx;
+                bool perturb, useQuotient, exploratory = false;
+                long slotTurn = simTried++, cutTurn;
                 long srcMod = slotTurn & 3;
                 Entry parent;
                 LiveState.PrimeLane? primeLane = null;
@@ -272,7 +435,8 @@ internal static unsafe partial class RankGpu
                 // PrimeLanes 75%, Pool 25% below R47) from window-width and perturbation counters.
                 if (rank == 47 && Targets.Length > 0 && (srcMod & 1) == 0)
                 {
-                    long visit = Joint47++;
+                    sourceKind = 0;
+                    long visit = sim47++;
                     target = (int)(visit % Targets.Length);
                     if (pickedTargets != null && !pickedTargets.Add(target))
                         target = Enumerable.Range(0, Targets.Length).FirstOrDefault(t => pickedTargets.Add(t), target);
@@ -284,7 +448,6 @@ internal static unsafe partial class RankGpu
                     perturb = ((lv >> 2) & 1) == 1;
                     useQuotient = ((lv + target) & 1) == 0;
                     cutTurn = lv + target;
-                    Targets[target] = lane with { Visits = lv + 1 };
                 }
                 else if (feasibleLanes != null && (rank == 47 ? srcMod == 1 : srcMod != 3))
                 {
@@ -295,17 +458,19 @@ internal static unsafe partial class RankGpu
                         .MinBy(l => (l.JointVisits / l.FrontierWeight, l.IsPriorityFrontier ? 0 : 1, l.P == 13 ? 1 : 0, l.FeasibleErrors + l.FeasibleCrossFloor));
                     if (primeLane != null)
                     {
+                        sourceKind = 1;
                         pickedLanes?.Add(primeLane);
-                        JointPrimeSelected++;
-                        long jv = primeLane.JointVisits++;
+                        long primeTurn = simPrime++;
+                        long jv = primeLane.JointVisits;
                         parentRank = primeLane.Rank;
                         p = primeLane.P;
-                        var (parentFactors, parentErrors) = primeLane.SelectFeasibleParent(jv);
-                        parent = Inspect(Pack(parentFactors), parentErrors, [], p);
-                        // Latin-square schedule so every (champion, width) in 4x4 occurs once per 16 visits.
+                        (_, _, parent) = primeLane.SelectFeasibleParentEntry(jv);
+                        // 4x4x4 orthogonal schedule across champion slot (jv & 3), base width (((jv >> 2) + jv) & 3),
+                        // and exact-closure (3/4) vs exploratory (1/4) window mode.
                         widthIdx = (int)(((jv >> 2) + jv) & 3);
                         perturb = (((jv >> 4) + jv) & 1) == 1;
                         useQuotient = true;
+                        exploratory = ((primeTurn + (jv >> 2) + (jv >> 4)) & 3) == 3;
                         cutTurn = jv;
                     }
                     else
@@ -315,8 +480,8 @@ internal static unsafe partial class RankGpu
                         var parents = all.Where(e => e.Errors <= 64).ToArray();
                         if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
                         if (parents.Length == 0) continue;
-                        JointPoolSelected++;
-                        long pt = JointPoolTurn++;
+                        sourceKind = 2;
+                        long pt = simPoolTurn++;
                         parent = parents[rng.Next(parents.Length)];
                         widthIdx = (int)(pt & 3);
                         perturb = ((pt >> 2) & 1) == 1;
@@ -331,25 +496,84 @@ internal static unsafe partial class RankGpu
                     var parents = all.Where(e => e.Errors <= 64).ToArray();
                     if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
                     if (parents.Length == 0) continue;
-                    JointPoolSelected++;
-                    long pt = JointPoolTurn++;
+                    sourceKind = 2;
+                    long pt = simPoolTurn++;
                     parent = parents[rng.Next(parents.Length)];
                     widthIdx = (int)(pt & 3);
                     perturb = ((pt >> 2) & 1) == 1;
                     useQuotient = ((pt >> 3) & 1) == 0;
                     cutTurn = pt;
                 }
-                jobs.Add((target, p, parentRank, widthIdx, perturb, useQuotient, cutTurn, parent, primeLane, itemSeed));
+                jobs.Add(new(sourceKind, target, p, parentRank, widthIdx, perturb, useQuotient, exploratory, cutTurn, parent, primeLane, itemSeed));
             }
-            if (jobs.Count == 0) return (null, 0, 7);
+            return (count, [.. jobs]);
+        }
 
-            int m = jobs.Count;
+        private static PreparedJointBatch BuildPreparedJointBatch(int rank, int requestedCount, PlannedJointJob[] jobs, int trials)
+        {
+            int m = jobs.Length;
             var activeStates = new (int JobIdx, int P, int ParentRank, Entry Parent, LiveState.PrimeLane? PrimeLane,
                 int[] X, int[] Starts, int[] Axes, Func<int[], bool>? Accept, Random Rng, int Best, int[]? Winner,
                 int[]? StructWinner, int StructErrors)[m];
             bool[] alive = new bool[m];
             bool[] escaped = new bool[m];
             bool[] screened = new bool[m];
+            bool[] exactMode = new bool[m];
+            bool[] exactViable = new bool[m];
+            bool[] exactExchanged = new bool[m];
+            bool[] exactFallback = new bool[m];
+            bool[] exploratoryMode = new bool[m];
+
+            static ulong ToMask(ReadOnlySpan<int> ids)
+            {
+                ulong bits = 0;
+                for (int i = 0; i < ids.Length; i++) bits |= 1UL << ids[i];
+                return bits;
+            }
+
+            static int[] FromMask(ulong mask)
+            {
+                int[] ids = new int[BitOperations.PopCount(mask)];
+                int pos = 0;
+                for (ulong b = mask; b != 0; b &= b - 1)
+                    ids[pos++] = BitOperations.TrailingZeroCount(b);
+                return ids;
+            }
+
+            static bool TryExchangeViable(Entry parent, int p, int n, ulong baseMask, LiveState.QuotientProfile prof,
+                LiveState.PrimeLane lane, Random rng, int maxSwaps, out ulong viableMask)
+            {
+                viableMask = 0;
+                ulong full = n == 64 ? ulong.MaxValue : (1UL << n) - 1;
+                ulong outside = full & ~baseMask;
+                if (baseMask == 0 || outside == 0 || maxSwaps <= 0) return false;
+                Span<int> inBits = stackalloc int[BitOperations.PopCount(baseMask)];
+                Span<int> outBits = stackalloc int[BitOperations.PopCount(outside)];
+                int inCount = 0, outCount = 0;
+                for (ulong b = baseMask; b != 0; b &= b - 1) inBits[inCount++] = BitOperations.TrailingZeroCount(b);
+                for (ulong b = outside; b != 0; b &= b - 1) outBits[outCount++] = BitOperations.TrailingZeroCount(b);
+                for (int i = 1; i < outCount; i++)
+                {
+                    int ot = outBits[i], ok = 8 * prof.ResidualRowTouch[ot] + prof.Touch[ot], j = i - 1;
+                    while (j >= 0 && 8 * prof.ResidualRowTouch[outBits[j]] + prof.Touch[outBits[j]] < ok)
+                    { outBits[j + 1] = outBits[j]; j--; }
+                    outBits[j + 1] = ot;
+                }
+                int addPool = Math.Min(outCount, Math.Max(6, outCount / 2));
+                for (int s = 0; s < maxSwaps; s++)
+                {
+                    int drop = inBits[rng.Next(inCount)];
+                    int add = outBits[rng.Next(addPool)];
+                    ulong cand = (baseMask & ~(1UL << drop)) | (1UL << add);
+                    if (lane.SeenRecentWindow(cand)) continue;
+                    if (!Screen(parent, p, cand, out _))
+                    {
+                        viableMask = cand;
+                        return true;
+                    }
+                }
+                return false;
+            }
 
             void PrepareJob(int k)
             {
@@ -359,15 +583,148 @@ internal static unsafe partial class RankGpu
                 var parent = job.Parent;
                 var primeLane = job.PrimeLane;
                 int desiredWidth = 12 + 4 * job.WidthIdx;
-                int[] x = Array.ConvertAll(parent.Factors, v => (int)v);
                 int cell = parent.Support[rng.Next(parent.Errors)] >> 8;
                 int[] ids;
-                if (primeLane != null || job.UseQuotient)
+                ulong mask;
+                if (primeLane != null)
                 {
-                    int[] res = FieldResidual(x, p);
-                    ids = LiveState.SelectQuotientWindow(x, res, p, desiredWidth, rng, out int coverBound);
-                    if (primeLane != null && coverBound > ids.Length && coverBound <= Math.Min(24, parentRank))
-                        ids = LiveState.SelectQuotientWindow(x, res, p, Math.Min(24, coverBound), rng, out _);
+                    var prof = LiveState.GetQuotientProfile(null, null, p, parent);
+                    if (job.Exploratory)
+                    {
+                        exploratoryMode[k] = true;
+                        ids = LiveState.SelectQuotientWindowCore(prof, p, desiredWidth, rng, out int coverBound, diversify: false);
+                        if (job.WidthIdx >= 2 && coverBound > ids.Length && coverBound <= Math.Min(24, parentRank))
+                            ids = LiveState.SelectQuotientWindowCore(prof, p, Math.Min(24, coverBound), rng, out _, diversify: false);
+                        mask = ToMask(ids);
+                        for (int retry = 0; retry < 3 && primeLane.SeenRecentWindow(mask); retry++)
+                        {
+                            ids = LiveState.SelectQuotientWindowCore(prof, p, ids.Length, rng, out _, diversify: true);
+                            mask = ToMask(ids);
+                        }
+                        primeLane.RememberWindow(mask);
+                    }
+                    else
+                    {
+                        exactMode[k] = true;
+                        int wIdx = primeLane.SelectExactWidthIndex(job.WidthIdx, job.CutTurn);
+                        int wSize = Math.Min(parentRank, 12 + 4 * wIdx);
+                        ids = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out int coverBound, diversify: false);
+                        if (coverBound > ids.Length && coverBound <= Math.Min(24, parentRank))
+                        {
+                            wIdx = Math.Max(wIdx, Math.Clamp((coverBound - 9) / 4, 0, 3));
+                            wSize = Math.Min(parentRank, Math.Max(12 + 4 * wIdx, coverBound));
+                            ids = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: false);
+                        }
+                        mask = ToMask(ids);
+                        bool firstExcluded = Screen(parent, p, mask, out _);
+                        bool foundViable = !firstExcluded && !primeLane.SeenRecentWindow(mask);
+                        if (!foundViable)
+                        {
+                            bool throttleMax = wIdx == 3 && primeLane.HasKnownAllExcludedMaxWidth && (job.CutTurn & 7) != 0;
+                            int maxRedraws = throttleMax ? 0 : (wIdx < 3 ? 1 : 2);
+                            int maxSwaps = throttleMax ? 0 : (wIdx < 3 ? 2 : 4);
+                            ulong fallbackMask = !primeLane.SeenRecentWindow(mask) ? mask : 0;
+                            for (int r = 0; r < maxRedraws && !foundViable; r++)
+                            {
+                                var altIds = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: true);
+                                ulong altMask = ToMask(altIds);
+                                if (primeLane.SeenRecentWindow(altMask)) continue;
+                                if (fallbackMask == 0) fallbackMask = altMask;
+                                if (!Screen(parent, p, altMask, out _))
+                                {
+                                    ids = altIds;
+                                    mask = altMask;
+                                    foundViable = true;
+                                }
+                            }
+                            if (!foundViable && TryExchangeViable(parent, p, parentRank, fallbackMask != 0 ? fallbackMask : mask, prof, primeLane, rng, maxSwaps, out ulong swapped))
+                            {
+                                mask = swapped;
+                                ids = FromMask(mask);
+                                foundViable = true;
+                                exactExchanged[k] = true;
+                            }
+                            primeLane.RecordWindowScreen(wIdx, firstExcluded, foundViable);
+
+                            if (!foundViable && wIdx < 3)
+                            {
+                                wIdx = 3;
+                                wSize = Math.Min(parentRank, 24);
+                                var escIds = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: false);
+                                ulong escMask = ToMask(escIds);
+                                bool escFirstExcl = Screen(parent, p, escMask, out _);
+                                if (!escFirstExcl && !primeLane.SeenRecentWindow(escMask))
+                                {
+                                    ids = escIds;
+                                    mask = escMask;
+                                    foundViable = true;
+                                }
+                                else
+                                {
+                                    bool throttle24 = primeLane.HasKnownAllExcludedMaxWidth && (job.CutTurn & 7) != 0;
+                                    int r24 = throttle24 ? 0 : 2;
+                                    int s24 = throttle24 ? 0 : 4;
+                                    ulong fb24 = !primeLane.SeenRecentWindow(escMask) ? escMask : 0;
+                                    for (int r = 0; r < r24 && !foundViable; r++)
+                                    {
+                                        var alt24 = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: true);
+                                        ulong m24 = ToMask(alt24);
+                                        if (primeLane.SeenRecentWindow(m24)) continue;
+                                        if (fb24 == 0) fb24 = m24;
+                                        if (!Screen(parent, p, m24, out _))
+                                        {
+                                            ids = alt24;
+                                            mask = m24;
+                                            foundViable = true;
+                                        }
+                                    }
+                                    if (!foundViable && TryExchangeViable(parent, p, parentRank, fb24 != 0 ? fb24 : escMask, prof, primeLane, rng, s24, out ulong sw24))
+                                    {
+                                        mask = sw24;
+                                        ids = FromMask(mask);
+                                        foundViable = true;
+                                        exactExchanged[k] = true;
+                                    }
+                                    if (!foundViable)
+                                    {
+                                        if (fb24 == 0)
+                                        {
+                                            var div24 = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: true);
+                                            fb24 = ToMask(div24);
+                                        }
+                                        mask = fb24;
+                                        ids = FromMask(mask);
+                                    }
+                                }
+                                primeLane.RecordWindowScreen(3, escFirstExcl, foundViable);
+                            }
+                            else if (!foundViable)
+                            {
+                                if (fallbackMask == 0)
+                                {
+                                    var divIds = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: true);
+                                    fallbackMask = ToMask(divIds);
+                                }
+                                mask = fallbackMask;
+                                ids = FromMask(mask);
+                            }
+                        }
+                        else
+                        {
+                            primeLane.RecordWindowScreen(wIdx, firstExcluded, foundViable: true);
+                        }
+                        if (foundViable) exactViable[k] = true;
+                        else exactFallback[k] = true;
+                        primeLane.RememberWindow(mask);
+                    }
+                }
+                else if (job.UseQuotient)
+                {
+                    var prof = LiveState.GetQuotientProfile(null, null, p, parent);
+                    ids = LiveState.SelectQuotientWindowCore(prof, p, desiredWidth, rng, out _, diversify: false);
+                    mask = ToMask(ids);
+                    if ((job.CutTurn / 4 + job.CutTurn % 4) % 4 == 0) escaped[k] = true;
+                    else if (Screen(parent, p, mask, out _)) { screened[k] = true; return; }
                 }
                 else
                 {
@@ -377,60 +734,166 @@ internal static unsafe partial class RankGpu
                     int Touch(int t) => Enumerable.Range(0, 3).Count(a =>
                         parent.Factors[Width * t + 16 * a + ((cell >> (8 - 4 * a)) & 15)] != 0);
                     ids = order.OrderByDescending(Touch).Take(width / 2).Concat(order).Distinct().Take(width).ToArray();
-                }
-                ulong mask = ids.Aggregate(0UL, ( bits, t) => bits | (1UL << t));
-                if (primeLane == null)
-                {
+                    mask = ToMask(ids);
                     if ((job.CutTurn / 4 + job.CutTurn % 4) % 4 == 0) escaped[k] = true;
                     else if (Screen(parent, p, mask, out _)) { screened[k] = true; return; }
                 }
+                int[] x = Array.ConvertAll(parent.Factors, v => (int)v);
                 int[] starts = ids.Select(t => t * Width).ToArray();
                 var axes = ids.Select(_ => rng.Next(3)).ToArray();
+                bool perturbed = false;
                 if (job.Perturb)
+                {
                     for (int i = 0; i < Math.Min(2, starts.Length); i++)
                         for (int a = 0; a < 3; a++) if (a != axes[i])
                         {
                             int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
-                            if (x[pos] == 0) x[pos] = rng.Next(1, p);
+                            if (x[pos] == 0) { x[pos] = rng.Next(1, p); perturbed = true; }
                         }
+                }
                 Func<int[], bool>? accept = primeLane != null ? y => LiveState.FullFeasible(y, p) : null;
-                activeStates[k] = (k, p, parentRank, parent, primeLane, x, starts, axes, accept, rng, parent.Errors, null, null, 4097);
+                activeStates[k] = (k, p, parentRank, parent, primeLane, x, starts, axes, accept, rng, perturbed ? -1 : parent.Errors, null, null, 4097);
                 alive[k] = true;
             }
 
             if (m == 1) PrepareJob(0);
-            else Parallel.For(0, m, PrepareJob);
-
-            int liveCount = 0;
-            for (int k = 0; k < m; k++)
-            {
-                if (escaped[k]) JointEscapes++;
-                if (screened[k]) JointScreened++;
-                if (alive[k]) liveCount++;
-            }
-            if (liveCount == 0) return (null, 0, jobs[0].P);
+            else if (m > 1) Parallel.For(0, m, PrepareJob);
 
             int[] liveMap = Enumerable.Range(0, m).Where(k => alive[k]).ToArray();
-            double totalMs = 0;
-            for (int pass = 0; pass < 3; pass++)
+            int liveCount = liveMap.Length;
+            var pass0Preps = new JointPrepared[liveCount];
+            if (liveCount > 0)
             {
-                var preps = new JointPrepared[liveCount];
                 int[] passSeeds = new int[liveCount];
                 for (int idx = 0; idx < liveCount; idx++)
                     passSeeds[idx] = activeStates[liveMap[idx]].Rng.Next();
 
-                if (liveCount == 1)
+                void BuildPass0(int idx)
                 {
-                    var st = activeStates[liveMap[0]];
-                    preps[0] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[0], trials, accept: st.Accept);
+                    int k = liveMap[idx];
+                    var st = activeStates[k];
+                    bool unperturbed = st.Best >= 0;
+                    if (!unperturbed) activeStates[k].Best = st.Parent.Errors;
+                    pass0Preps[idx] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[idx], trials,
+                        accept: st.Accept, knownSparseSupport: unperturbed ? st.Parent.Support : null);
+                }
+                if (liveCount == 1) BuildPass0(0);
+                else Parallel.For(0, liveCount, BuildPass0);
+            }
+
+            return new PreparedJointBatch
+            {
+                Rank = rank,
+                RequestedCount = requestedCount,
+                Jobs = jobs,
+                ActiveStates = activeStates,
+                Alive = alive,
+                Escaped = escaped,
+                Screened = screened,
+                ExactMode = exactMode,
+                ExactViable = exactViable,
+                ExactExchanged = exactExchanged,
+                ExactFallback = exactFallback,
+                ExploratoryMode = exploratoryMode,
+                LiveMap = liveMap,
+                Pass0Preps = pass0Preps,
+            };
+        }
+
+        internal void StageJointBatch(int slot, int rank, int seed, int batchSize, int trials,
+            IReadOnlyList<LiveState.PrimeLane>? feasibleLanes)
+        {
+            if ((uint)slot >= 2 || stagedJoint[slot] != null) return;
+            var (requestedCount, jobs) = PlanJointJobsReadOnly(rank, seed, batchSize, feasibleLanes, slotBias: slot);
+            stagedJoint[slot] = Task.Run(() => BuildPreparedJointBatch(rank, requestedCount, jobs, trials));
+        }
+
+        internal (int[]? Hit, double Ms, int P) ConsumeOrRunJointBatch(int slot, int rank, int seed, int batchSize = 4,
+            int trials = 2048, IReadOnlyList<LiveState.PrimeLane>? feasibleLanes = null)
+        {
+            if ((uint)slot < 2 && stagedJoint[slot] is { } task)
+            {
+                stagedJoint[slot] = null;
+                var prepBatch = task.GetAwaiter().GetResult();
+                if (prepBatch.Rank == rank)
+                    return CommitAndExecuteJointBatch(prepBatch, trials);
+            }
+            return JointRepairBatch(rank, seed, batchSize, trials, feasibleLanes);
+        }
+
+        internal (int[]? Hit, double Ms, int P) JointRepairBatch(int rank, int seed, int batchSize = 4, int trials = 2048,
+            IReadOnlyList<LiveState.PrimeLane>? feasibleLanes = null)
+        {
+            var (requestedCount, jobs) = PlanJointJobsReadOnly(rank, seed, batchSize, feasibleLanes, slotBias: 0);
+            var prepBatch = BuildPreparedJointBatch(rank, requestedCount, jobs, trials);
+            return CommitAndExecuteJointBatch(prepBatch, trials);
+        }
+
+        private (int[]? Hit, double Ms, int P) CommitAndExecuteJointBatch(PreparedJointBatch batch, int trials)
+        {
+            JointTried += batch.RequestedCount;
+            var jobs = batch.Jobs;
+            for (int k = 0; k < jobs.Length; k++)
+            {
+                var job = jobs[k];
+                if (job.SourceKind == 0 && job.Target >= 0)
+                {
+                    Joint47++;
+                    var tLane = Targets[job.Target];
+                    Targets[job.Target] = tLane with { Visits = tLane.Visits + 1 };
+                }
+                else if (job.SourceKind == 1 && job.PrimeLane != null)
+                {
+                    JointPrimeSelected++;
+                    job.PrimeLane.JointVisits++;
                 }
                 else
                 {
-                    Parallel.For(0, liveCount, idx =>
+                    JointPoolSelected++;
+                    JointPoolTurn++;
+                }
+                if (batch.Escaped[k]) JointEscapes++;
+                if (batch.Screened[k]) JointScreened++;
+                if (batch.ExactMode[k]) JointExactWindows++;
+                if (batch.ExactViable[k]) JointExactViable++;
+                if (batch.ExactExchanged[k]) JointExactExchanged++;
+                if (batch.ExactFallback[k]) JointExactFallback++;
+                if (batch.ExploratoryMode[k]) JointExploratoryWindows++;
+            }
+            if (jobs.Length == 0) return (null, 0, 7);
+            var liveMap = batch.LiveMap;
+            int liveCount = liveMap.Length;
+            if (liveCount == 0) return (null, 0, jobs[0].P);
+
+            var activeStates = batch.ActiveStates;
+            double totalMs = 0;
+            for (int pass = 0; pass < 3; pass++)
+            {
+                JointPrepared[] preps;
+                if (pass == 0)
+                {
+                    preps = batch.Pass0Preps;
+                }
+                else
+                {
+                    preps = new JointPrepared[liveCount];
+                    int[] passSeeds = new int[liveCount];
+                    for (int idx = 0; idx < liveCount; idx++)
+                        passSeeds[idx] = activeStates[liveMap[idx]].Rng.Next();
+
+                    if (liveCount == 1)
                     {
-                        var st = activeStates[liveMap[idx]];
-                        preps[idx] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[idx], trials, accept: st.Accept);
-                    });
+                        var st = activeStates[liveMap[0]];
+                        preps[0] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[0], trials, accept: st.Accept);
+                    }
+                    else
+                    {
+                        Parallel.For(0, liveCount, idx =>
+                        {
+                            var st = activeStates[liveMap[idx]];
+                            preps[idx] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[idx], trials, accept: st.Accept);
+                        });
+                    }
                 }
 
                 var solved = JointBatchStep(preps);
@@ -475,7 +938,9 @@ internal static unsafe partial class RankGpu
                     Targets[target] = lane with
                     {
                         Solves = lane.Solves + 3,
-                        Leader = st.Winner == null ? st.Parent : Inspect(Pack(st.Winner), st.Best, [], st.P)
+                        Leader = st.Winner != null && st.Best < lane.Leader.Errors
+                            ? Inspect(Pack(st.Winner), st.Best, [], st.P)
+                            : lane.Leader
                     };
                 }
                 if (st.Winner != null)

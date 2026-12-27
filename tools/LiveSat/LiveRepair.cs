@@ -125,7 +125,7 @@ internal static class LiveRepair
             (current, residual, score) = results.MinBy(r => r.Score);
             if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid slice result");
         }
-        int[] coupledWidths = [16, 20, 24, 12];
+        int[] coupledWidths = score <= 16 ? [20, 24, 16, 24] : [16, 20, 24, 12];
         for (int round = 0; score > 1 && watch.ElapsedMilliseconds + 15 < budget; round++)
         {
             var errors = Enumerable.Range(0, 4096).Where(u => residual[u] != 0).ToArray();
@@ -319,6 +319,7 @@ internal static class LiveRepair
         int inv4 = InvP(4 % p, p);
         int stride = n + 16;
         int[][] quotBase = [new int[256 * n], new int[256 * n], new int[256 * n]];
+        int[] rkQByMode = new int[3];
         int[] needDrop = new int[3];
         int[] aug = new int[256 * stride];
         Span<int> supp = stackalloc int[4];
@@ -402,25 +403,26 @@ internal static class LiveRepair
             }
             else allFullPaired = false;
 
-            var qCopy = (int[])qm.Clone();
             int rkQ = 0;
             for (int col = 0; col < n && rkQ < 256; col++)
             {
                 int piv = rkQ;
-                while (piv < 256 && qCopy[piv * n + col] == 0) piv++;
+                while (piv < 256 && qm[piv * n + col] == 0) piv++;
                 if (piv == 256) continue;
                 if (piv != rkQ)
-                    for (int j = col; j < n; j++) (qCopy[rkQ * n + j], qCopy[piv * n + j]) = (qCopy[piv * n + j], qCopy[rkQ * n + j]);
-                int inv = InvP(qCopy[rkQ * n + col], p);
-                for (int j = col; j < n; j++) qCopy[rkQ * n + j] = qCopy[rkQ * n + j] * inv % p;
+                    for (int j = col; j < n; j++) (qm[rkQ * n + j], qm[piv * n + j]) = (qm[piv * n + j], qm[rkQ * n + j]);
+                int inv = InvP(qm[rkQ * n + col], p);
+                for (int j = col; j < n; j++) qm[rkQ * n + j] = qm[rkQ * n + j] * inv % p;
                 for (int i = rkQ + 1; i < 256; i++)
                 {
-                    int f = qCopy[i * n + col];
+                    int f = qm[i * n + col];
                     if (f == 0) continue;
-                    for (int j = col; j < n; j++) qCopy[i * n + j] = ModP(qCopy[i * n + j] - f * qCopy[rkQ * n + j], p);
+                    qm[i * n + col] = 0;
+                    for (int j = col + 1; j < n; j++) qm[i * n + j] = ModP(qm[i * n + j] - f * qm[rkQ * n + j], p);
                 }
                 rkQ++;
             }
+            rkQByMode[a] = rkQ;
             needDrop[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
             threeModeBound = Math.Max(threeModeBound, Math.Max(0, 16 - (rkM - rkQ)));
         }
@@ -451,48 +453,64 @@ internal static class LiveRepair
             }
         }
 
+        int maxPermBase = 4;
+        for (int t = 0; t < n; t++) maxPermBase = Math.Max(maxPermBase, 2 * resProj[t] + touch[t]);
+
         ulong bestCover = 0;
         int bestCoverSize = n + 1;
-        int[] work = new int[256 * n];
+        int minCoverSeen = n + 1;
+        int maxRkQ = Math.Max(1, Math.Max(rkQByMode[0], Math.Max(rkQByMode[1], rkQByMode[2])));
+        int[] work = new int[maxRkQ * n];
         int[] perm = new int[n];
-        ulong[] cocircuits = new ulong[n];
-        bool[] usedRow = new bool[n];
+        Span<int> permKeys = stackalloc int[n];
+        ulong[] cocircuits = new ulong[maxRkQ];
+        bool[] usedRow = new bool[maxRkQ];
         int[] modeOrder = [0, 1, 2];
         Array.Sort(modeOrder, (u, v) => needDrop[v].CompareTo(needDrop[u]));
 
-        for (int trial = 0; trial < 4; trial++)
+        for (int trial = 0; trial < 2; trial++)
         {
-            for (int t = 0; t < n; t++) perm[t] = t;
-            if (trial == 0)
-                Array.Sort(perm, (u, v) => (2 * resProj[u] + touch[u]).CompareTo(2 * resProj[v] + touch[v]));
-            else
-                rng.Shuffle(perm);
+            int permJitter = trial == 0 ? Math.Max(12, maxPermBase / 2 + 1) : Math.Max(24, maxPermBase + 8);
+            for (int t = 0; t < n; t++)
+            {
+                perm[t] = t;
+                permKeys[t] = 2 * resProj[t] + touch[t] + rng.Next(permJitter);
+            }
+            for (int i = 1; i < n; i++)
+            {
+                int pt = perm[i], kt = permKeys[pt], j = i - 1;
+                while (j >= 0 && permKeys[perm[j]] > kt) { perm[j + 1] = perm[j]; j--; }
+                perm[j + 1] = pt;
+            }
 
             ulong cover = 0;
             foreach (int a in modeOrder)
             {
                 int drop = needDrop[a];
-                if (drop == 0) continue;
+                int rowsA = rkQByMode[a];
+                if (drop == 0 || rowsA == 0) continue;
                 var qm = quotBase[a];
-                for (int h = 0; h < 256; h++)
+                for (int h = 0; h < rowsA; h++)
                     for (int col = 0; col < n; col++)
                         work[h * n + col] = qm[h * n + perm[col]];
 
                 int rk = 0;
-                for (int col = 0; col < n && rk < 256; col++)
+                for (int col = 0; col < n && rk < rowsA; col++)
                 {
                     int piv = rk;
-                    while (piv < 256 && work[piv * n + col] == 0) piv++;
-                    if (piv == 256) continue;
+                    while (piv < rowsA && work[piv * n + col] == 0) piv++;
+                    if (piv == rowsA) continue;
                     if (piv != rk)
                         for (int j = col; j < n; j++) (work[rk * n + j], work[piv * n + j]) = (work[piv * n + j], work[rk * n + j]);
                     int inv = InvP(work[rk * n + col], p);
-                    for (int j = col; j < n; j++) work[rk * n + j] = work[rk * n + j] * inv % p;
-                    for (int i = 0; i < 256; i++)
+                    work[rk * n + col] = 1;
+                    for (int j = col + 1; j < n; j++) work[rk * n + j] = work[rk * n + j] * inv % p;
+                    for (int i = 0; i < rowsA; i++)
                     {
                         if (i == rk || work[i * n + col] == 0) continue;
                         int f = work[i * n + col];
-                        for (int j = col; j < n; j++) work[i * n + j] = ModP(work[i * n + j] - f * work[rk * n + j], p);
+                        work[i * n + col] = 0;
+                        for (int j = col + 1; j < n; j++) work[i * n + j] = ModP(work[i * n + j] - f * work[rk * n + j], p);
                     }
                     rk++;
                 }
@@ -506,6 +524,7 @@ internal static class LiveRepair
                     cocircuits[r] = mask;
                 }
 
+                int rowJitter = Math.Max(16, maxPermBase / 2 + 1);
                 for (int step = 0; step < drop && step < rk; step++)
                 {
                     int bestRow = -1, bestAdd = int.MaxValue, bestWeight = int.MinValue;
@@ -513,7 +532,7 @@ internal static class LiveRepair
                     {
                         if (usedRow[r]) continue;
                         int add = BitOperations.PopCount(cocircuits[r] & ~cover);
-                        int w = 0;
+                        int w = rng.Next(rowJitter);
                         for (ulong bits = cocircuits[r]; bits != 0; bits &= bits - 1)
                         {
                             int t = BitOperations.TrailingZeroCount(bits);
@@ -533,22 +552,26 @@ internal static class LiveRepair
             }
 
             int sz = BitOperations.PopCount(cover);
-            if (sz < bestCoverSize)
+            if (sz < minCoverSeen) minCoverSeen = sz;
+            if (sz < bestCoverSize || (sz <= Math.Max(bestCoverSize + 1, width) && rng.Next(2) == 0))
             {
                 bestCoverSize = sz;
                 bestCover = cover;
             }
         }
 
-        int requiredWidth = Math.Max(bestCoverSize <= n ? bestCoverSize : 0, threeModeBound);
+        int requiredWidth = Math.Max(minCoverSeen <= n ? minCoverSeen : 0, threeModeBound);
         if (escalateToCover && requiredWidth > width)
             width = Math.Min(Math.Min(24, n), requiredWidth);
 
         ulong flatMask = survivingFlats is { Count: > 0 } ? survivingFlats[rng.Next(survivingFlats.Count)] : 0UL;
+        int maxH = 32;
+        for (int t = 0; t < n; t++) maxH = Math.Max(maxH, 48 * resProj[t] + 4 * touch[t]);
+        int jitterSpan = Math.Max(112, (maxH * 3) / 4 + 24);
         return Enumerable.Range(0, n)
             .OrderByDescending(t => ((flatMask & (1UL << t)) != 0 ? 2_000_000 : 0) +
                 ((bestCover & (1UL << t)) != 0 ? 1_000_000 : 0) +
-                64 * resProj[t] + 4 * touch[t] + rng.Next(4))
+                48 * resProj[t] + 4 * touch[t] + rng.Next(jitterSpan))
             .Take(width)
             .Select(t => 48 * t)
             .ToArray();
