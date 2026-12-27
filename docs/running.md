@@ -10,20 +10,28 @@ dotnet run --file Build.cs
 
 Projects and [solutions](../Directory.Solution.props) default to Release. Each project writes to its own `bin/` directory. Launch MatrixSearch with `dotnet bin/MatrixSearch.dll`. An explicit `dotnet build MatrixSearch.csproj -c Debug` writes to `bin/Debug/`. Runtime-specific builds keep their own subdirectory, such as `tools/LiveSat/bin/win-x64/`.
 
-The command builds MatrixSearch and the [research libraries](../tools/Rank47/Corrections/README.md#c-research-tools) in Release mode. On Linux and macOS the build ends there. The CPU tools and certificate checks need no GPU. The live search requires Windows x64 for its CUDA libraries and isolated SAT worker.
+The command builds MatrixSearch and the [research libraries](../tools/Rank47/Corrections/README.md#c-research-tools) in Release mode, and on Windows and Linux the SAT worker and 15 CUDA libraries. On macOS the build ends after the managed projects. The CPU tools and certificate checks need no GPU.
 
 On Windows the build restores the locked LiveSat dependencies and compiles 15 CUDA libraries. Install the Visual Studio C++ x64 tools and the CUDA toolkit. The tested combination is Visual Studio 2022, CUDA 13.4 and an NVIDIA GPU with compute capability 12.0. The build uses `vswhere` or `VCToolsInstallDir` for MSVC and looks for `nvcc` using `CUDACXX`, `CUDA_PATH` and then `PATH`. Set `MATRIX_PTXAS_VERBOSE=1` for assembler diagnostics.
 
-- For a Windows build without CUDA, run `dotnet run --file Build.cs -- --managed-only`.
+On Linux the build restores the locked LiveSat dependencies for `linux-x64` or `linux-arm64` and compiles the same libraries with `nvcc`, the system GCC and cuBLAS. Install the CUDA toolkit (13.4 tested) with `nvcc` on `PATH`, or set `CUDA_HOME` or `CUDACXX`. The libraries are written as `bin/libmatrix_*.so`, which the runtime resolves beside `MatrixSearch.dll`. The GPU architecture is read from `nvidia-smi`; without a visible driver the build uses `sm_120`. The [Linux CUDA image](../docker/linux-cuda.Dockerfile) combines `nvidia/cuda:13.4.3-devel-ubuntu24.04` with the .NET 11 SDK for x64 and arm64 hosts.
+
+```sh
+docker build -t matrixsearch -f docker/linux-cuda.Dockerfile docker
+docker run --rm --gpus all -v "$PWD:/src" -w /src matrixsearch dotnet run --file Build.cs
+docker run --rm --gpus all -v "$PWD:/src" -w /src matrixsearch dotnet bin/MatrixSearch.dll benchmark --smoke
+```
+
+- For a build without CUDA, run `dotnet run --file Build.cs -- --managed-only`.
 - To select a different GPU architecture, append `-- --arch sm_90` to the build command, replacing `sm_90` with your target.
 
 ### CPU proof checks
 
 See the [theorem catalog](theorems/README.md) for public verification commands, separate audit results and archive requirements. The [dyadic proof replay](dyadic-search.md#commands) requires two prepared endpoint inputs.
 
-### Windows GPU test
+### GPU test
 
-The rank verifier launches `python` from `PATH`. Keep [dyadic_gpu_verify.py](../dyadic_gpu_verify.py) and [replay.py](../replay.py) together in the project root. The default control is the [exact 48-product formula](../fixtures/rank48.json).
+The rank verifier launches `python` (`python3` on Linux) from `PATH`. Keep [dyadic_gpu_verify.py](../dyadic_gpu_verify.py) and [replay.py](../replay.py) together in the project root. The default control is the [exact 48-product formula](../fixtures/rank48.json). On Linux run `dotnet bin/MatrixSearch.dll rank-gpu-test` from the repository root.
 
 ```powershell
 $app = 'bin/MatrixSearch.dll'

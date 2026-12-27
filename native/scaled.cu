@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <mutex>
 #include <cstring>
@@ -142,7 +143,7 @@ __global__ void repair(signed char* batch,int* scores,int rank,int q,int sweeps,
 }
 
 #define CHECK(x) do{auto rc=(x);if(rc!=cudaSuccess)return int(rc);}while(0)
-extern "C" __declspec(dllexport) int scaled_repair(signed char* data,int* result,int r,int count,int q,int sweeps,int seed,float* ms){
+extern "C" EXPORT int scaled_repair(signed char* data,int* result,int r,int count,int q,int sweeps,int seed,float* ms){
     if(!data||!result||!ms||r<1||r>64||count<1||count>4096||(q!=2&&q!=4&&q!=8)||sweeps<0||sweeps>16||seed<0)
         return int(cudaErrorInvalidValue);
     static std::mutex gate;
@@ -211,7 +212,7 @@ __global__ void gather(const signed char* batch,const int* scores,const unsigned
 }
 }
 
-extern "C" __declspec(dllexport) int scaled_population_coupled(signed char* data,int* plan,int* result,
+extern "C" EXPORT int scaled_population_coupled(signed char* data,int* plan,int* result,
     int rank,int count,int templates,int cuts,int q,int sweeps,int seed,float* ms,int coupled){
     if(coupled < -1 || coupled>=templates || !data||!plan||!result||!ms||rank<2||rank>64||count<1||count>4096||templates<1||templates>count||
        cuts<0||cuts>count||(q!=2&&q!=4&&q!=8)||sweeps<0||sweeps>16||seed<0)return int(cudaErrorInvalidValue);
@@ -260,7 +261,7 @@ extern "C" __declspec(dllexport) int scaled_population_coupled(signed char* data
     return 0;
 }
 
-extern "C" __declspec(dllexport) int scaled_population(signed char* data,int* plan,int* result,
+extern "C" EXPORT int scaled_population(signed char* data,int* plan,int* result,
     int rank,int count,int templates,int cuts,int q,int sweeps,int seed,float* ms){
     return scaled_population_coupled(data,plan,result,rank,count,templates,cuts,q,sweeps,seed,ms,-1);
 }

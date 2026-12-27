@@ -1,3 +1,4 @@
+#include "export.h"
 namespace {
 // With X,Y,Z three contractions of the same mode, one product contributes
 // a 3x3 skew matrix tensored with a rank-one matrix. Its rank is at most two.
@@ -48,7 +49,7 @@ __global__ void exteriorTest(const int* slices, const int* slots, int rank, int 
 }
 }
 
-extern "C" __declspec(dllexport) int rank_exterior(const int* slices,const int* slots,int rank,int k,
+extern "C" EXPORT int rank_exterior(const int* slices,const int* slots,int rank,int k,
                                                    int count,int* result,float* ms) {
     if(!slices || !slots || !result || !ms || rank<1 || rank>48 || k<1 || k>23 || count<1 || count>32768) return -1;
     for(int i=0;i<count*k;i++) if((unsigned)slots[i]>=(unsigned)rank) return -2;

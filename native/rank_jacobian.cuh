@@ -1,3 +1,4 @@
+#include "export.h"
 // Batched matrix-free damped Gauss-Newton steps. Rows of the batch are
 // independent. Successive kernels on the same stream synchronize CG phases.
 namespace {
@@ -136,7 +137,7 @@ __global__ void cgUpdate(const double* unit, const double* normal, const double*
 }
 }
 
-extern "C" __declspec(dllexport) int rank_jacobian(const double* unit, const double* image, const double* rules,
+extern "C" EXPORT int rank_jacobian(const double* unit, const double* image, const double* rules,
     double* steps, int rank, int count, int iterations, float* milliseconds) {
     if (!unit || !image || !rules || !steps || !milliseconds || rank < 1 || rank > 49 ||
         count < 1 || count > 64 || iterations < 1 || iterations > 128) return -1;

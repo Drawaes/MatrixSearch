@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- One lock file covers every host; Build.cs passes the identifier of the current one. -->
+    <RuntimeIdentifiers>win-x64;linux-x64;linux-arm64</RuntimeIdentifiers>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- The managed Microsoft.Z3 assembly is marked x64 and ships no Linux native library.
+         The worker never loads it: only the standalone command line and the Discovery tools solve with Z3. -->
+    <NoWarn Condition="'$(RuntimeIdentifier)' == 'linux-arm64'">$(NoWarn);CS8012</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Google.OrTools" />

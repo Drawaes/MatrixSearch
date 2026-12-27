@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <stdint.h>
 namespace section {
@@ -65,7 +66,7 @@ __global__ void lines(const Plane* atlas,const Word* codes,Word* output,int size
     }
 }
 }
-extern "C" __declspec(dllexport) int section_scan(const unsigned* q,const unsigned* codes,int size,int batches,unsigned* dst,int stride){
+extern "C" EXPORT int section_scan(const unsigned* q,const unsigned* codes,int size,int batches,unsigned* dst,int stride){
     if(!q||!codes||!dst||size<1||size>265720||batches<1||batches>128||stride<2||stride>265721)return -1;
     unsigned* base=nullptr;
     size_t a=288*batches,b=2592*batches,c=size,e=stride*batches;

@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
 #include <cmath>
@@ -8,7 +9,7 @@
 #include <algorithm>
 #include <cstring>
 
-#define API extern "C" __declspec(dllexport)
+#define API extern "C" EXPORT
 
 struct Input { double alpha, beta, sumLogM, stages; };
 struct Output { double k, logR, logM, phi; };

@@ -7,7 +7,7 @@ MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix mult
 ## 1. Build, layout, and verification workflow (`.NET 11`)
 
 - **SDK and language settings:** [`global.json`](global.json) pins `.NET 11.0.100`, and [`Directory.Build.props`](Directory.Build.props) sets `TargetFramework=net11.0`, `LangVersion=15`, `Configuration=Release` by default, and `AppendTargetFrameworkToOutputPath=false` (so managed outputs build directly into `bin/`, `tools/LiveSat/bin/win-x64/`, etc.).
-- **Build everything (managed + LiveSat + Windows CUDA DLLs):**
+- **Build everything (managed + LiveSat + CUDA libraries on Windows and Linux):**
   ```sh
   dotnet run --file Build.cs
   ```
@@ -15,6 +15,7 @@ MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix mult
   ```sh
   dotnet run --file Build.cs -- --managed-only
   ```
+- **Linux CUDA container (x64 or arm64):** `docker build -t matrixsearch -f docker/linux-cuda.Dockerfile docker`, then run the commands above inside it with `--gpus all` as shown in the [build guide](docs/running.md#build-and-test).
 - **Zero-warning code-style gate:** All C# edits in `src/` and `tools/` must build cleanly with **0 warnings and 0 errors** under `-p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true` (enforced automatically by `Build.cs`).
 - **File-based `.NET 11` C# verifiers:** Run standalone and `#:project`-backed C# research apps directly from the repository root with `dotnet run --file <path>.cs`:
   ```sh

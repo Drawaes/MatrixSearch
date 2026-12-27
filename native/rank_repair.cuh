@@ -1,3 +1,4 @@
+#include "export.h"
 namespace {
 __device__ int contribution(const int* p, int i, int j, int k) {
     return p[i]*p[16+j]*p[32+k];
@@ -36,7 +37,7 @@ __global__ void evaluateRepairs(const int* factors, const int* residual, const i
 }
 }
 
-extern "C" __declspec(dllexport) int rank_repair(const int* f, int rank, const int* residual,
+extern "C" EXPORT int rank_repair(const int* f, int rank, const int* residual,
     const int* moves, int count, long long* costs, float* ms) {
     if (!f || !residual || !moves || !costs || !ms || rank < 1 || rank > maxRank ||
         count < 1 || count > 4096) return -1;

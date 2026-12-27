@@ -1,3 +1,4 @@
+#include "export.h"
 // Rank screen over F3. One 16-bit word encodes the ones and twos in a row.
 // Evaluate every projective contraction against all 3^m visible adjustments.
 namespace {
@@ -52,7 +53,7 @@ __global__ void contractRanks(const unsigned short* input,const unsigned short* 
     if((threadIdx.x&31)==0 && value<((limit+1)<<16))atomicMin(best+d,value);
 }
 }
-extern "C" __declspec(dllexport) int core_contracts(const unsigned short* input,int m,int n,int limit,int* output){
+extern "C" EXPORT int core_contracts(const unsigned short* input,int m,int n,int limit,int* output){
     if(!input||!output||m<6||m>9||n<1||n>364||limit<1||limit>4)return -1;
     int count=1;for(int i=0;i<m;i++)count*=3;
     Allocation<unsigned short> a,sums;Allocation<int> best;

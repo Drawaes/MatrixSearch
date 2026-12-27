@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <stdint.h>
 #include <limits.h>
@@ -107,20 +108,20 @@ static thread_local std::map<int,Workspace> workspaces;
 
 // The live producer writes directly into these CPU-readable pages. They
 // outlive individual CUDA submissions and belong to the caller's buffer.
-extern "C" __declspec(dllexport) int defect_host_alloc(void **ptr,size_t bytes){
+extern "C" EXPORT int defect_host_alloc(void **ptr,size_t bytes){
     if(!ptr || !bytes)return -1;
     auto rc=cudaHostAlloc(ptr,bytes,cudaHostAllocPortable);
     // The caller can still submit a pageable buffer after allocation failure.
     if(rc==cudaErrorMemoryAllocation)cudaGetLastError();
     return int(rc);
 }
-extern "C" __declspec(dllexport) int defect_host_free(void *ptr){
+extern "C" EXPORT int defect_host_free(void *ptr){
     return int(cudaFreeHost(ptr));
 }
 
 // One ABC input per proposal, three adjacent (errors << 5 | defect) scores.
 // The legacy discover entry point still scores one orientation per input.
-extern "C" __declspec(dllexport) int discover_defect3(int p,int rank,int count,
+extern "C" EXPORT int discover_defect3(int p,int rank,int count,
         const unsigned char *input,int *scores,float *kernelMs,float *uploadMs){
     if(count<1 || count>65536 || rank<2 || rank>48 || !input || !scores || !kernelMs || !uploadMs)return -1;
     if(p!=3 && p!=5 && p!=7 && p!=101)return -3;
@@ -204,7 +205,7 @@ static int runWalk(int p,int rank,int limit,int steps,int paired,int count,int s
 // index = [hit count, 32 sampled walk IDs (-1 if absent), all hit IDs].
 // Each occupied output slot has room for 64 terms. Call segments on the
 // same thread, starting with mode 1 and continuing with mode 2 or 3.
-extern "C" __declspec(dllexport) int discover_walk(int p,int rank,int limit,int steps,int mode,
+extern "C" EXPORT int discover_walk(int p,int rank,int limit,int steps,int mode,
         int count,int seeds,unsigned random,void *input,void *out,int *stats,float *ms,
         int *index,const uint64_t *known){
     if(mode<Start || mode>Reinforce || !index || steps>1024)return -1;
@@ -213,14 +214,14 @@ extern "C" __declspec(dllexport) int discover_walk(int p,int rank,int limit,int 
 
 // Binary quotient walks refresh the exact 47-term catalogue each segment.
 // index[count+33] identifies one actual return, or -1 when none occurred.
-extern "C" __declspec(dllexport) int discover_walk_binary(int rank,int limit,int steps,int mode,
+extern "C" EXPORT int discover_walk_binary(int rank,int limit,int steps,int mode,
         int count,int seeds,unsigned random,void *input,void *out,int *stats,float *ms,
         int *index,const uint64_t *known,int rows){
     if(mode<Start || mode>Reinforce || !index || steps>1024 || rows<48 || rows>INT_MAX/48)return -1;
     return runWalk(2,rank,limit,steps,0,count,seeds,random,input,out,stats,ms,mode,index,known,rows);
 }
 
-extern "C" __declspec(dllexport) int discover(int p,int rank,int limit,int steps,int paired,
+extern "C" EXPORT int discover(int p,int rank,int limit,int steps,int paired,
         int count,int seeds,unsigned random,void *input,void *out,int *stats,float *ms){
     if(steps)return runWalk(p,rank,limit,steps,paired,count,seeds,random,input,out,stats,ms,Full,nullptr,nullptr);
     if(count<1||seeds<1||rank<2||limit<rank||limit>64||rank>48||!input||!stats||!ms)return -1;

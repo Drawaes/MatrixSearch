@@ -1,3 +1,4 @@
+#include "export.h"
 #include <cuda_runtime.h>
 #include <cmath>
 #include <cstdint>
@@ -201,7 +202,7 @@ template<int P,bool Masked=false,bool Guard=false> __global__ void solve(const f
 }
 
 #define GPU(x) do{auto e=(x);if(e!=cudaSuccess)return (int)e;}while(0)
-extern "C" __declspec(dllexport) int core_fit_seeded(float* starts,const float* target,float* scores,int p,int count,
+extern "C" EXPORT int core_fit_seeded(float* starts,const float* target,float* scores,int p,int count,
         int sweeps,float* ms,const float* parents,unsigned seed,int rotation,int warm,int guided){
     if(!starts||!target||!scores||!ms||(p!=0&&p!=3&&p!=5)||count<1||count>8192||sweeps<1||sweeps>128)return -1;
     int bytes=count*24*(p?15:7)*sizeof(float);
@@ -253,7 +254,7 @@ __global__ void seedDeficient(float* out,const signed char* locks,const float* p
     if(!any && first>=0)out[i*8+first]=1;
 }
 
-extern "C" __declspec(dllexport) int core_deficient_v2(float* starts,const float* target,float* scores,
+extern "C" EXPORT int core_deficient_v2(float* starts,const float* target,float* scores,
         int count,int sweeps,const signed char* locks,const float* parent,unsigned seed,int guided,int visible){
     if(visible<0||visible>9||guided<0||guided>count||!starts||!target||!scores||!locks||count<1||count>8192||sweeps<1||sweeps>128)return -1;
     Allocation<float> x,y,z,prior;
@@ -362,7 +363,7 @@ template<int P> __global__ void spaceLines(const int* input,int* output,int dire
     }
 }
 }
-extern "C" __declspec(dllexport) int core_space_lines(const int* input,int* output,int p,int count,int capacity){
+extern "C" EXPORT int core_space_lines(const int* input,int* output,int p,int count,int capacity){
     if(!input||!output||(p!=3&&p!=5)||count<1||count>128||capacity<16||capacity>8192)return -1;
     int n=p==3?3280:97656;
     int bytes=count*(1+2*capacity)*sizeof(int);
