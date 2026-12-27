@@ -37,7 +37,7 @@ internal static unsafe partial class RankGpu
         // factors after each accepted move. This is a change of basis only.
         internal static (int[] X, int Errors) SparseOrbit(int[] x, int p, int initial)
         {
-            if (initial is < 1 or > 20 || x.Length != 47 * Width || x.Any(v => v < 0 || v >= p) || !HasProducts(x))
+            if (initial is < 1 or > 64 || x.Length % Width != 0 || x.Length/Width is <40 or >47 || x.Any(v => v < 0 || v >= p) || !HasProducts(x))
                 throw new InvalidDataException("Invalid orbit start");
             int[] residual = FieldResidual(x, p);
             if (residual.Count(v => v != 0) != initial) throw new InvalidDataException("Orbit error mismatch");
@@ -97,7 +97,7 @@ internal static unsafe partial class RankGpu
         private void AddPrime(int p, string name, int[] x, int errors)
         {
             int rank = x.Length / Width;
-            if (rank is < 44 or > 47 || rank * Width != x.Length || !HasProducts(x) ||
+            if (rank is < 40 or > 47 || rank * Width != x.Length || !HasProducts(x) ||
                 x.Any(v => v < 0 || v >= p) || FieldResidual(x, p).Count(v => v != 0) != errors)
                 throw new InvalidDataException($"Invalid prime start {name} mod {p}");
             var lane = PrimeLanes.Find(l => l.P == p && l.Rank == rank && l.Origin == name);

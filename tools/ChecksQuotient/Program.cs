@@ -184,6 +184,16 @@ internal static unsafe partial class RankGpu
         {
             if(!ok)throw new InvalidDataException(why);
         }
+        var blocked=new LiveAllocation();
+        blocked.Credit[0]=2;
+        blocked.Credit[1]=10;
+        blocked.Credit[7]=1;
+        Check(blocked.ReadyAlternative()==0 && blocked.Credit[1]==10,"deferred credit");
+        blocked.Next(true);
+        blocked.Credit[0]=20;
+        blocked.Credit[1]=10;
+        blocked.Credit[3]=2;
+        Check(blocked.ReadyAlternative()==3,"deferred promoted walk");
         var budget=new LiveAllocation();
         double[] durations=[80,5,128,100,55,36,27,26,15];
         int[] count=new int[9];

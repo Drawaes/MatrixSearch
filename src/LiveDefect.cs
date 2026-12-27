@@ -137,7 +137,7 @@ internal static unsafe partial class RankGpu
                 {
                     FinishSelection();
                     Discard();
-                    CancelSecond();
+                    foreach(var stage in ahead) Cancel(stage);
                     completed.Clear();
                     // Old checkpoints have six populations. Generate() cold starts
                     // missing banks on demand, including already seeded campaigns.

@@ -59,6 +59,8 @@ internal static unsafe partial class RankGpu
             Sat46,PrimeDispatches,SignedDispatches,
             partialTargets=Defect.Targets.Select(t=>new{t.Id,t.P,t.Visits,t.Solves,t.Leader.Errors}),
             Defect.JointTried,Defect.JointEscapes,Defect.JointScreened,Defect.JointSolves,Defect.JointGains,Defect.JointMs,
+            TiedVisits,tied=TiedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Errors,l.Visits,l.Gains,l.Reseeds,l.KernelMs}),
+            LoopVisits,loops=Loops.Select(l=>new{l.P,l.Rank,l.Name,l.Sectors,l.Errors,l.TensorErrors,l.MinTensor,l.Visits,l.Gains,l.Restarts,l.Warm,l.Ms}),
             signedLanes=SignedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Reseeds,l.Errors,l.KernelMs}),
             primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,l.KernelMs}),
             alternateErrors=Alternate.Select(c=>c==null?(double?)null:Math.Sqrt(c.Loss)/8),
@@ -85,6 +87,7 @@ internal static unsafe partial class RankGpu
                 if(n<7)Allocation=new();
             }
             InitializePrimes();
+            InitializeLoops();
             Defect.ImportPartial();
             for(int i=0;i<Alternate.Length;i++)
                 if(Alternate[i] is {} c && LabProfile(c,NormRatio(c.Factors)))Alternate[i]=null;
@@ -195,14 +198,11 @@ internal static unsafe partial class RankGpu
         private static int ProposalSeed(int campaignSeed,int slot,long projection)=>
             unchecked(campaignSeed+slot*1000000007+(int)projection*1640531527)&int.MaxValue;
 
-        private int consecutiveDeferrals;
-        private void PrefetchDefect(int campaignSeed,int? verified,int executing=-1){
+        private void PrefetchDefect(int campaignSeed,int? verified){
+            for(int offset=0;offset<2;offset++)
             for(int i=verified==47?1:0;i<2;i++){
-                long next=Projections[i];
-                int p=Prime(next),seed=ProposalSeed(campaignSeed,i,next);
-                if(i==executing && Prime(next-1)==p)continue;
-                if(i==0)Defect.Prefetch(p,47,seed,8192);
-                else Defect.Prefetch46(p,seed,8192);
+                long next=Projections[i]+offset;
+                Defect.StageBatch(2*i+(int)(next&1),Prime(next),47-i,ProposalSeed(campaignSeed,i,next),8192);
             }
         }
 
@@ -228,11 +228,8 @@ internal static unsafe partial class RankGpu
             // engine once and keep the population slot chosen by NextSlot.
             if(engine==1){
                 PrefetchDefect(settings.Seed,verified);
-                if(consecutiveDeferrals<4 &&
-                    Defect.Preparing(Prime(Projections[slot]),rank,8192)){
-                    engine=Allocation.Credit[8]>Allocation.Credit[7]?8:7;
-                    consecutiveDeferrals++;
-                }else consecutiveDeferrals=0;
+                if(Defect.Preparing(Prime(Projections[slot]),rank,8192))
+                    engine=Allocation.ReadyAlternative();
             }
             int index=2*engine+slot;
             Visits[slot]++;
@@ -305,7 +302,7 @@ internal static unsafe partial class RankGpu
                     int[]? x;
                     // The consumed buffer stays immutable while the producer
                     // prepares a different pool during GPU scoring and selection.
-                    Defect.BeforeScore=()=>PrefetchDefect(settings.Seed,verified,slot);
+                    Defect.BeforeScore=()=>PrefetchDefect(settings.Seed,verified);
                     try { x=Defect.Step(p,rank,ProposalSeed(settings.Seed,slot,step),8192); }
                     finally { Defect.BeforeScore=null; }
                     reward=Defect.MeasureCompleted(Allocation.Measure);
@@ -324,7 +321,8 @@ internal static unsafe partial class RankGpu
                 case 8:
                     ms=0;
                     for(int i=0;i<6 && hit==null;i++){
-                        var next=SignedStep(unchecked(seed+i*1000000007)&int.MaxValue);
+                        int draw=unchecked(seed+i*1000000007)&int.MaxValue;
+                        var next=i switch {0=>SignedStep(draw),1=>TiedStep(draw),_=>LoopStep(draw)};
                         ms+=next.Ms;
                         reward+=next.Reward;
                         hit=next.Hit;

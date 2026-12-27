@@ -34,10 +34,10 @@ internal static unsafe partial class RankGpu
 
         internal void BridgeOrbits()
         {
-            foreach(var lane in Modular.Lanes.Where(l => l.P is 7 or 11 or 13 && l.Rank==47 && l.BestErrors is >0 and <=20))
+            foreach(var lane in Modular.Lanes.Where(l => l.P is 7 or 11 or 13 && l.Rank is >=40 and <=47 && l.BestErrors is >0 and <=20))
             {
                 string name="orbit/"+lane.Name;
-                if(PrimeLanes.Any(l=>l.Rank==47 && l.P==lane.P && l.Origin==name &&
+                if(PrimeLanes.Any(l=>l.Rank==lane.Rank && l.P==lane.P && l.Origin==name &&
                     l.OrbitErrors>0 && l.OrbitErrors<=lane.BestErrors))continue;
                 var x=lane.Leader.SelectMany(b=>b.Factors.Select((v,i)=>i%Width<16?Mod(v*b.Weight,lane.P):Mod(v,lane.P))).ToArray();
                 if(HasProducts(x))OfferOrbit(lane.P,name,x,lane.BestErrors);
@@ -46,15 +46,16 @@ internal static unsafe partial class RankGpu
 
         private void OfferOrbit(int p,string name,int[] x,int initial)
         {
+            int rank=x.Length/Width;
             var (sparse,errors)=SparseOrbit(x,p,initial);
             AddPrime(p,name,sparse,errors);
-            var start=PrimeLanes.Single(l=>l.P==p && l.Rank==47 && l.Origin==name);
+            var start=PrimeLanes.Single(l=>l.P==p && l.Rank==rank && l.Origin==name);
             if(start.OrbitErrors==0 || initial<start.OrbitErrors)
             {
                 start.OrbitErrors=initial;
                 start.BasisErrors=errors;
             }
-            if(p==7)
+            if(p==7 && rank>=46)
             {
                 Defect.Seed(x,7);
                 Defect.Protect(name,sparse,errors,queue:false);

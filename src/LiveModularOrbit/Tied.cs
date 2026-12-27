@@ -1,0 +1,118 @@
+internal static unsafe partial class RankGpu
+{
+    private sealed partial class LiveModularOrbit
+    {
+        // A4 moves coordinates within a leg. S3 can also permute the
+        // three legs. Each block still has one independent leg per solve.
+        internal sealed class TiedPlan
+        {
+            private readonly int p;
+            private readonly int[] starts;
+            private readonly int[][][] blocks;
+
+            internal TiedPlan(string name, int prime)
+            {
+                p = prime;
+                var field = Tables(name, p);
+                int[] ids = name == "A4" ? [0, 0, 0, 1, 1, 1] : new int[7];
+                blocks = ids.Select(id => field.Maps[id]).ToArray();
+                starts = new int[ids.Length + 1];
+                for (int i = 0; i < ids.Length; i++) starts[i + 1] = starts[i] + blocks[i][0].Length;
+            }
+
+            private int MatrixRank(ReadOnlySpan<int> x)
+            {
+                Span<int> m = stackalloc int[16];
+                x.CopyTo(m);
+                int rank = 0;
+                for (int c = 0; c < 4; c++)
+                {
+                    int i = rank;
+                    while (i < 4 && m[4 * i + c] == 0) i++;
+                    if (i == 4) continue;
+                    for (int j = c; j < 4; j++) (m[4 * i + j], m[4 * rank + j]) = (m[4 * rank + j], m[4 * i + j]);
+                    for (i = rank + 1; i < 4; i++)
+                    {
+                        int v = m[4 * i + c];
+                        for (int j = c + 1; j < 4; j++) m[4 * i + j] = Mod(m[4 * i + j] * m[4 * rank + c] - v * m[4 * rank + j], p);
+                    }
+                    rank++;
+                }
+                return rank;
+            }
+
+            internal bool Eligible(int[] x)
+            {
+                for (int leg = 0; leg < 3; leg++)
+                {
+                    int sum = 0;
+                    for (int j = leg * 16; j < x.Length && sum < 64; j += 48)
+                        sum += MatrixRank(x.AsSpan(j, 16));
+                    if (sum < 64) return false;
+                }
+                return true;
+            }
+
+            internal int[] Draw(Random rng)
+            {
+                int[] x = new int[starts[^1]];
+                for (int attempt = 0; attempt < 64; attempt++)
+                {
+                    Array.Clear(x);
+                    for (int b = 0; b < blocks.Length; b++)
+                    {
+                        int i = rng.Next(4), j = rng.Next(4), k = rng.Next(4);
+                        foreach (int c in new[] { 4 * i + j, 16 + 4 * j + k, 32 + 4 * k + i })
+                        {
+                            Add(c, 1);
+                            for (int count = 0; count < 1 + attempt / 12; count++)
+                                Add(c / 16 * 16 + rng.Next(16), rng.Next(1, p));
+                        }
+                        void Add(int c, int v)
+                        {
+                            var column = blocks[b][c];
+                            for (int a = 0; a < column.Length; a++)
+                                x[starts[b] + a] = (x[starts[b] + a] + v * column[a]) % p;
+                        }
+                    }
+                    if (HasProducts(x) && Eligible(x)) return x;
+                }
+                throw new InvalidDataException("Could not sample full matrix-rank sums");
+            }
+
+            internal (int[] X, int Errors, float Ms) Solve(int[] x, int seed, int trials)
+            {
+                var rng = new Random(seed);
+                int[] axes = blocks.Select(_ => rng.Next(3)).ToArray();
+                return JointStep(x, p, starts[..^1], axes, null, seed, trials, blocks, Eligible);
+            }
+        }
+    }
+
+    private sealed partial class LiveState
+    {
+        public List<PrimeLane> TiedLanes { get; set; } = [];
+        public long TiedVisits { get; set; }
+        internal (int[]? Hit, double Ms, double Reward) TiedStep(int seed, int trials = 512)
+        {
+            var lane = TiedLanes[(int)(TiedVisits++ % TiedLanes.Count)];
+            var plan = new LiveModularOrbit.TiedPlan(lane.Origin, lane.P);
+            if (lane.Visits++ % 18 == 0)
+            {
+                lane.Current = plan.Draw(new Random(seed));
+                lane.Reseeds++;
+            }
+            var (x, errors, ms) = plan.Solve(lane.Current, seed, trials);
+            lane.KernelMs += ms;
+            if (errors == 0) return (Lift(CompactHit(x), lane.P, 48), ms, 4);
+            lane.Current = x;
+            if (errors >= lane.Errors) return (null, ms, 0);
+            double reward = lane.Errors == 4097 ? 0 : Math.Log((lane.Errors + 1.0) / (errors + 1));
+            lane.Errors = errors;
+            lane.Best = x;
+            lane.Gains++;
+            if (errors <= 64) OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors);
+            return (null, ms, reward);
+        }
+    }
+}

@@ -42,20 +42,21 @@ internal static unsafe partial class RankGpu
                 pool.Archive.Length, "live gauge duplicates");
             foreach (var e in pool.Archive) Validate(e,7);
             foreach (var e in pool.Starts) Require(FieldResidual(Expand(e.Factors),7).Count(v=>v!=0)==e.Errors,"protected score");
-            if (pool.StartNames.Contains("orbit/Split"))
+            foreach(int rank in new[]{47,46})
             {
-                int k = Array.IndexOf(pool.StartNames,"orbit/Split");
-                var start=pool.Starts[k];
-                var lane=state.PrimeLanes.Single(l=>l.P==7 && l.Origin=="orbit/Split");
+                var bank=d.Pool(7,rank);
+                int k = Array.IndexOf(bank.StartNames,"orbit/Split");
+                var lane=state.PrimeLanes.Single(l=>l.P==7 && l.Rank==rank && l.Origin=="orbit/Split");
+                var start=k>=0 ? bank.Starts[k] : Inspect(Pack(lane.Best),lane.Errors,[],7);
                 Console.WriteLine($"Split original {lane.OrbitErrors}, after basis {lane.BasisErrors}");
                 Require(lane.BasisErrors<=lane.OrbitErrors,"basis regression");
                 using var client=new LiveSatClient();
                 var repaired=client.Repair(Expand(start.Factors),7,479,300);
                 int errors=FieldResidual(repaired,7).Count(v=>v!=0);
                 Require(errors<=start.Errors,"orbit SAT replay");
-                if (HasProducts(repaired)) d.ReturnStart(k,repaired,errors);
+                if (k>=0 && HasProducts(repaired)) d.ReturnStart(k,repaired,errors);
                 var child=Inspect(Pack(repaired),errors,[],7);
-                Console.WriteLine($"Split SAT control {start.Errors} to {errors}, ranks {string.Join(',',child.ResidualRanks)}");
+                Console.WriteLine($"Rank {rank} Split SAT control {start.Errors} to {errors}, ranks {string.Join(',',child.ResidualRanks)}");
             }
             Require(pool.WidthTrials.Zip(previousWidths,(now,was)=>now>was).All(v=>v),"window rotation");
             Require(pool.Starts.Zip(initial,(e,a)=>e.Errors<=a).All(v=>v),"lost protected start");

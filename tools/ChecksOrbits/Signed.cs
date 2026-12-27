@@ -10,6 +10,22 @@ internal static unsafe partial class RankGpu
         {
             if (trials < 1) throw new ArgumentOutOfRangeException(nameof(trials));
             var library = JsonSerializer.Deserialize<OrbitLibrary>(File.ReadAllBytes("src/RankOrbitSeeds.json"))!;
+            // Check every stabilizer projection, including masks that did
+            // not occur in the original seed. Keep the free-orbit trials
+            // below comparable to the archived CPU experiment.
+            foreach (int p in new[] { 7, 11, 13 })
+            foreach (string name in new[] { "H4", "H8", "H16" })
+            {
+                var field = SignedField(name, p, library);
+                int order = int.Parse(name[1..]);
+                Require(field.Types.Length == (order == 4 ? 5 : 9), "Signed sector count");
+                var rng = new Random(100 * p + order);
+                for (int id = 1; id < field.Types.Length; id++)
+                {
+                    Require(2 * field.Types[id].Size == order, "Signed orbit size");
+                    field.Check(field.Draw(id, rng));
+                }
+            }
             using var output = new FileStream(path, FileMode.CreateNew);
             using var writer = new Utf8JsonWriter(output);
             writer.WriteStartArray();

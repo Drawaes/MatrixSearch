@@ -7,27 +7,28 @@ internal static unsafe partial class RankGpu
     // two fixed makes this an exact linear system even for mixed modes.
     // Each column collects all coincident images before reducing modulo p.
     private static (int[] X, int Errors, float Ms) JointStep(int[] x, int p, int[] starts,
-        int[] axes, int[][]? images, int seed, int trials)
+        int[] axes, int[][]? images, int seed, int trials, int[][][]? blocks = null, Func<int[], bool>? accept = null)
     {
         int n = 16 * starts.Length;
         int[] offsets = new int[n + 1], sum = new int[4096], touched = new int[4096];
         var nz = new List<int>();
-        int span = images?[0].Length ?? Width;
         for (int j = 0; j < n; j++)
         {
             int start = starts[j / 16], axis = axes[j / 16], col = axis * 16 + j % 16, count = 0;
-            int[]? image = images?[col];
+            int[]? image = (blocks?[j / 16] ?? images)?[col];
+            int span = image?.Length ?? Width;
             for (int u = 0; u < span; u++)
             {
                 int scale = image?[u] ?? (u == col ? 1 : 0);
                 if (scale == 0) continue;
-                if (u % Width / 16 != axis) throw new InvalidDataException("Mixed leg in signed column");
+                // S3 sends this leg to a different mode in each image.
+                int mode = u % Width / 16;
                 int t = start + u / Width * Width;
-                int b = t + 16 * ((axis + 1) % 3), c = t + 16 * ((axis + 2) % 3);
+                int b = t + 16 * ((mode + 1) % 3), c = t + 16 * ((mode + 2) % 3);
                 for (int v = 0; v < 16; v++) if (x[b + v] != 0)
                     for (int w = 0; w < 16; w++) if (x[c + w] != 0)
                     {
-                        int id = Index47(axis, u % 16, 16 * v + w);
+                        int id = Index47(mode, u % 16, 16 * v + w);
                         if (sum[id] == 0) touched[count++] = id;
                         sum[id] += scale * x[b + v] * x[c + w];
                     }
@@ -60,11 +61,12 @@ internal static unsafe partial class RankGpu
                 int v = delta[n * i + j];
                 if (v == 0) continue;
                 int start = starts[j / 16], col = axes[j / 16] * 16 + j % 16;
-                if (images == null) y[start + col] = (y[start + col] + v) % p;
-                else for (int u = 0; u < span; u++)
-                    y[start + u] = (y[start + u] + v * images[col][u]) % p;
+                int[]? image = (blocks?[j / 16] ?? images)?[col];
+                if (image == null) y[start + col] = (y[start + col] + v) % p;
+                else for (int u = 0; u < image.Length; u++)
+                    y[start + u] = (y[start + u] + v * image[u]) % p;
             }
-            if (scores[i] != 0 && !HasProducts(y)) continue;
+            if (scores[i] != 0 && (!HasProducts(y) || accept?.Invoke(y) == false)) continue;
             if (FieldResidual(y, p).Count(v => v != 0) != scores[i])
                 throw new InvalidDataException("Joint field replay");
             return (y, scores[i], ms);

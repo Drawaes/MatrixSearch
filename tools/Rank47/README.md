@@ -354,7 +354,7 @@ The 17 signed maps of the stored seed generate 128 lifts and 32 projective class
 
 ## Search after the screened run
 
-The [live scheduler](../../docs/rank-search.md) now gives the largest initial share to the rank-46 and rank-44 signed searches. The protected prime starts, joint repairs and rank-48 walks run alongside them. These are implementation checks on isolated inputs. The screened campaign checkpoint has only been read for compatibility testing.
+The [live scheduler](../../docs/rank-search.md) now gives the largest initial share to the signed searches at ranks 40, 42, 44, 45 and 46. The protected prime starts, joint repairs and rank-48 walks run alongside them. These are implementation checks on isolated inputs. The screened campaign checkpoint has only been read for compatibility testing.
 
 ### New starting points
 
@@ -379,20 +379,57 @@ For each of the 16 individual directions a common-denominator fit gives a ration
 
 Four gauge choices also give affine charts of dimensions 4, 2, 3 and 2. The [export](../../src/RankAffine.json) stores the base multiplied by 256, the integer directions for each affine chart and the exact numerator and denominator coefficients of each rational path. The [walk generator](../../src/LiveWalkAffine.cs) checks all three paired-column matrices before launching a walk. The finite-field control covers every point of the projective line over 3, 5, 7, 11 and 13 on all 16 curves, including infinity. It evaluates removable singularities by cancelling the orders of the two moving legs against the denominator. Of 704 path and point pairs, 574 were regular and 130 had a pole in at least one product. All 574 regular evaluations replayed exactly. No paired-column reduction occurred. This test leaves other simultaneous replacements open.
 
+### Full tangent calculation over the rationals
+
+[The intrinsic calculation](Corrections/intrinsic.py) includes all 2,304 factor coordinates. The 48 infinitesimal vertex basis changes and 96 term rescalings span 141 dimensions. Pinning their pivot coordinates leaves Jacobian rank 2,153 and ten free tangent directions. For each fixed leg we subtract the dimension of the gauge transformations leaving that leg unchanged. The dimensions are 64 − 63 = 1 for U and 65 − 63 = 2 for each of V and W. The sixteen fixed-U paths above thus have only one independent tangent modulo gauge. Nine independent directions move U modulo basis changes and term rescalings.
+
+All 55 polarized quadratic right-hand sides lie in the rational Jacobian image. The ten individual series satisfy the coefficient equations through degree ten with all higher free coordinates set to zero in this chart. No common-denominator fit up to degree five passed the polynomial identity test. These computations leave higher mixed obstructions, other choices of coordinates and the existence of a smooth ten-dimensional family open.
+
+Evaluating a truncated series at a field element can violate the identity. Over F₇, F₁₁ and F₁₃ the 280 nonzero evaluations gave 33,600 comparisons of pairs of original U triples. Eight comparisons had combined dimension below four. No evaluation gave the exact tensor. These drops occurred at seven distinct evaluations. Solving for each whole mode in turn with the other two fixed gave 21 inconsistent systems. An intersection alone gives no six-to-five decomposition.
+
+### Matrix-rank sums and signed orbits
+
+[The replay](Corrections/loops.py) groups the trace indices into rows (i, j′, k) and columns (i″, j, k″). The target becomes the 64 by 64 identity. Each nonzero simple product contributes a matrix of rank equal to the matrix rank of its U factor. The same applies cyclically to V and W. Since a single erroneous tensor entry can change the matrix rank by at most one, the error count is at least
+
+`max(0, 64 − min(sum rank U, sum rank V, sum rank W))`.
+
+The four three-error formulas have matrix-rank sums (61,61,61), (62,62,61), (61,62,61) and (62,61,61). Each attains its floor. Their common trace profile does not determine the ranks of the individual legs or prove a common origin.
+
+The score 64 − R holds for 314 of 1,920 ordinary lower-rank trials and 87 of 144 signed trials. One rank-43 SkewS3 trial over F₁₃ scored 20, below 21. Its matrix-rank sums are (48,48,48), giving a lower bound of 16. The archive stores factors for the winners only. Of those winners, 62 of 240 ordinary and 8 of 18 signed formulas attain their matrix-rank floor. All 258 scores replayed. The prime engine now imports qualifying starts at their original rank, including the rank-43 exception.
+
+For a saturated U sum, write Uᵢ = Lᵢ Rᵢᵀ with both factors of full column rank dᵢ. The cross-flattening factors as AB through the direct sum of the column spaces, of dimension 64. Since both matrices are square, AB = I if and only if BA = I. Block (i,j) of BA is Rᵢᵀ Vⱼ Wᵢ Lⱼ. Multiplication on the left by Lᵢ and on the right by Rⱼᵀ gives Uᵢ Vⱼ Wᵢ Uⱼ = δᵢⱼ Uᵢ. Full column rank gives the converse. The replay checks all 2,304 pairs over the rationals in all three orientations on the rank-48 seed.
+
+The seed decomposes into two orbits of lengths 32 and 16 under the projective order-32 group. Under H4, H8 and H16 the respective free and stabilized orbit counts are (10,4), (4,4) and (2,2). The observed involutions have two eight-dimensional eigenspaces on each leg. The [sector builder](../../src/LiveModularOrbit/Signed.cs) uses projective cosets and all four compatible sign masks per selected stabilizer.
+
+| Group | Rank | Free orbits of rank-one matrices | Stabilized orbits of rank-two matrices |
+| --- | ---: | ---: | ---: |
+| H4 | 46 | 7 × 4 | 9 × 2 |
+| H4 | 42 | 5 × 4 | 11 × 2 |
+| H8 | 44 | 3 × 8 | 5 × 4 |
+| H8 | 40 | 2 × 8 | 6 × 4 |
+| H16 | 40 | 1 × 16 | 3 × 8 |
+
+The [factored solver](../../src/LiveModularOrbit/Loop.cs) uses six four-vectors per orbit and constructs the second column by symmetry when d = 2. It uses compatible seed products or dual columns to make every diagonal block the identity. Varying a single vector layer across all orbits leaves a linear system. Solving in the kernel of each diagonal block's derivative preserves those identities exactly. This enforces matrix rank d on all legs. The [A₄ and SkewS3 solver](../../src/LiveModularOrbit/Tied.cs) instead solves a full tensor system with a free leg per orbit and screens nonexact proposals for matrix-rank sums of at least 64. A₄ uses three orbits of size 12 and three of size 3, so its matrix-rank sums are multiples of three and cannot equal 64.
+
+The isolated GPU control reconstructed the known 48-product identity from both H8 and H16 for every tested field. Across 1,170 lower-rank loop updates, H8 at rank 44 over F₇ reached 16 violated loop entries. That candidate missed 1,696 tensor entries. The independent best tensor score in the same lane was 120. Among all loop lanes the best tensor score was 112. Another 216 joint A₄ and SkewS3 updates reached 40 and 46 errors respectively. These tests used 128 restarts per solve and found no new exact identity. On a read-only replay of the screened checkpoint, basis changes compressed the F₇ Split residual from 16 entries to four at rank 46 and from twelve to three at rank 47. One short SAT check at each rank left both scores unchanged.
+
 ### Repair and scheduling controls
 
 The four integer partial formulas now have separate repair records over each of F₇, F₁₁ and F₁₃. In the isolated check each record received 16 attempts with 12, 16, 20 or 24 products. Of 192 attempts, 112 were excluded by rank tests. The remaining 80 used three CUDA passes of 256 restarts each. All twelve records stayed at three errors. Six GPU solves per signed lane retained the previous 18-error H2 and 20-error H4 records. No ordinary rank improvement was verified.
 
-The two-producer test matched every committed factor, score, pending seed and non-timing counter across 56 batches per configuration. One comparison of eight-batch bursts gave median times of 51.6 ms for synchronous selection, 44.1 ms for asynchronous selection with one producer and 39.5 ms for asynchronous selection with two producers. These short timings depend on host load. Sustained utilization and the new budget split still need a timed run.
+Four pipeline configurations matched every committed factor, score, pending seed and non-timing counter over 56 batches each. With six logical processors visible to .NET, one comparison of eight-batch bursts gave median times of 54.55 ms for synchronous selection, 42.57 ms with one asynchronous producer, 41.28 ms with two and 42.35 ms with four. Four producers showed no clear advantage over two here. The live scheduler can dispatch another engine while waiting. The isolated test does not measure sustained utilization of that policy.
 
 Run from the repository root after rebuilding the CUDA libraries and LiveSat with `build.cmd`. The export command writes a separate copy for comparison.
 
 ```powershell
 python -B tools/Rank47/Corrections/profiles.py
+python -B tools/Rank47/Corrections/loops.py
+python -B tools/Rank47/Corrections/intrinsic.py --degree 10
 python -B tools/Rank47/Corrections/jets.py --degree 16 --export "$env:TEMP/RankAffine.json"
 Get-FileHash src/RankAffine.json, "$env:TEMP/RankAffine.json"
 $env:PATH = (Resolve-Path bin/Release/net10.0).Path + ";" + $env:PATH
 dotnet run -c Release --project tools/ChecksDefect -- --independent
+dotnet run -c Release --project tools/ChecksDefect -- --loops
 dotnet run -c Release --project tools/ChecksDefect -- --prime
 dotnet run -c Release --project tools/ChecksDefect -- --gpu-ab
 dotnet run -c Release --project tools/ChecksQuotient -- --allocation

@@ -57,62 +57,75 @@ internal static unsafe partial class RankGpu
         private Task? producer;
         private Population? scoring;
 
-        // A second writer owns its buffer until the scheduler joins it.
-        // The two ranks have independent proposal sequences and credits.
-        private ProposalBuffer reserve = new();
-        private Batch? second;
-        private Task? secondWriter;
+        // Four independent forecasts, one for each rank and projection
+        // parity. Slot zero uses the replaceable primary queue below.
+        private sealed class Stage
+        {
+            internal ProposalBuffer Buffer = new();
+            internal Batch? Job;
+            internal Task? Writer;
+            internal long Hits;
+        }
+
+        private readonly Stage[] ahead = [new(), new(), new()];
         private long deferred, secondHits;
 
-        internal void Prefetch46(int p, int seed, int count)
+        internal void Prefetch46(int p, int seed, int count) => StageBatch(2, p, 46, seed, count);
+
+        internal void StageBatch(int id, int p, int rank, int seed, int count)
         {
             lock (gate)
             {
-                if (count is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(count));
-                var s = Pool(p,46);
-                if (ReferenceEquals(s,scoring) || second?.Matches(s,count)==true) return;
-                if (secondWriter is { IsCompleted:false }) return;
-                CancelSecond();
-                Batch job = second = new(s,seed,count);
-                var buffer = reserve;
+                if (id is < 0 or > 3 || count is < 1 or > 65536) throw new ArgumentOutOfRangeException();
+                var s = pools.Single(v => v.P == p && v.Rank == rank);
+                // A p=7 visit two positions ahead may still be scoring.
+                if (s == scoring || s == selecting?.Pool && !selecting.Work.IsCompleted) return;
+                if (s == selecting?.Pool) FinishSelection();
+                if (id == 0) { Prefetch(p, rank, seed, count); return; }
+                var stage = ahead[id - 1];
+                if (stage.Job?.Matches(s, count) == true) return;
+                Cancel(stage);
+                Batch job = stage.Job = new(s, seed, count);
+                var buffer = stage.Buffer;
                 scheduled++;
-                secondWriter = Task.Run(() =>
+                stage.Writer = Task.Run(() =>
                 {
                     try { job.Generate(buffer); }
                     catch (Exception ex)
                     {
                         lock (queueLock)
                         {
-                            job.Failure=ex;
+                            job.Failure = ex;
                             failures++;
-                            lastFailure=ex.GetBaseException().Message;
+                            lastFailure = ex.GetBaseException().Message;
                         }
                     }
                 });
             }
         }
 
-        private void CancelSecond()
+        private void Cancel(Stage stage)
         {
-            if (second==null) return;
-            second.Discarded=true;
-            if (secondWriter is { IsCompleted:false }) reserve=new();
-            second=null;
-            secondWriter=null;
+            if (stage.Job == null) return;
+            stage.Job.Discarded = true;
+            if (stage.Writer is { IsCompleted: false }) stage.Buffer = new();
+            stage.Job = null;
+            stage.Writer = null;
             discarded++;
         }
 
         internal bool Preparing(int p, int rank, int count)
         {
             lock (gate)
-            lock (queueLock)
-            {
-                var s=pools.Single(s=>s.P==p && s.Rank==rank);
-                bool busy=rank==46 ? second?.Matches(s,count)==true && secondWriter is { IsCompleted:false }
-                    : forecast?.Matches(s,count)==true && producer!=null;
-                if (busy) deferred++;
-                return busy;
-            }
+                lock (queueLock)
+                {
+                    var s = pools.Single(s => s.P == p && s.Rank == rank);
+                    bool busy = selecting is { Work.IsCompleted: false } ||
+                        forecast?.Matches(s, count) == true && producer != null ||
+                        ahead.Any(stage => stage.Job?.Matches(s, count) == true && stage.Writer is { IsCompleted: false });
+                    if (busy) deferred++;
+                    return busy;
+                }
         }
 
         // Invoked synchronously on the Step caller after the buffer handoff.
@@ -131,7 +144,10 @@ internal static unsafe partial class RankGpu
             lock (queueLock)
                 return new
                 {
-                    SecondHits=secondHits, Deferred=deferred, SecondRunning=secondWriter is { IsCompleted:false },
+                    SecondHits = secondHits, Deferred = deferred,
+                    SecondRunning = ahead.Skip(1).Any(x => x.Writer is { IsCompleted: false }),
+                    StageHits = ahead.Select(x => x.Hits).ToArray(),
+                    Writers = ahead.Count(x => x.Writer is { IsCompleted: false }) + (producer == null ? 0 : 1),
                     Scheduled = scheduled, Consumed = consumed, ReadyHits = ready, Discarded = discarded,
                     SamePoolSkips = samePoolSkips,
                     Synchronous = synchronous, Failures = failures, FailedSteps = failedSteps, LastFailure = lastFailure,
@@ -214,19 +230,20 @@ internal static unsafe partial class RankGpu
         {
             prefetched = false;
             wasReady = false;
-            if (s.Rank==46 && second is { } other && other.Matches(s,count))
+            foreach (var stage in ahead) if (stage.Job is { } other && other.Matches(s, count))
             {
-                wasReady=secondWriter!.IsCompleted;
-                long start=Stopwatch.GetTimestamp();
-                secondWriter.GetAwaiter().GetResult();
-                waitMs+=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                second=null;
-                secondWriter=null;
-                if (other.Failure==null)
+                wasReady = stage.Writer!.IsCompleted;
+                long start = Stopwatch.GetTimestamp();
+                stage.Writer.GetAwaiter().GetResult();
+                waitMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                stage.Job = null;
+                stage.Writer = null;
+                if (other.Failure == null)
                 {
-                    (foreground,reserve)=(reserve,foreground);
-                    prefetched=true;
-                    secondHits++;
+                    (foreground, stage.Buffer) = (stage.Buffer, foreground);
+                    prefetched = true;
+                    stage.Hits++;
+                    if (s.Rank == 46) secondHits++;
                     return other;
                 }
                 discarded++;

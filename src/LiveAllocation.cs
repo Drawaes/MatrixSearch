@@ -89,6 +89,14 @@ internal static unsafe partial class RankGpu
             return best;
         }
 
+        internal int ReadyAlternative()
+        {
+            int best=Promoted?2:0;
+            for(int i=2;i<Baseline.Length;i++)
+                if(Credit[i]>Credit[best]) best=i;
+            return best;
+        }
+
         public void Charge(int engine,double ms,double wall,double reward)
             => Account(engine,ms,wall,reward,false);
 

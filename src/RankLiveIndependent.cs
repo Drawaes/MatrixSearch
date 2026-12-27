@@ -17,7 +17,7 @@ internal static unsafe partial class RankGpu
         // vertex the cyclic product has trace two and need not be idempotent.
         internal static int[] TraceStart(int rank, int p, Random rng, bool balanced)
         {
-            if (rank is < 44 or > 47) throw new ArgumentOutOfRangeException(nameof(rank));
+            if (rank is < 40 or > 47) throw new ArgumentOutOfRangeException(nameof(rank));
             int[] cells = Enumerable.Range(0, 64).ToArray();
             rng.Shuffle(cells);
             int[] f = new int[rank * Width];
@@ -58,6 +58,7 @@ internal static unsafe partial class RankGpu
         private void InitializeIndependent()
         {
             using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-screened-run.zip");
+            ImportLower();
             using var file = zip.GetEntry("signed.json")!.Open();
             using var controls = JsonDocument.Parse(file);
             foreach (int p in new[] { 7, 11, 13 })
@@ -70,7 +71,13 @@ internal static unsafe partial class RankGpu
                 }
                 foreach (string name in new[] { "H2", "H4" })
                 {
-                    if (SignedLanes.Any(l => l.P == p && l.Origin == name)) continue;
+                    var known = SignedLanes.Find(l => l.P == p && l.Origin == name);
+                    if (known != null)
+                    {
+                        if (!PrimeLanes.Any(l => l.P == p && l.Rank == known.Rank && l.Origin == "orbit/" + name))
+                            OfferOrbit(p, "orbit/" + name, known.Best, known.Errors);
+                        continue;
+                    }
                     var x = SignedStart(name, p, new Random(46 * p + name[1]));
                     if (!HasProducts(x)) throw new InvalidDataException("Empty signed orbit");
                     var row = controls.RootElement.EnumerateArray().Single(r =>
@@ -81,8 +88,26 @@ internal static unsafe partial class RankGpu
                         FieldResidual(best, p).Count(v => v != 0) != errors)
                         throw new InvalidDataException("Signed control replay");
                     SignedLanes.Add(new() { P = p, Rank = x.Length / Width, Origin = name, Best = best, Current = x, Errors = errors });
-                    if (p == 7 && name == "H2") Defect.Protect(name, best, errors);
+                    OfferOrbit(p, "orbit/" + name, best, errors);
                 }
+            }
+        }
+
+        private void ImportLower()
+        {
+            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-screened-run.zip");
+            using var file = zip.GetEntry("lower.json")!.Open();
+            using var controls = JsonDocument.Parse(file);
+            foreach (var row in controls.RootElement.EnumerateArray()
+                .Where(r => r.GetProperty("Rank").GetInt32() <= 46 && r.GetProperty("Errors").GetInt32() <= 20)
+                .OrderBy(r => r.GetProperty("Errors").GetInt32()))
+            {
+                int p = row.GetProperty("P").GetInt32();
+                string name = "orbit/" + row.GetProperty("Origin").GetString();
+                int rank = row.GetProperty("Rank").GetInt32();
+                if (PrimeLanes.Any(l => l.Rank == rank && l.P == p && l.Origin == name)) continue;
+                int[] x = Array.ConvertAll(row.GetProperty("Factors").GetBytesFromBase64(), b => (int)b);
+                OfferOrbit(p, name, x, row.GetProperty("Errors").GetInt32());
             }
         }
 
@@ -96,7 +121,7 @@ internal static unsafe partial class RankGpu
                 int r = rank - ((turn & 1) == 0 ? 0 : 2);
                 return PrimeLanes.Where(l => l.Origin == "trace" && l.Rank == r).MinBy(l => l.Visits)!;
             }
-            var pool = PrimeLanes.Where(l => l.Origin != "trace" && l.Rank == rank).ToArray();
+            var pool = PrimeLanes.Where(l => l.Origin != "trace" && (l.Rank <= rank && (rank - l.Rank) % 2 == 0)).ToArray();
             if (pool.Length == 0) return PrimeLanes.First(l => l.Rank == rank);
             var active = pool.Where(l => l.Visits - l.LastGain < 48 || l.Visits - l.LastReseed < 12).ToArray();
             if ((turn & 15) == 15 && active.Length < pool.Length) pool = pool.Except(active).ToArray();
@@ -154,11 +179,7 @@ internal static unsafe partial class RankGpu
             lane.Best = x;
             lane.LastGain = lane.Visits;
             lane.Gains++;
-            if (p == 7 && lane.Rank == 46)
-            {
-                Defect.Protect(lane.Origin, x, errors);
-                Defect.Seed(x, p);
-            }
+            OfferOrbit(p, "orbit/" + lane.Origin, x, errors);
             return (null, ms, reward);
         }
     }
