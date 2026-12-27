@@ -46,8 +46,8 @@ internal sealed class LiveSatClient : IDisposable
     {
         if (p is not (2 or 3 or 5 or 7)) throw new ArgumentOutOfRangeException(nameof(p));
         if (milliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(milliseconds));
-        if (original.Length != Length || original.Any(v => (uint)v >= p))
-            throw new ArgumentException("Expected 2256 canonical residues", nameof(original));
+        if ((original.Length != Length && (p == 2 || original.Length != 46 * 48)) || original.Any(v => (uint)v >= p))
+            throw new ArgumentException("Expected canonical residues for a supported rank", nameof(original));
 
         lock (gate)
         {
@@ -106,12 +106,12 @@ internal sealed class LiveSatClient : IDisposable
     private static (int[], int[][]) Exchange(Stream input, Stream output, int[] original, int p, int seed, int milliseconds)
     {
         using var writer = new BinaryWriter(input, System.Text.Encoding.UTF8, leaveOpen: true);
-        writer.Write(p == 2 ? -2 : p);
+        writer.Write(p == 2 ? -2 : original.Length == Length ? p : -p);
         writer.Write(seed);
         writer.Write(milliseconds);
         writer.Write(Array.ConvertAll(original, v => (byte)v));
         writer.Flush();
-        byte[] values = new byte[Length];
+        byte[] values = new byte[original.Length];
         int[] ReadVector()
         {
             output.ReadExactly(values);

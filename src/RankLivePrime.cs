@@ -22,6 +22,9 @@ internal static unsafe partial class RankGpu
             public long Visits { get; set; }
             public long Gains { get; set; }
             public long Restarts { get; set; }
+            public long LastGain { get; set; }
+            public long Reseeds { get; set; }
+            public long LastReseed { get; set; }
             public int OrbitErrors { get; set; }
             public int BasisErrors { get; set; }
             public double KernelMs { get; set; }
@@ -94,7 +97,7 @@ internal static unsafe partial class RankGpu
         private void AddPrime(int p, string name, int[] x, int errors)
         {
             int rank = x.Length / Width;
-            if (rank is not (46 or 47) || rank * Width != x.Length || !HasProducts(x) ||
+            if (rank is < 44 or > 47 || rank * Width != x.Length || !HasProducts(x) ||
                 x.Any(v => v < 0 || v >= p) || FieldResidual(x, p).Count(v => v != 0) != errors)
                 throw new InvalidDataException($"Invalid prime start {name} mod {p}");
             var lane = PrimeLanes.Find(l => l.P == p && l.Rank == rank && l.Origin == name);
@@ -106,10 +109,12 @@ internal static unsafe partial class RankGpu
             if (errors >= lane.Errors) return;
             lane.Current = lane.Best = x;
             lane.Errors = errors;
+            lane.LastGain = lane.Visits;
         }
 
         internal void InitializePrimes()
         {
+            InitializeIndependent();
             if (PrimeLanes.Any(l => l.Origin == "allgpu")) return;
             using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-field-controls.zip");
             foreach (int p in new[] { 7, 11, 13 })
@@ -170,19 +175,34 @@ internal static unsafe partial class RankGpu
                     y[j] = (x[j] + delta[rank * best + t]) % p;
                 }
             }
-            if (!HasProducts(y)) y = FillProducts(y, p);
             if (FieldResidual(y, p).Count(v => v != 0) != expected) throw new InvalidDataException("Field mode replay");
+            // Independent fibre votes can erase entire legs, even all
+            // products. Restore only vanished legs on nonexact proposals.
+            if (expected != 0 && !HasProducts(y))
+            {
+                for (int j=16*axis; j<y.Length; j+=Width)
+                    if (!y.AsSpan(j,16).ContainsAnyExcept(0)) x.AsSpan(j,16).CopyTo(y.AsSpan(j,16));
+                expected=FieldResidual(y,p).Count(v=>v!=0);
+            }
             return (y, expected, ms);
         }
 
         internal (int[]? Hit, double Ms, double Reward) PrimeStep(int rank, int seed, int trials = 512)
         {
-            var lane = PrimeLanes.Where(l => l.Rank == rank).MinBy(l => l.Visits)!;
+            var lane = ChoosePrime(rank);
+            rank = lane.Rank;
             int p = lane.P;
             long visit = lane.Visits++;
             int[] x = lane.Current;
-            if (visit % 6 == 0) x = lane.Best;
-            if (visit % 6 == 3)
+            bool fresh = visit - Math.Max(lane.LastGain, lane.LastReseed) >= 48;
+            if (fresh)
+            {
+                lane.Reseeds++;
+                lane.LastReseed = visit;
+                x = TraceStart(rank, p, new Random(seed), lane.Reseeds % 4 != 0);
+            }
+            else if (visit % 6 == 0 && visit - lane.LastReseed >= 12) x = lane.Best;
+            if (visit % 6 == 3 && visit - lane.LastReseed >= 12)
             {
                 x = lane.Best.ToArray();
                 var rng = new Random(seed);
@@ -197,13 +217,14 @@ internal static unsafe partial class RankGpu
             var (y, errors, ms) = ModeStep(x, p, (int)((visit + visit / 6) % 3), seed, trials);
             lane.Current = y;
             lane.KernelMs += ms;
-            if (errors == 0) return (Lift(y, p, 48), ms, 4);
+            if (errors == 0) { lane.Current = lane.Best; return (Lift(CompactHit(y), p, 48), ms, 4); }
             if (errors >= lane.Errors) return (null, ms, 0);
             double reward = Math.Log((lane.Errors + 1.0) / (errors + 1));
             lane.Best = y;
             lane.Errors = errors;
             lane.Gains++;
-            if (p == 7 && rank == 47)
+            lane.LastGain = lane.Visits;
+            if (p == 7 && rank >= 46)
             {
                 Defect.Protect(lane.Origin, y, errors);
                 Defect.Seed(y, p);

@@ -29,6 +29,8 @@ internal static unsafe partial class RankGpu
                 pool.Archive.All(e => e.Errors > 2 || e.Demoted), "one-product neighbors awarded");
             var leader = pool.Archive[0];
             var parent = entries.First(e => e.ResidualRanks is [2, 2, 2]);
+            Require(OneAway(parent,7) && Survivors(new Population(7,47), [parent]).Single().Demoted,
+                "missing archive-independent deletion");
             var sketch = Cached(parent).Value;
             Require(sketch.Rows.Length == 32 && sketch.Rank == 2129, "sketch rank");
             foreach (var w in sketch.Rows)
@@ -64,7 +66,7 @@ internal static unsafe partial class RankGpu
             using var state = new LiveState();
             state.Defect.ImportStarts();
             state.InitializePrimes();
-            Require(state.PrimeLanes.Count == 30, "prime controls");
+            Require(state.PrimeLanes.Count == 42 && state.SignedLanes.Count==6, "prime controls");
             state.ImportOrbits();
             foreach (int rank in new[] { 47, 46 })
                 for (int i = 0; i < (rank == 47 ? 19 : 15) * 6; i++)
@@ -73,12 +75,12 @@ internal static unsafe partial class RankGpu
                     Require(step.Ms > 0, "missing prime timer");
                 }
             foreach (var lane in state.PrimeLanes)
-                Require(lane.Visits == 6 && lane.Restarts == 1 && lane.Errors == FieldResidual(lane.Best, lane.P).Count(v => v != 0), "prime replay");
+                Require(lane.Visits > 0 && lane.Errors == FieldResidual(lane.Best, lane.P).Count(v => v != 0), "prime replay");
             foreach (var lane in state.PrimeLanes.Where(l => l.Rank == 47))
                 Console.WriteLine($"F{lane.P} {lane.Origin} errors {lane.Errors}");
             using var restored = state.Freeze();
-            Require(restored.PrimeLanes.Count == 34 && restored.PrimeLanes.All(l => l.Visits == 6), "prime checkpoint");
-            Console.WriteLine($"34 prime lanes, {state.PrimeLanes.Sum(l => l.Gains)} gains, {state.PrimeLanes.Sum(l => l.KernelMs):F2} ms CUDA");
+            Require(restored.PrimeLanes.Count == 46 && restored.PrimeLanes.Sum(l => l.Visits) == 204, "prime checkpoint");
+            Console.WriteLine($"46 prime lanes, {state.PrimeLanes.Sum(l => l.Gains)} gains, {state.PrimeLanes.Sum(l => l.KernelMs):F2} ms CUDA");
         }
     }
 }

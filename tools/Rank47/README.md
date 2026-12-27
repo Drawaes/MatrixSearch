@@ -352,6 +352,52 @@ On this four-parameter family, projecting the constant legs modulo the variation
 
 The 17 signed maps of the stored seed generate 128 lifts and 32 projective classes. There are 19 nonidentity projective involutions. Six square to a negative identity on two legs. Testing all unordered pairs gives 60 that anticommute on at least one leg. Such a pair has no common eigenline on that leg outside characteristic two. Its 2-group cannot have an odd invariant multiset of products. This explains a restriction on those particular layouts. It does not show that the binary hits arose from the same symmetry.
 
+## Search after the screened run
+
+The [live scheduler](../../docs/rank-search.md) now gives the largest initial share to the rank-46 and rank-44 signed searches. The protected prime starts, joint repairs and rank-48 walks run alongside them. These are implementation checks on isolated inputs. The screened campaign checkpoint has only been read for compatibility testing.
+
+### New starting points
+
+The [profile replay](Corrections/profiles.py) checks all four integer partial identities from the [screened run](../../proofs/Matrix-rank47-screened-run.zip). Each has 35 products of trace one, 11 of trace two and one of trace four. The sum is 61. All 564 cyclic matrix products ABC, BCA and CAB are idempotent. The full target has trace 64. That scalar equation is necessary but leaves the rest of the tensor equations open.
+
+The generator partitions the 64 trace cells into singles and pairs. Paired cells differ in at least two vertex indices. The two triangles then give exactly two trace contributions. Pairs sharing one vertex can produce a non-idempotent matrix product. Subsequent solves are unrestricted.
+
+| Products | Trace one | Trace two |
+| ---: | ---: | ---: |
+| 47 | 30 | 17 |
+| 46 | 28 | 18 |
+| 45 | 26 | 19 |
+| 44 | 24 | 20 |
+
+For the tested H2 and H4 actions all 64 target cells have trivial stabilizers. In H8 a nonidentity diagonal sign action fixes each target coordinate with sign +1. In a free orbit it pairs equal contributions, ruling out a termwise reduction at 2 of a rational formula. For the tested 45-product cyclic and A₄ layouts and 42-product SkewS3 layout, every orbit size is divisible by three. Since trace is constant on each orbit and 64 is prime to three, a rational solution needs a factor of three in some denominator. These restrictions apply only to the specified layouts. The background solver initializes weights with the relevant inverse over F₇, F₁₁ or F₁₃.
+
+### Higher orders and exact paths
+
+[The fixed-U calculation](Corrections/jets.py) pins one W coefficient per term to fix the V/W rescaling. For each order n it solves the same rational linear system with right-hand side equal to the negative sum of products of V and W coefficients of positive orders adding to n. Free coordinates above first order are set to zero. All 16 basis directions and eight seeded mixtures satisfy all 4,096 equations through order 16.
+
+For each of the 16 individual directions a common-denominator fit gives a rational curve. The checker expands every coefficient of the numerator tensor and compares it to the target times the squared denominator. The eight mixtures passed the finite-order tests but yielded no such certificate at the fitted degree. This leaves the existence of a joint 16-parameter rational family open.
+
+Four gauge choices also give affine charts of dimensions 4, 2, 3 and 2. The [export](../../src/RankAffine.json) stores the base multiplied by 256, the integer directions for each affine chart and the exact numerator and denominator coefficients of each rational path. The [walk generator](../../src/LiveWalkAffine.cs) checks all three paired-column matrices before launching a walk. The finite-field control covers every point of the projective line over 3, 5, 7, 11 and 13 on all 16 curves, including infinity. It evaluates removable singularities by cancelling the orders of the two moving legs against the denominator. Of 704 path and point pairs, 574 were regular and 130 had a pole in at least one product. All 574 regular evaluations replayed exactly. No paired-column reduction occurred. This test leaves other simultaneous replacements open.
+
+### Repair and scheduling controls
+
+The four integer partial formulas now have separate repair records over each of F₇, F₁₁ and F₁₃. In the isolated check each record received 16 attempts with 12, 16, 20 or 24 products. Of 192 attempts, 112 were excluded by rank tests. The remaining 80 used three CUDA passes of 256 restarts each. All twelve records stayed at three errors. Six GPU solves per signed lane retained the previous 18-error H2 and 20-error H4 records. No ordinary rank improvement was verified.
+
+The two-producer test matched every committed factor, score, pending seed and non-timing counter across 56 batches per configuration. One comparison of eight-batch bursts gave median times of 51.6 ms for synchronous selection, 44.1 ms for asynchronous selection with one producer and 39.5 ms for asynchronous selection with two producers. These short timings depend on host load. Sustained utilization and the new budget split still need a timed run.
+
+Run from the repository root after rebuilding the CUDA libraries and LiveSat with `build.cmd`. The export command writes a separate copy for comparison.
+
+```powershell
+python -B tools/Rank47/Corrections/profiles.py
+python -B tools/Rank47/Corrections/jets.py --degree 16 --export "$env:TEMP/RankAffine.json"
+Get-FileHash src/RankAffine.json, "$env:TEMP/RankAffine.json"
+$env:PATH = (Resolve-Path bin/Release/net10.0).Path + ";" + $env:PATH
+dotnet run -c Release --project tools/ChecksDefect -- --independent
+dotnet run -c Release --project tools/ChecksDefect -- --prime
+dotnet run -c Release --project tools/ChecksDefect -- --gpu-ab
+dotnet run -c Release --project tools/ChecksQuotient -- --allocation
+```
+
 ## Research workflow
 
 The numerical work explains how to look for other constructions. None of it is a prerequisite for verifying the bound. The CPU programs are separate from the production runner and contain no checkpoint updates. Build all twelve projects from here with

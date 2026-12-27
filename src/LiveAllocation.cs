@@ -9,37 +9,37 @@ internal static unsafe partial class RankGpu
         private const double WindowDurationMs=8000;
         public double GraphWallMs {get;set;}
         public double GraphKernelMs {get;set;}
-        private static readonly double[] Baseline=[30,30,3,3,1,3,5,25];
-        private static readonly double[] Floors=[18,16,1,1,.5,1,0,14];
+        private static readonly double[] Baseline=[15,20,1.5,1.5,.5,1.5,5,25,30];
+        private static readonly double[] Floors=[9,12,.5,.5,.25,.5,0,15,18];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
         public long ScaledUntilWindow { get; set; }
         public double[] Targets { get; set; } = [..Baseline];
-        public double[] Credit { get; set; } = new double[8];
-        public double[] Work { get; set; } = new double[8];
-        public double[] Host { get; set; } = new double[8];
-        public double[] WindowMs { get; set; } = new double[8];
-        public double[] WindowCost { get; set; } = new double[8];
-        public double[] Signal { get; set; } = new double[8];
-        public double[] Rate { get; set; } = new double[8];
-        public double[] LifetimeReward { get; set; } = new double[8];
+        public double[] Credit { get; set; } = new double[9];
+        public double[] Work { get; set; } = new double[9];
+        public double[] Host { get; set; } = new double[9];
+        public double[] WindowMs { get; set; } = new double[9];
+        public double[] WindowCost { get; set; } = new double[9];
+        public double[] Signal { get; set; } = new double[9];
+        public double[] Rate { get; set; } = new double[9];
+        public double[] LifetimeReward { get; set; } = new double[9];
         public int[] Nontrivial
         {
             get;
             set => field=value.Length==6?[..value,4097,4097]:value;
         } = Enumerable.Repeat(4097,8).ToArray();
-        public long[] TierRecords { get; set; } = new long[8];
+        public long[] TierRecords { get; set; } = new long[9];
         public bool Promoted { get; set; }
 
-        public double[] Assisted {get;set;}=new double[8];
+        public double[] Assisted {get;set;}=new double[9];
         public long CpuRecords {get;set;}
 
         void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
         {
             // Extend the ledger while preserving partial windows and credits.
-            if (Targets.Length == 7)
+            if (Targets.Length >= 7)
             {
-                static T[] Grow<T>(T[] a) => a.Length==7 ? [..a,default!] : a;
+                static T[] Grow<T>(T[] a) => a.Length is 7 or 8 ? [..a,..new T[9-a.Length]] : a;
                 Targets=Grow(Targets);
                 Credit=Grow(Credit);
                 Work=Grow(Work);
@@ -107,7 +107,7 @@ internal static unsafe partial class RankGpu
                 throw new InvalidDataException("Invalid allocation sample");
             // Limit CPU preparation charges, retaining the full wall time
             // for throughput estimates and the kernel/wall diagnostics.
-            double cost=graph ? ms : engine==1 && ms>0 ? Math.Clamp(wall,ms,1.35*ms) : Math.Max(wall,ms);
+            double cost=graph ? ms : engine is 1 or 7 or 8 && ms>0 ? Math.Clamp(wall,ms,1.35*ms) : Math.Max(wall,ms);
             for (int i=0;i<Baseline.Length;i++) Credit[i]+=cost*Targets[i]/100;
             Credit[engine]-=cost;
             Work[engine]+=ms;

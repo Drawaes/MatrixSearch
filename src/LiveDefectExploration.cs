@@ -45,8 +45,8 @@ internal static unsafe partial class RankGpu
                 step = s.Steps;
                 partial = s.Partial;
                 this.start = start;
-                windowParents = prime is 3 or 5 or 7 && s.Rank == 47
-                    ? s.Archive.Where(e => e.Errors is >= 2 and <= 6 && !e.Trap).ToArray() : [];
+                windowParents = prime is 3 or 5 or 7
+                    ? s.Archive.Where(e => e.Errors >= 2 && e.Errors <= (s.Rank == 46 ? 20 : 6) && !e.Trap).ToArray() : [];
                 if (s.Starts.Length > 0)
                 {
                     island = (int)(step % s.Starts.Length);
@@ -161,7 +161,7 @@ internal static unsafe partial class RankGpu
                 if (route == Route.Solve && scoutCount > 0 && rng.Next(2) == 0)
                 {
                     var scout = sources[scoutStart + rng.Next(scoutCount)];
-                    Span<byte> candidate = stackalloc byte[47 * Width];
+                    Span<byte> candidate = stackalloc byte[dst.Length];
                     int best = scout.State.Errors;
                     for (int attempt = 0; attempt < 3; attempt++)
                     {
@@ -327,7 +327,7 @@ internal static unsafe partial class RankGpu
 
                 // Greedy farthest-first admissions, with separate quotas for
                 // uphill scouts and compatible cancellation partners.
-                Span<byte> scratch = stackalloc byte[47 * Width];
+                Span<byte> scratch = stackalloc byte[s.Rank * Width];
                 int climbs = 0, added = 0;
                 while (candidates.Count > 0 && (climbs < 2 || added < 2))
                 {

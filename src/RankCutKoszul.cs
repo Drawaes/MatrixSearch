@@ -5,7 +5,7 @@ internal static partial class RankLineCover
     // rank at most two. A nonzero minor is a one-sided exclusion witness.
     internal static bool Koszul(int[] e,int p,int limit,int tries=9)
     {
-        if(p is not (3 or 5 or 7)||e.Length!=4096||limit<=0)throw new ArgumentException();
+        if(p is not (3 or 5 or 7 or 11 or 13)||e.Length!=4096||limit<=0)throw new ArgumentException();
         var rng=new Random(1987);
         var z=new int[48*48];
         var w=new int[48];

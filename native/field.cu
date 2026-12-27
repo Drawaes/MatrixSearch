@@ -96,7 +96,7 @@ __global__ void votes(const int *offset,const int *terms,const byte *rhs,
     // shares its order and frozen fraction across the 16 untied fibres.
     unsigned order=seed ^ (0x85ebca6bu*(1+id/sides));
     int start=draw(order)%cols, reverse=draw(order)&1, freeze=(id/sides)%8;
-    __shared__ byte error[4096], point[256];
+    __shared__ byte error[4096], point[384];
     __shared__ int hist[P], best, sum;
     if(!lane)sum=0;
     for(int j=lane;j<rows;j+=blockDim.x)error[j]=rhs[(id%sides)*rows+j];
@@ -104,6 +104,19 @@ __global__ void votes(const int *offset,const int *terms,const byte *rhs,
     __syncthreads();
     bool solve=(id/sides)&1;
     if(solve)minorSolve<P>(offset,terms,error,point,rows,cols,order);
+    // Generate coordinated edits on device for tied or mixed-mode
+    // windows. Keep an unperturbed control and score the full tensor.
+    if(sides==1 && cols>=192 && id%8==4){
+        for(int t=0;t<4;t++){
+            int j=(start+t*16)%cols, step=1+draw(order)%(P-1);
+            if(!lane)point[j]=(point[j]+step)%P;
+            for(int i=offset[j]+lane;i<offset[j+1];i+=blockDim.x){
+                int h=terms[i];
+                error[h>>8]=(error[h>>8]+P*P-step*((h>>4)&15))%P;
+            }
+            __syncthreads();
+        }
+    }
     for(int pass=0;pass<passes;pass++){
         for(int k=0;k<cols;k++){
             int j=(start+(reverse?cols-k:k))%cols;
@@ -158,7 +171,7 @@ struct Workspace {
 
 extern "C" __declspec(dllexport) int field_modes_timed(int prime,int rows,int cols,int sides,int trials,
         int passes,unsigned seed,const int *offset,const int *terms,const byte *rhs,byte *delta,int *scores,float *ms){
-    if(rows<1 || rows>4096 || cols<1 || cols>256 || sides<1 || sides>16 ||
+    if(rows<1 || rows>4096 || cols<1 || cols>384 || sides<1 || sides>16 ||
        trials<1 || trials>131072 || passes<1 || passes>16 || !offset || !terms || !rhs ||
        !delta || !scores || offset[0]!=0 || (prime!=7 && prime!=11 && prime!=13))return -1;
     for(int i=0;i<cols;i++){

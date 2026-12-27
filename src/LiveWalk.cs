@@ -70,7 +70,7 @@ internal static unsafe partial class RankGpu
             BandBatches, BandBlocked, BandResident, BandBudget, Recorded,
             ReplaySamples = Transitions.Count, ReplayEndpoints = Endpoints.Count, Sources, LastSource, DivertedSquares,
             MatchedBatches, ProbeRates, PreferredPeriod, FreshProbe, Reduction, DepthBatches, LastSteps, LastLimit, LastDescent, DistinctReturns,
-            ChartStarts, LaurentStarts, CompletionStarts, Offered, OfferedPending = Offers.Count,
+            AffineBatches, AffineSamples, AffineDrops, CurveSamples, CurvePoles, ChartStarts, LaurentStarts, CompletionStarts, Offered, OfferedPending = Offers.Count,
             Routes = Routes.Select((route, i) => new
             {
                 route.P, route.Rank, Visits = Visits[i],
@@ -302,10 +302,10 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        public int[]? Step(int seed, int count, out int p)
+        public int[]? Step(int seed, int count, out int p, bool affine=false)
         {
             if (count is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(count));
-            if (Pending.Count == 0) Batch(seed, count);
+            if (Pending.Count == 0) Batch(seed, count, affine);
             p = 0;
             if (!Pending.TryDequeue(out var hit)) return null;
             p = hit.P;
@@ -323,12 +323,14 @@ internal static unsafe partial class RankGpu
             return p == 0 ? Array.ConvertAll(hit.Factors, x => x * (Scale / hit.Denominator)) : hit.Factors;
         }
 
-        private void Batch(int seed, int count)
+        private void Batch(int seed, int count, bool affine=false)
         {
-            var (route, visit, diverse, diverted) = NextRoute();
+            int signedRoute=(AffineBatches%3) switch { 0=>6, 1=>4, _=>1 };
+            var (route, visit, diverse, diverted) = affine
+                ? (signedRoute, AffineBatches/3, false, false) : NextRoute();
             var (p, rank) = Routes[route];
             int den = p == 0 && rank == 48 ? 16 : 1;
-            bool freshSeven = p == 7 && Batches % Schedule.Length == Schedule.Length - 1;
+            bool freshSeven = !affine && p == 7 && (Batches-AffineBatches) % Schedule.Length == Schedule.Length - 1;
             PreferredPeriod = 256;
             var random = new Random(seed);
             var pool = Pools[route];
@@ -344,7 +346,13 @@ internal static unsafe partial class RankGpu
             string origin;
             var offer = diverse || freshSeven || p == 7 && visit % 4 != 0 ? null : Offers.FirstOrDefault(x => x.P == p && (x.Factors.Length == rank * Width ||
                 rank == 48 && x.Factors.Length == 47 * Width));
-            if (offer != null)
+            if (affine)
+            {
+                origin=$"P{p}Affine48";
+                seeds=AffineStarts(p,count,random);
+                offer=null;
+            }
+            else if (offer != null)
             {
                 origin = $"F{p}Completion";
                 seeds = [offer.Factors];
@@ -647,6 +655,7 @@ internal static unsafe partial class RankGpu
                 DepthBatches[depth]++;
                 if (p != 2) LongBatches[depth]++;
                 Walks += count;
+                if(affine) AffineBatches++;
                 Visits[route]++;
                 Batches++;
             }

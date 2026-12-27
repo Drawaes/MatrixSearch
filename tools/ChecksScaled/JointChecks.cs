@@ -141,7 +141,7 @@ internal static unsafe partial class RankGpu
         RequireScaled(proof!=null && Exact(proof) && bonus>=2 && lane.ProgressVisits==6,"progress bonus");
         var budget=JsonSerializer.Deserialize<LiveAllocation>(
             """{"Windows":100,"Targets":[18,10,23,10,2,27,10],"Credit":[0,0,0,0,0,0,17],"Rate":[0,0,0,0,0,0,2]}""")!;
-        RequireScaled(budget.Targets.SequenceEqual(new double[]{30,30,3,3,1,3,5,25}) &&
+        RequireScaled(budget.Targets.SequenceEqual(new double[]{15,20,1.5,1.5,.5,1.5,5,25,30}) &&
             budget.Credit[6]==17,"legacy scaled allocation");
         budget.Charge(6,20,30,reward);
         RequireScaled(budget.Targets[6]==5,"shallow promotion");
@@ -162,7 +162,7 @@ internal static unsafe partial class RankGpu
             RequireScaled(engine>0,"promoted walk");
             budget.Charge(engine,10+engine,20+engine,engine==2?.5:0);
         }
-        RequireScaled(budget.Targets[6]==5 && budget.Targets[2]>3 && budget.Targets[0]==0 &&
+        RequireScaled(budget.Targets[6]==5 && budget.Targets[2]>1.5 && budget.Targets[0]==0 &&
             budget.Work.Skip(1).All(v=>v>0) && Math.Abs(budget.Targets.Sum()-100)<1e-8,"allocation floor");
         RequireScaled(lane.ProgressVisits==0 && scaled.SelectIndex(0,3)==0,"expired progress");
         lane.QLifts=1;

@@ -5,10 +5,10 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveDefect
     {
-        private static readonly int[][] Inverses = [InverseTable(3), InverseTable(5), InverseTable(101), InverseTable(7)];
+        private static readonly int[][] Inverses = [InverseTable(3), InverseTable(5), InverseTable(101), InverseTable(7), InverseTable(11), InverseTable(13)];
         private static int[] InverseFor(int p) => Inverses[p switch
         {
-            3 => 0, 5 => 1, 101 => 2, 7 => 3, _ => throw new ArgumentOutOfRangeException(nameof(p))
+            3 => 0, 5 => 1, 101 => 2, 7 => 3, 11 => 4, 13 => 5, _ => throw new ArgumentOutOfRangeException(nameof(p))
         }];
         private static int[] InverseTable(int p) =>
             Enumerable.Range(0, p).Select(x => x == 0 ? 0 : Reciprocal(x, p)).ToArray();

@@ -137,6 +137,7 @@ internal static unsafe partial class RankGpu
                 {
                     FinishSelection();
                     Discard();
+                    CancelSecond();
                     completed.Clear();
                     // Old checkpoints have six populations. Generate() cold starts
                     // missing banks on demand, including already seeded campaigns.
@@ -339,7 +340,7 @@ internal static unsafe partial class RankGpu
             {
                 Entry source = s.Archive.Length > 0 && s.Steps % 4 == 0
                     ? s.Archive[0] : Parent(s, parents, rng);
-                if (s.P == 7 && s.Rank == 47 && s.Steps % 16 == 0)
+                if (s.P == 7 && s.Steps % 16 == 0)
                 {
                     var near = CoupledParents(s);
                     if (near.Length != 0)
@@ -555,7 +556,7 @@ internal static unsafe partial class RankGpu
             buffer.Search?.Finish(s, comparer, next);
             if (buffer.Plan is { } plan) s.Transitions = plan.Finish(s.Steps);
             // Backfill from the last generation when gauge copies win several bins.
-            if (s.P == 7 && s.Rank == 47)
+            if (s.P == 7)
             {
                 var donors = s.Projection.Concat(next).Concat(s.Archive).ToArray();
                 s.Projection = Enumerable.Range(0,4).Select(a =>
@@ -567,7 +568,7 @@ internal static unsafe partial class RankGpu
                     ImproveStart(s, k, Inspect(comparer.Get(w.Id).ToArray(), w.Errors, [w.A,w.B,w.C], s.P));
             // Compute the next sketch on the selector task, before its
             // scheduled batch. Unchanged entries reuse their exact basis.
-            if (s.P == 7 && s.Rank == 47 && (s.Steps+1)%16 == 0)
+            if (s.P == 7 && (s.Steps+1)%16 == 0)
             {
                 var near = CoupledParents(s);
                 if (near.Length > 0) _ = Cached(near[(int)((s.Steps+1)/16 % near.Length)]).Value;

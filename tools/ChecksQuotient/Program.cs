@@ -185,14 +185,14 @@ internal static unsafe partial class RankGpu
             if(!ok)throw new InvalidDataException(why);
         }
         var budget=new LiveAllocation();
-        double[] durations=[80,5,128,100,55,36,27,26];
-        int[] count=new int[8];
+        double[] durations=[80,5,128,100,55,36,27,26,15];
+        int[] count=new int[9];
         for(int i=0;i<6000;i++){
             int k=budget.Next(false);
             count[k]++;
             budget.Charge(k,durations[k],durations[k]*1.3,k==2?.5:0);
         }
-        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>3,"reward or starvation");
+        Check(count.All(n=>n>0) && budget.Windows>0 && budget.Targets[2]>1.5,"reward or starvation");
         Check(Math.Abs(budget.Targets.Sum()-100)<1e-8 && budget.Credit.All(v=>Math.Abs(v)<300),"allocation deficit");
         var resume=JsonSerializer.Deserialize<LiveAllocation>(JsonSerializer.SerializeToUtf8Bytes(budget))!;
         Check(budget.Next(false)==resume.Next(false),"allocation resume");
@@ -208,12 +208,12 @@ internal static unsafe partial class RankGpu
         loaded.ChargeGraph(0,100,0);
         Check(loaded.Credit.All(c=>c==0) && loaded.Host[0]==100,"CPU-only graph charge");
         loaded.ChargeGraph(.125,30,.5);
-        Check(Math.Abs(loaded.Credit[0]+.0875)<1e-9 && loaded.GraphWallMs==130 &&
+        Check(Math.Abs(loaded.Credit[0]+.10625)<1e-9 && loaded.GraphWallMs==130 &&
             loaded.GraphKernelMs==.125 && loaded.LifetimeReward[0]==.5,"graph kernel accounting");
         // Small kernels with 2.4 ms of unconditionally scheduled graph work
         // per round used to dispatch just prime and defect after warmup.
-        double[] kernel=[80,3.3,128,100,55,36,5,.49];
-        double[] host=[95,12.3,142,104,60,40,7,1.15];
+        double[] kernel=[80,3.3,128,100,55,36,5,.49,8];
+        double[] host=[95,12.3,142,104,60,40,7,1.15,10];
         Array.Clear(count);
         for(int i=0;i<30000;i++){
             int k=loaded.Next(false);

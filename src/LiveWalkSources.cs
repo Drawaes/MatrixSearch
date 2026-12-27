@@ -107,7 +107,7 @@ internal static unsafe partial class RankGpu
 
         private (int Route, long Visit, bool Diverse, bool Diverted) NextRoute()
         {
-            int slot = (int)(Batches % Schedule.Length);
+            int slot = (int)((Batches-AffineBatches) % Schedule.Length);
             int route = Schedule[slot];
             // Visits counts actual launches. Advance only the rotation
             // cursor past a diverted fresh turn, preserving pool and 48 turns.

@@ -255,6 +255,7 @@ internal static unsafe partial class RankGpu
                 SatRuns++;
                 int index=Array.IndexOf(Primes,result.P);
                 Repairs[index]++;
+                if(result.Values.Length==46*Width)Sat46++;
                 if(result.P!=2 || result.Changed)RepairBest[index]=Math.Min(result.Errors,RepairBest[index]);
                 if(result.P==3)SatBest=Math.Min(result.Errors,SatBest??4097);
                 foreach(var variant in result.Variants){
@@ -282,14 +283,20 @@ internal static unsafe partial class RankGpu
         public long[] TrapRepairs {get;set=>field=UpgradeRepairs(value);}=new long[4];
         private static long[] UpgradeRepairs(long[] counts)=>counts.Length==3?[..counts,0]:counts;
 
+        public long Sat46 {get;set;}
         public long BinaryVariants {get;set;}
-        private void RepairWindow(int seed,int index){
+        private void RepairWindow(int seed,int index,bool lowerOnly){
             int prime=Primes[index],island=-1;
             int[] x;
             if(prime==2){
                 x=Walk.Graph.RepairParent(seed);
             }else{
-                var pool=Defect.Pools.Single(s=>s.P==prime&&s.Rank==47);
+                var banks=Defect.Pools.Where(s=>s.P==prime &&
+                    (s.Archive.Length+s.Pending.Count+s.Starts.Length)>0).ToArray();
+                if(banks.Length==0)return;
+                int target=lowerOnly || Repairs[index]%4==3?46:47;
+                if(lowerOnly && !banks.Any(s=>s.Rank==46))return;
+                var pool=banks.FirstOrDefault(s=>s.Rank==target)??banks[0];
                 var all=pool.Archive.Concat(pool.Pending).OrderBy(e=>e.Errors).ToArray();
                 if(all.Length==0 && pool.Starts.Length==0)return;
                 var diverse=all.Where(e=>!e.Demoted).Take(12).ToArray();
@@ -329,9 +336,9 @@ internal static unsafe partial class RankGpu
             return sum/8;
         }
 
-        private void Launch(int slot,int seed,Candidate[] parents,bool allowSat){
+        private void Launch(int slot,int seed,Candidate[] parents,bool allowSat,bool lowerOnly){
             if(allowSat)for(int i=0;i<sat.Length;i++)
-                if(sat[i]==null)RepairWindow(seed^(i*0x1ab23c7),i);
+                if(sat[i]==null && (!lowerOnly || Primes[i]!=2))RepairWindow(seed^(i*0x1ab23c7),i,lowerOnly);
             StartResearch(slot,seed);
             if(parents.Length==0)return;
             StartExploration(slot,seed^0x29be71d,parents);

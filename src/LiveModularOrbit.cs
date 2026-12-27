@@ -35,13 +35,14 @@ internal static unsafe partial class RankGpu
 
         private static readonly string[] Actions = ["Split", "Skew", "Cycle", "SkewS3", "SplitS3"];
         private readonly Dictionary<(string, int), Field> fields = [];
-        private Workspace? workspace;
+        private Workspace? workspace, fractionalWorkspace;
+        public List<Lane> Fractional { get; set; } = [];
 
         public List<Lane> Lanes { get; set; } = [];
 
         public LiveModularOrbit() { }
 
-        public object Summary() => Lanes.Where(s => s.Steps != 0).Select(s => new
+        public object Summary() => Lanes.Concat(Fractional).Where(s => s.Steps != 0).Select(s => new
         {
             s.Rank, s.P, s.Name, s.Steps, s.Ms, s.Tested, s.Moves, s.Rewrites, s.Flips, s.Cuts,
             s.Solves, s.Joint, s.ExactDrops, s.Batches, s.BatchWins, s.InitialErrors, s.LastErrors, s.BestErrors
@@ -60,7 +61,35 @@ internal static unsafe partial class RankGpu
             var rng = new Random(seed);
             workspace ??= new();
             var blocks = StartBlocks(field, lane, rng, workspace);
-            var search = new Search(field, blocks, rng, workspace);
+            return RunLane(lane,field,blocks,rng,workspace,start);
+        }
+
+        // These free layouts require a factor of 2 or 3 in some
+        // denominator over Q. Use only fields where it is invertible.
+        internal (int P,int[] X) FractionalStep(long turn,int seed)
+        {
+            long start=Stopwatch.GetTimestamp();
+            var (name,r,den)=(turn%4) switch
+            {
+                0=>("Cycle",45,3), 1=>("A4",45,3), 2=>("SkewS3",42,3), _=>("H8",40,2)
+            };
+            int p=(turn/4%3) switch {0=>7,1=>11,_=>13};
+            var lane=Fractional.Find(l=>l.Name==name && l.P==p);
+            if(lane==null) Fractional.Add(lane=new(){Name=name,Rank=r,P=p});
+            if(!fields.TryGetValue((name,p),out var field))
+                fields[(name,p)]=field=SignedField(name,p,Library.Value);
+            var rng=new Random(seed);
+            int[] ids=name=="A4"?[0,0,0,1,1,1]:new int[r/field.Types[0].Size];
+            var blocks=lane.Steps%2==1 && lane.Leader.Length>0 ? lane.Leader.ToArray() :
+                ids.Select(i=>field.Draw(i,rng) with {Weight=Reciprocal(den,p)}).ToArray();
+            fractionalWorkspace??=new(15);
+            return (p,RunLane(lane,field,blocks,rng,fractionalWorkspace,start));
+        }
+
+        private static int[] RunLane(Lane lane,Field field,Block[] blocks,Random rng,Workspace work,long start)
+        {
+            int rank=lane.Rank;
+            var search = new Search(field, blocks, rng, work);
             search.Start();
             lane.InitialErrors = search.Errors;
             search.Run(start);

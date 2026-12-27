@@ -23,21 +23,22 @@ internal static unsafe partial class RankGpu
 
     private sealed partial class LiveState
     {
-        private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex","scaled","prime"];
+        private static readonly string[] Engines=["walk","defect","polish","orbit","als","complex","scaled","prime","signed"];
         public LiveScaled Scaled {get;set;}=new();
         // Keep a second donor at each cap outside the known Lab trace
         // profile. This is a scheduling heuristic, never a rejection test.
         public Candidate?[] Alternate {get;set;}=new Candidate?[Caps.Length];
         public bool ClusterBaseline {get;set;}
+        public bool PencilBaseline {get;set;}
         public bool CoupledBaseline {get;set;}
         public long LabRecords {get;set;}
         public long AlternateRecords {get;set;}
         public LiveAllocation Allocation {get;set;}=new();
         private static readonly int[] Caps=[..NormLimits,4096];
         public int? ScheduleRound {get;set;}
-        public double[] Device {get;set;}=new double[16];
-        public double[] Wall {get;set;}=new double[8];
-        public long[] Batches {get;set;}=new long[16];
+        public double[] Device {get;set;}=new double[18];
+        public double[] Wall {get;set;}=new double[9];
+        public long[] Batches {get;set;}=new long[18];
         public long[] Repairs {get;set=>field=UpgradeRepairs(value);}=new long[4];
         public int[] RepairBest {get;set=>field=value.Length==3?[..value,4097]:value;}=[4097,4097,4097,4097];
         public long RepairRequests {get;set;}
@@ -55,7 +56,11 @@ internal static unsafe partial class RankGpu
         private double Spent(int i)=>Device[2*i]+Device[2*i+1];
         private object ScheduleSummary()=>new{
             ScheduleRound,LabRecords,AlternateRecords,
-            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Restarts,l.OrbitErrors,l.BasisErrors,l.Errors,l.KernelMs}),
+            Sat46,PrimeDispatches,SignedDispatches,
+            partialTargets=Defect.Targets.Select(t=>new{t.Id,t.P,t.Visits,t.Solves,t.Leader.Errors}),
+            Defect.JointTried,Defect.JointEscapes,Defect.JointScreened,Defect.JointSolves,Defect.JointGains,Defect.JointMs,
+            signedLanes=SignedLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Reseeds,l.Errors,l.KernelMs}),
+            primeLanes=PrimeLanes.Select(l=>new{l.P,l.Rank,l.Origin,l.Visits,l.Gains,l.Restarts,l.Reseeds,l.OrbitErrors,l.BasisErrors,l.Errors,l.KernelMs}),
             alternateErrors=Alternate.Select(c=>c==null?(double?)null:Math.Sqrt(c.Loss)/8),
             scaled=Scaled.Summary(),release=ReleaseSummary(),adaptive=Allocation.Summary(Engines),pipeline=Defect.PipelineSummary(), Restarts,ComplexGauges,NormRejects,BoundedWins,Mod4Obstructed,
             engines=Engines.Select((name,i)=>new{
@@ -71,15 +76,16 @@ internal static unsafe partial class RankGpu
         internal void UpgradeScheduler()
         {
             int n=Wall.Length;
-            if(n is <5 or >8 || Device.Length!=2*n || Batches.Length!=2*n || Allocation.Targets.Length!=(n==7?8:n))
+            if(n is <5 or >9 || Device.Length!=2*n || Batches.Length!=2*n || Allocation.Targets.Length!=(n>=7?9:n))
                 throw new InvalidDataException("Inconsistent live allocation dimensions");
-            if(n<8){
-                Device=[..Device,..new double[16-2*n]];
-                Batches=[..Batches,..new long[16-2*n]];
-                Wall=[..Wall,..new double[8-n]];
+            if(n<9){
+                Device=[..Device,..new double[18-2*n]];
+                Batches=[..Batches,..new long[18-2*n]];
+                Wall=[..Wall,..new double[9-n]];
                 if(n<7)Allocation=new();
             }
             InitializePrimes();
+            Defect.ImportPartial();
             for(int i=0;i<Alternate.Length;i++)
                 if(Alternate[i] is {} c && LabProfile(c,NormRatio(c.Factors)))Alternate[i]=null;
         }
@@ -93,9 +99,11 @@ internal static unsafe partial class RankGpu
             Walk.Graph.Open(directory);
             Walk.Graph.Import(directory);
             UpgradeScheduler();
-            if(!CoupledBaseline || !ClusterBaseline){
+            if(!CoupledBaseline || !ClusterBaseline || !PencilBaseline){
+                PencilBaseline=true;
+                Allocation.FieldNeighborhoods.Clear();
                 ClusterBaseline=true;
-                // The older minimum included split deletion residuals.
+                // Older minima could include reversible one-product edits.
                 Array.Fill(Allocation.Nontrivial,4097);
                 foreach(var pool in Defect.Pools)Allocation.Measure(pool);
                 CoupledBaseline=true;
@@ -187,15 +195,15 @@ internal static unsafe partial class RankGpu
         private static int ProposalSeed(int campaignSeed,int slot,long projection)=>
             unchecked(campaignSeed+slot*1000000007+(int)projection*1640531527)&int.MaxValue;
 
+        private int consecutiveDeferrals;
         private void PrefetchDefect(int campaignSeed,int? verified,int executing=-1){
-            double r47=Device[2],r46=Device[3];
-            if(executing>=0){
-                double estimate=Device[2+executing]/Math.Max(1,Batches[2+executing]);
-                if(executing==0)r47+=estimate;else r46+=estimate;
+            for(int i=verified==47?1:0;i<2;i++){
+                long next=Projections[i];
+                int p=Prime(next),seed=ProposalSeed(campaignSeed,i,next);
+                if(i==executing && Prime(next-1)==p)continue;
+                if(i==0)Defect.Prefetch(p,47,seed,8192);
+                else Defect.Prefetch46(p,seed,8192);
             }
-            int next=verified==47 || r47*2>r46*3?1:0;
-            long projection=Projections[next];
-            Defect.Prefetch(Prime(projection),47-next,ProposalSeed(campaignSeed,next,projection),8192);
         }
 
         public int NextSlot(int? solved){
@@ -216,6 +224,16 @@ internal static unsafe partial class RankGpu
             int rank=47-slot;
             int seed=unchecked(settings.Seed+round*1640531527)&int.MaxValue;
             int engine=Engine(verified);
+            // No proposal counter advances on a deferral. Bill the actual
+            // engine once and keep the population slot chosen by NextSlot.
+            if(engine==1){
+                PrefetchDefect(settings.Seed,verified);
+                if(consecutiveDeferrals<4 &&
+                    Defect.Preparing(Prime(Projections[slot]),rank,8192)){
+                    engine=Allocation.Credit[8]>Allocation.Credit[7]?8:7;
+                    consecutiveDeferrals++;
+                }else consecutiveDeferrals=0;
+            }
             int index=2*engine+slot;
             Visits[slot]++;
             double circuitMs=0;
@@ -249,7 +267,7 @@ internal static unsafe partial class RankGpu
             long lifts=Lifts;
             Candidate[] parents=engine is 2 or 4 or 5 || refine[slot]==null || recovery[slot]==null || explore[slot]==null?
                 Parents(slot,population):[];
-            Launch(slot,seed,parents,verified==null && slot==0);
+            Launch(slot,seed,parents,verified==47 || slot==0,verified==47);
             var watch=Stopwatch.StartNew();
             double ms;
             switch(engine){
@@ -257,8 +275,8 @@ internal static unsafe partial class RankGpu
                     double before=Walk.KernelMs;
                     var graph=Walk.Graph;
                     long classes=graph.NewEndpoints;
-                    if(Walk.Batches%4==1)FeedWalk(seed);
-                    var x=Walk.Step(seed,16384,out int p);
+                    if(Walk.Batches%4==0)FeedWalk(seed);
+                    var x=Walk.Step(seed,16384,out int p,affine:Walk.Batches%4!=0);
                     while(Walk.ShadowProofs.TryDequeue(out var proof))Publish(proof);
                     ms=Walk.KernelMs-before;
                     WalkMs+=watch.Elapsed.TotalMilliseconds;
@@ -269,6 +287,17 @@ internal static unsafe partial class RankGpu
                     break;
                 }
                 case 1:{
+                    if(Batches[index]%3!=0){
+                        long gains=Defect.JointGains;
+                        var joint=Defect.JointRepair(rank,seed);
+                        if(joint.Ms>0 || joint.Hit!=null){
+                            ms=joint.Ms;
+                            reward=Defect.JointGains-gains;
+                            hit=Lift(joint.Hit,joint.P,verified??48);
+                            DefectMs+=watch.Elapsed.TotalMilliseconds;
+                            break;
+                        }
+                    }
                     long step=Projections[slot]++;
                     int p=Prime(step);
                     if(Batches[index]%6==0)StartModular(slot,seed);
@@ -291,6 +320,15 @@ internal static unsafe partial class RankGpu
                     break;
                 case 3:
                     ms=OrbitStep(slot,round,seed,fresh,out reward);
+                    break;
+                case 8:
+                    ms=0;
+                    for(int i=0;i<6 && hit==null;i++){
+                        var next=SignedStep(unchecked(seed+i*1000000007)&int.MaxValue);
+                        ms+=next.Ms;
+                        reward+=next.Reward;
+                        hit=next.Hit;
+                    }
                     break;
                 case 7:
                     StartModular(slot,seed);

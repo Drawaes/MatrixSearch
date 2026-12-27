@@ -1,0 +1,165 @@
+using System.IO.Compression;
+using System.Text.Json;
+
+internal static unsafe partial class RankGpu
+{
+    private sealed partial class LiveState
+    {
+        public long PrimeDispatches { get; set; }
+        public long SignedDispatches { get; set; }
+        public List<PrimeLane> SignedLanes { get; set; } = [];
+
+        private static int[] CompactHit(int[] x) => x.Chunk(Width)
+            .Where(t => HasProducts(t)).SelectMany(t => t).ToArray();
+
+        // Partition the 64 trace cells into singletons and disjoint pairs.
+        // Each pair must differ in at least two indices. With a shared
+        // vertex the cyclic product has trace two and need not be idempotent.
+        internal static int[] TraceStart(int rank, int p, Random rng, bool balanced)
+        {
+            if (rank is < 44 or > 47) throw new ArgumentOutOfRangeException(nameof(rank));
+            int[] cells = Enumerable.Range(0, 64).ToArray();
+            rng.Shuffle(cells);
+            int[] f = new int[rank * Width];
+            for (int t = 0; t < rank; t++)
+            {
+                int a = cells[t], b = t + rank;
+                if (b < 64)
+                {
+                    int k = b;
+                    while (k < 64 && Differences(a, cells[k]) < 2) k++;
+                    if (k == 64)
+                    {
+                        // The as-yet unused singles outnumber the nine
+                        // cells differing from a in just one vertex.
+                        k = 64 - rank;
+                        while (Differences(a, cells[k]) < 2) k++;
+                    }
+                    (cells[b], cells[k]) = (cells[k], cells[b]);
+                }
+                Put(a);
+                if (b < 64) Put(cells[b]);
+                if (!balanced)
+                    for (int i = 0; i < 3; i++)
+                        f[t * Width + rng.Next(Width)] = rng.Next(1, p);
+
+                void Put(int h)
+                {
+                    int i = h >> 4, j = h >> 2 & 3, k = h & 3;
+                    f[t * Width + 4 * i + j] = f[t * Width + 16 + 4 * j + k] = f[t * Width + 32 + 4 * k + i] = 1;
+                }
+            }
+            return f;
+
+            static int Differences(int a, int b) =>
+                Math.Sign((a ^ b) & 48) + Math.Sign((a ^ b) & 12) + Math.Sign((a ^ b) & 3);
+        }
+
+        private void InitializeIndependent()
+        {
+            using var zip = ZipFile.OpenRead("proofs/Matrix-rank47-screened-run.zip");
+            using var file = zip.GetEntry("signed.json")!.Open();
+            using var controls = JsonDocument.Parse(file);
+            foreach (int p in new[] { 7, 11, 13 })
+            {
+                foreach (int rank in new[] { 44, 45, 46, 47 })
+                {
+                    if (PrimeLanes.Any(l => l.P == p && l.Rank == rank && l.Origin == "trace")) continue;
+                    var x = TraceStart(rank, p, new Random(47 * p + rank), true);
+                    AddPrime(p, "trace", x, FieldResidual(x, p).Count(v => v != 0));
+                }
+                foreach (string name in new[] { "H2", "H4" })
+                {
+                    if (SignedLanes.Any(l => l.P == p && l.Origin == name)) continue;
+                    var x = SignedStart(name, p, new Random(46 * p + name[1]));
+                    if (!HasProducts(x)) throw new InvalidDataException("Empty signed orbit");
+                    var row = controls.RootElement.EnumerateArray().Single(r =>
+                        r.GetProperty("P").GetInt32() == p && r.GetProperty("Origin").GetString() == name);
+                    int[] best = Array.ConvertAll(row.GetProperty("Factors").GetBytesFromBase64(), b => (int)b);
+                    int errors = row.GetProperty("Errors").GetInt32();
+                    if (best.Length != x.Length || !HasProducts(best) || best.Any(v => v >= p) ||
+                        FieldResidual(best, p).Count(v => v != 0) != errors)
+                        throw new InvalidDataException("Signed control replay");
+                    SignedLanes.Add(new() { P = p, Rank = x.Length / Width, Origin = name, Best = best, Current = x, Errors = errors });
+                    if (p == 7 && name == "H2") Defect.Protect(name, best, errors);
+                }
+            }
+        }
+
+        private PrimeLane ChoosePrime(int rank)
+        {
+            // Retire stagnant donors from the fast rotation. A periodic
+            // revisit reseeds their trajectory without losing any record.
+            long turn = PrimeDispatches++;
+            if ((turn & 3) < 2)
+            {
+                int r = rank - ((turn & 1) == 0 ? 0 : 2);
+                return PrimeLanes.Where(l => l.Origin == "trace" && l.Rank == r).MinBy(l => l.Visits)!;
+            }
+            var pool = PrimeLanes.Where(l => l.Origin != "trace" && l.Rank == rank).ToArray();
+            if (pool.Length == 0) return PrimeLanes.First(l => l.Rank == rank);
+            var active = pool.Where(l => l.Visits - l.LastGain < 48 || l.Visits - l.LastReseed < 12).ToArray();
+            if ((turn & 15) == 15 && active.Length < pool.Length) pool = pool.Except(active).ToArray();
+            else if (active.Length > 0) pool = active;
+            return pool.MinBy(l => l.Visits)!;
+        }
+
+        internal static int[] SignedStart(string name, int p, Random rng)
+        {
+            int[][] images = LiveModularOrbit.SignedColumns(name, p);
+            int rank = name == "H2" ? 46 : 44;
+            int[] x = new int[rank * Width];
+            // Draw sparse products through a random target cell. A second
+            // coefficient in a leg breaks the matrix-unit deletion pattern.
+            for (int t = 0; t < x.Length; t += images[0].Length)
+            {
+                int i = rng.Next(4), j = rng.Next(4), k = rng.Next(4);
+                foreach (int c in new[] { 4 * i + j, 16 + 4 * j + k, 32 + 4 * k + i })
+                {
+                    int other = c / 16 * 16 + (c + 1 + rng.Next(15)) % 16;
+                    int scale = rng.Next(3) == 0 ? rng.Next(1, p) : 0;
+                    for (int h = 0; h < images[c].Length; h++)
+                        x[t + h] = (x[t + h] + images[c][h] + scale * images[other][h]) % p;
+                }
+            }
+            return x;
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) SignedStep(int seed, int trials = 2048)
+        {
+            var lane = SignedLanes[(int)(SignedDispatches++ % SignedLanes.Count)];
+            int p = lane.P;
+            var rng = new Random(seed);
+            long age = lane.Visits - Math.Max(lane.LastReseed, lane.LastGain);
+            if (age >= 24)
+            {
+                lane.Current = SignedStart(lane.Origin, p, rng);
+                lane.Reseeds++;
+                lane.LastReseed = lane.Visits;
+            }
+            else if (age == 12) lane.Current = lane.Best;
+            int[][] images = LiveModularOrbit.SignedColumns(lane.Origin, p);
+            int n = lane.Current.Length / images[0].Length;
+            var terms = Enumerable.Range(0, n).Select(i => i * images[0].Length).ToArray();
+            int axis = (int)(lane.Visits++ % 3);
+            var axes = terms.Select(_ => rng.Next(3) == 0 ? rng.Next(3) : axis).ToArray();
+            var (x, errors, ms) = JointStep(lane.Current, p, terms, axes, images, seed, trials);
+            lane.KernelMs += ms;
+            if (errors == 0) return (Lift(CompactHit(x), p, 48), ms, 4);
+            if (!HasProducts(x)) return (null, ms, 0);
+            lane.Current = x;
+            if (errors >= lane.Errors) return (null, ms, 0);
+            double reward = Math.Log((lane.Errors + 1.0) / (errors + 1));
+            lane.Errors = errors;
+            lane.Best = x;
+            lane.LastGain = lane.Visits;
+            lane.Gains++;
+            if (p == 7 && lane.Rank == 46)
+            {
+                Defect.Protect(lane.Origin, x, errors);
+                Defect.Seed(x, p);
+            }
+            return (null, ms, reward);
+        }
+    }
+}

@@ -112,7 +112,7 @@ internal static unsafe partial class RankGpu
                 if (ranks[0] > limit || ranks[1] > limit || ranks[2] > limit) return true;
             }
             return limit < 24 && RankLineCover.Koszul(goal, p, limit, 3) ||
-                RankLineCover.KoszulFive(goal, p, limit, 3);
+                RankLineCover.KoszulFive(goal, p, limit, 3) || Substitute(goal, p, limit);
         }
     }
 }

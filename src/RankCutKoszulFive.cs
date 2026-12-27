@@ -7,7 +7,7 @@ internal static partial class RankLineCover
     // A minor of order 6r+1 witnesses impossibility at budget r.
     internal static bool KoszulFive(int[] e,int p,int limit,int trials=9)
     {
-        if(e.Length!=4096||p is not (3 or 5 or 7)||limit<=0)throw new ArgumentException();
+        if(e.Length!=4096||p is not (3 or 5 or 7 or 11 or 13)||limit<=0)throw new ArgumentException();
         var rng=new Random(4711);
         var rows=Enumerable.Range(1,31).Where(i=>BitOperations.PopCount((uint)i)==2).ToArray();
         var m=new int[160*160];var slices=new int[1280];var coeff=new int[80];

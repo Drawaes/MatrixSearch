@@ -19,7 +19,10 @@ internal static class LiveRepair
                 int p = input.ReadInt32(), seed = input.ReadInt32(), budget = input.ReadInt32();
                 bool extended = p == -2;
                 if (extended) p = 2;
-                byte[] bytes = new byte[47 * 48];
+                // Negative odd field codes select the 46-product wire format.
+                int rank = p is -3 or -5 or -7 ? 46 : 47;
+                if (rank == 46) p = -p;
+                byte[] bytes = new byte[rank * 48];
                 input.BaseStream.ReadExactly(bytes);
                 if (p is not (2 or 3 or 5 or 7) || budget <= 0 || bytes.Any(v => v >= p))
                     throw new InvalidDataException("Invalid LiveSat request");
@@ -175,7 +178,7 @@ internal static class LiveRepair
     private static Patch Window(int[] x, int[] residual, int p, int focus, int[] errors, int size, Random rng,
         int slice, bool move = false)
     {
-        int[] order = Enumerable.Range(0, 47).Select(t => t * 48).ToArray();
+        int[] order = Enumerable.Range(0, x.Length / 48).Select(t => t * 48).ToArray();
         rng.Shuffle(order);
         int Match(int t, int u) => Math.Sign(x[t + (u >> 8)]) +
             Math.Sign(x[t + 16 + (u >> 4 & 15)]) + Math.Sign(x[t + 32 + (u & 15)]);

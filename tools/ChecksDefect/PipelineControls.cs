@@ -66,19 +66,19 @@ internal static unsafe partial class RankGpu
 
             CheckDeviceLayout();
             const int count = 8192;
-            var target = new[] { new LiveDefect(), new LiveDefect() };
+            var target = new[] { new LiveDefect(), new LiveDefect(), new LiveDefect() };
             foreach (var d in target)
                 foreach (var s in d.Pools) d.Seed(SeedValues(s.P, s.Rank), s.P);
 
-            var bursts = new[] { new List<double>(), new List<double>() };
+            var bursts = new[] { new List<double>(), new List<double>(), new List<double>() };
             const int rounds = 7;
             for (int round = 0; round < rounds; round++)
             {
-                for (int j = 0; j < 2; j++)
+                for (int j = 0; j < target.Length; j++)
                 {
                     // One step per pool, first prepared synchronously.
                     // Alternate mode order and discard the first warmup burst.
-                    int mode = (j + round) % 2;
+                    int mode = (j + round) % target.Length;
                     var d = target[mode];
                     long begin = Stopwatch.GetTimestamp();
                     for (int i = 0; i < d.pools.Length; i++)
@@ -87,6 +87,15 @@ internal static unsafe partial class RankGpu
                         int seed = 1303 + d.pools.Length * round + i;
                         void Next()
                         {
+                            if (mode==2)
+                            {
+                                if (i==0) d.Prefetch46(d.pools[1].P,seed+1,count);
+                                if (i+2>=d.pools.Length) return;
+                                var future=d.pools[i+2];
+                                if(future.Rank==46) d.Prefetch46(future.P,seed+2,count);
+                                else d.Prefetch(future.P,47,seed+2,count);
+                                return;
+                            }
                             if (i + 1 == d.pools.Length) return;
                             var next = d.pools[i + 1];
                             d.Prefetch(next.P, next.Rank, seed + 1, count);
@@ -105,23 +114,25 @@ internal static unsafe partial class RankGpu
                     if (round > 0) bursts[mode].Add(Stopwatch.GetElapsedTime(begin).TotalMilliseconds);
                 }
             }
-            for (int mode = 0; mode < 2; mode++)
+            for (int mode = 0; mode < target.Length; mode++)
             {
                 var d = target[mode];
                 bursts[mode].Sort();
                 int mid = bursts[mode].Count / 2;
                 double median = (bursts[mode][mid - 1] + bursts[mode][mid]) / 2;
-                Console.WriteLine($"GPU 8192 asyncSelect={mode} median burst={median:F3} ms " +
+                Console.WriteLine($"GPU 8192 asyncSelect={mode>0} dual={mode==2} median burst={median:F3} ms " +
                     $"mean={bursts[mode].Average():F3} ms total kernel with warmup={d.KernelMs:F3} ms");
                 Console.WriteLine(JsonSerializer.Serialize(d.PipelineSummary()));
                 Require(d.consumed == rounds * (d.pools.Length - 1) && d.synchronous == rounds && d.failures == 0,
                     "GPU prefetch counts");
+                if (mode==2) Require(d.secondHits==rounds*d.pools.Length/2, "dual producer missing rank 46");
                 foreach (var s in d.Pools)
                 {
                     foreach (var e in s.Archive) Validate(e, s.P);
                     s.GpuMs = 0;
                 }
             }
+            SameState(target[0],target[2],"Dual GPU pipeline diverged");
             SameState(target[0], target[1], "GPU pipeline diverged");
             Console.WriteLine("GPU matched all committed factors, scores, pending seeds and non-timing counters.");
         }

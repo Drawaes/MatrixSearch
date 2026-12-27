@@ -57,6 +57,64 @@ internal static unsafe partial class RankGpu
         private Task? producer;
         private Population? scoring;
 
+        // A second writer owns its buffer until the scheduler joins it.
+        // The two ranks have independent proposal sequences and credits.
+        private ProposalBuffer reserve = new();
+        private Batch? second;
+        private Task? secondWriter;
+        private long deferred, secondHits;
+
+        internal void Prefetch46(int p, int seed, int count)
+        {
+            lock (gate)
+            {
+                if (count is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(count));
+                var s = Pool(p,46);
+                if (ReferenceEquals(s,scoring) || second?.Matches(s,count)==true) return;
+                if (secondWriter is { IsCompleted:false }) return;
+                CancelSecond();
+                Batch job = second = new(s,seed,count);
+                var buffer = reserve;
+                scheduled++;
+                secondWriter = Task.Run(() =>
+                {
+                    try { job.Generate(buffer); }
+                    catch (Exception ex)
+                    {
+                        lock (queueLock)
+                        {
+                            job.Failure=ex;
+                            failures++;
+                            lastFailure=ex.GetBaseException().Message;
+                        }
+                    }
+                });
+            }
+        }
+
+        private void CancelSecond()
+        {
+            if (second==null) return;
+            second.Discarded=true;
+            if (secondWriter is { IsCompleted:false }) reserve=new();
+            second=null;
+            secondWriter=null;
+            discarded++;
+        }
+
+        internal bool Preparing(int p, int rank, int count)
+        {
+            lock (gate)
+            lock (queueLock)
+            {
+                var s=pools.Single(s=>s.P==p && s.Rank==rank);
+                bool busy=rank==46 ? second?.Matches(s,count)==true && secondWriter is { IsCompleted:false }
+                    : forecast?.Matches(s,count)==true && producer!=null;
+                if (busy) deferred++;
+                return busy;
+            }
+        }
+
         // Invoked synchronously on the Step caller after the buffer handoff.
         // The scheduler may reenter Prefetch for a different population here.
         internal Action? BeforeScore { get; set; }
@@ -73,6 +131,7 @@ internal static unsafe partial class RankGpu
             lock (queueLock)
                 return new
                 {
+                    SecondHits=secondHits, Deferred=deferred, SecondRunning=secondWriter is { IsCompleted:false },
                     Scheduled = scheduled, Consumed = consumed, ReadyHits = ready, Discarded = discarded,
                     SamePoolSkips = samePoolSkips,
                     Synchronous = synchronous, Failures = failures, FailedSteps = failedSteps, LastFailure = lastFailure,
@@ -155,6 +214,23 @@ internal static unsafe partial class RankGpu
         {
             prefetched = false;
             wasReady = false;
+            if (s.Rank==46 && second is { } other && other.Matches(s,count))
+            {
+                wasReady=secondWriter!.IsCompleted;
+                long start=Stopwatch.GetTimestamp();
+                secondWriter.GetAwaiter().GetResult();
+                waitMs+=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                second=null;
+                secondWriter=null;
+                if (other.Failure==null)
+                {
+                    (foreground,reserve)=(reserve,foreground);
+                    prefetched=true;
+                    secondHits++;
+                    return other;
+                }
+                discarded++;
+            }
             if (forecast is { } job && job.Matches(s, count))
             {
                 Task? running;

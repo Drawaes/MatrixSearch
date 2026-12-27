@@ -24,17 +24,17 @@ internal static unsafe partial class RankGpu
                 else s.RepeatedSupports++;
             }
             var selected = new List<Entry>();
-            var traps = s.P == 7 && s.Rank == 47
+            var traps = s.P == 7
                 ? distinct.Where(x => x.Trap).Select(x => Key(x, s.P)).ToArray() : [];
             var retained = new List<byte[]>();
             var changed = new HashSet<ulong>();
             foreach (var candidate in distinct)
             {
                 var e = candidate;
-                if (s.P == 7 && s.Rank == 47 && !e.Trap && e.Errors > 0)
+                if (s.P == 7 && !e.Trap && e.Errors > 0)
                 {
                     var key = Key(e, s.P);
-                    bool near = traps.Any(t => Neighbours(key, t));
+                    bool near = traps.Any(t => Neighbours(key, t)) || OneAway(e,s.P);
                     if (near != e.NearDeletion) e = e with { NearDeletion = near };
                     // Limit similar children even if they change the signed support.
                     // Within a small neighborhood, also quota the actual lost terms.
@@ -104,7 +104,7 @@ internal static unsafe partial class RankGpu
             return value;
         }
 
-        private static bool Independent(Population s, Entry child) => !child.Trap &&
+        private static bool Independent(Population s, Entry child) => !child.Trap && !OneAway(child,s.P) &&
             !s.Archive.Any(t => t.Trap && System.Numerics.BitOperations.PopCount(
                 LostTerms(Key(t, s.P), Key(child, s.P))) < 7);
 
@@ -119,21 +119,21 @@ internal static unsafe partial class RankGpu
         {
             lock (gate)
             {
-                var s = Pool(7, 47);
+                var s = Pool(7, x.Length / Width);
                 ImproveStart(s, k, Inspect(Pack(x), errors, [], 7));
             }
         }
 
         internal void Protect(string name, int[] x, int errors, bool queue = true)
         {
-            if (errors <= 0 || x.Length != 47 * Width || !HasProducts(x)) return;
+            if (errors <= 0 || x.Length is not (47 * Width or 46 * Width) || !HasProducts(x)) return;
             lock (gate)
             {
-                var s = Pool(7, 47);
+                var s = Pool(7, x.Length / Width);
                 var child = Inspect(Pack(x), errors, [], 7);
                 int k = Array.IndexOf(s.StartNames, name);
                 if (k >= 0) ImproveStart(s, k, child);
-                else if (errors <= 20 && Independent(s, child))
+                else if (errors <= (s.Rank == 46 ? 64 : 20) && Independent(s, child))
                 {
                     s.StartNames = [.. s.StartNames, name];
                     s.Starts = [.. s.Starts, child];

@@ -32,7 +32,7 @@ internal static class Deletion
             return histogram;
         }
 
-        var original = Profile(47);
+        var original = Profile(x.Length / 48);
         List<int[]> neighbors = [];
         var support = Supports(x);
         for (int t = 0; t < x.Length; t += 48)

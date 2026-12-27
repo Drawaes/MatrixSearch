@@ -20,7 +20,10 @@
   <ItemGroup>
     <Compile Include="$(OtherSource)/**/*.cs" Exclude="$(OtherSource)/LiveDefect*.cs" />
     <Compile Include="../../src/LiveDefect*.cs;*.cs" />
+    <EmbeddedResource Include="../../src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" />
     <EmbeddedResource Include="../../src/RankCutStarts.txt" LogicalName="RankCutStarts.txt" />
+    <None Include="../../bin/Release/net10.0/matrix_discovery.dll" Condition="Exists('../../bin/Release/net10.0/matrix_discovery.dll')" Link="matrix_discovery.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../bin/Release/net10.0/matrix_field.dll" Condition="Exists('../../bin/Release/net10.0/matrix_field.dll')" Link="matrix_field.dll" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />

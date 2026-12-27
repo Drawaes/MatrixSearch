@@ -72,11 +72,18 @@ internal static unsafe partial class RankGpu
             return (47-slot,(visit%8) switch {0=>5,1=>101,3=>11,5=>13,_=>7});
         }
 
+        public long FractionalVisits {get;set;}
         private void StartModular(int slot,int seed)
         {
             if(modularJob!=null)return;
             workspace??=JsonSerializer.Deserialize<LiveModularOrbit>(JsonSerializer.SerializeToUtf8Bytes(Modular))!;
-            var (rank,p)=ModularRoute(slot,ModularVisits[slot]++);
+            long visit=ModularVisits[slot]++;
+            if(visit%16==6){
+                long turn=FractionalVisits++;
+                modularJob=Task.Run(()=>workspace.FractionalStep(turn,seed));
+                return;
+            }
+            var (rank,p)=ModularRoute(slot,visit);
             modularJob=Task.Run(()=>(p,workspace.Step(rank,p,seed)));
         }
 
