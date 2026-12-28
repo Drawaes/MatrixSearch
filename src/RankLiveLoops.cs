@@ -12,8 +12,12 @@ internal static unsafe partial class RankGpu
         internal void StartLoops(int[] seeds)
         {
             if (loopWork != null) { LoopBusy++; return; }
-            int count = Math.Min(seeds.Length, Loops.Count);
-            var ids = Enumerable.Range(0, count).Select(i => (int)((LoopVisits + i) % Loops.Count)).ToArray();
+            int[] pool = Skip47 && (LoopBatches & 3) != 0 && Loops.All(l => l.Visits > 0)
+                ? Enumerable.Range(0, Loops.Count).Where(i => Loops[i].Rank >= 42).ToArray()
+                : Enumerable.Range(0, Loops.Count).ToArray();
+            if (pool.Length == 0) return;
+            int count = Math.Min(seeds.Length, pool.Length);
+            var ids = Enumerable.Range(0, count).Select(i => pool[(int)((LoopVisits + i) % pool.Length)]).ToArray();
             var copies = ids.Select(i => Loops[i].Snapshot()).ToArray();
             loopWork = Task.Run(() =>
             {

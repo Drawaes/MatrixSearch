@@ -63,6 +63,7 @@ internal static unsafe partial class RankGpu
 
         public LiveState Freeze(){
             CollectCleanCpuPolish(finish:true);
+            CollectTightLoopStep(finish:true);
             return JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         }
         private RankLiveUsage? usage;
@@ -206,6 +207,7 @@ internal static unsafe partial class RankGpu
 
         private int[]? Collect(int slot,int round,List<Candidate> candidates,bool finish){
             CollectCleanCpuPolish(finish);
+            if(CollectTightLoopStep(finish) is {} tightHit)return tightHit;
             if(CollectLoops(finish) is {} loopHit)return loopHit;
             int beforeGpu=candidates.Count;
             var gpu=CollectGpu(slot,round,candidates,finish);
@@ -339,7 +341,10 @@ internal static unsafe partial class RankGpu
 
             // Reserve every 6th cycle at each rank across ALL eligible lanes at that rank by unweighted session visits
             // so neglected lanes outside the tight qualified set still receive Joint and CP-SAT exploration.
-            bool exploreDiversity=(request/22)%6==5;
+            long rankReq=0;
+            for(int i=0;i<atRank.Length;i++)
+                rankReq+=sat?atRank[i].SessionSatRequests:atRank[i].SessionJointVisits;
+            bool exploreDiversity=rankReq%6==5;
             if(exploreDiversity)
                 return atRank.MinBy(l=>(sat?l.SessionSatRequests:l.SessionJointVisits,
                     sat?l.SatRequests:l.JointVisits,l.FeasibleErrors,l.P));

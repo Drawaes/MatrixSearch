@@ -454,9 +454,9 @@ internal static unsafe partial class RankGpu
             var excluded = new LiveState.PrimeLane { Rank = 47, P = 7, Origin = "excluded",
                 PendingBurst = 6, FeasibleErrors = 1, FeasibleBest = new int[47 * Width] };
             lanes.Add(excluded);
-            for (int i = 0; i < 11; i++)
+            for (int i = 0; i < 25; i++)
                 state.PrimeBatchStep(46, 73 + i, 16, 64);
-            for (int i = 0; i < 22; i++)
+            for (int i = 0; i < 100; i++)
             {
                 var pick = state.NextExtra(true);
                 Require(pick.HasValue && pick.Value.X.Length == LiveState.LowerRank(i) * Width, "lower SAT rotation");
@@ -465,8 +465,16 @@ internal static unsafe partial class RankGpu
             foreach (int rank in Enumerable.Range(40, 7))
             {
                 var atRank = lanes.Where(l => l.Rank == rank).ToArray();
-                int weight = rank is 41 or 43 ? 1 : 4;
-                Require(atRank.Sum(l => l.Visits) == 8 * weight && atRank.Sum(l => l.SatRequests) == weight &&
+                int weight = rank switch
+                {
+                    46 => 28,
+                    45 => 22,
+                    44 => 20,
+                    42 => 18,
+                    43 or 41 => 5,
+                    _ => 2,
+                };
+                Require(atRank.Sum(l => l.Visits) == 4 * weight && atRank.Sum(l => l.SatRequests) == weight &&
                     atRank.Sum(l => l.JointVisits) > 0, $"lower dispatch at {rank}");
             }
             Require(excluded.Visits + excluded.JointVisits + excluded.SatRequests == 0 &&
@@ -854,7 +862,7 @@ internal static unsafe partial class RankGpu
                     long[] startVis = lowerLanes.Select(l => l.Visits).ToArray();
                     HashSet<LiveState.PrimeLane> prevBatch = [];
                     int staleOverlaps = 0;
-                    for (int b = 0; b < 96; b++)
+                    for (int b = 0; b < 200; b++)
                     {
                         skewState.PrimeBatchStep(46, 8000 + b, 16, 32);
                         // Verify every rank makes progress without any single lane monopolizing >50% of its rank's session visits.
@@ -864,6 +872,123 @@ internal static unsafe partial class RankGpu
                         Require(lowerLanes[idx].Visits > startVis[idx],
                             $"skewed historical backlog starved R{lowerLanes[idx].Rank} F{lowerLanes[idx].P} {lowerLanes[idx].Origin}");
                     Require(staleOverlaps == 0 && skewState.PrimeStaleContinuations == 0, "unexpected stale continuation");
+                }
+
+                // (h) Homogeneous cokernel K_0 = ker(J(P)^T) \cap R_0^\perp guards, incremental dual-frame (!idBasis) CleanGuard,
+                //     and exact Delta P == 0 proportional-leg GL_2(F_p) two-product clean shears:
+                {
+                    var r46Clean = saved.PrimeLanes.First(l => l.Rank == 46 && l.CleanBest.Length == 46 * Width);
+                    int p46 = r46Clean.P;
+                    int[] res46 = FieldResidual(r46Clean.CleanBest, p46);
+                    var mw46 = LiveState.GetMultiWitnessObstructionBasis(r46Clean.CleanBest, p46, maxWitnesses: 16, res46);
+                    Require(mw46.HomogeneousGuards is { Length: > 0 }, "expected homogeneous cokernel guards K_0 on R46 clean seed");
+                    foreach (var guard in mw46.HomogeneousGuards!)
+                    {
+                        Require(guard.Length > 0, "empty homogeneous cokernel guard");
+                        int dotR0 = 0;
+                        foreach (var (cell, w) in guard)
+                            dotR0 = (dotR0 + w * Mod(res46[cell], p46)) % p46;
+                        Require(dotR0 == 0, "homogeneous cokernel guard failed u^T R_0 == 0");
+                        for (int t = 0; t < 46; t++)
+                            for (int a = 0; a < 3; a++)
+                            {
+                                int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+                                int shA = 8 - 4 * a, shB = 8 - 4 * bAx, shC = 8 - 4 * cAx;
+                                for (int ia = 0; ia < 16; ia++)
+                                {
+                                    int dotJ = 0;
+                                    foreach (var (cell, w) in guard)
+                                    {
+                                        if (((cell >> shA) & 15) != ia) continue;
+                                        int jb = (cell >> shB) & 15, kc = (cell >> shC) & 15;
+                                        dotJ += w * Mod(r46Clean.CleanBest[Width * t + 16 * bAx + jb], p46) *
+                                            Mod(r46Clean.CleanBest[Width * t + 16 * cAx + kc], p46);
+                                    }
+                                    Require(Mod(dotJ, p46) == 0, "homogeneous cokernel guard failed u^T J(P) == 0");
+                                }
+                            }
+                    }
+
+                    bool quietOk = LiveState.TryMultiProductNonlinearRepair(r46Clean.CleanBest, p46, r46Clean.BasisInv, [],
+                        new Random(20261229), out int[] quietOut, out _, out _, out _, out _, out int quietCleared,
+                        out _, out _, out _, out var quietMetrics, strictSingleLegHelpers: true);
+                    Require(quietOk && quietCleared > 0 && quietMetrics.HomogeneousQuiet > 0,
+                        $"expected positive HomogeneousQuiet on <=96-error R46 clean seed (cleared={quietCleared}, quiet={quietMetrics.HomogeneousQuiet})");
+                    int[] quietRes = FieldResidual(quietOut, p46);
+                    Require(quietMetrics.HomogeneousQuiet == LiveState.CountAnnihilatedWitnesses(mw46.HomogeneousGuards!, quietRes, p46),
+                        "HomogeneousQuiet count mismatch with post-repair residual");
+
+                    // Construct an exact within-pair elementary shear (0, 0 -> 1) on r46Clean so UnapplyBasisFrame recovers r46Clean
+                    // and both working and restored frames satisfy 0/0/0/0 with multi-coordinate off-diagonal frame coupling:
+                    int[] shearedX = r46Clean.CleanBest.ToArray();
+                    int[] shearedBasis = LiveState.IdentityFrame48();
+                    int shearScale = 2;
+                    for (int t = 0; t < shearedX.Length; t += Width)
+                        for (int k = 0; k < 4; k++)
+                        {
+                            int row = t + k, col = t + 32 + 4 * k;
+                            shearedX[row] = Mod(r46Clean.CleanBest[row] + shearScale * r46Clean.CleanBest[row + 4], p46);
+                            shearedX[col + 1] = Mod(r46Clean.CleanBest[col + 1] - shearScale * r46Clean.CleanBest[col], p46);
+                        }
+                    for (int r = 0; r < 4; r++)
+                        shearedBasis[4 * r + 1] = Mod(shearedBasis[4 * r + 1] - shearScale * shearedBasis[4 * r], p46);
+                    Require(!LiveState.IsIdentityFrame48(shearedBasis), "shearedBasis must be non-identity");
+                    Require(LiveState.UnapplyBasisFrame(shearedX, shearedBasis, p46).AsSpan().SequenceEqual(r46Clean.CleanBest),
+                        "UnapplyBasisFrame failed to invert exact elementary shear");
+                    var shearedSub = LiveState.Evaluate216(shearedX, p46, shearedBasis);
+                    Require(shearedSub.DeficientBlocks == 0 && shearedSub.SpanDeficientBlocks == 0 &&
+                        shearedSub.PairedDeficientBlocks == 0 && shearedSub.LocalRankSumDeficientBlocks == 0,
+                        "within-pair shear failed dual-frame 0/0/0/0 invariant");
+
+                    var prepDual = LiveState.PrepareModeSystem(shearedX, p46, axis: 0, seed: 77, trials: 8,
+                        inputKnownFeasible: true, cleanGuard: true, evalBasis: shearedBasis);
+                    int keepDual = prepDual.Keep;
+                    byte[] topDeltaDual = new byte[16 * keepDual * 46];
+                    int[] topScoresDual = new int[16 * keepDual];
+                    int[] topCountsDual = new int[16];
+                    for (int f = 0; f < 16; f++)
+                    {
+                        topCountsDual[f] = 2;
+                        for (int q = 0; q < keepDual; q++) topScoresDual[f * keepDual + q] = prepDual.OrigFibreScore[f];
+                        // Proposal q=0 zeroes out the entire fibre column (must be rejected + rolled back cleanly);
+                        // proposal q=1 perturbs one product on fibre f to test incremental dual-frame evaluation.
+                        for (int t = 0; t < 46; t++)
+                            topDeltaDual[(f * keepDual + 0) * 46 + t] = (byte)((p46 - shearedX[Width * t + f]) % p46);
+                        topDeltaDual[(f * keepDual + 1) * 46 + (f % 46)] = 1;
+                    }
+                    var (postDual, _, _, postFeas) = LiveState.PostProcessModeSystemTop(
+                        prepDual, topDeltaDual, topScoresDual, topCountsDual, absorb: true);
+                    Require(postFeas && LiveState.FullFeasible(postDual, p46),
+                        "incremental dual-frame CleanGuard returned infeasible candidate");
+                    var postDualSub = LiveState.Evaluate216(postDual, p46, shearedBasis);
+                    Require(postDualSub.DeficientBlocks == 0 && postDualSub.SpanDeficientBlocks == 0 &&
+                        postDualSub.PairedDeficientBlocks == 0 && postDualSub.LocalRankSumDeficientBlocks == 0,
+                        "incremental dual-frame CleanGuard violated 0/0/0/0 in working or restored frame");
+
+                    // Verify exact Delta P == 0 proportional-leg GL_2(F_p) two-product shear leaves FieldResidual identically unchanged:
+                    int[] gl2Base = r46Clean.CleanBest.ToArray();
+                    // Force product 1's mode-0 leg proportional to product 0's mode-0 leg (lam = 2) and test the exact GL_2 shear identity:
+                    int lamTest = 2, sShear = 3, sLam = lamTest * sShear % p46;
+                    int invLam = Reciprocal(lamTest, p46);
+                    for (int c = 0; c < 16; c++)
+                        gl2Base[Width + c] = gl2Base[c] * invLam % p46;
+                    int[] beforeShearRes = FieldResidual(gl2Base, p46);
+                    int[] afterShear = gl2Base.ToArray();
+                    for (int c = 0; c < 16; c++)
+                    {
+                        afterShear[16 + c] = (gl2Base[16 + c] + sShear * gl2Base[Width + 16 + c]) % p46;
+                        afterShear[Width + 32 + c] = Mod(gl2Base[Width + 32 + c] - sLam * gl2Base[32 + c], p46);
+                    }
+                    Require(FieldResidual(afterShear, p46).AsSpan().SequenceEqual(beforeShearRes),
+                        "proportional-leg GL_2 two-product shear altered tensor residual");
+                    foreach (var cleanL in saved.PrimeLanes.Where(l => l.Rank is >= 40 and <= 46 && l.CleanBest.Length == l.Rank * Width))
+                    {
+                        bool pol = LiveState.PolishCleanRecordCpu(cleanL.CleanBest, cleanL.P, cleanL.BasisInv, 20261229,
+                            out int[] polOut, out int polOutErr, maxDescentSteps: 24, maxPlateauSteps: 12);
+                        Require(FieldResidual(polOut, cleanL.P).Count(v => v != 0) == polOutErr &&
+                            (!pol || polOutErr < cleanL.CleanBestErrors),
+                            $"PolishCleanRecordCpu residual mismatch on R{cleanL.Rank} F{cleanL.P} {cleanL.Origin}");
+                    }
                 }
             }
 

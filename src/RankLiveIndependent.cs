@@ -4,10 +4,18 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveState
     {
-        // Independent dispatch counters use the same rank weights. Interleave the
-        // two probe ranks so a six-job joint batch never needs a duplicate lane.
+        // Independent dispatch counters use the same 100-turn lower-rank weights:
+        // R46: 28%, R45: 22%, R44: 20%, R42: 18%, R43: 5%, R41: 5%, R40: 2% (R47: 0%).
+        // Low-discrepancy Bresenham interleaving bounds every 16-slot Prime wave to <=5 per rank
+        // and every 6-slot Joint wave to <=3 per rank so batches never exhaust distinct lanes.
         private static readonly int[] LowerCycle =
-            [46,45,44,42,40,43,46,45,44,42,40,46,45,44,42,40,41,46,45,44,42,40];
+        [
+            46,45,44,42,46,45,44,42,46,43,41,45,46,44,42,45,46,44,42,46,
+            45,44,46,40,45,42,46,44,45,46,42,43,44,41,46,45,42,46,44,45,
+            46,42,44,45,46,42,44,45,46,43,41,46,45,44,42,46,45,44,42,46,
+            45,46,44,42,45,46,44,43,42,46,45,41,44,46,45,42,46,44,40,45,
+            46,42,44,46,45,42,46,44,45,43,46,42,44,45,41,46,42,44,45,46,
+        ];
         internal static int LowerRank(long turn) => LowerCycle[(int)(turn % LowerCycle.Length)];
         private int OrbitLimit(int rank) => Skip47 ? 20 + 2 * (47 - rank) : 20;
 
@@ -170,6 +178,8 @@ internal static unsafe partial class RankGpu
                             int cleanScore = l.HasActiveProtectedClean ? l.CleanBestErrors : l.FeasibleErrors;
                             return (wrongRank, busyInFlight, notBurst, notClean, sessVis, 0, cleanScore, l.Visits);
                         }
+                        if (mode == 2 && sessVis == 0)
+                            return (wrongRank, busyInFlight, notBurst, 0, 0L, l.Visits == 0 ? 0 : 1, l.FeasibleErrors, l.Visits);
                         bool focused = l.FeasibleErrors <= 36 + 8 * (47 - l.Rank) ||
                             l.HasActiveProtectedClean ||
                             l.BlockBestDeficient == 0 ||
@@ -346,6 +356,14 @@ internal static unsafe partial class RankGpu
 
                 int tSeed = unchecked(seed + (2 * k + 1) * 1000000007) & int.MaxValue;
                 var tLane = TiedLanes[(int)(tDisp++ % TiedLanes.Count)];
+                if (Skip47 && tLane.Rank == 40 && tLane.Visits > 0 && (((tDisp - 1) / TiedLanes.Count) & 7) != 0)
+                {
+                    for (int sk = 0; sk < TiedLanes.Count; sk++)
+                    {
+                        var altTied = TiedLanes[(int)(tDisp++ % TiedLanes.Count)];
+                        if (altTied.Rank > 40) { tLane = altTied; break; }
+                    }
+                }
                 if (!simTiedVisits.TryGetValue(tLane, out long tVis))
                     tVis = tLane.Visits;
                 bool tReseed = tVis % 18 == 0 || tLane.Current.Length != tLane.Rank * Width;

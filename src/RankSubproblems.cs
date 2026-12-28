@@ -1532,7 +1532,8 @@ internal static unsafe partial class RankGpu
             int RankJ,
             int NormalWeight,
             int InvisibleWitnessCount,
-            (int Cell, int Weight)[][] Witnesses);
+            (int Cell, int Weight)[][] Witnesses,
+            (int Cell, int Weight)[][]? HomogeneousGuards = null);
 
         // Exact distinct-product two-leg fixed-support set-cover profile for linearly invisible residual coordinates
         // (cells u = (i, j, k) with R_u != 0 where every product vanishes on at least two of (i, j, k), forcing e_u^T J(x) = 0).
@@ -2265,7 +2266,90 @@ internal static unsafe partial class RankGpu
             for (int i = 0; i < take; i++)
                 outWitnesses[i] = builtList[i].Vec;
 
-            return new(hash, p, rkJ, normalWeight, invCount, outWitnesses);
+            // Also extract up to 24 sparse homogeneous cokernel guards u in ker(J(x)^T) \cap R_0^\perp
+            // (non-pivot cells u in B^c \ supp(r_elim)), prioritizing target monomials and zero-Jacobian-row
+            // cells so multi-product quadratic updates avoid exciting new cokernel obstructions in K_0.
+            var isInhomNormal = new bool[4096];
+            for (int i = 0; i < normalPivots.Count; i++)
+                isInhomNormal[normalPivots[i].Cell] = true;
+
+            var homCandidates = new List<(int Tier, int Cell)>(36);
+            int tier0Cnt = 0, tier1Cnt = 0, tier2Cnt = 0;
+            for (int u = 0; u < 4096; u++)
+            {
+                if (rows[u] != null || isInhomNormal[u]) continue;
+                int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
+                bool isTgt = (u0 & 3) == ((u1 >> 2) & 3) && (u1 & 3) == ((u2 >> 2) & 3) && (u2 & 3) == ((u0 >> 2) & 3);
+                if (isTgt && tier0Cnt < 12)
+                {
+                    homCandidates.Add((0, u));
+                    tier0Cnt++;
+                }
+                else if (rowTouched[u] == 0 && tier1Cnt < 10)
+                {
+                    homCandidates.Add((1, u));
+                    tier1Cnt++;
+                }
+                else if (rowTouched[u] != 0 && tier2Cnt < 18)
+                {
+                    homCandidates.Add((2, u));
+                    tier2Cnt++;
+                }
+                if (tier0Cnt >= 12 && tier1Cnt >= 10 && tier2Cnt >= 18) break;
+            }
+
+            var homList = new List<(int Tier, int WeightLen, int Order, (int Cell, int Weight)[] Vec)>(homCandidates.Count);
+            for (int idx = 0; idx < homCandidates.Count; idx++)
+            {
+                var (tier, uCell) = homCandidates[idx];
+                if (rowTouched[uCell] == 0)
+                {
+                    homList.Add((tier, 1, idx, [(uCell, 1)]));
+                    continue;
+                }
+                Array.Clear(wVec, 0, uCell + 1);
+                wVec[uCell] = 1;
+                int wCount = 1;
+                for (int k = uCell - 1; k >= 0; k--)
+                {
+                    var pivRow = rows[k];
+                    if (pivRow == null) continue;
+                    int dot = 0;
+                    for (int rIdx = 1; rIdx < pivRow.Length; rIdx++)
+                    {
+                        ushort pk = pivRow[rIdx];
+                        int colCell = pk >> 4;
+                        if (colCell <= uCell && wVec[colCell] != 0)
+                            dot += (pk & 15) * wVec[colCell];
+                    }
+                    int wk = Mod(-dot, p);
+                    if (wk != 0)
+                    {
+                        wVec[k] = (byte)wk;
+                        wCount++;
+                    }
+                }
+                var guard = new (int Cell, int Weight)[wCount];
+                int gPos = 0;
+                for (int k = 0; k <= uCell; k++)
+                    if (wVec[k] != 0)
+                        guard[gPos++] = (k, wVec[k]);
+                homList.Add((tier, wCount, idx, guard));
+            }
+
+            homList.Sort((a, b) =>
+            {
+                int cmp = a.WeightLen.CompareTo(b.WeightLen);
+                if (cmp != 0) return cmp;
+                cmp = a.Tier.CompareTo(b.Tier);
+                return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+            });
+            int takeHom = Math.Min(24, homList.Count);
+            var outHomogeneous = new (int Cell, int Weight)[takeHom][];
+            for (int i = 0; i < takeHom; i++)
+                outHomogeneous[i] = homList[i].Vec;
+
+            return new(hash, p, rkJ, normalWeight, invCount, outWitnesses, outHomogeneous);
         }
     }
 }

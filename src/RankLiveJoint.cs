@@ -444,6 +444,7 @@ internal static unsafe partial class RankGpu
         public long JointMultiNonlinearStillObstructed { get; set; }
         public long JointMultiActualInvisibleCovered { get; set; }
         public long JointMultiExactInvisibleCleared { get; set; }
+        public long JointMultiHomogeneousQuiet { get; set; }
         public long JointMultiWitnessesBeforeHelper { get; set; }
         public long JointMultiWitnessesCleared { get; set; }
         public long JointMultiWitnessesAfterGpu { get; set; }
@@ -551,6 +552,7 @@ internal static unsafe partial class RankGpu
             internal required bool[] MultiNonlinearStillObstructed;
             internal required int[] MultiActualInvisibleCovered;
             internal required int[] MultiExactInvisibleCleared;
+            internal required int[] MultiHomogeneousQuiet;
             internal required int[] MultiWitnessesBeforeHelper;
             internal required int[] MultiWitnessesCleared;
             internal required (int Cell, int Weight)[][][] MultiBaseWitnesses;
@@ -752,6 +754,7 @@ internal static unsafe partial class RankGpu
             bool[] multiNonlinearStillObstructed = new bool[m];
             int[] multiActualInvisibleCovered = new int[m];
             int[] multiExactInvisibleCleared = new int[m];
+            int[] multiHomogeneousQuiet = new int[m];
             int[] multiWitnessesBeforeHelper = new int[m];
             int[] multiWitnessesCleared = new int[m];
             var multiBaseWitnesses = new (int Cell, int Weight)[m][][];
@@ -1209,6 +1212,7 @@ internal static unsafe partial class RankGpu
                             multiNonlinearStillObstructed[k] = stillObs;
                             multiActualInvisibleCovered[k] = nlCov.ActualContribCovered;
                             multiExactInvisibleCleared[k] = nlCov.ExactCoeffCleared;
+                            multiHomogeneousQuiet[k] = nlCov.HomogeneousQuiet;
                             multiWitnessesBeforeHelper[k] = beforeHelperCleared;
                             multiWitnessesCleared[k] = witCleared;
                             multiBaseWitnesses[k] = baseWits;
@@ -1377,6 +1381,7 @@ internal static unsafe partial class RankGpu
                 MultiNonlinearStillObstructed = multiNonlinearStillObstructed,
                 MultiActualInvisibleCovered = multiActualInvisibleCovered,
                 MultiExactInvisibleCleared = multiExactInvisibleCleared,
+                MultiHomogeneousQuiet = multiHomogeneousQuiet,
                 MultiWitnessesBeforeHelper = multiWitnessesBeforeHelper,
                 MultiWitnessesCleared = multiWitnessesCleared,
                 MultiBaseWitnesses = multiBaseWitnesses,
@@ -1474,6 +1479,7 @@ internal static unsafe partial class RankGpu
                     else JointMultiNonlinearPartialExploratory++;
                     JointMultiActualInvisibleCovered += batch.MultiActualInvisibleCovered[k];
                     JointMultiExactInvisibleCleared += batch.MultiExactInvisibleCleared[k];
+                    JointMultiHomogeneousQuiet += batch.MultiHomogeneousQuiet[k];
                     JointMultiWitnessesBeforeHelper += batch.MultiWitnessesBeforeHelper[k];
                     JointMultiWitnessesCleared += batch.MultiWitnessesCleared[k];
                     if (batch.MultiNonlinearStillObstructed[k]) JointMultiNonlinearStillObstructed++;

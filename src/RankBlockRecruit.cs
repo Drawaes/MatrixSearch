@@ -2037,7 +2037,8 @@ internal static unsafe partial class RankGpu
             int ColdErrors,
             int SelectedSupportCovered,
             int ActualContribCovered,
-            int ExactCoeffCleared);
+            int ExactCoeffCleared,
+            int HomogeneousQuiet = 0);
 
         internal static int TargetNonlinearProductWidth(int rank, int coverMin, Random rng, bool initClean = false, bool allowPartialCover = false)
         {
@@ -2328,7 +2329,10 @@ internal static unsafe partial class RankGpu
 
             // Precompute witness coupling matrices and required coordinate masks for BOTH orientations ori in {0, 1} per slot:
             // ori == 0: first leg a = (f+1)%3, second leg b = (f+2)%3; ori == 1: first leg a = (f+2)%3, second leg b = (f+1)%3.
+            var homWits = errCells.Length <= 96 && mw.HomogeneousGuards is { Length: > 0 } hg ? hg : [];
+            int mHom = homWits.Length;
             int[] coupling = new int[2 * k * m * 256];
+            int[] homCoupling = mHom > 0 ? new int[2 * k * mHom * 256] : [];
             var activeCaPerSlotOri = new int[2 * k][];
             var preferredCaPerSlotOri = new int[2 * k][];
             ushort[] reqCaMaskOri = new ushort[2 * k];
@@ -2387,6 +2391,26 @@ internal static unsafe partial class RankGpu
                         }
                     }
 
+                    if (mHom > 0)
+                    {
+                        int hKoBase = ko * mHom * 256;
+                        for (int hq = 0; hq < mHom; hq++)
+                        {
+                            var hw = homWits[hq];
+                            int hBase = hKoBase + hq * 256;
+                            for (int wi = 0; wi < hw.Length; wi++)
+                            {
+                                var (cell, weight) = hw[wi];
+                                int cv = Mod(baseX[offF + ((cell >> shF) & 15)], p);
+                                if (cv == 0) continue;
+                                int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15;
+                                if (lockedCol48[16 * aAx + ca] || lockedCol48[16 * bAx + cb]) continue;
+                                int idx = hBase + (ca << 4) + cb;
+                                homCoupling[idx] = (homCoupling[idx] + weight * cv) % p;
+                            }
+                        }
+                    }
+
                     ushort resCaMask = 0, resCbMask = rCb;
                     for (int ei = 0; ei < errCells.Length; ei++)
                     {
@@ -2428,8 +2452,10 @@ internal static unsafe partial class RankGpu
 
             int colsB = 16 * k;
             int strideG = colsB + 1;
-            int[] matG = new int[m * strideG];
-            int[] pivColG = new int[m];
+            int maxRowsG = m + mHom;
+            int[] matG = new int[maxRowsG * strideG];
+            int[] pivColG = new int[maxRowsG];
+            int[] homRowWork = mHom > 0 ? new int[strideG] : [];
             bool[] isPivCol = new bool[colsB];
             bool[] isReqCbCol = new bool[colsB];
             int[] exactTargetDb = new int[colsB];
@@ -2452,6 +2478,7 @@ internal static unsafe partial class RankGpu
             bool bestFullCover = false;
             int bestActualContrib = -1;
             int bestExactCleared = -1;
+            int bestQuiet = 0;
 
             // Exact zero-cell linear spill scorer for setting deltaA[ca] = daVal on slot (t, aAx, bAx, fAx).
             int ScoreFirstLegLinearSpill(int prod, int aAx, int bAx, int fAx, int ca, int daVal)
@@ -2675,6 +2702,78 @@ internal static unsafe partial class RankGpu
                 }
                 if (rkG == 0) continue;
 
+                // Append consistent homogeneous cokernel equations u^T Delta_quad = 0 (mod p) for u in K_0 = ker(J^T) \cap R_0^\perp
+                // using spare non-isReqCbCol pivots so clearing active witnesses W stops exciting new cokernel obstructions.
+                if (mHom > 0)
+                {
+                    int reqCbCount = 0;
+                    for (int c = 0; c < colsB; c++)
+                        if (isReqCbCol[c]) reqCbCount++;
+                    int homBudget = Math.Max(0, Math.Min(mHom, colsB - reqCbCount - rkG - 2));
+                    for (int hi = 0; hi < mHom && homBudget > 0; hi++)
+                    {
+                        int hq = (hi + 3 * trial) % mHom;
+                        Array.Clear(homRowWork, 0, strideG);
+                        for (int sl = 0; sl < k; sl++)
+                        {
+                            int ori = curOri[sl];
+                            int ko = 2 * sl + ori;
+                            int fAx = chosen[sl].FixedAxis;
+                            int bAx = ori == 0 ? (fAx + 2) % 3 : (fAx + 1) % 3;
+                            int hBase = (ko * mHom + hq) * 256;
+                            for (int cb = 0; cb < 16; cb++)
+                            {
+                                if (lockedCol48[16 * bAx + cb]) continue;
+                                int sum = 0;
+                                for (int ca = 0; ca < 16; ca++)
+                                {
+                                    int da = deltaA[16 * sl + ca];
+                                    if (da != 0) sum += homCoupling[hBase + (ca << 4) + cb] * da;
+                                }
+                                homRowWork[16 * sl + cb] = sum % p;
+                            }
+                        }
+                        for (int r = 0; r < rkG; r++)
+                        {
+                            int pc = pivColG[r];
+                            int f = homRowWork[pc];
+                            if (f == 0) continue;
+                            int mult = p - f;
+                            int rOff = r * strideG;
+                            for (int j = 0; j <= colsB; j++)
+                                homRowWork[j] = (homRowWork[j] + mult * matG[rOff + j]) % p;
+                        }
+                        int hPivCol = -1;
+                        for (int ci = 0; ci < colsB; ci++)
+                        {
+                            int col = colOrder[ci];
+                            if (!isPivCol[col] && !isReqCbCol[col] && homRowWork[col] != 0)
+                            {
+                                hPivCol = col;
+                                break;
+                            }
+                        }
+                        if (hPivCol < 0) continue;
+                        int hSc = inv[homRowWork[hPivCol]];
+                        int dstOff = rkG * strideG;
+                        for (int j = 0; j <= colsB; j++)
+                            matG[dstOff + j] = homRowWork[j] * hSc % p;
+                        for (int r = 0; r < rkG; r++)
+                        {
+                            int rOff = r * strideG;
+                            int f = matG[rOff + hPivCol];
+                            if (f == 0) continue;
+                            int mult = p - f;
+                            for (int j = 0; j <= colsB; j++)
+                                matG[rOff + j] = (matG[rOff + j] + mult * matG[dstOff + j]) % p;
+                        }
+                        pivColG[rkG] = hPivCol;
+                        isPivCol[hPivCol] = true;
+                        rkG++;
+                        homBudget--;
+                    }
+                }
+
                 Array.Clear(deltaB, 0, colsB);
                 for (int r = 0; r < rkG; r++)
                     deltaB[pivColG[r]] = matG[r * strideG + colsB];
@@ -2855,12 +2954,13 @@ internal static unsafe partial class RankGpu
                     actualContrib == initCover.InvisibleErrors;
 
                 int cleared = CountAnnihilatedWitnesses(mw.Witnesses, cRes, p);
+                int quietNow = mHom > 0 ? CountAnnihilatedWitnesses(homWits, cRes, p) : 0;
                 CountInvisibleAndColdFast(cand, p, cRes, out int invNow, out int coldNow);
 
                 bool fullClear = cleared >= mSolve;
                 bool bestFullClear = bestCleared >= mSolve;
-                int curMetric = bestCleared < 0 ? int.MaxValue : bestErr + 8 * bestInv - 16 * bestCleared - 6 * bestExactCleared;
-                int candMetric = cErr + 8 * invNow - 16 * cleared - 6 * exactCleared;
+                int curMetric = bestCleared < 0 ? int.MaxValue : bestErr + 8 * bestInv - 16 * bestCleared - 6 * bestExactCleared - 3 * bestQuiet;
+                int candMetric = cErr + 8 * invNow - 16 * cleared - 6 * exactCleared - 3 * quietNow;
 
                 // Antisymmetric lexicographic comparator with coordinate-level completeness as the strict first key in both directions.
                 bool better = bestCand == null ||
@@ -2889,6 +2989,7 @@ internal static unsafe partial class RankGpu
                     bestFullCover = candComplete;
                     bestActualContrib = actualContrib;
                     bestExactCleared = exactCleared;
+                    bestQuiet = quietNow;
                     if (candComplete && cleared >= mSolve && invNow == 0 && cErr <= initErr + 4)
                         break;
                 }
@@ -2986,9 +3087,11 @@ internal static unsafe partial class RankGpu
 
             // Re-verify final coordinate-level coverage and witness clearance directly on the returned state bestCand / bestRes!
             CountOriginalInvisibleCoverage(bestCand, p, bestRes, invCells, out int finalActualContrib, out int finalExactCleared);
+            int finalHomQuiet = mHom > 0 ? CountAnnihilatedWitnesses(homWits, bestRes, p) : 0;
             bool finalComplete = initCover.ColdErrors == 0 && invCount == initCover.InvisibleErrors &&
                 finalActualContrib == initCover.InvisibleErrors;
-            coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered, finalActualContrib, finalExactCleared);
+            coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered,
+                finalActualContrib, finalExactCleared, finalHomQuiet);
             if (!allowPartialCover && !finalComplete)
             {
                 escapedX = baseX;
@@ -3184,6 +3287,122 @@ internal static unsafe partial class RankGpu
             return need;
         }
 
+        // Fast early-exit boolean 4-law check on a single <2, 2, 2> block b (true iff BlockNeed4Law(x, p, blockId, inv) == 0),
+        // avoiding co-loop back-substitution and immediately rejecting on activity < 7, local rank sum < 8, 4D span < 4, or paired rank < 7.
+        internal static bool IsBlockClean4Law(ReadOnlySpan<int> x, int p, int blockId, ReadOnlySpan<int> inv)
+        {
+            var b = BlockCoords216[blockId];
+            Span<int> active = stackalloc int[64];
+            int m = 0;
+            for (int offT = 0; offT < x.Length; offT += Width)
+            {
+                int a = 0;
+                for (; a < 3; a++)
+                {
+                    var q = b[a];
+                    int h = offT + 16 * a;
+                    if ((Mod(x[h + q[0]], p) | Mod(x[h + q[1]], p) | Mod(x[h + q[2]], p) | Mod(x[h + q[3]], p)) == 0)
+                        break;
+                }
+                if (a == 3) active[m++] = offT;
+            }
+            if (m < 7) return false;
+
+            Span<int> mat = stackalloc int[16 * 64];
+            for (int a = 0; a < 3; a++)
+            {
+                var q = b[a];
+                int srank = 0;
+                for (int i = 0; i < m; i++)
+                {
+                    int h = active[i] + 16 * a;
+                    int c0 = Mod(x[h + q[0]], p), c1 = Mod(x[h + q[1]], p), c2 = Mod(x[h + q[2]], p), c3 = Mod(x[h + q[3]], p);
+                    mat[i] = c0;
+                    mat[m + i] = c1;
+                    mat[2 * m + i] = c2;
+                    mat[3 * m + i] = c3;
+                    srank += (c0 * c3 - c1 * c2) % p == 0 ? 1 : 2;
+                }
+                if (srank < 8 || !Rank4IsFull(mat.Slice(0, 4 * m), m, p, inv))
+                    return false;
+            }
+
+            for (int a = 0; a < 3; a++)
+            {
+                int u = (a + 1) % 3, v = (a + 2) % 3;
+                var bu = b[u];
+                var bv = b[v];
+                for (int i = 0; i < m; i++)
+                {
+                    int offU = active[i] + 16 * u, offV = active[i] + 16 * v;
+                    for (int r = 0; r < 4; r++)
+                    {
+                        int vu = Mod(x[offU + bu[r]], p);
+                        int rowBase = (4 * r) * m + i;
+                        mat[rowBase] = vu * Mod(x[offV + bv[0]], p) % p;
+                        mat[rowBase + m] = vu * Mod(x[offV + bv[1]], p) % p;
+                        mat[rowBase + 2 * m] = vu * Mod(x[offV + bv[2]], p) % p;
+                        mat[rowBase + 3 * m] = vu * Mod(x[offV + bv[3]], p) % p;
+                    }
+                }
+                if (!PairedRankAtLeast7(mat.Slice(0, 16 * m), m, p, inv))
+                    return false;
+            }
+            return true;
+
+            static bool Rank4IsFull(Span<int> mat4, int cols, int mod, ReadOnlySpan<int> rec)
+            {
+                int rk = 0;
+                for (int c = 0; c < cols; c++)
+                {
+                    if (cols - c < 4 - rk) return false;
+                    int piv = rk;
+                    while (piv < 4 && mat4[piv * cols + c] == 0) piv++;
+                    if (piv == 4) continue;
+                    if (rk == 3) return true;
+                    if (piv != rk)
+                        for (int j = c; j < cols; j++) (mat4[rk * cols + j], mat4[piv * cols + j]) = (mat4[piv * cols + j], mat4[rk * cols + j]);
+                    int scale = rec[mat4[rk * cols + c]];
+                    for (int j = c + 1; j < cols; j++) mat4[rk * cols + j] = mat4[rk * cols + j] * scale % mod;
+                    for (int i = rk + 1; i < 4; i++)
+                    {
+                        int f = mat4[i * cols + c];
+                        if (f == 0) continue;
+                        int mult = mod - f;
+                        for (int j = c + 1; j < cols; j++) mat4[i * cols + j] = (mat4[i * cols + j] + mult * mat4[rk * cols + j]) % mod;
+                    }
+                    rk++;
+                }
+                return false;
+            }
+
+            static bool PairedRankAtLeast7(Span<int> mat16, int cols, int mod, ReadOnlySpan<int> rec)
+            {
+                int rk = 0;
+                for (int c = 0; c < cols; c++)
+                {
+                    if (cols - c < 7 - rk) return false;
+                    int piv = rk;
+                    while (piv < 16 && mat16[piv * cols + c] == 0) piv++;
+                    if (piv == 16) continue;
+                    if (rk == 6) return true;
+                    if (piv != rk)
+                        for (int j = c; j < cols; j++) (mat16[rk * cols + j], mat16[piv * cols + j]) = (mat16[piv * cols + j], mat16[rk * cols + j]);
+                    int scale = rec[mat16[rk * cols + c]];
+                    for (int j = c + 1; j < cols; j++) mat16[rk * cols + j] = mat16[rk * cols + j] * scale % mod;
+                    for (int i = rk + 1; i < 16; i++)
+                    {
+                        int f = mat16[i * cols + c];
+                        if (f == 0) continue;
+                        int mult = mod - f;
+                        for (int j = c + 1; j < cols; j++) mat16[i * cols + j] = (mat16[i * cols + j] + mult * mat16[rk * cols + j]) % mod;
+                    }
+                    rk++;
+                }
+                return false;
+            }
+        }
+
         // Simultaneous four-criterion structural optimizer (activity + 4D span + 16D paired rank + >=8 local rank sums)
         // in a private buffer, followed by compensated 2-coordinate clean swap descent once all 216 blocks clear.
         internal static bool TrySimultaneousFourLawGrowAndSwap(
@@ -3342,11 +3561,14 @@ internal static unsafe partial class RankGpu
 
         private static bool IsDualFrameClean4Law(int[] x, int p, int[]? evalBasis)
         {
-            Evaluate216FastGate(x, p, evalBasis, out int d, out int s);
-            if (d != 0 || s != 0) return false;
-            var sub = Evaluate216(x, p, evalBasis);
-            return sub.DeficientBlocks == 0 && sub.SpanDeficientBlocks == 0 &&
-                sub.PairedDeficientBlocks == 0 && sub.LocalRankSumDeficientBlocks == 0;
+            if (evalBasis is not { Length: 48 } || IsIdentityFrame48(evalBasis)) return true;
+            Span<int> inv = stackalloc int[p];
+            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            int[] orig = UnapplyBasisFrame(x, evalBasis, p);
+            for (int b = 0; b < 216; b++)
+                if (!IsBlockClean4Law(orig, p, b, inv))
+                    return false;
+            return true;
         }
 
         // Exhaustive standalone single-coordinate descent + bounded sparsity-preferring non-reversing plateau walk
@@ -3366,7 +3588,7 @@ internal static unsafe partial class RankGpu
             int[] inv = new int[p];
             for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
             for (int b = 0; b < 216; b++)
-                if (BlockNeed4Law(snapshotX, p, b, inv) > 0)
+                if (!IsBlockClean4Law(snapshotX, p, b, inv))
                 {
                     improvedErrors = FieldResidual(snapshotX, p).Count(v => v != 0);
                     return false;
@@ -3389,7 +3611,7 @@ internal static unsafe partial class RankGpu
             {
                 var jBlocks = CoordToBlocks216[changedPos % Width];
                 for (int bi = 0; bi < jBlocks.Length; bi++)
-                    if (BlockNeed4Law(cand, p, jBlocks[bi], inv) > 0)
+                    if (!IsBlockClean4Law(cand, p, jBlocks[bi], inv))
                         return false;
                 if (!FullFeasible(cand, p)) return false;
                 return !hasDual || IsDualFrameClean4Law(cand, p, evalBasis);
@@ -3492,6 +3714,178 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            // Stage 2: Exact Delta P == 0 proportional-leg GL_2(F_p) two-product shears + residual-targeted same-product
+            // two-leg quadratic clean moves to escape 1-coordinate clean local minima (e.g. R46=39, R45=60, R42=76, R43=105).
+            if (curErr > 0)
+            {
+                int nProd = y.Length / Width;
+                var propPairs = new List<(int T1, int T2, int Ax, int Lambda)>(32);
+                for (int a = 0; a < 3; a++)
+                {
+                    for (int t1 = 0; t1 < nProd; t1++)
+                    {
+                        int off1 = Width * t1 + 16 * a;
+                        int firstNz = -1;
+                        for (int c = 0; c < 16; c++)
+                            if (y[off1 + c] != 0) { firstNz = c; break; }
+                        if (firstNz < 0) continue;
+                        for (int t2 = t1 + 1; t2 < nProd; t2++)
+                        {
+                            int off2 = Width * t2 + 16 * a;
+                            int v2 = y[off2 + firstNz];
+                            if (v2 == 0) continue;
+                            int lam = y[off1 + firstNz] * inv[v2] % p;
+                            bool prop = true;
+                            for (int c = 0; c < 16; c++)
+                                if (y[off2 + c] * lam % p != y[off1 + c]) { prop = false; break; }
+                            if (prop) propPairs.Add((t1, t2, a, lam));
+                        }
+                    }
+                }
+
+                if (propPairs.Count > 0)
+                {
+                    int startIdx = rng.Next(propPairs.Count);
+                    int shearTried = 0;
+                    Span<int> saveB = stackalloc int[16];
+                    Span<int> saveC = stackalloc int[16];
+                    for (int pi = 0; pi < propPairs.Count && shearTried < 10 && curErr > 0; pi++)
+                    {
+                        var (t1, t2, a, lam) = propPairs[(startIdx + pi) % propPairs.Count];
+                        int offA1 = Width * t1 + 16 * a, offA2 = Width * t2 + 16 * a;
+                        bool anyNzA = false, stillProp = true;
+                        for (int c = 0; c < 16; c++)
+                        {
+                            if (y[offA1 + c] != 0) anyNzA = true;
+                            if (y[offA2 + c] * lam % p != y[offA1 + c]) { stillProp = false; break; }
+                        }
+                        if (!anyNzA || !stillProp) continue;
+                        int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+                        int offB1 = Width * t1 + 16 * bAx, offB2 = Width * t2 + 16 * bAx;
+                        int offC1 = Width * t1 + 16 * cAx, offC2 = Width * t2 + 16 * cAx;
+                        y.AsSpan(offB1, 16).CopyTo(saveB);
+                        y.AsSpan(offC2, 16).CopyTo(saveC);
+
+                        bool acceptedShear = false;
+                        for (int sTry = 1; sTry < p; sTry++)
+                        {
+                            int s = 1 + (sTry - 1 + pi) % (p - 1);
+                            int sLam = s * lam % p;
+                            int nnzDelta = 0;
+                            for (int c = 0; c < 16; c++)
+                            {
+                                int nb1 = (saveB[c] + s * y[offB2 + c]) % p;
+                                int nc2 = Mod(saveC[c] - sLam * y[offC1 + c], p);
+                                if (nb1 == 0 && saveB[c] != 0) nnzDelta--;
+                                else if (nb1 != 0 && saveB[c] == 0) nnzDelta++;
+                                if (nc2 == 0 && saveC[c] != 0) nnzDelta--;
+                                else if (nc2 != 0 && saveC[c] == 0) nnzDelta++;
+                                y[offB1 + c] = nb1;
+                                y[offC2 + c] = nc2;
+                            }
+                            if (nnzDelta > 2)
+                            {
+                                saveB.CopyTo(y.AsSpan(offB1, 16));
+                                saveC.CopyTo(y.AsSpan(offC2, 16));
+                                continue;
+                            }
+                            shearTried++;
+                            bool cleanOk = FullFeasible(y, p);
+                            for (int b = 0; cleanOk && b < 216; b++)
+                                if (!IsBlockClean4Law(y, p, b, inv)) cleanOk = false;
+                            if (cleanOk && hasDual && !IsDualFrameClean4Law(y, p, evalBasis))
+                                cleanOk = false;
+                            if (cleanOk)
+                            {
+                                // Exact GL_2 shear leaves tensor P and residual res identically unchanged!
+                                acceptedShear = true;
+                                RunStrictSingleCoordDescent(20);
+                                break;
+                            }
+                            saveB.CopyTo(y.AsSpan(offB1, 16));
+                            saveC.CopyTo(y.AsSpan(offC2, 16));
+                        }
+                        if (acceptedShear && curErr < bestErr)
+                        {
+                            bestErr = curErr;
+                            bestSnap = y.ToArray();
+                        }
+                    }
+                }
+
+                // Residual-targeted same-product two-leg quadratic clean moves:
+                var errIds = new List<int>(curErr);
+                for (int u = 0; u < 4096; u++)
+                    if (res[u] != 0) errIds.Add(u);
+                int eCheck = Math.Min(errIds.Count, hasDual ? 10 : 20);
+                int eOffset = errIds.Count > 0 ? rng.Next(errIds.Count) : 0;
+                for (int ei = 0; ei < eCheck && curErr > 0; ei++)
+                {
+                    int cell = errIds[(eOffset + ei) % errIds.Count];
+                    if (res[cell] == 0) continue;
+                    int i0 = cell >> 8, i1 = (cell >> 4) & 15, i2 = cell & 15;
+                    bool quadImproved = false;
+                    for (int t = 0; t < nProd && !quadImproved; t++)
+                    {
+                        for (int fAx = 0; fAx < 3 && !quadImproved; fAx++)
+                        {
+                            int cf = fAx == 0 ? i0 : fAx == 1 ? i1 : i2;
+                            if (y[Width * t + 16 * fAx + cf] == 0) continue;
+                            int aAx = (fAx + 1) % 3, bAx = (fAx + 2) % 3;
+                            int ca = aAx == 0 ? i0 : aAx == 1 ? i1 : i2;
+                            int cb = bAx == 0 ? i0 : bAx == 1 ? i1 : i2;
+                            int posA = Width * t + 16 * aAx + ca;
+                            int posB = Width * t + 16 * bAx + cb;
+                            int origA = y[posA], origB = y[posB];
+
+                            for (int vA = 1; vA < p && !quadImproved; vA++)
+                            {
+                                if (vA == origA) continue;
+                                int deA = SingleCoordErrorDelta(y, p, res, posA, vA);
+                                if (deA > 4) continue;
+                                y[posA] = vA;
+                                ApplySingleCoordResidualDelta(y, p, res, posA, origA, vA);
+
+                                int bestVb = -1, bestDeTotal = 0;
+                                for (int vB = 1; vB < p; vB++)
+                                {
+                                    if (vB == origB) continue;
+                                    int deTot = deA + SingleCoordErrorDelta(y, p, res, posB, vB);
+                                    if (deTot < bestDeTotal) { bestDeTotal = deTot; bestVb = vB; }
+                                }
+                                if (bestVb >= 0)
+                                {
+                                    y[posB] = bestVb;
+                                    bool ok2 = CandidatePreservesClean(y, posA);
+                                    if (ok2)
+                                    {
+                                        var bBlocks = CoordToBlocks216[posB % Width];
+                                        for (int bi = 0; bi < bBlocks.Length; bi++)
+                                            if (!IsBlockClean4Law(y, p, bBlocks[bi], inv)) { ok2 = false; break; }
+                                    }
+                                    if (ok2)
+                                    {
+                                        ApplySingleCoordResidualDelta(y, p, res, posB, origB, bestVb);
+                                        curErr += bestDeTotal;
+                                        quadImproved = true;
+                                        if (curErr < bestErr)
+                                        {
+                                            bestErr = curErr;
+                                            bestSnap = y.ToArray();
+                                        }
+                                        RunStrictSingleCoordDescent(16);
+                                        break;
+                                    }
+                                    y[posB] = origB;
+                                }
+                                ApplySingleCoordResidualDelta(y, p, res, posA, vA, origA);
+                                y[posA] = origA;
+                            }
+                        }
+                    }
+                }
+            }
+
             int[] swapStart = !ReferenceEquals(bestSnap, snapshotX) ? bestSnap : snapshotX;
             if (TryCompensatedCleanSwapPolish(swapStart, p, evalBasis, maxSteps: 14, rng, out int[] swapBest))
             {
@@ -3503,6 +3897,12 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            if (!ReferenceEquals(bestSnap, snapshotX))
+            {
+                int exactBestErr = FieldResidual(bestSnap, p).Count(v => v != 0);
+                if (exactBestErr != bestErr)
+                    throw new InvalidDataException($"PolishCleanRecordCpu residual drift ({exactBestErr} != {bestErr})");
+            }
             improvedX = bestSnap;
             improvedErrors = bestErr;
             return bestErr < startErr && !ReferenceEquals(bestSnap, snapshotX);
