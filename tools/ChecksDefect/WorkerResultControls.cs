@@ -9,14 +9,14 @@ internal static unsafe partial class RankGpu
             const int p = 7, rank = 49;
             int[] factors = new int[rank * Width];
             for (int i = 0; i < 7; i++)
-            for (int j = 0; j < 7; j++)
-            for (int a = 0; a < 3; a++)
-            for (int u = 0; u < 4; u++)
-            for (int v = 0; v < 4; v++)
-            {
-                int pos = (7 * i + j) * Width + a * 16 + (u / 2 * 2 + v / 2) * 4 + u % 2 * 2 + v % 2;
-                factors[pos] = Mod(Strassen2x2Base[i][4 * a + u] * Strassen2x2Base[j][4 * a + v], p);
-            }
+                for (int j = 0; j < 7; j++)
+                    for (int a = 0; a < 3; a++)
+                        for (int u = 0; u < 4; u++)
+                            for (int v = 0; v < 4; v++)
+                            {
+                                int pos = (7 * i + j) * Width + a * 16 + (u / 2 * 2 + v / 2) * 4 + u % 2 * 2 + v % 2;
+                                factors[pos] = Mod(Strassen2x2Base[i][4 * a + u] * Strassen2x2Base[j][4 * a + v], p);
+                            }
             if (FieldResidual(factors, p).Any(v => v != 0)) throw new InvalidDataException("Bad control");
             string folder = Path.Combine("tmp", "worker-results-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);

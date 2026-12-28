@@ -454,8 +454,15 @@ internal static unsafe partial class RankGpu
 
             // A resumed campaign can have an urgent 47-product lane. It must
             // never enter any GPU batch or SAT request, even as a fallback.
-            var excluded = new LiveState.PrimeLane { Rank = 47, P = 7, Origin = "excluded",
-                PendingBurst = 6, FeasibleErrors = 1, FeasibleBest = new int[47 * Width] };
+            var excluded = new LiveState.PrimeLane
+            {
+                Rank = 47,
+                P = 7,
+                Origin = "excluded",
+                PendingBurst = 6,
+                FeasibleErrors = 1,
+                FeasibleBest = new int[47 * Width]
+            };
             lanes.Add(excluded);
             for (int i = 0; i < 25; i++)
                 state.PrimeBatchStep(46, 73 + i, 16, 64);

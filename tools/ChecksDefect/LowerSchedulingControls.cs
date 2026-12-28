@@ -87,8 +87,14 @@ internal static unsafe partial class RankGpu
             // already reserved when we choose between recent favourite B and unvisited C.
             static LiveState.PrimeLane Lane(string name, long prior, long recent, int rank = 46) => new()
             {
-                P = 7, Rank = rank, Origin = name, FeasibleErrors = 8, FeasibleBest = new int[rank * Width],
-                JointVisits = 1000 + prior, BaselineJointVisits = 1000, RecentJointVisits = recent
+                P = 7,
+                Rank = rank,
+                Origin = name,
+                FeasibleErrors = 8,
+                FeasibleBest = new int[rank * Width],
+                JointVisits = 1000 + prior,
+                BaselineJointVisits = 1000,
+                RecentJointVisits = recent
             };
             var lanes = new[] { Lane("A", 1, 1), Lane("B", 3, 3), Lane("C", 0, 20), Lane("D", 5, 1, 45) };
             int[] turns = Enumerable.Range(0, 100).Where(i => LiveState.LowerRank(i) == 46).Take(2).ToArray();

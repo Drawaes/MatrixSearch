@@ -41,8 +41,14 @@ internal static unsafe partial class RankGpu
             double ms = total.Sum();
             return new
             {
-                firstRank = 40, targetPercent = Weights.ToArray(), PrimeSlots,
-                PrimeMs, JointMs, SymmetryMs, FixedMs, totalMs = total,
+                firstRank = 40,
+                targetPercent = Weights.ToArray(),
+                PrimeSlots,
+                PrimeMs,
+                JointMs,
+                SymmetryMs,
+                FixedMs,
+                totalMs = total,
                 estimatedPercent = total.Select(t => ms > 0 ? 100 * t / ms : 0).ToArray()
             };
         }
