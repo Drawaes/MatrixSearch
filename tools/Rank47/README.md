@@ -525,6 +525,10 @@ Implementing dual-frame $216$-subproblem bitset tracking and flat/window cover c
 | `orbit/Split` | 46 | F₇ | **`0 / 216`** (`7`) | **`63`** (`4` + `59`) | `(64, 64, 64)` | `(60, 60, 60)` | $\ge 10$ |
 | `orbit/Split` | 46 | F₁₁ | **`0 / 216`** (`7`) | **`68`** (`6` + `62`) | `(71, 67, 65)` | `(60, 60, 59)` | $\ge 13$ |
 
+### Lower-rank follow-up
+
+The [four-hour campaign at ranks 40–46](../../docs/research-log.md#four-hours-on-lower-ranks) restored joint repairs at rank 42. Its best structurally feasible result fell from 67 to 27 errors. Across the retained lower-rank records, 20 distinct candidates passed the active-product counts on all 216 restrictions in both bases. Every one had a restricted leg span below four somewhere. See [the block replay](../../docs/research-log.md#active-products-and-exact-blocks) for the difference between covering a block and computing it correctly.
+
 ### Repair and scheduling controls
 
 The four integer partial formulas have separate repair records over each of F₇, F₁₁ and F₁₃, while live joint repairs take one quarter of scheduled defect turns and persistent CP-SAT repair now accepts ranks 40 through 47 over F₇, F₁₁ and F₁₃ alongside the existing F₂, F₃, F₅ and F₇ banks. In the isolated check each partial record received 16 attempts with 12, 16, 20 or 24 products (246 CUDA solves across 384 calls; all twelve records stayed at three errors), and lower-rank CP-SAT controls verified nonincreasing residuals at `(F₇, 44)`, `(F₁₁, 45)` and `(F₁₃, 43)`. Six GPU solves per signed lane retained the 18-error H2 and 20-error H4 records. No ordinary rank improvement was verified.

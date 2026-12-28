@@ -46,7 +46,7 @@ In this mode the rank-46 slot drives the worker. Walks, binary rank-47 repairs, 
 
 Seed imports and live orbit transfers admit up to $20+2(47-R)$ errors. Joint and SAT parent selection uses the larger of 44 errors and the best feasible error count at that rank plus 12. A candidate passing all block checks with at most 72 errors also qualifies. Working above the usual cutoff permits exploratory repairs. All exact hits still require full coefficient replay and rational verification.
 
-The lower-rank baseline assigns 42% to field refinement, 26% to signed and tied symmetry batches, 22% to defect repair, 5% to scaled lifting and 5% to numerical engines combined. The adaptive floors for field refinement and symmetry batches are 24% and 16%. The following table describes the default unrestricted campaign.
+The lower-rank baseline assigns 42% to field refinement, 26% to signed and tied symmetry batches, 22% to defect repair, 5% to scaled lifting and 5% to numerical engines combined. The adaptive floors for field refinement and symmetry batches are 24% and 16%. See the [four-hour campaign](research-log.md#four-hours-on-lower-ranks) for observed work by rank. The following table describes the default unrestricted campaign.
 
 | Engine | Initial share | Minimum share | Work per batch |
 | --- | ---: | ---: | --- |

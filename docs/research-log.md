@@ -4,6 +4,58 @@ The runs below used different budgets, starting populations and objectives. A st
 
 The [verification guide](../tools/Rank47/README.md) gives the arithmetic checks. The [core proofs](../proofs/) include the reference formulas and verification code. The full campaign directories, checkpoints and optional replay archives are local working data.
 
+## Four hours on lower ranks
+
+On 28 December 2026, `ef4bdbbe` resumed a copy of the 30-minute `b065733c` checkpoint with [`--skip-47`](rank-search.md#scheduling-and-recovery). The worker advanced from round 711,051 to 2,149,664. **No modular hit or rational formula was found.** Mean GPU utilization was 72.3%. Rank-47 counters, stored prime candidates and walk state were unchanged.
+
+Each of ranks 40, 42, 44, 45 and 46 received 1,281,696 field refinement visits and 66,852 joint parent selections from the prime lanes. Each of ranks 41 and 43 received 320,424 and 16,713 respectively. Rank 42 had received no joint selections in the preceding run. These are differences between checkpoints. The regular defect pool still served rank 46, so these counts describe only part of the GPU budget.
+
+### What the errors measure
+
+The table compares the lowest error counts under the global structure checks. These require three 16-dimensional leg spans, full paired-column ranks and three matrix-rank sums of at least 64. A coefficient error is a mismatch anywhere in the 4,096-entry tensor over the indicated field. The last three columns describe the **same final candidate** in its search basis. An exact block agrees with the target on all 64 coefficients of a coordinate restriction.
+
+| Products | Before imports | Final | Field and source | Wrong target terms | Other errors | Exact blocks out of 216 |
+|---:|---:|---:|---|---:|---:|---:|
+| 46 | 8 | 8 | F7 Split | 4 | 4 | 131 |
+| 45 | 22 | 20 | F7 Split | 19 | 1 | 20 |
+| 44 | 41 | 23 | F7 H8 loop | 22 | 1 | 10 |
+| 43 | 62 | 28 | F13 Skew | 22 | 6 | 4 |
+| 42 | 67 | 27 | F11 SplitS3 | 25 | 2 | 1 |
+| 41 | — | 40 | F13 SplitS3 | 25 | 15 | 0 |
+| 40 | 41 | 25 | F7 SplitS3 | 25 | 0 | 0 |
+
+Rank 41 had no starting lane. The source labels describe ancestry. Later updates can break symmetry. The starting checkpoint predates the wider seed imports. For example, rank 43 was already at 37 errors by the first sample, 28 seconds into the run. The comparison includes both imports and subsequent search.
+
+The [cross-flattening error floor](theorems/partial-61-monomial-identities-and-signed-orbit-obstructions.md#2-cross-flattening-matrix-rank-residual-error-floor-and-quotient-window-feasibility) explains several plateaus. At rank 40, all 25 errors were missing target terms. The minimum cross-flattening rank was 39, giving a floor of $64-39=25$ errors for that score. Any improvement requires increasing the minimum cross-flattening rank. At ranks 44 and 45 the leaders were one error above their respective floors of 22 and 19. These floors change when the factors change.
+
+### Active products and exact blocks
+
+The [216 restrictions](theorems/subtensor-2x2x2-deficits-and-frozen-core-obstruction.md) test whether at least seven products remain active on every coordinate block. To audit a block, restrict all three legs of each product and drop the product if any leg vanishes. In each mode, form a matrix with one column per remaining vectorized $2\times2$ leg. An exact block must have column rank four in every mode because each target unfolding has rank four. Directly summing the restricted products also gives an independent count of exact blocks.
+
+The local replay covered `FeasibleBest`, `BlockBest`, `CrossBest`, `RepairBest` and Pareto records at ranks 40–46. It deduplicated identical factor arrays by field and by the arrays in both the working and restored bases. Of 1,073 distinct retained candidates, **20 passed the active-product count in both bases. All 20 failed the local span test on at least one block.** These counts concern saved records only.
+
+| Products | Fewest errors with full activity | Field and source | Blocks failing span | Exact blocks |
+|---:|---:|---|---:|---:|
+| 46 | 28 | F11 Skew | 10 | 89 |
+| 45 | 69 | F7 SkewS3 | 70 | 4 |
+| 44 | 44 | F7 H8 loop | 76 | 28 |
+| 43 | 67 | F13 Skew | 70 | 1 |
+
+The table uses the working basis and the saved `BlockBest` record in a tie. At rank 44, the 44-error candidate had at least eight active products in every block. In the restored basis it had 112 errors, 34 blocks failing span and six exact blocks. At rank 46, the eight-error candidate computed 131 blocks exactly but had fewer than seven active products in 11 others. A separate F7 Split candidate had all three cross-flattening ranks equal to 64 and all 64 target coefficients correct, yet still had 35 off-target errors and one block with only four active products.
+
+The rank-46 F7 Split lane received 52,101 refinement visits and 183 joint selections. Its four named structural records stayed byte-for-byte identical. The eight-error and 35-error candidates share the same 42 inactive products on $I=J=\{0,2\}$, $K=\{1,3\}$. Only four products are active there. Of the others, 21 have one nonzero restricted leg and 21 have none. Recruiting the three additional products needed for coverage requires opening at least two legs on each. This repeats the [frozen-core obstruction](theorems/subtensor-2x2x2-deficits-and-frozen-core-obstruction.md) on these specific parents.
+
+### Next repair experiments
+
+1. Track local span failures and exact blocks alongside activity on shortlisted candidates. Compare candidates in both bases. A useful test at rank 44 is whether a repair can restore a missing direction without breaking blocks that were already exact.
+2. Vary parent choice independently of the [joint recruitment schedule](../src/RankLiveJoint.cs). In this revision recruitment requires `jv % 3 == 1`, while the [parent selector](../src/RankLivePrime.cs) uses `jv % 6`. Only slots 1 and 4 qualify. With distinct block and Pareto entries present, these slots select the block entry and a Pareto entry. Other parents participate only through overlap or fallback. Record attempts and retained gains per parent type.
+3. Select exact repair widths from the actual parent. The three-mode replacement screen returned lower bounds of 13–16 changed products for all 763 distinct retained candidates at ranks 40–45. A 12-product window can still be used for incremental improvement. At rank 46 the minimum bound was six. A lower bound gives no guarantee that a window of that size can solve the residual.
+4. Compare the current lifetime visit counts with recent-window counts inside each rank. The rank quotas held, but rank 43 sent 16,712 of 16,713 prime joint selections to a single F13 Skew lane. At rank 46, the F7 Split lane competed with newly eligible lanes that started with zero joint visits. Log the number of eligible alternatives before interpreting a concentration of work.
+
+Of 141,877 windows intended for exact repair, 24,501 passed screening and 117,376 fell back to exploratory work. Of 112,853 recruitment attempts, 459 recorded a gain. The next comparison should use matched parents and count improvements retained per GPU-second. The earlier 30-minute campaign used a different rank mix and seed pool.
+
+The local directories are `results/live-20261228-b065733c-30m` and `results/live-20261228-lower-4h`. For replay, use the final checkpoint and the lane's `BasisInv`, then compare both frames as in [RankSubproblems.cs](../src/RankSubproblems.cs). Historical data remains outside Git.
+
 ## Five-day GPU campaign
 
 The run ended on 18 December 2026 after 35,312,357 rounds and 22,275,502,063 starts, including restarts and controls. No candidate passed verification at a lower product count.
