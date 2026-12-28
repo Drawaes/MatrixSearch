@@ -11,10 +11,20 @@ if (args is ["--help"] or ["-h"])
     return 0;
 }
 bool windows = OperatingSystem.IsWindows();
-bool cuda = args is not ["--managed-only"] && (windows || OperatingSystem.IsLinux());
+bool linux = OperatingSystem.IsLinux();
+bool managedOnly = args is ["--managed-only"];
+string? liveSatRid = (windows, linux, RuntimeInformation.OSArchitecture) switch
+{
+    (true, _, Architecture.X64) => "win-x64",
+    (_, true, Architecture.X64) => "linux-x64",
+    (_, true, Architecture.Arm64) => "linux-arm64",
+    _ => null
+};
+bool cuda = !managedOnly && (windows || linux);
 string arch = args switch
 {
-    [] or ["--managed-only"] => DetectArchitecture() ?? "sm_120",
+    [] => cuda ? DetectArchitecture() ?? "sm_120" : "sm_120",
+    ["--managed-only"] => "sm_120",
     ["--arch", var value] when value.StartsWith("sm_") && value.Length > 3 => value,
     _ => ""
 };
@@ -29,19 +39,18 @@ try
     Directory.SetCurrentDirectory(SourceRoot());
     // A developer command prompt can otherwise redirect outputs into bin/x64.
     Environment.SetEnvironmentVariable("Platform", "AnyCPU");
-    if (!cuda && args.Length > 0)
+    if (!cuda && args is ["--arch", _])
         throw new PlatformNotSupportedException("--arch selects a Windows or Linux CUDA build. Omit it for a CPU build.");
 
     string[] checks = ["-c", "Release", "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"];
     Run("dotnet", ["build", "MatrixSearch.csproj", .. checks]);
     Run("dotnet", ["build", "tools/Rank47/Corrections/Research/Research.csproj", .. checks]);
-    if (cuda)
+    if (liveSatRid is not null)
     {
         // The isolated SAT process needs the apphost and native solver libraries of its host.
         const string sat = "tools/LiveSat/LiveSat.csproj";
-        string rid = windows ? "win-x64" : $"linux-{RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()}";
         Run("dotnet", ["restore", sat, "--locked-mode"]);
-        Run("dotnet", ["build", sat, "--no-restore", "-r", rid, .. checks]);
+        Run("dotnet", ["build", sat, "--no-restore", "-r", liveSatRid, .. checks]);
     }
     if (!cuda)
     {
