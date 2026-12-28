@@ -45,7 +45,7 @@ The four-argument mode uses the sparse frame exported by [Circuit](../Circuit/RE
 
 ## Reproduce
 
-Run from this directory with .NET 11 and a Windows x64 ILP64 OpenBLAS DLL exporting scipy_LAPACKE_dgesdd64_. Set $blas to its containing directory. The CPU tool writes the JSON files in the working directory.
+Run from this directory with .NET 11 and a Windows x64 ILP64 OpenBLAS DLL exporting `scipy_LAPACKE_dgesdd64_`. Set `$blas` to its containing directory. The CPU tool writes the JSON files in the working directory.
 
 ```powershell
 $env:OPENBLAS_NUM_THREADS = '2'

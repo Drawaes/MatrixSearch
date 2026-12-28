@@ -17,7 +17,7 @@ At each input the two images under $\Phi$ have combined rank five. At the refere
 
 1. Reconstruct the target over $\mathbb Q$ at all 4,096 entries. Compute all three matrix ranks per product. For the signed seed also check group closure modulo signs, orbit membership, sizes and representative ranks. The action preserves matrix ranks.
 2. Form $J_S$ with all $48$ scalar columns per moving product. Project the full gauge generators onto the complement of $S$. Subtract the projected rank from 141 to get $\dim\mathfrak g_S$. In each case this equals the dimension of the independent within-product rescalings.
-3. Compute $48\lvert S\rvert-\operatorname{rk}J_S-\dim\mathfrak g_S$. Check that $\Phi$ kills gauge and compute its image on every dependency of $J_S$. The image dimension equals the intrinsic dimension in both rows, so independent images select a quotient basis. Reducing the two sets of images together gives rank five.
+3. Compute $48\lvert S\rvert-\mathrm{rk}\, J_S-\dim\mathfrak{g}_ S$. Check that $\Phi$ kills gauge and compute its image on every dependency of $J_S$. The image dimension equals the intrinsic dimension in both rows, so independent images select a quotient basis. Reducing the two sets of images together gives rank five.
 4. Let $B_{ij}$ be the coefficient of $s_i s_j$ in the tensor sum at the base point plus $\sum s_i d_i$ for those basis vectors. For every $i\le j$, solve $J_S z_{ij}=-B_{ij}$ by rational elimination and substitute the solution back into every coefficient. Cross terms between the two blocks vanish since the tensor sum is additive across disjoint products.
 
 These are first- and second-order results. Higher-order compatibility, rational parametrization and a rank reduction all require further work.
@@ -31,6 +31,6 @@ dotnet run --file tools/Rank47/Corrections/Span.cs
 dotnet run --file tools/Rank47/Corrections/Loops.cs
 ```
 
-**Caution.** The final `32-product H32 sub-tensor` line from [Span.cs](../../tools/Rank47/Corrections/Research/CurveAnalysis.cs) uses the union of the supports of three tangent vectors. That set contains 16 products of each rank profile. Its printed intrinsic dimension five is a result for the mixed set. The preceding full-space calculation of $\operatorname{rk}\Phi=5$ is independent of this selection.
+**Caution.** The final `32-product H32 sub-tensor` line from [Span.cs](../../tools/Rank47/Corrections/Research/CurveAnalysis.cs) uses the union of the supports of three tangent vectors. That set contains 16 products of each rank profile. Its printed intrinsic dimension five is a result for the mixed set. The preceding full-space calculation of $\mathrm{rk}\,\Phi=5$ is independent of this selection.
 
 For an independent check, use the factor coordinates in [the reference](../../fixtures/rank48.json) with zero-based slots 0–31 and 32–47 respectively. Use the three matrix ranks to identify the two blocks in [the signed seed](../../src/RankOrbitSeeds.json) after dividing its `Sixteenths` entries by 16. The [Jacobian construction](../../tools/Rank47/Corrections/Research/Deformations.cs) indexes an entry by $768a+16t+h$ for mode $a$, slot $t$ and coordinate $h$. For each block take all such columns with $t$ in that block before doing any elimination. Use the gauge projection and quadratic tests above on those columns only.

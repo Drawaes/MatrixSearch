@@ -8,32 +8,32 @@ For **original theorems, obstructions, and certified mathematical discoveries pr
 
 ## Summary of established bounds for $\langle 4, 4, 4 \rangle$
 
-Let $T_4 = \langle 4, 4, 4 \rangle$ denote the $4 \times 4$ matrix multiplication tensor, $R_{\mathbb{F}}(T_4)$ its bilinear tensor rank over a field $\mathbb{F}$, and $\underline{R}_{\mathbb{F}}(T_4)$ its border rank.
+Let $T_4 = \langle 4, 4, 4 \rangle$ denote the $4 \times 4$ matrix multiplication tensor, $R_{\mathbb{F}}(T_4)$ its bilinear tensor rank over a field $\mathbb{F}$, and $\underline{R}_ {\mathbb{F}}(T_4)$ its border rank.
 
 | Quantity | Known bound | Field / model | Source |
 |---|---|---|---|
-| $R_{\mathbb{Q}}(T_4)$ | $\le 49$ | Bilinear over $\mathbb{Z}$ | [Strassen (1969)](https://doi.org/10.1007/BF02165411), two recursive levels ($7^2 = 49$) |
+| $R_{\mathbb{Q}}(T_4)$ | $\le 49$ | Bilinear over $\mathbb{Z}$ | [Strassen (1969)](https://doi.org/10.1007/BF02165411), two recursive levels $(7^2 = 49)$ |
 | $R_{\mathbb{Q}}(T_4)$ | $\le 48$ | Bilinear over $\mathbb{Z}[\tfrac{1}{2}]$ | [Dumas, Pernet & Sedoglavic (2025)](https://arxiv.org/abs/2506.13242), rationalized from $\mathbb{C}$ |
 | $R_{\mathbb{C}}(T_4),\, R_{\mathbb{Q}}(T_4)$ | $\ge 40$ | Bilinear over $\mathbb{C}$ (hence $\mathbb{Q}$) | [Wierenga (2026)](https://github.com/NicholasWierenga/matmul-rank-4x4-lower-40); see also [OpenAI Math Preprints](https://github.com/openai/math/tree/main/preprints) |
-| $R_{\mathbb{F}_2}(T_4)$ | $\le 47$ | Bilinear over $\mathbb{F}_2$ | [Fawzi et al. / AlphaTensor (2022)](https://doi.org/10.1038/s41586-022-05172-4); flip-graph families in [Medley, Gokul, Luu & Manolios](https://arxiv.org/abs/2609.17533) and [Perminov](https://github.com/dronperminov/FastMatrixMultiplication) |
-| $R_{\mathbb{F}_2}(T_4)$ | $\ge 39$ | Bilinear over $\mathbb{F}_2$ | [Wu & Peng (2026)](https://hexagonmath.org/pdf/2612.00461v1#page=1) |
+| $R_{\mathbb{F}_ 2}(T_4)$ | $\le 47$ | Bilinear over $\mathbb{F}_ 2$ | [Fawzi et al. / AlphaTensor (2022)](https://doi.org/10.1038/s41586-022-05172-4); flip-graph families in [Medley, Gokul, Luu & Manolios](https://arxiv.org/abs/2609.17533) and [Perminov](https://github.com/dronperminov/FastMatrixMultiplication) |
+| $R_{\mathbb{F}_ 2}(T_4)$ | $\ge 39$ | Bilinear over $\mathbb{F}_ 2$ | [Wu & Peng (2026)](https://hexagonmath.org/pdf/2612.00461v1#page=1) |
 | Commutative multiplications | $\le 46$ | Non-bilinear (mixes $X$ and $Y$) | [Waksman (1970)](https://ieeexplore.ieee.org/document/1671519) |
 
-Because $\mathbb{Q} \hookrightarrow \mathbb{C}$, any exact rational bilinear decomposition satisfies $R_{\mathbb{C}}(T_4) \le R_{\mathbb{Q}}(T_4)$, restricting the open ordinary rational rank window below 48 to **$R \in \{40, 41, 42, 43, 44, 45, 46, 47\}$**.
+Because $\mathbb{Q} \hookrightarrow \mathbb{C}$, any exact rational bilinear decomposition satisfies $R_{\mathbb{C}}(T_4) \le R_{\mathbb{Q}}(T_4)$, restricting the open ordinary rational rank window below 48 to $R \in \{40, 41, 42, 43, 44, 45, 46, 47\}$.
 
 ---
 
 ## 1. Trilinear trace formulation and Strassen's recursion
 
-Following [Strassen (1969)](https://doi.org/10.1007/BF02165411), bilinear algorithms for multiplying $X, Y \in \mathbb{F}^{4 \times 4}$ correspond bijectively to rank-$R$ decompositions of the cyclic trace trilinear form $T_4(X, Y, Z) = \operatorname{tr}(XYZ)$:
+Following [Strassen (1969)](https://doi.org/10.1007/BF02165411), bilinear algorithms for multiplying $X, Y \in \mathbb{F}^{4 \times 4}$ correspond bijectively to rank $R$ decompositions of the cyclic trace trilinear form $T_4(X, Y, Z) = \mathrm{tr}(XYZ)$:
 
 $$
 T_4 = \sum_{r=1}^{R} U_r \otimes V_r \otimes W_r \in \mathbb{F}^{16} \otimes \mathbb{F}^{16} \otimes \mathbb{F}^{16},
 $$
 
-where in row-major index $4i + j$ the 64 nonzero entries of $T_4$ are $1$ at $(4i + j,\, 4j + k,\, 4k + i)$ for $0 \le i, j, k < 4$ and $0$ on the remaining $4,032$ coordinates. Each simple tensor $U_r \otimes V_r \otimes W_r$ computes one scalar product $\langle U_r, X \rangle \langle V_r, Y \rangle$ and accumulates it into $(XY)_{i,k}$ with weight $(W_r)_{4k+i}$.
+where in row-major index $4i + j$ the 64 nonzero entries of $T_4$ are $1$ at $(4i + j,\, 4j + k,\, 4k + i)$ for $0 \le i, j, k < 4$ and $0$ on the remaining $4,032$ coordinates. Each simple tensor $U_r \otimes V_r \otimes W_r$ computes one scalar product $\langle U_r, X \rangle \langle V_r, Y \rangle$ and accumulates it into $(XY)_ {i,k}$ with weight $(W_r)_ {4k+i}$.
 
-The target tensor is invariant under the continuous gauge group $\mathrm{GL}_4(\mathbb{F})^{\times 3}$ acting via
+The target tensor is invariant under the continuous gauge group $\mathrm{GL}_ 4(\mathbb{F})^{\times 3}$ acting via
 
 $$
 (U_r, V_r, W_r) \longmapsto \bigl(G_0 U_r G_1^{-1},\; G_1 V_r G_2^{-1},\; G_2 W_r G_0^{-1}\bigr)
@@ -45,8 +45,8 @@ together with the dihedral symmetry group $D_3 \cong C_3 \rtimes C_2$ generated 
 
 ## 2. Complex and binary lower bounds
 
-- **Characteristic-zero lower bound ($R_{\mathbb{C}}(T_4) \ge 40$).** [Wierenga (2026)](https://github.com/NicholasWierenga/matmul-rank-4x4-lower-40) proves $R_{\mathbb{C}}(\langle 4, 4, 4 \rangle) \ge 40$ for exact bilinear rank over $\mathbb{C}$ (building on classical substitution and border-apolarity methods; cf. [Alexeev, Forbes & Tsimerman (2011)](https://arxiv.org/abs/1102.0072), [Landsberg & Ottaviani (2013)](https://arxiv.org/abs/1111.4567), and recent matrix-multiplication lower-bound developments in [OpenAI Math Preprints](https://github.com/openai/math/tree/main/preprints)). Substitution arguments eliminate products one by one using rank-one input slices and therefore apply to **ordinary rank** $R$, not to border rank $\underline{R}$.
-- **Binary lower bound ($R_{\mathbb{F}_2}(T_4) \ge 39$).** Over $\mathbb{F}_2$, [Wu & Peng (2026)](https://hexagonmath.org/pdf/2612.00461v1#page=1) establish $R_{\mathbb{F}_2}(\langle 4, 4, 4 \rangle) \ge 39$. Known binary rank-47 decompositions ([Fawzi et al. (2022)](https://doi.org/10.1038/s41586-022-05172-4)) do not automatically lift to $\mathbb{Q}$: a 2-adic Hensel lift $x + 2\delta \pmod 4$ of a binary solution $F(x) \equiv T_4 \pmod 2$ exists if and only if the first-order residue $\tfrac{1}{2}(T_4 - F(x)) \bmod 2$ lies in the $\mathbb{F}_2$-column space of the $4096 \times 48R$ Jacobian $J(x)$:
+- **Characteristic-zero lower bound** $(R_{\mathbb{C}}(T_4) \ge 40)$. [Wierenga (2026)](https://github.com/NicholasWierenga/matmul-rank-4x4-lower-40) proves $R_{\mathbb{C}}(\langle 4, 4, 4 \rangle) \ge 40$ for exact bilinear rank over $\mathbb{C}$ (building on classical substitution and border-apolarity methods; cf. [Alexeev, Forbes & Tsimerman (2011)](https://arxiv.org/abs/1102.0072), [Landsberg & Ottaviani (2013)](https://arxiv.org/abs/1111.4567), and recent matrix-multiplication lower-bound developments in [OpenAI Math Preprints](https://github.com/openai/math/tree/main/preprints)). Substitution arguments eliminate products one by one using rank-one input slices and therefore apply to **ordinary rank** $R$, not to border rank $\underline{R}$.
+- **Binary lower bound** $(R_{\mathbb{F}_ 2}(T_4) \ge 39)$. Over $\mathbb{F}_ 2$, [Wu & Peng (2026)](https://hexagonmath.org/pdf/2612.00461v1#page=1) establish $R_{\mathbb{F}_ 2}(\langle 4, 4, 4 \rangle) \ge 39$. Known binary rank-47 decompositions ([Fawzi et al. (2022)](https://doi.org/10.1038/s41586-022-05172-4)) do not automatically lift to $\mathbb{Q}$: a 2-adic Hensel lift $x + 2\delta \pmod 4$ of a binary solution $F(x) \equiv T_4 \pmod 2$ exists if and only if the first-order residue $\tfrac{1}{2}(T_4 - F(x)) \bmod 2$ lies in the $\mathbb{F}_ 2$-column space of the $4096 \times 48R$ Jacobian $J(x)$:
 
 $$
 w^T J(x) \equiv 0 \pmod 2 \implies w^T \bigl(T_4 - F(x)\bigr) \equiv 0 \pmod 4.
@@ -67,13 +67,13 @@ In this repository:
 
 ---
 
-## 4. Rectangular bounds, $2 \times 2$ subproblems, Koszul flattenings, and shifted-chain extraction
+## 4. Rectangular bounds, two-by-two subproblems, Koszul flattenings, and shifted-chain extraction
 
-- **$2 \times 2$ matrix multiplication rank ($R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$) and $216$ subtensor restrictions.** [Winograd (1971)](https://doi.org/10.1016/0024-3795(71)90009-7) (see also [Hopcroft & Kerr (1971)](https://doi.org/10.1137/0121012) and [Landsberg (2012), *Tensors: Geometry and Applications*](https://aaltodoc.aalto.fi/bitstreams/c72cf2da-7b39-43a8-b55b-6146765aa54c/download#page=40)) proves that multiplying two $2 \times 2$ matrices requires **at least $7$ bilinear products over every field $\mathbb{F}$** ($R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$, matching Strassen's $7$-product upper bound). Choosing any triple of $2$-element index subsets $(I, J, K) \in \binom{\{0,1,2,3\}}{2}^3$ projects $T_4 = \langle 4, 4, 4 \rangle$ onto an embedded $\langle 2, 2, 2 \rangle$ subtensor in $6^3 = \mathbf{216}$ ways; consequently, every exact decomposition of $T_4$ over $\mathbb{F}$ must retain at least $7$ active products (nonzero on all three restricted $2 \times 2$ submatrices $I \times J$, $J \times K$, and $K \times I$) on each of the $216$ restrictions simultaneously (see [`subtensor-2x2x2-deficits-and-frozen-core-obstruction.md`](theorems/subtensor-2x2x2-deficits-and-frozen-core-obstruction.md)).
-- **Koszul exterior flattenings.** Projecting one tensor mode to $W \cong \mathbb{F}^d$ and tensoring the remaining modes with the exterior multiplication map $\wedge : \Lambda^s W \to \Lambda^{s+1} W$ produces a linear map of size $\binom{d}{s}\cdot 16 \times \binom{d}{s+1}\cdot 16$ ([Landsberg & Ottaviani, arXiv:1111.4567](https://arxiv.org/abs/1111.4567)). Because $q \wedge (\cdot)$ has rank $\binom{d-1}{s}$ for every nonzero $q \in W$, any border-rank-$k$ decomposition satisfies
+- **Two-by-two matrix multiplication rank** $(R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7)$ **and 216 subtensor restrictions.** [Winograd (1971)](https://doi.org/10.1016/0024-3795(71)90009-7) (see also [Hopcroft & Kerr (1971)](https://doi.org/10.1137/0121012) and [Landsberg (2012), *Tensors: Geometry and Applications*](https://aaltodoc.aalto.fi/bitstreams/c72cf2da-7b39-43a8-b55b-6146765aa54c/download#page=40)) proves that multiplying two $2 \times 2$ matrices requires **at least 7 bilinear products over every field** $\mathbb{F}$ (so $R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$, matching Strassen's 7-product upper bound). Choosing any triple of 2-element index subsets $(I, J, K) \in \binom{\{0,1,2,3\}}{2}^3$ projects $T_4 = \langle 4, 4, 4 \rangle$ onto an embedded $\langle 2, 2, 2 \rangle$ subtensor in $6^3 = \mathbf{216}$ ways; consequently, every exact decomposition of $T_4$ over $\mathbb{F}$ must retain at least 7 active products (nonzero on all three restricted $2 \times 2$ submatrices $I \times J$, $J \times K$, and $K \times I$) on each of the 216 restrictions simultaneously (see [`subtensor-2x2x2-deficits-and-frozen-core-obstruction.md`](theorems/subtensor-2x2x2-deficits-and-frozen-core-obstruction.md)).
+- **Koszul exterior flattenings.** Projecting one tensor mode to $W \cong \mathbb{F}^d$ and tensoring the remaining modes with the exterior multiplication map $\wedge : \Lambda^s W \to \Lambda^{s+1} W$ produces a linear map of size $\binom{d}{s}\cdot 16 \times \binom{d}{s+1}\cdot 16$ ([Landsberg & Ottaviani, arXiv:1111.4567](https://arxiv.org/abs/1111.4567)). Because $q \wedge (\cdot)$ has rank $\binom{d-1}{s}$ for every nonzero $q \in W$, any border-rank $k$ decomposition satisfies
 
 $$
-\underline{R}(E) \ge \left\lceil \frac{\operatorname{rk}(E^{\wedge s}_W)}{\binom{d-1}{s}} \right\rceil.
+\underline{R}(E) \ge \left\lceil \frac{\mathrm{rk}(E^{\wedge s}_W)}{\binom{d-1}{s}} \right\rceil.
 $$
 
 For $(d, s) = (3, 1)$ each term contributes rank at most $2$; for $(d, s) = (5, 2)$ each term contributes rank at most $6$; for $(d, s) = (8, 3)$ on an $8 \times 8 \times 8$ compressed core each term contributes rank at most $\binom{7}{3} = 35$.
@@ -85,13 +85,13 @@ For $(d, s) = (3, 1)$ each term contributes rank at most $2$; for $(d, s) = (5, 
 
 ## 5. Cross-flattening $T_4 \cong I_{64}$ and square-factorization duality
 
-Grouping the six matrix indices of $\operatorname{tr}(XYZ) = \sum_{i,j,k} X_{ij} Y_{jk} Z_{ki}$ into row triples $(i, j', k)$ and column triples $(i'', j, k'')$ reshapes $T_4$ into the $64 \times 64$ identity matrix $I_{64}$. Under this cross-flattening, a simple product $U_r \otimes V_r \otimes W_r$ reshapes to a $64 \times 64$ matrix of rank equal to the $4 \times 4$ matrix rank $\operatorname{rk}(U_r)$. Cyclic rotation yields the classical necessary rank-sum inequalities over every field:
+Grouping the six matrix indices of $\mathrm{tr}(XYZ) = \sum_{i,j,k} X_{ij} Y_{jk} Z_{ki}$ into row triples $(i, j', k)$ and column triples $(i'', j, k'')$ reshapes $T_4$ into the $64 \times 64$ identity matrix $I_{64}$. Under this cross-flattening, a simple product $U_r \otimes V_r \otimes W_r$ reshapes to a $64 \times 64$ matrix of rank equal to the $4 \times 4$ matrix rank $\mathrm{rk}(U_r)$. Cyclic rotation yields the classical necessary rank-sum inequalities over every field:
 
 $$
-\sum_{r=1}^{R} \operatorname{rk}(U_r) \ge 64, \qquad \sum_{r=1}^{R} \operatorname{rk}(V_r) \ge 64, \qquad \sum_{r=1}^{R} \operatorname{rk}(W_r) \ge 64.
+\sum_{r=1}^{R} \mathrm{rk}(U_r) \ge 64, \qquad \sum_{r=1}^{R} \mathrm{rk}(V_r) \ge 64, \qquad \sum_{r=1}^{R} \mathrm{rk}(W_r) \ge 64.
 $$
 
-When the bound is tight on the first leg ($\sum_{r=1}^{R} \operatorname{rk}(U_r) = 64$), factoring each $4 \times 4$ matrix $U_r = L_r R_r^T$ with $L_r, R_r \in \mathbb{F}^{4 \times d_r}$ of full column rank $d_r = \operatorname{rk}(U_r)$ expresses the cross-flattening as $A B = I_{64}$ for two square $64 \times 64$ matrices $A, B$. By elementary linear algebra on square matrices, $A B = I_{64} \iff B A = I_{64}$. Computing block $(r, s)$ of $B A$ gives $R_r^T V_s W_r L_s = \delta_{rs} I_{d_r}$, which left-multiplied by $L_r$ and right-multiplied by $R_s^T$ is equivalent (by full column rank of $L_r, R_s$) to the **saturated idempotent-loop equations**:
+When the bound is tight on the first leg $(\sum_{r=1}^{R} \mathrm{rk}(U_r) = 64)$, factoring each $4 \times 4$ matrix $U_r = L_r R_r^T$ with $L_r, R_r \in \mathbb{F}^{4 \times d_r}$ of full column rank $d_r = \mathrm{rk}(U_r)$ expresses the cross-flattening as $A B = I_{64}$ for two square $64 \times 64$ matrices $A, B$. By elementary linear algebra on square matrices, $A B = I_{64} \iff B A = I_{64}$. Computing block $(r, s)$ of $B A$ gives $R_r^T V_s W_r L_s = \delta_{rs} I_{d_r}$, which left-multiplied by $L_r$ and right-multiplied by $R_s^T$ is equivalent (by full column rank of $L_r, R_s$) to the **saturated idempotent-loop equations**:
 
 $$
 U_r V_s W_r U_s = \delta_{rs} U_r \qquad \forall\, 1 \le r, s \le R.

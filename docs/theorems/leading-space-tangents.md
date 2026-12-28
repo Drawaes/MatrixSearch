@@ -18,7 +18,7 @@ $$
 
 First eliminate the frame action on $T_4$ alone. Project its kernel by this map and row-reduce to get the 39-dimensional stabilizer image. These directions solve the full linear system with all other variations zero. Next insert the frame columns into the full system after the factor columns. Each new dependency gives a frame motion admitting a compensating factor change. Reducing its projection against the stabilizer image adds zero dimensions at either point. Dependencies among the factor columns alone have zero frame motion.
 
-This is a first-order result in a fixed-$X$ chart. Internal circuit changes, higher-order motion and solutions on other components remain open.
+This is a first-order result in a fixed $X$ chart. Internal circuit changes, higher-order motion and solutions on other components remain open.
 
 ## Replay
 

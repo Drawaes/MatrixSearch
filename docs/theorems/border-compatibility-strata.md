@@ -15,7 +15,7 @@ After eliminating $W,D$, the 114 first-order coordinates split into $u\in\mathbb
 A pair is active when at least one entry is nonzero. For $b$ active pairs in $g$ occupied groups,
 
 $$
-\operatorname{rk} A(u)=2b+g,\qquad
+\mathrm{rk}\, A(u)=2b+g,\qquad
 \dim\{(u,v)\text{ in this stratum}\}=102-g.
 $$
 

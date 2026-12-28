@@ -4,7 +4,7 @@
 
 Any such implementation of ordinary $4\times4$ multiplication costs at least **49** bilinear scalar products.
 
-## Cost of a width-$d$ panel
+## Cost of a width $d$ panel
 
 Adapt [Shitov's single-orientation argument, Theorem 2](https://www.researchgate.net/publication/413758894_Determining_the_tensor_rank_of_2_2_m_matrix_multiplication_with_GPT-56_Sol) to mixed orientations. A panel of length $r$ has block diagonal output map $R(M)=WD(M)B$, where $D$ is diagonal with $r$ nonzero linear forms. We can assume $D(I)=I$ and $D_{11}=D(E_{11})$ invertible. Indeed replace $M$ by $PMQ$ with generic invertible rational $P,Q$, undoing those basis changes on each input and output according to orientation. Invertible matrices and rank-one matrices each span the matrix space, so the finitely many required nonvanishing conditions hold simultaneously on a nonempty open set. Absorb $D(I)$ into $W$.
 
