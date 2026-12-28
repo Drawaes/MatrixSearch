@@ -1,6 +1,6 @@
 # AGENTS.md — Contributor and Agent Guidelines for MatrixSearch
 
-MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix multiplication ($\langle 4, 4, 4 \rangle$) over $\mathbb{Q}$ in the open rank interval $40 \le R \le 47$, combining `.NET 11` C# symbolic algebra, CUDA search kernels, and OR-Tools CP-SAT workers.
+MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix multiplication $\langle 4, 4, 4 \rangle$ over $\mathbb{Q}$ in the open rank interval $40 \le R \le 47$, combining `.NET 11` C# symbolic algebra, CUDA search kernels, and OR-Tools CP-SAT workers.
 
 ---
 
@@ -40,10 +40,10 @@ MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix mult
 
 ## 2. Mathematical rigor and repository hygiene
 
-1. **Exact 4,096-entry rational verification is mandatory for rank claims.** Every claimed rational rank-$R$ algorithm must pass exact arbitrary-precision integer or rational (`BigInteger` / `Rational`) verification across all $16 \times 16 \times 16 = 4,096$ coordinates of $\operatorname{tr}(XYZ)$.
+1. **Exact 4,096-entry rational verification is mandatory for rank claims.** Every claimed rational rank $R$ algorithm must pass exact arbitrary-precision integer or rational (`BigInteger` / `Rational`) verification across all $16 \times 16 \times 16 = 4,096$ coordinates of $\mathrm{tr}(XYZ)$.
 2. **Keep mathematical categories strictly separate:**
-   - **Border rank** ($\underline{R}_{\mathbb{Q}}(T_4) \le 47$, $P(t) \equiv t^2 T_4 \pmod{t^3}$ before division, hence $t^{-2}P(t) = T_4 + O(t)$) does **not** establish ordinary rank $R_{\mathbb{Q}}(T_4) \le 47$.
-   - **Finite-field identities** ($\mathbb{F}_2$, $\mathbb{F}_p$) require a verified exact lift to $\mathbb{Q}$ before implying anything in characteristic zero.
+   - **Border rank** ($\underline{R}_ {\mathbb{Q}}(T_4) \le 47$, $P(t) \equiv t^2 T_4 \pmod{t^3}$ before division, hence $t^{-2}P(t) = T_4 + O(t)$) does **not** establish ordinary rank $R_{\mathbb{Q}}(T_4) \le 47$.
+   - **Finite-field identities** (over $\mathbb{F}_ 2$ or $\mathbb{F}_ p$) require a verified exact lift to $\mathbb{Q}$ before implying anything in characteristic zero.
    - **Partial monomial identities** (e.g., $61$ of $64$ monomials in [`fixtures/partial.json`](fixtures/partial.json)) and **floating-point stationary points** are research diagnostics, not rank upper bounds.
    - **Local or restricted-family exclusions** (fixed binary reductions mod $4$, fixed starting blocks $(X, M, S)$, fixed parent replacement bounds, or specific $G$-invariant orbit layouts) must always state their exact hypotheses and never be overstated as unrestricted lower bounds on $R_{\mathbb{Q}}(T_4)$.
 3. **Do not commit campaign state or scratch outputs.** Keep checkpoints, SQLite archives, temporary exports, and local proof dumps inside git-ignored directories (`results/`, `output/`, `tmp/`). Never overwrite or mutate an active live campaign directory during isolated testing; work on a separate copy.
@@ -56,20 +56,22 @@ This repository is public. Whenever you prove a mathematical result, port a Pyth
 
 1. **Separate genuine original discoveries from previously published results:**
    - **Original theorems and certified discoveries (`docs/theorems/*.md`):** Every genuine mathematical theorem, exact construction, or exhaustive structural obstruction established in this repository—and not previously covered in published literature—must be documented in **its own dedicated Markdown file** under [`docs/theorems/`](docs/theorems/README.md), added to the catalog table in [`docs/theorems/README.md`](docs/theorems/README.md), and cross-linked from relevant overview pages. Each theorem file must include:
-     - Precise hypotheses, field/ring of validity ($\mathbb{Q}$, $\overline{\mathbb{Q}}$, $\mathbb{Z}_{(p)}$, $\mathbb{F}_p$, or arbitrary $\mathbb{F}$), and explicit scope limitations.
+     - Precise hypotheses, field/ring of validity ($\mathbb{Q}$, $\overline{\mathbb{Q}}$, $\mathbb{Z}_ {(p)}$, $\mathbb{F}_ p$, or arbitrary $\mathbb{F}$), and explicit scope limitations.
      - Complete proof or exact certificate structure.
      - Reproducible `.NET 11` C# verification command(s) runnable on CPU from a fresh checkout whenever possible.
    - **Previously established theorems and external bounds (`docs/known-bounds-and-foundations.md`):** Existing theorems, classical algebraic identities, and external rank or border-rank bounds from the research literature belong in the combined reference [`docs/known-bounds-and-foundations.md`](docs/known-bounds-and-foundations.md) with a **direct link to the published paper, arXiv/preprint URL, or upstream verification repository**.
 2. **Use GitHub-compatible LaTeX math formatting:**
-   - Format mathematical expressions using [GitHub's native MathJax syntax](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions):
-     - Inline math with single dollar signs `$...$` (no space immediately after opening `$` or before closing `$`; avoid adjacent alphanumeric characters touching `$`).
-     - Display equations with `$$` fenced on their own lines and surrounded by blank lines:
+   - Format mathematical expressions using [GitHub's native MathJax subset](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions) (applying equally to `.md` files and GitHub PR/issue bodies):
+     - **Disallowed macros:** Never use `\operatorname{...}`, `\DeclareMathOperator`, `\newcommand`, `\def`, or `\colorbox` (GitHub's MathJax filter blocks them with `The following macros are not allowed`). Write operator names with `\mathrm{...}` instead—for example `\mathrm{rk}`, `\mathrm{span}`, `\mathrm{tr}`, `\mathrm{GL}`, `\mathrm{im}`, `\mathrm{vec}`, `\mathrm{prim}`, `\mathrm{char}`, `\mathrm{sort}` (adding `\,` before a bare symbol, e.g., `\mathrm{rk}\, J`).
+     - **Inline `$...$` delimiter boundaries:** Keep no space immediately after an opening `$` or before a closing `$`. An opening `$` must be preceded by whitespace (or start-of-line / `[`), never by `-`, `–`, `—`, `*`, `_`, or alphanumeric characters (write `rank-48` or `rank $R$`, never `rank-$48$` or `rank-$R$`; write `2 to 3`, never `$2$–$3$`; write `**10**` or `$\mathbf{\ge 12}$`, never `**$10$**` or `**$\ge 12$**`). Never wrap bare `$...$` directly inside parentheses as `($...$)` (GitHub's currency heuristic suppresses expressions such as `($72 + 10(47 - R)$)`); put parentheses inside math `$(...)$` or include prose inside the parentheses `(up to $...$)`.
+     - **Markdown emphasis vs. LaTeX subscripts:** Never wrap theorem statements, list items, or clauses containing `$...$` in outer `*...*` or `_..._` Markdown italics (GitHub's parser skips `$...$` inside `<em>`), and avoid literal `*` inside `$...$` (use `\star`, `\ast`, `\times`, or `\cdot`). Whenever an inline-math subscript `_` immediately follows punctuation (`}`, `)`, `]`, `|`, `'`), place a space after `_`—for example `\mathbb{F}_ p`, `\mathcal{M}_ {48}`, `\mathrm{rk}_ {64 \times 64}`, `\|T_4 - P\|_ 0`, `(BA)_ {r,s}`—so CommonMark does not treat `}_` or `|_` as a left-flanking `_..._` italic opener across formulas.
+     - **Display equations:** Fence with `$$` alone on their own lines and surround by blank lines:
        ```markdown
        $$
        T_4 = \sum_{r=1}^{R} U_r \otimes V_r \otimes W_r.
        $$
        ```
-     - Escape literal currency dollar signs as `\$` outside code spans, and avoid raw HTML tags or non-standard TeX packages inside `$...$` / `$$...$$`.
+     - Escape literal currency dollar signs as `\$` outside code spans (and wrap shell variables like `$blas` in backticks), and avoid raw HTML tags or non-standard TeX packages inside `$...$` / `$$...$$`.
 3. **Keep `.NET 11` C# commands primary after Python-to-C# ports:**
    - Whenever a Python research, audit, or proof-replay script is ported to `.NET 11` C# (e.g., under `tools/Rank47/Corrections/*.cs` or `proofs/`), update [`README.md`](README.md), [`proofs/README.md`](proofs/README.md), [`docs/theorems/`](docs/theorems/README.md), [`tools/Rank47/README.md`](tools/Rank47/README.md), and [`tools/Rank47/Corrections/README.md`](tools/Rank47/Corrections/README.md) so command blocks lead with `dotnet run --file ...` (retaining Python scripts only as optional independent cross-checks where useful).
 4. **Sync operational docs with code changes:**

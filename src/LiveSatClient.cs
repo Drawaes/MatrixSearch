@@ -87,10 +87,11 @@ internal sealed class LiveSatClient : IDisposable
             bool unchanged = result.AsSpan().SequenceEqual(original);
             int modulus = p == 2 ? 4 : p;
             int origErrors = loop == null && p != 2 ? Errors(original, p) : 0;
+            int blockExploreCap = 64 + 10 * Math.Max(0, 47 - rank);
             int maxAllowedErrors = p == 2
                 ? 0
                 : useBlockExplore
-                    ? Math.Max(origErrors, 64)
+                    ? Math.Max(origErrors, blockExploreCap)
                     : origErrors;
             if (!unchanged && (result.Any(v => (uint)v >= modulus) ||
                 (useBlockExplore && result.Chunk(16).Any(leg => leg.All(v => v == 0))) ||

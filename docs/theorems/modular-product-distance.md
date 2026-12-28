@@ -9,7 +9,7 @@ For each cyclic orientation let $U$ be the span of the parent's 47 paired factor
 Release $k$ products and let $S$ be the target minus the retained terms. Its slices lie in $U$. Write $A$ for the matrix of replacement first factors and $P$ for the matrix of replacement pairs projected modulo $U$. Then
 
 $$
-AP^T=0,\qquad \operatorname{rk}P\ge2,\qquad \operatorname{rk}A\le k-2.
+AP^T=0,\qquad \mathrm{rk}\, P\ge2,\qquad \mathrm{rk}\, A\le k-2.
 $$
 
 Thus every ordinary unfolding of $S$ has rank at most $k-2$. For $k=12$ that limit is 10. A projected exterior flattening with three or five coordinates has rank at most $12\binom{2}{1}=24$ or $12\binom{4}{2}=72$, respectively, since each simple term contributes at most the indicated binomial coefficient.

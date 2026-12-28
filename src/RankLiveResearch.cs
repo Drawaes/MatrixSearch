@@ -26,15 +26,19 @@ internal static unsafe partial class RankGpu
         internal void ImportOrbits()
         {
             using var doc=JsonDocument.Parse(File.ReadAllBytes("tools/Rank47/Corrections/orbit-starts.json"));
-            foreach(var row in doc.RootElement.EnumerateArray())
+            foreach(var row in doc.RootElement.EnumerateArray()){
+                var factors=row.GetProperty("factors");
+                if(Skip47 && factors.GetArrayLength()>=47*Width)continue;
                 OfferOrbit(7,"orbit/"+row.GetProperty("name").GetString(),
-                    row.GetProperty("factors").Deserialize<int[]>()!,row.GetProperty("errors").GetInt32());
+                    factors.Deserialize<int[]>()!,row.GetProperty("errors").GetInt32());
+            }
             BridgeOrbits();
         }
 
         internal void BridgeOrbits()
         {
-            foreach(var lane in Modular.Lanes.Where(l => l.P is 7 or 11 or 13 && l.Rank is >=40 and <=47 && l.BestErrors is >0 and <=20))
+            foreach(var lane in Modular.Lanes.Where(l => l.P is 7 or 11 or 13 && l.Rank is >=40 and <=47 &&
+                (!Skip47 || l.Rank<47) && l.BestErrors>0 && l.BestErrors<=OrbitLimit(l.Rank)))
             {
                 string name="orbit/"+lane.Name;
                 if(PrimeLanes.Any(l=>l.Rank==lane.Rank && l.P==lane.P && l.Origin==name &&

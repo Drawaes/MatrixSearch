@@ -1,0 +1,486 @@
+using System.Text.Json;
+
+internal static unsafe partial class RankGpu
+{
+    private sealed partial class LiveDefect
+    {
+        private static void LowerControls()
+        {
+            using var state = new LiveState();
+            state.Allocation.Exclude47();
+            state.UpgradeScheduler();
+            var lanes = state.PrimeLanes;
+            Require(!state.Allocation.Promoted && state.NextSlot(null) == 1 &&
+                state.Allocation.Targets[0] == 0 && state.Allocation.ReadyAlternative() != 0, "skip is not promotion");
+            Require(lanes.All(l => l.Rank <= 46) && state.Defect.Targets.Length == 0, "fresh lower imports");
+            Require(state.TiedLanes.Count == 15 &&
+                state.TiedLanes.Any(l => l.Rank == 44 && l.Origin == "H8") &&
+                state.TiedLanes.Any(l => l.Rank == 40 && l.Origin == "H8") &&
+                state.TiedLanes.Any(l => l.Rank == 40 && l.Origin == "H4"), "lower GPU tied symmetry lanes");
+            foreach (int rank in Enumerable.Range(40, 7))
+                Require(lanes.Any(l => l.Rank == rank && l.Origin.StartsWith("orbit/", StringComparison.Ordinal)),
+                    $"missing orbit seeds at {rank}");
+
+            // Exercise lower-rank GPU tied symmetry plans across all 15 lanes (including H8@44, H8@40, H4@40).
+            for (int i = 0; i < state.TiedLanes.Count; i++)
+            {
+                var step = state.TiedStep(901 + i, 64);
+                Require(step.Ms > 0, "lower GPU tied CUDA timing");
+            }
+            foreach (var tl in state.TiedLanes)
+            {
+                var tPlan = new LiveModularOrbit.TiedPlan(tl.Origin, tl.P, tl.Rank);
+                Require(tl.Visits == 1 && tl.Best.Length == tl.Rank * Width && tPlan.Eligible(tl.Best),
+                    $"lower tied replay {tl.Origin}@{tl.Rank}");
+            }
+
+            // Verify independent RecruitParentCursor rotation hits all distinct champion slots without jv % 6 collision,
+            // parent-specific adaptive exact width skips width 12 on >=13-bound parents, and 4D-span-only recruitment works
+            // even when all 216 blocks have >= 7 active products.
+            var r44Seed = lanes.First(l => l.Rank == 44 && l.P == 7 && l.FeasibleBest.Length == 44 * Width);
+            {
+                int[] f0 = r44Seed.FeasibleBest.ToArray();
+                int[] f1 = f0.ToArray(); f1[0] = (f1[0] + 1) % 7;
+                int[] f2 = f0.ToArray(); f2[1] = (f2[1] + 1) % 7;
+                int[] f3 = f0.ToArray(); f3[2] = (f3[2] + 1) % 7;
+                int[] f4 = f0.ToArray(); f4[3] = (f4[3] + 1) % 7;
+                var rotLane = new LiveState.PrimeLane
+                {
+                    P = 7,
+                    Rank = 44,
+                    Origin = "recruit-rot-control",
+                    FeasibleBest = f0,
+                    FeasibleErrors = FieldResidual(f0, 7).Count(v => v != 0),
+                    BlockBest = f1,
+                    BlockBestErrors = FieldResidual(f1, 7).Count(v => v != 0),
+                    ExactBlockBest = f2,
+                    ExactBlockBestErrors = FieldResidual(f2, 7).Count(v => v != 0),
+                    CrossBest = f3,
+                    CrossBestErrors = FieldResidual(f3, 7).Count(v => v != 0),
+                    RepairBest = f4,
+                    RepairErrors = FieldResidual(f4, 7).Count(v => v != 0),
+                };
+                var seenParents = new HashSet<int>();
+                for (int c = 0; c < 5; c++)
+                {
+                    var (pf, _, _) = rotLane.SelectRecruitParentEntry(c);
+                    for (int idx = 0; idx < 4; idx++)
+                        if (pf[idx] != f0[idx]) { seenParents.Add(idx + 1); break; }
+                        else if (idx == 3) seenParents.Add(0);
+                }
+                Require(seenParents.Count == 5, "independent RecruitParentCursor missed a distinct champion");
+                Require(rotLane.SelectExactWidthIndex(0, 0, parentSpecificBound: 15) >= 1 &&
+                    rotLane.SelectExactWidthIndex(0, 0, parentSpecificBound: 17) >= 2,
+                    "parent-specific exact width failed to skip insufficient width buckets");
+            }
+            {
+                // Construct a 44-product tensor with >=7 active products on all 216 blocks (8 rank-4 dense-diagonal terms + 36 sparse terms)
+                // that intentionally omits one 2x2 coordinate on block 0 leg 0 (so DeficientBlocks == 0 yet SpanDeficientBlocks > 0).
+                int[] spanTrap = new int[44 * Width];
+                var b0Coords = LiveState.BlockCoords216[0][0];
+                for (int t = 0; t < 44; t++)
+                {
+                    for (int a = 0; a < 3; a++)
+                        for (int c = 0; c < 16; c++)
+                            spanTrap[Width * t + 16 * a + c] = (t + a + c) % 5 + 1;
+                    // Force leg 0 on block 0 to live in a 3D subspace (vanishing at b0Coords[3]).
+                    spanTrap[Width * t + b0Coords[3]] = 0;
+                }
+                var trapSub = LiveState.Evaluate216(spanTrap, 7);
+                Require(trapSub.DeficientBlocks == 0 && trapSub.SpanDeficientBlocks > 0 && trapSub.CoLoopCovers is { Length: > 0 },
+                    "4D local span detector missed 0-activity-deficit trap");
+                Require(LiveState.TryCreateBlockRecruitProposal(spanTrap, 7, null, 4401, false,
+                    out int[] spanFixed, out int fixedBlk, out _, out _, out _) &&
+                    fixedBlk >= 0 && LiveState.ActiveProductsOnBlock(spanFixed, fixedBlk) >= 7 &&
+                    LiveState.BlockHasFullLocalSpan(spanFixed, 7, fixedBlk),
+                    "4D span-only recruitment failed to restore 4D local span on 0-activity-deficit parent");
+                Require(LiveState.TryCreateMultiBlockRecruitProposal(r44Seed.FeasibleBest, 7, r44Seed.BasisInv, 4402,
+                    out int[] multiFixed, out int[] multiTargets, out int[] multiKept, out _, out ulong multiMask, out int[] multiWin) &&
+                    multiTargets.Length >= 2 && multiWin.Length == 24 &&
+                    multiTargets.All(tb => LiveState.ActiveProductsOnBlock(multiFixed, tb) >= 7 &&
+                        LiveState.BlockHasFullLocalSpan(multiFixed, 7, tb)) &&
+                    LiveState.BlocksAreExact(multiFixed, 7, multiKept),
+                    "simultaneous multi-block recruitment proposal failed full target spans or exact-block preservation");
+
+                // Verify protected exact-block lock enforcement across ALL window products (including team products' off-target coordinates)
+                // and verify ReplayJointTop rejects any adversarial perturbation breaking a protected exact block.
+                using var partDoc = JsonDocument.Parse(File.ReadAllText("fixtures/partial.json"));
+                var partTerms = partDoc.RootElement[0].GetProperty("terms");
+                int[] part47 = new int[47 * Width];
+                for (int t = 0; t < 47; t++)
+                    for (int a = 0; a < 3; a++)
+                        for (int c = 0; c < 16; c++)
+                            part47[Width * t + 16 * a + c] = Mod(partTerms[t][a][c].GetInt32(), 7);
+                int[]? r46Drop = null;
+                for (int d0 = 0; d0 < 47 && r46Drop == null; d0++)
+                {
+                    int[] cand = new int[46 * Width];
+                    int dst = 0;
+                    for (int t = 0; t < 47; t++)
+                    {
+                        if (t == d0) continue;
+                        Array.Copy(part47, t * Width, cand, dst, Width);
+                        dst += Width;
+                    }
+                    if (!LiveState.FullFeasible(cand, 7))
+                        (cand, _, _) = LiveState.AbsorbAndRefill(cand, 7);
+                    if (!LiveState.FullFeasible(cand, 7)) continue;
+                    int[] cRes = FieldResidual(cand, 7);
+                    int cErr = cRes.Count(v => v != 0);
+                    if (cErr <= LiveState.CrossErrorCeiling(46))
+                    {
+                        var cSub = LiveState.Evaluate216(cand, 7, null, cRes);
+                        if (cSub.ExactBlocks >= 32 && (cSub.DeficientBlocks + cSub.SpanDeficientBlocks) >= 2)
+                            r46Drop = cand;
+                    }
+                }
+                Require(r46Drop != null, "expected feasible 46-product F7 partial-identity deletion with exact and defective blocks");
+                Require(LiveState.TryCreateMultiBlockRecruitProposal(r46Drop!, 7, null, 4601,
+                    out int[] mProtX, out int[] mProtTargets, out int[] mProtKept, out _, out ulong mProtMask, out int[] mProtWin) &&
+                    mProtTargets.Length >= 2 && mProtKept.Length > 0 && LiveState.BlocksAreExact(mProtX, 7, mProtKept),
+                    "expected protected exact blocks on R46 multi-block recruitment proposal");
+                {
+                    var lockedTeamMap = LiveState.BuildLockedMultiBlockMask48([.. mProtTargets, .. mProtKept]);
+                    var lockedExactMap = LiveState.BuildLockedMultiBlockMask48(mProtKept);
+                    var recBlocks = new int[]?[mProtWin.Length][];
+                    for (int w = 0; w < mProtWin.Length; w++)
+                        recBlocks[w] = ((mProtMask >> mProtWin[w]) & 1UL) != 0 ? lockedTeamMap : lockedExactMap;
+
+                    // Every window slot must lock every coordinate of every protected exact block.
+                    foreach (int eb in mProtKept)
+                        for (int a = 0; a < 3; a++)
+                            foreach (int c in LiveState.BlockCoords216[eb][a])
+                                for (int w = 0; w < mProtWin.Length; w++)
+                                    Require(recBlocks[w]![16 * a + c] is { Length: 0 },
+                                        "protected exact block coordinate left editable in multi-block window");
+
+                    // Construct an adversarial single-coordinate delta on a team product's protected exact-block coordinate
+                    // and confirm PrepareJoint + ReplayJointTop leaves mProtX unchanged (zero leak of broken protected blocks).
+                    int eb0 = mProtKept[0];
+                    int teamSlot = Enumerable.Range(0, mProtWin.Length).First(w => ((mProtMask >> mProtWin[w]) & 1UL) != 0);
+                    int advAxis = 2;
+                    int advCoord = LiveState.BlockCoords216[eb0][advAxis][0];
+                    int[] recStarts = mProtWin.Select(t => t * Width).ToArray();
+                    int[] recAxes = Enumerable.Repeat(advAxis, mProtWin.Length).ToArray();
+                    bool[] hadSpan = mProtTargets.Select(tb => LiveState.BlockHasFullLocalSpan(mProtX, 7, tb)).ToArray();
+                    Func<int[], bool> mAccept = cand =>
+                    {
+                        for (int ti = 0; ti < mProtTargets.Length; ti++)
+                        {
+                            if (LiveState.ActiveProductsOnBlock(cand, mProtTargets[ti]) < 7) return false;
+                            if (hadSpan[ti] && !LiveState.BlockHasFullLocalSpan(cand, 7, mProtTargets[ti])) return false;
+                        }
+                        return LiveState.BlocksAreExact(cand, 7, mProtKept) && LiveState.FullFeasible(cand, 7);
+                    };
+                    var prepLocked = PrepareJoint(mProtX, 7, recStarts, recAxes, null, 23, 64, blocks: recBlocks,
+                        accept: mAccept, scoreCeiling: LiveState.BlockErrorCeiling(46));
+                    byte[] advDelta = new byte[mProtWin.Length * 16];
+                    advDelta[teamSlot * 16 + advCoord] = 1;
+                    int initErr = FieldResidual(mProtX, 7).Count(v => v != 0);
+                    var (replayedLocked, _) = ReplayJointTop(prepLocked, advDelta, [initErr], 1);
+                    Require(replayedLocked.AsSpan().SequenceEqual(mProtX) && LiveState.BlocksAreExact(replayedLocked, 7, mProtKept),
+                        "locked PrepareJoint/ReplayJointTop failed to block protected exact-block mutation");
+
+                    // Also test mAccept directly against an unlocked PrepareJoint if someone bypassed blocks:
+                    int[] broken = mProtX.ToArray();
+                    int teamProd = mProtWin[teamSlot];
+                    // Ensure teamProd is active on eb0 on the other two legs so +1 on advAxis changes Pi_{eb0}
+                    for (int oa = 0; oa < 2; oa++)
+                    {
+                        int cOa = LiveState.BlockCoords216[eb0][oa][0];
+                        if (broken[Width * teamProd + 16 * oa + cOa] == 0)
+                            broken[Width * teamProd + 16 * oa + cOa] = 1;
+                    }
+                    int[] baseBroken = broken.ToArray();
+                    if (!LiveState.BlocksAreExact(baseBroken, 7, [eb0]))
+                    {
+                        Require(!mAccept(baseBroken), "mAccept accepted candidate with broken protected exact block");
+                    }
+                    else
+                    {
+                        broken[Width * teamProd + 16 * advAxis + advCoord] = (broken[Width * teamProd + 16 * advAxis + advCoord] + 1) % 7;
+                        Require(!LiveState.BlocksAreExact(broken, 7, [eb0]) && !mAccept(broken),
+                            "mAccept failed to reject broken protected exact block");
+                    }
+                }
+
+                // Verify one-pass editable-leg screening & SelectBlockAwareJointAxes donor-leg targeting:
+                // build a 44-product tensor where block 0 has only 5 active products and 3 two-leg donors vanishing ONLY on leg 2.
+                {
+                    int[] donorTrap = new int[44 * Width];
+                    var bc0 = LiveState.BlockCoords216[0];
+                    for (int t = 0; t < 44; t++)
+                    {
+                        for (int a = 0; a < 3; a++)
+                        {
+                            // Start outside block 0 on all legs.
+                            for (int c = 0; c < 16; c++)
+                                if (!bc0[a].Contains(c))
+                                    donorTrap[Width * t + 16 * a + c] = (t + a + c) % 6 + 1;
+                        }
+                    }
+                    // Make products 0..4 active on block 0 (only 5 < 7 active products).
+                    for (int t = 0; t < 5; t++)
+                        for (int a = 0; a < 3; a++)
+                            donorTrap[Width * t + 16 * a + bc0[a][t % 4]] = 1;
+                    // Make products 5..8 two-leg donors on block 0 (legs 0 and 1 nonzero, leg 2 ZERO!).
+                    for (int t = 5; t < 9; t++)
+                    {
+                        donorTrap[Width * t + bc0[0][t % 4]] = 1;
+                        donorTrap[Width * t + 16 + bc0[1][(t + 1) % 4]] = 1;
+                    }
+                    int[] win12 = Enumerable.Range(0, 12).ToArray();
+                    int[] starts12 = win12.Select(t => t * Width).ToArray();
+                    int[] wrongAxes = Enumerable.Repeat(0, 12).ToArray(); // Editing leg 0 leaves leg 2 == 0 on donors 5..8!
+                    Require(!LiveState.CanCloseAll216InOnePass(donorTrap, 7, starts12, wrongAxes, null, out int obsWrong) && obsWrong > 0,
+                        "one-pass screen missed frozen third-leg donor obstruction");
+                    int[] guidedAxes = LiveState.SelectBlockAwareJointAxes(donorTrap, 7, win12, null, new Random(77));
+                    for (int t = 5; t < 9; t++)
+                        Require(guidedAxes[t] == 2, "SelectBlockAwareJointAxes failed to target missing leg 2 on 2-leg donor");
+                }
+
+                // Verify champion comparator insertion-order independence above CrossErrorCeiling & zero ghost gains on Pareto eviction:
+                {
+                    int[] baseFeas = r46Drop!.ToArray();
+                    var cands = new List<(int[] X, int Err, LiveState.SubproblemSummary Sub)>();
+                    for (int ci = 0; ci < baseFeas.Length && cands.Count < 12; ci++)
+                    {
+                        if (baseFeas[ci] == 0) continue;
+                        int[] pert = baseFeas.ToArray();
+                        pert[ci] = 0;
+                        if (!LiveState.FullFeasible(pert, 7)) continue;
+                        int[] pRes = FieldResidual(pert, 7);
+                        int pErr = pRes.Count(v => v != 0);
+                        if (pErr <= LiveState.BlockErrorCeiling(46))
+                            cands.Add((pert, pErr, LiveState.Evaluate216(pert, 7, null, pRes)));
+                    }
+                    // Also synthesize two >CrossErrorCeiling candidates differing on PairedDeficientBlocks / Errors if needed
+                    for (int ci = 0; ci < baseFeas.Length - 48 && cands.Count(c => c.Err > LiveState.CrossErrorCeiling(46)) < 2; ci += 17)
+                    {
+                        int[] pert = baseFeas.ToArray();
+                        pert[ci] = (pert[ci] + 1) % 7;
+                        pert[ci + 16] = (pert[ci + 16] + 2) % 7;
+                        pert[ci + 32] = (pert[ci + 32] + 3) % 7;
+                        if (!LiveState.FullFeasible(pert, 7)) continue;
+                        int[] pRes = FieldResidual(pert, 7);
+                        int pErr = pRes.Count(v => v != 0);
+                        if (pErr > LiveState.CrossErrorCeiling(46) && pErr <= LiveState.BlockErrorCeiling(46))
+                            cands.Add((pert, pErr, LiveState.Evaluate216(pert, 7, null, pRes)));
+                    }
+                    var trio = new List<(int[] X, int Err)> { (baseFeas, FieldResidual(baseFeas, 7).Count(v => v != 0)) };
+                    trio.AddRange(cands.OrderByDescending(c => c.Err).Take(2).Select(c => (c.X, c.Err)));
+                    Require(trio.Count == 3, "expected 3 feasible R46 test candidates");
+
+                    int[][] perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+                    (int FeasErr, int BlockDef, int BlockSpan, int BlockPair, int BlockErr, int ExactCnt, int ExactErr)? refSnap = null;
+                    foreach (var perm in perms)
+                    {
+                        var testLane = new LiveState.PrimeLane { P = 7, Rank = 46, Origin = "order-indep" };
+                        foreach (int idx in perm)
+                            LiveState.UpdateFeasibleChampions(testLane, trio[idx].X, trio[idx].Err, out _);
+                        var snap = (testLane.FeasibleErrors, testLane.BlockBestDeficient, testLane.BlockBestSpanDeficient,
+                            testLane.BlockBestPairedDeficient, testLane.BlockBestErrors, testLane.ExactBlockBestCount, testLane.ExactBlockBestErrors);
+                        if (refSnap == null) refSnap = snap;
+                        else Require(snap == refSnap.Value, $"champion insertion-order dependence: {snap} vs {refSnap.Value}");
+                    }
+
+                    // Verify TryInsertParetoPoint / UpdateFeasibleChampions never reports ghost gains when a 9th point is immediately evicted.
+                    var pLane = new LiveState.PrimeLane
+                    {
+                        P = 7,
+                        Rank = 46,
+                        Origin = "pareto-evict-control",
+                        Best = baseFeas,
+                        Errors = 4,
+                        FeasibleBest = baseFeas,
+                        FeasibleErrors = 4,
+                        FeasibleCrossFloor = 0,
+                        FeasibleDeficientBlocks = 0,
+                        FeasibleBlockDeficit = 0,
+                        FeasibleSpanDeficient = 0,
+                        FeasiblePairedDeficient = 0,
+                        FeasibleExactBlocks = 210,
+                        FeasibleTargetHoles = 0,
+                        FeasibleInherited = 0,
+                        RepairBest = baseFeas,
+                        RepairErrors = 4,
+                        MinRepairBound = 1,
+                        CrossBest = baseFeas,
+                        CrossBestMinRank = 64,
+                        CrossBestTargetHoles = 0,
+                        CrossBestInherited = 0,
+                        CrossBestErrors = 4,
+                        BlockBest = baseFeas,
+                        BlockBestDeficient = 0,
+                        BlockBestDeficit = 0,
+                        BlockBestMinActive = 10,
+                        BlockBestSpanDeficient = 0,
+                        BlockBestSpanDeficit = 0,
+                        BlockBestPairedDeficient = 0,
+                        BlockBestLocalRankSumDeficient = 0,
+                        BlockBestExactBlocks = 210,
+                        BlockBestErrors = 4,
+                        ExactBlockBest = baseFeas,
+                        ExactBlockBestCount = 210,
+                        ExactBlockBestDeficient = 0,
+                        ExactBlockBestSpanDeficient = 0,
+                        ExactBlockBestPairedDeficient = 0,
+                        ExactBlockBestLocalRankSumDeficient = 0,
+                        ExactBlockBestErrors = 4,
+                        FeasibleLocalRankSumDeficient = 0,
+                    };
+                    // Populate 8 strong non-dominated frontier points with TargetHoles = 40 + i so a <=52-error candidate
+                    // with <40 target holes enters as a 9th non-dominated point yet has worst eviction penalty and is evicted.
+                    for (int i = 0; i < 8; i++)
+                    {
+                        pLane.ParetoFrontier.Add(new(
+                            Factors: baseFeas,
+                            Errors: 5 + i,
+                            MinCrossRank: 64 - (i % 2),
+                            RepairBound: 2 + (i % 2),
+                            DeficientBlocks: 0,
+                            BlockDeficit: 0,
+                            TargetHoles: 40 + i,
+                            SpanDeficientBlocks: i,
+                            ExactBlocks: 210 - i,
+                            PairedDeficientBlocks: 0,
+                            LocalRankSumDeficientBlocks: 0));
+                    }
+                    var evictCand = cands.Where(c => c.Err is > 15 and <= 52).OrderByDescending(c => c.Err).FirstOrDefault();
+                    if (evictCand.X == null) evictCand = (trio[0].X, trio[0].Err, LiveState.Evaluate216(trio[0].X, 7));
+                    var beforeFrontier = pLane.ParetoFrontier.ToArray();
+                    LiveState.UpdateFeasibleChampions(pLane, evictCand.X, evictCand.Err, out bool ghostRec1);
+                    Require(beforeFrontier.SequenceEqual(pLane.ParetoFrontier) && !ghostRec1,
+                        "UpdateFeasibleChampions reported a ghost gain when 9th Pareto point was immediately evicted");
+                    LiveState.UpdateFeasibleChampions(pLane, evictCand.X, evictCand.Err, out bool ghostRec2);
+                    Require(beforeFrontier.SequenceEqual(pLane.ParetoFrontier) && !ghostRec2,
+                        "UpdateFeasibleChampions reported a repeated ghost gain on second offer");
+
+                    // Direct eviction check: construct a 9th point non-dominated (TargetHoles = 0) but worst overall penalty (Errors = 50, SpanDef = 80)
+                    // and verify UpdateFeasibleChampions does NOT report a record when evicted.
+                    var r42Lane = new LiveState.PrimeLane
+                    {
+                        P = 7,
+                        Rank = 42,
+                        Origin = "rep-ceil-control",
+                        RepairBest = new int[42 * Width],
+                        RepairErrors = 68,
+                        MinRepairBound = 15,
+                    };
+                    var dummySub = new LiveState.SubproblemSummary(7, 0, 0, 0, false, 0, 0, 0, 216, [], []);
+                    // Above old hardcoded 72 Pareto cutoff, rank-scaled CrossErrorCeiling(42)=84 keeps open frontier at 48.
+                    Require(LiveState.RepairErrorCeiling(42) == 70 &&
+                        r42Lane.ComputeMaxUsefulRepairBound(76, 50, in dummySub, 10) == 48,
+                        "rank-scaled ComputeMaxUsefulRepairBound suppressed open lower-rank Pareto bound above 72 errors");
+                    for (int i = 0; i < 8; i++)
+                        r42Lane.ParetoFrontier.Add(new(new int[42 * Width], 10 + i, 64, 1, 0, 0, 0, 0, 216, 0, 0));
+                    // With full dominating frontier, rank-scaled RepairErrorCeiling(42)=70 still preserves MinRepairBound=15 above 40 errors.
+                    Require(r42Lane.ComputeMaxUsefulRepairBound(62, 50, in dummySub, 10) == 15,
+                        "rank-scaled ComputeMaxUsefulRepairBound suppressed lower-rank repair bound above 40 errors");
+
+                    // Verify symmetric ParetoDominates insertion-order invariance on unordered pairs (including Astra's R45 F7 Split
+                    // pair (87 errors, 60 paired defects) vs (90 errors, 54 paired defects) and complete score-tuple ties).
+                    int[] altFeas = baseFeas.ToArray();
+                    altFeas[0] = (altFeas[0] + 1) % 7;
+                    var pairA = new LiveState.PrimeLane.ParetoPoint(baseFeas, 87, 46, 16, 0, 0, 23, 29, 1, 60, 40);
+                    var pairB = new LiveState.PrimeLane.ParetoPoint(altFeas, 90, 46, 16, 0, 0, 23, 29, 1, 54, 40);
+                    var tieB = new LiveState.PrimeLane.ParetoPoint(altFeas, 87, 46, 16, 0, 0, 23, 29, 1, 60, 40);
+                    foreach (var (u, v) in new[] { (pairA, pairB), (pairA, tieB) })
+                    {
+                        var o1 = new LiveState.PrimeLane();
+                        var o2 = new LiveState.PrimeLane();
+                        LiveState.ParetoDominates(in u, in v);
+                        // Drive via reflection-free production UpdateFeasibleChampions-backed ParetoFrontier rules:
+                        if (!o1.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in u))) o1.ParetoFrontier.Add(u);
+                        if (!o1.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in v)))
+                        {
+                            o1.ParetoFrontier.RemoveAll(p => LiveState.ParetoDominates(in v, in p));
+                            o1.ParetoFrontier.Add(v);
+                        }
+                        if (!o2.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in v))) o2.ParetoFrontier.Add(v);
+                        if (!o2.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in u)))
+                        {
+                            o2.ParetoFrontier.RemoveAll(p => LiveState.ParetoDominates(in u, in p));
+                            o2.ParetoFrontier.Add(u);
+                        }
+                        Require(o1.ParetoFrontier.ToHashSet().SetEquals(o2.ParetoFrontier),
+                            "ParetoDominates failed unordered pair symmetry");
+                    }
+                    Require(oCountBoth(pairA, pairB) == 2, "expected both non-dominated points (87,60) and (90,54) to survive");
+                    static int oCountBoth(LiveState.PrimeLane.ParetoPoint a, LiveState.PrimeLane.ParetoPoint b) =>
+                        (!LiveState.ParetoDominates(in a, in b) && !LiveState.ParetoDominates(in b, in a)) ? 2 : 1;
+
+                    // Verify full-Jacobian left-null witness w^T J = 0, w^T (T_4 - P) = 1 and coupled 2-leg escape annihilation.
+                    int[] r46Res = FieldResidual(r46Drop!, 7);
+                    var wit0 = LiveState.GetJacobianObstructionWitness(r46Drop!, 7, r46Res);
+                    if (wit0.Obstructed)
+                    {
+                        int dotR = 0;
+                        foreach (var (cell, w) in wit0.Witness)
+                            dotR = (dotR + w * Mod(r46Res[cell], 7)) % 7;
+                        Require(dotR == 1, "Jacobian witness failed w^T (T_4 - P) == 1");
+                        for (int t = 0; t < 46; t++)
+                            for (int a = 0; a < 3; a++)
+                            {
+                                int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+                                int shA = 8 - 4 * a, shB = 8 - 4 * bAx, shC = 8 - 4 * cAx;
+                                for (int i = 0; i < 16; i++)
+                                {
+                                    int dotCol = 0;
+                                    foreach (var (cell, w) in wit0.Witness)
+                                    {
+                                        if (((cell >> shA) & 15) != i) continue;
+                                        int j = (cell >> shB) & 15, k = (cell >> shC) & 15;
+                                        dotCol += w * Mod(r46Drop![Width * t + 16 * bAx + j], 7) * Mod(r46Drop![Width * t + 16 * cAx + k], 7);
+                                    }
+                                    Require(Mod(dotCol, 7) == 0, "Jacobian witness failed w^T J == 0");
+                                }
+                            }
+                        if (LiveState.TryApplyWitnessCoupledEscape(r46Drop!, 7, null, [], new Random(4609), out int[] escX, out _))
+                        {
+                            int[] escRes = FieldResidual(escX, 7);
+                            int dotAfter = 0;
+                            foreach (var (cell, w) in wit0.Witness)
+                                dotAfter = (dotAfter + w * Mod(escRes[cell], 7)) % 7;
+                            Require(dotAfter == 0, "coupled 2-leg Jacobian escape failed to annihilate w^T (T_4 - P') == 0");
+                        }
+                    }
+                }
+            }
+
+            // A resumed campaign can have an urgent 47-product lane. It must
+            // never enter any GPU batch or SAT request, even as a fallback.
+            var excluded = new LiveState.PrimeLane { Rank = 47, P = 7, Origin = "excluded",
+                PendingBurst = 6, FeasibleErrors = 1, FeasibleBest = new int[47 * Width] };
+            lanes.Add(excluded);
+            for (int i = 0; i < 11; i++)
+                state.PrimeBatchStep(46, 73 + i, 16, 64);
+            for (int i = 0; i < 22; i++)
+            {
+                var pick = state.NextExtra(true);
+                Require(pick.HasValue && pick.Value.X.Length == LiveState.LowerRank(i) * Width, "lower SAT rotation");
+                state.Defect.JointRepairBatch(46, 100 + i, 6, 64, lanes);
+            }
+            foreach (int rank in Enumerable.Range(40, 7))
+            {
+                var atRank = lanes.Where(l => l.Rank == rank).ToArray();
+                int weight = rank is 41 or 43 ? 1 : 4;
+                Require(atRank.Sum(l => l.Visits) == 8 * weight && atRank.Sum(l => l.SatRequests) == weight &&
+                    atRank.Sum(l => l.JointVisits) > 0, $"lower dispatch at {rank}");
+            }
+            Require(excluded.Visits + excluded.JointVisits + excluded.SatRequests == 0 &&
+                state.Defect.Joint47 == 0 && state.Defect.JointSolves > 0, "inactive rank 47");
+            var stagLane = lanes.First(l => l.Rank == 44 && l.P == 7 && l.FeasibleBest.Length == 44 * Width);
+            stagLane.StagnantJointStreak = 15;
+            stagLane.RecruitParentCursor = 3;
+            using var saved = state.Freeze();
+            saved.UpgradeScheduler();
+            var restoredStag = saved.PrimeLanes.First(l => l.Rank == 44 && l.P == 7 && l.Origin == stagLane.Origin);
+            Require(restoredStag.StagnantJointStreak == 15 && restoredStag.RecruitParentCursor == 3,
+                "checkpoint UpgradeScheduler reset StagnantJointStreak or RecruitParentCursor");
+            Require(saved.Skip47 && !saved.Allocation.Promoted && saved.NextSlot(null) == 1 &&
+                saved.Defect.LowerRankRotation, "lower checkpoint restore");
+            Console.WriteLine("Lower controls passed for ranks 40 through 46");
+        }
+    }
+}

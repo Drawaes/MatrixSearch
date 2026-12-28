@@ -162,21 +162,25 @@ internal static partial class LiveRepair
             long deadline = remaining >= 900
                 ? Math.Min(budget, watch.ElapsedMilliseconds + Math.Max(550, remaining / 2))
                 : budget;
-            if (round == 0 && !blockExplore && p >= 7 && remaining >= 900 && Scan216Blocks(current, residual).DeficientCount > 0)
+            if (round == 0 && !blockExplore && p >= 7 && remaining >= 900)
             {
-                long blockLimit = Math.Min(deadline, watch.ElapsedMilliseconds + Math.Max(450, remaining / 3));
-                var blockStrict = SolveBlockRecruitment(current, residual, p, score, rng.Next(), watch, blockLimit, workers, allowExploratoryErrorTradeoff: false);
-                if (blockStrict != null)
+                var round0Scan = Scan216Blocks(current, residual, p);
+                if (round0Scan.DeficientCount > 0 || round0Scan.SpanDeficientCount > 0)
                 {
-                    var bNext = Residual(blockStrict, p);
-                    int bCount = bNext.Count(d => d != 0);
-                    if (bCount >= score || Audit.Check("live", blockStrict, p) != bCount)
-                        throw new InvalidDataException("Invalid block CP-SAT assignment");
-                    current = blockStrict;
-                    residual = bNext;
-                    score = bCount;
-                    if (score <= 1) break;
-                    continue;
+                    long blockLimit = Math.Min(deadline, watch.ElapsedMilliseconds + Math.Max(450, remaining / 3));
+                    var blockStrict = SolveBlockRecruitment(current, residual, p, score, rng.Next(), watch, blockLimit, workers, allowExploratoryErrorTradeoff: false);
+                    if (blockStrict != null)
+                    {
+                        var bNext = Residual(blockStrict, p);
+                        int bCount = bNext.Count(d => d != 0);
+                        if (bCount >= score || Audit.Check("live", blockStrict, p) != bCount)
+                            throw new InvalidDataException("Invalid block CP-SAT assignment");
+                        current = blockStrict;
+                        residual = bNext;
+                        score = bCount;
+                        if (score <= 1) break;
+                        continue;
+                    }
                 }
             }
             if (patch.Terms.Length <= 13 && score <= 24 && deadline - watch.ElapsedMilliseconds >= 250)
@@ -694,7 +698,7 @@ internal static partial class LiveRepair
             }
         }
         if (slice < 0 && editable == null)
-            EnsureWindowCovers216Blocks(x, terms, mask, Scan216Blocks(x, residual), rng);
+            EnsureWindowCovers216Blocks(x, terms, mask, Scan216Blocks(x, residual, p), rng);
         int[] target = (int[])residual.Clone();
         int score = 0;
         for (int u = 0; u < target.Length; u++)

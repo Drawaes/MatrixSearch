@@ -11,6 +11,8 @@ internal static unsafe partial class RankGpu
         public double GraphKernelMs {get;set;}
         private static readonly double[] Baseline=[15,26,1.5,1.5,.5,1.5,5,31,18];
         private static readonly double[] Floors=[9,15,.5,.5,.25,.5,0,18,10];
+        private static readonly double[] LowerBaseline=[0,18,1.5,1.5,.5,1.5,5,44,28];
+        private static readonly double[] LowerFloors=[0,9,.5,.5,.25,.5,0,26,18];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
         public long ScaledUntilWindow { get; set; }
@@ -30,6 +32,16 @@ internal static unsafe partial class RankGpu
         } = Enumerable.Repeat(4097,8).ToArray();
         public long[] TierRecords { get; set; } = new long[9];
         public bool Promoted { get; set; }
+        public bool Skip47 { get; set; }
+        private bool WalkDisabled => Promoted || Skip47;
+
+        public void Exclude47()
+        {
+            if (Skip47) return;
+            Skip47 = true;
+            Array.Clear(Credit);
+            Rebalance();
+        }
 
         public double[] Assisted {get;set;}=new double[9];
         public long CpuRecords {get;set;}
@@ -82,7 +94,7 @@ internal static unsafe partial class RankGpu
                 Array.Clear(Credit);
                 Rebalance();
             }
-            int first=promoted?1:0;
+            int first=WalkDisabled?1:0;
             for (int i=first;i<Baseline.Length;i++) if (Work[i]==0) return i;
             int best=first;
             for (int i=first+1;i<Baseline.Length;i++) if (Credit[i]>Credit[best]) best=i;
@@ -91,7 +103,7 @@ internal static unsafe partial class RankGpu
 
         internal int ReadyAlternative()
         {
-            int best=Promoted?2:0;
+            int best=WalkDisabled?2:0;
             for(int i=2;i<Baseline.Length;i++)
                 if(Credit[i]>Credit[best]) best=i;
             return best;
@@ -147,21 +159,23 @@ internal static unsafe partial class RankGpu
 
         private void Rebalance()
         {
-            int first=Promoted?1:0;
+            int first=WalkDisabled?1:0;
+            var baseline=Skip47?LowerBaseline:Baseline;
+            var floors=Skip47?LowerFloors:Floors;
             bool boosted=Windows<ScaledUntilWindow;
-            Targets[ScaledEngine]=boosted?10:Baseline[ScaledEngine];
-            double spare=100-Targets[ScaledEngine]-Floors.Skip(first).Sum();
+            Targets[ScaledEngine]=boosted?10:baseline[ScaledEngine];
+            double spare=100-Targets[ScaledEngine]-floors.Skip(first).Sum();
             double total=0;
             for (int i=first;i<Baseline.Length;i++)
             {
                 if(i==ScaledEngine)continue;
-                double share=Baseline[i];
-                Targets[i]=(share-Floors[i])*(1+Rate[i]);
+                double share=baseline[i];
+                Targets[i]=(share-floors[i])*(1+Rate[i]);
                 total+=Targets[i];
             }
-            if (Promoted) Targets[0]=0;
+            if (WalkDisabled) Targets[0]=0;
             for (int i=first;i<Baseline.Length;i++)
-                if(i!=ScaledEngine) Targets[i]=Floors[i]+spare*Targets[i]/total;
+                if(i!=ScaledEngine) Targets[i]=floors[i]+spare*Targets[i]/total;
         }
 
         public HashSet<ulong> FieldNeighborhoods {get;set;}=[];
@@ -189,7 +203,7 @@ internal static unsafe partial class RankGpu
 
         public object Summary(string[] engines)=>new
         {
-            FirstRound,Windows,ScaledUntilWindow,CpuRecords,Promoted,Nontrivial,GraphWallMs,GraphKernelMs,
+            FirstRound,Windows,ScaledUntilWindow,CpuRecords,Promoted,Skip47,Nontrivial,GraphWallMs,GraphKernelMs,
             fieldNeighborhoods=FieldNeighborhoods.Count,
             engines=engines.Select((name,i)=>new
             {

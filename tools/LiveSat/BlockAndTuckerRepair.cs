@@ -75,9 +75,36 @@ internal static partial class LiveRepair
         ulong WorstActive,
         ulong WorstTwoLeg,
         ulong WorstOneLeg,
-        ulong[] AllActiveMasks);
+        ulong[] AllActiveMasks,
+        int SpanDeficientCount = 0,
+        int WorstSpanBlock = -1,
+        ulong WorstSpanActive = 0);
 
-    internal static BlockScan Scan216Blocks(ReadOnlySpan<int> x, ReadOnlySpan<int> residual)
+    private static int Rank4ModSmall(Span<int> mat, int cols, int p)
+    {
+        if (cols < 4 || p < 2) return Math.Min(cols, 4);
+        int rk = 0;
+        for (int c = 0; c < cols && rk < 4; c++)
+        {
+            int piv = rk;
+            while (piv < 4 && mat[piv * cols + c] == 0) piv++;
+            if (piv == 4) continue;
+            if (piv != rk)
+                for (int j = c; j < cols; j++) (mat[rk * cols + j], mat[piv * cols + j]) = (mat[piv * cols + j], mat[rk * cols + j]);
+            int inv = InvP(mat[rk * cols + c], p);
+            for (int j = c + 1; j < cols; j++) mat[rk * cols + j] = mat[rk * cols + j] * inv % p;
+            for (int i = rk + 1; i < 4; i++)
+            {
+                int f = mat[i * cols + c];
+                if (f == 0) continue;
+                for (int j = c + 1; j < cols; j++) mat[i * cols + j] = ModP(mat[i * cols + j] - f * mat[rk * cols + j], p);
+            }
+            rk++;
+        }
+        return rk;
+    }
+
+    internal static BlockScan Scan216Blocks(ReadOnlySpan<int> x, ReadOnlySpan<int> residual, int p = 0)
     {
         int n = x.Length / 48;
         Span<ulong> legSub = stackalloc ulong[3 * 36];
@@ -99,8 +126,11 @@ internal static partial class LiveRepair
         }
 
         int minActive = n + 1, defCount = 0, totalDeficit = 0, worstBlock = 0, worstResHits = -1;
-        ulong worstActive = 0, worstTwo = 0, worstOne = 0;
+        int spanDefCount = 0, worstSpanBlock = -1, worstSpanSc = int.MaxValue;
+        ulong worstActive = 0, worstTwo = 0, worstOne = 0, worstSpanActive = 0;
         var allMasks = new ulong[216];
+        Span<int> actProds = stackalloc int[64];
+        Span<int> legMat = stackalloc int[4 * 64];
         for (int b = 0; b < 216; b++)
         {
             var (m0, m1, m2) = SubTriples216[b];
@@ -114,13 +144,53 @@ internal static partial class LiveRepair
                 totalDeficit += 7 - cnt;
             }
             int resHits = 0;
-            if (!residual.IsEmpty && cnt <= minActive)
+            if (!residual.IsEmpty && (cnt <= minActive || p >= 2))
             {
                 var bc = SubCoords216[b];
                 foreach (int u0 in bc[0])
                     foreach (int u1 in bc[1])
                         foreach (int u2 in bc[2])
                             if (residual[(u0 << 8) | (u1 << 4) | u2] != 0) resHits++;
+            }
+            if (p >= 2)
+            {
+                int minS = 4;
+                if (cnt < 4)
+                {
+                    minS = cnt;
+                }
+                else
+                {
+                    int ac = 0;
+                    for (ulong bits = active; bits != 0; bits &= bits - 1)
+                        actProds[ac++] = BitOperations.TrailingZeroCount(bits);
+                    var bc = SubCoords216[b];
+                    for (int a = 0; a < 3; a++)
+                    {
+                        var ca = bc[a];
+                        for (int idx = 0; idx < ac; idx++)
+                        {
+                            int off = 48 * actProds[idx] + 16 * a;
+                            legMat[idx] = ModP(x[off + ca[0]], p);
+                            legMat[ac + idx] = ModP(x[off + ca[1]], p);
+                            legMat[2 * ac + idx] = ModP(x[off + ca[2]], p);
+                            legMat[3 * ac + idx] = ModP(x[off + ca[3]], p);
+                        }
+                        int sr = Rank4ModSmall(legMat.Slice(0, 4 * ac), ac, p);
+                        if (sr < minS) minS = sr;
+                    }
+                }
+                if (minS < 4)
+                {
+                    spanDefCount++;
+                    int sc = 64 * minS + cnt - resHits;
+                    if (sc < worstSpanSc)
+                    {
+                        worstSpanSc = sc;
+                        worstSpanBlock = b;
+                        worstSpanActive = active;
+                    }
+                }
             }
             if (cnt < minActive || (cnt == minActive && resHits > worstResHits))
             {
@@ -132,16 +202,31 @@ internal static partial class LiveRepair
                 worstOne = (l0 ^ l1 ^ l2) & ~active;
             }
         }
-        return new(minActive, defCount, totalDeficit, worstBlock, worstActive, worstTwo, worstOne, allMasks);
+        return new(minActive, defCount, totalDeficit, worstBlock, worstActive, worstTwo, worstOne, allMasks,
+            spanDefCount, worstSpanBlock, worstSpanActive);
     }
 
-    // Ensure every deficient <2, 2, 2> block has >= 7 potentially active products (unchanged active +
-    // window products with editable support open on all three 2x2 submatrices).
+    // Ensure every deficient or span-deficient <2, 2, 2> block has >= 7 potentially active products
+    // and editable support open across all 4 coordinates on span-deficient blocks.
     private static void EnsureWindowCovers216Blocks(int[] x, int[] terms, bool[] mask, BlockScan scan, Random rng)
     {
-        if (scan.DeficientCount == 0) return;
+        if (scan.DeficientCount == 0 && scan.SpanDeficientCount == 0) return;
         ulong windowMask = 0;
         for (int i = 0; i < terms.Length; i++) windowMask |= 1UL << (terms[i] / 48);
+
+        if (scan.SpanDeficientCount > 0 && scan.WorstSpanBlock >= 0)
+        {
+            var sbc = SubCoords216[scan.WorstSpanBlock];
+            int openLimit = Math.Min(4, terms.Length);
+            for (int i = 0; i < openLimit; i++)
+                for (int leg = 0; leg < 3; leg++)
+                {
+                    var ca = sbc[leg];
+                    int off = 48 * i + 16 * leg;
+                    for (int h = 0; h < 4; h++) mask[off + ca[h]] = true;
+                }
+        }
+        if (scan.DeficientCount == 0) return;
 
         Span<int> candidatesToOpen = stackalloc int[terms.Length];
         int coveredBlocks = 0;
@@ -633,24 +718,26 @@ internal static partial class LiveRepair
         int seed, Stopwatch watch, long deadline, int workers, bool allowExploratoryErrorTradeoff)
     {
         if (watch.ElapsedMilliseconds + 60 >= deadline) return null;
-        var scan = Scan216Blocks(current, residual);
-        if (scan.DeficientCount == 0 || scan.MinActive >= 7) return null;
+        var scan = Scan216Blocks(current, residual, p);
+        bool spanRepairMode = scan.DeficientCount == 0 || scan.MinActive >= 7;
+        if (spanRepairMode && (scan.SpanDeficientCount == 0 || scan.WorstSpanBlock < 0)) return null;
 
         var rng = new Random(seed);
         int n = current.Length / 48;
-        int blockId = scan.WorstBlock;
+        int blockId = spanRepairMode ? scan.WorstSpanBlock : scan.WorstBlock;
         var coords = SubCoords216[blockId];
         var inBlockCoord = new bool[3, 16];
         for (int a = 0; a < 3; a++)
             foreach (int c in coords[a])
                 inBlockCoord[a, c] = true;
 
-        ulong active = scan.WorstActive;
+        ulong active = spanRepairMode ? scan.WorstSpanActive : scan.WorstActive;
         int activeCnt = BitOperations.PopCount(active);
-        int deficit = Math.Max(1, 7 - activeCnt);
+        int deficit = Math.Max(0, 7 - activeCnt);
 
         var blockTeam = new List<int>(7);
-        for (ulong b = active; b != 0; b &= b - 1) blockTeam.Add(BitOperations.TrailingZeroCount(b));
+        for (ulong b = active; b != 0 && blockTeam.Count < 7; b &= b - 1)
+            blockTeam.Add(BitOperations.TrailingZeroCount(b));
 
         int donorGoal = Math.Min(deficit, n - blockTeam.Count);
         var twoLegList = new List<int>();
@@ -900,7 +987,9 @@ internal static partial class LiveRepair
         }
 
         if (workScore == 0) return work;
-        int maxErrCap = allowExploratoryErrorTradeoff ? Math.Max(60, Math.Min(64, score + 56)) : score - 1;
+        if (work.Chunk(16).Any(leg => leg.All(v => v == 0))) return null;
+        int rankCap = 64 + 10 * Math.Max(0, 47 - n);
+        int maxErrCap = allowExploratoryErrorTradeoff ? Math.Min(rankCap, Math.Max(64, score + 36)) : score - 1;
         if (!allowExploratoryErrorTradeoff)
             return workScore < score ? work : null;
 
@@ -921,11 +1010,12 @@ internal static partial class LiveRepair
             }
             if (ok) afterBlockActive++;
         }
-        var nextScan = Scan216Blocks(work, workRes);
+        var nextScan = Scan216Blocks(work, workRes, p);
         if (workScore < score ||
             (workScore <= maxErrCap && MinMatrixRankSumAllLegs(work, p) >= 64 &&
              (nextScan.DeficientCount < scan.DeficientCount ||
               nextScan.TotalDeficit < scan.TotalDeficit ||
+              (nextScan.DeficientCount <= scan.DeficientCount && nextScan.SpanDeficientCount < scan.SpanDeficientCount) ||
               (afterBlockActive >= 7 && nextScan.MinActive > scan.MinActive))))
         {
             return work;

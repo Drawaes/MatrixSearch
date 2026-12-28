@@ -763,9 +763,12 @@ internal static unsafe partial class RankGpu
         public long LoopVisits { get; set; }
         internal void InitializeLoops()
         {
+            var tiedSpecs = Skip47
+                ? new[] { ("A4", 45), ("H8", 44), ("SkewS3", 42), ("H8", 40), ("H4", 40) }
+                : new[] { ("A4", 45), ("SkewS3", 42) };
             foreach (int p in new[] { 7, 11, 13 })
-                foreach (var (name, rank) in new[] { ("A4", 45), ("SkewS3", 42) })
-                    if (!TiedLanes.Any(l => l.P == p && l.Origin == name))
+                foreach (var (name, rank) in tiedSpecs)
+                    if (!TiedLanes.Any(l => l.P == p && l.Origin == name && l.Rank == rank))
                         TiedLanes.Add(new() { P = p, Origin = name, Rank = rank, Errors = 4097 });
             foreach (int p in new[] { 7, 11, 13 })
                 foreach (var (name, rank) in new[] { ("H4", 46), ("H8", 44), ("H4", 42), ("H8", 40), ("H16", 40) })

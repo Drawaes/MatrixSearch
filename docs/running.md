@@ -64,6 +64,7 @@ The default `rank-gpu` portfolio targets 47 down to 40 products. It uses seed `2
 | Option | Behavior |
 |---|---|
 | `--live` | Runs the [live scheduler](rank-search.md#scheduling-and-recovery) with its own batch sizes. Requires the exploratory portfolio. Use a separate directory for `--core` or dedicated symmetry trials. |
+| `--skip-47` | Restricts a live campaign to lower ranks. Saves the restriction in that checkpoint. To retain an unrestricted branch, copy a stopped campaign before enabling it. |
 | `--core` | Adds the [15-product residual search](rank-search.md#fifteen-product-core-search) and related full-formula experiments to the exploratory portfolio. One route fixes 32 products and tries to replace the remaining 16 with 15. |
 | `--rank 47` or `--rank 45-47` | Selects specific targets instead of the portfolio. Omit `--core`. The solver also accepts 48 as a control. |
 | `--explore off` | Disables the exploratory strategies for a comparison run. Omit `--core` because it requires exploration. |

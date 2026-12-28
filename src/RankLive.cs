@@ -76,7 +76,7 @@ internal static unsafe partial class RankGpu
 
         public void Initialize(Candidate[][] population,int round,string path,int? verifiedRank=null){
             InitializeState(population,round,path);
-            if(verifiedRank==null)SeedLab(population,round);
+            if(!Skip47 && verifiedRank==null)SeedLab(population,round);
             usage=new RankLiveUsage(Device.Sum());
         }
 
@@ -113,7 +113,7 @@ internal static unsafe partial class RankGpu
         private void InitializeState(Candidate[][] population,int round,string path){
             directory=path;
             InitializeSchedule(population,round);
-            Defect.ImportStarts();
+            if(!Skip47)Defect.ImportStarts();
             ImportOrbits();
             // A new checkout has no historical orbit or GPU populations.
             if(!CatalogSeeded && Directory.Exists(AuditRoot+"/ModularCatalog")){
@@ -123,6 +123,7 @@ internal static unsafe partial class RankGpu
                     if(e.ValueKind!=JsonValueKind.Object || !e.TryGetProperty("Blocks",out var blocks) ||
                         !e.TryGetProperty("P",out var prime) || prime.GetInt32() is not (5 or 7 or 101) ||
                         e.GetProperty("Rank").GetInt32() is not (46 or 47) || e.GetProperty("Fifth").GetBoolean()) continue;
+                    if(Skip47 && e.GetProperty("Rank").GetInt32()==47)continue;
                     int p=prime.GetInt32();
                     int[] x=blocks.EnumerateArray().SelectMany(b=>b.GetProperty("Factors").Deserialize<int[]>()!
                         .Select((v,i)=>i%48<16?v*b.GetProperty("Weight").GetInt32()%p:v)).ToArray();
@@ -135,6 +136,7 @@ internal static unsafe partial class RankGpu
             if(Seeded)return;
             FirstRound=round;
             foreach(int rank in new[]{47,46}){
+                if(Skip47 && rank==47)continue;
                 int slot=47-rank;
                 var current=population[slot];
                 var imported=new List<Candidate>();
@@ -169,7 +171,7 @@ internal static unsafe partial class RankGpu
                     }
                 }
             }
-            Defect.Seed(File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c=>c-'0').ToArray(),3);
+            if(!Skip47)Defect.Seed(File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c=>c-'0').ToArray(),3);
             Seeded=true;
         }
         private static Candidate Make(double[] f,int round,Candidate? parent,string name)=>
@@ -297,7 +299,7 @@ internal static unsafe partial class RankGpu
                     }else{
                         if(result.Island>=0)Defect.ReturnStart(result.Island,result.Values,result.Errors);
                         Defect.Seed(result.Values,result.P);
-                        if(result.Errors==1 && !Walk.Offers.Any(o=>o.P==result.P))Walk.Offer(result.P,result.Values);
+                        if(!Skip47 && result.Errors==1 && !Walk.Offers.Any(o=>o.P==result.P))Walk.Offer(result.P,result.Values);
                     }
                 }
             }
@@ -315,6 +317,55 @@ internal static unsafe partial class RankGpu
         public long ExtraRequests {get;set;}
         public long PartialRequests {get;set;}
 
+        // Admit each rank's structural, super-rank, near-covered, and exact-block frontiers
+        // plus a guaranteed diversity floor of >=4 distinct lanes per rank, scheduled by
+        // decayed recent-window activity so historical visit backlogs never monopolise a rank.
+        internal static PrimeLane? LowerRepairLane(IReadOnlyList<PrimeLane> lanes,long request,
+            HashSet<PrimeLane>? picked,bool sat)
+        {
+            int rank=LowerRank(request);
+            bool Eligible(PrimeLane l)=>l.Rank is >=40 and <=46 && l.P is 7 or 11 or 13 &&
+                l.FeasibleBest.Length==l.Rank*Width && l.FeasibleErrors is >0 and <=4096 &&
+                (picked==null || !picked.Contains(l));
+            var atRank=lanes.Where(l=>l.Rank==rank && Eligible(l)).ToArray();
+            if(atRank.Length==0)
+                return lanes.Where(Eligible).MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
+                    l.BlockBestDeficient,l.FeasibleErrors,l.P));
+
+            int best=atRank.Min(l=>l.FeasibleErrors);
+            int bestDef=atRank.Min(l=>Math.Min(l.FeasibleDeficientBlocks,l.BlockBestDeficient));
+            int limit=Math.Max(48+4*(46-rank),best+16);
+            int blockCeil=BlockErrorCeiling(rank);
+            var qualified=atRank.Where(l=>
+                l.FeasibleErrors<=limit ||
+                (l.BlockBest.Length==l.Rank*Width && l.BlockBestErrors<=blockCeil &&
+                    (l.BlockBestDeficient==0 || l.BlockBestDeficient<=Math.Max(8,bestDef+4))) ||
+                (l.CrossBest.Length==l.Rank*Width && l.CrossBestMinRank>=l.Rank+3) ||
+                l.ExactBlockBestCount>=16).ToList();
+
+            if(qualified.Count<Math.Min(6,atRank.Length))
+            {
+                foreach(var extra in atRank
+                    .OrderBy(l=>l.FeasibleErrors+2*Math.Min(l.FeasibleDeficientBlocks,l.BlockBestDeficient)
+                        -4*Math.Max(0,l.CrossBestMinRank-l.Rank)-l.ExactBlockBestCount))
+                {
+                    if(!qualified.Contains(extra))qualified.Add(extra);
+                    if(qualified.Count>=Math.Min(6,atRank.Length))break;
+                }
+            }
+
+            // Reserve every 8th request at each rank for the least-visited lane overall to guarantee exploration diversity.
+            bool exploreDiversity=(request/22)%8==7;
+            if(exploreDiversity)
+                return qualified.MinBy(l=>(sat?l.SatRequests:l.JointVisits,l.FeasibleErrors,l.P));
+
+            return qualified.MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
+                l.BlockBestDeficient==0 && l.BlockBestSpanDeficient==0?0:l.BlockBestDeficient==0?1:2,
+                l.BlockBestDeficient,
+                l.BlockBestSpanDeficient,
+                l.FeasibleErrors,l.P));
+        }
+
         // Bound partial-identity work separately (initial sweep of 12 partials,
         // then ~7.1% steady-state share). Within the prime pool every eligible
         // origin gets an initial visit without starvation, then milestone-crossing
@@ -323,7 +374,7 @@ internal static unsafe partial class RankGpu
         internal (int P,int[] X,string? Origin,int Partial)? NextExtra(bool lowerOnly)
         {
             long request=ExtraRequests++;
-            bool runPartial=!lowerOnly && Defect.Targets.Length>0 &&
+            bool runPartial=!Skip47 && !lowerOnly && Defect.Targets.Length>0 &&
                 (PartialRequests<Defect.Targets.Length?request%4==3:request%14==13);
             if(runPartial)
             {
@@ -331,7 +382,8 @@ internal static unsafe partial class RankGpu
                 var t=Defect.Targets[k];
                 return (t.P,Array.ConvertAll(t.Leader.Factors,v=>(int)v),null,k);
             }
-            var lane=PrimeLanes.Where(l=>l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) &&
+            var lane=Skip47 ? LowerRepairLane(PrimeLanes,request,null,sat:true) :
+                PrimeLanes.Where(l=>l.Rank is >=40 and <=47 && (!lowerOnly || l.Rank<=46) &&
                 l.P is 7 or 11 or 13 &&
                 ((l.Errors is >0 and <=24 && l.Best.Length==l.Rank*Width) ||
                  (l.FeasibleErrors is >0 and <=40 && l.FeasibleBest.Length==l.Rank*Width) ||
@@ -344,8 +396,11 @@ internal static unsafe partial class RankGpu
                     l.FeasibleBest.Length>0?l.FeasibleErrors:l.Errors,l.Rank,l.P));
             if(lane==null)return null;
             long req=lane.SatRequests++;
+            lane.RecentSatRequests++;
+            if((ExtraRequests&127)==0)
+                foreach(var pl in PrimeLanes)pl.RecentSatRequests>>=1;
             bool canFeasible=lane.FeasibleBest.Length==lane.Rank*Width &&
-                (lane.FeasibleErrors<=40 || (lane.BlockBest.Length==lane.Rank*Width && lane.BlockBestDeficient==0 && lane.BlockBestErrors<=64));
+                (Skip47 || lane.FeasibleErrors<=40 || (lane.BlockBest.Length==lane.Rank*Width && lane.BlockBestDeficient==0 && lane.BlockBestErrors<=64));
             bool canRaw=lane.Best.Length==lane.Rank*Width && lane.Errors is >0 and <=24 &&
                 (!canFeasible || !lane.Best.AsSpan().SequenceEqual(lane.FeasibleBest));
             int[] chosenFactors=!canFeasible?lane.Best
@@ -387,7 +442,9 @@ internal static unsafe partial class RankGpu
                 x=Array.ConvertAll(entry.Factors,b=>(int)b);
             }
             bool useBlockExplore=primeOrigin!=null && partial<0 && prime is 7 or 11 or 13 &&
-                Repairs[index]%3==1 && Evaluate216SingleFrame(x,default).DeficientBlocks>0;
+                Repairs[index]%3==1 &&
+                Evaluate216SingleFrame(x,default,p:prime) is var satSub &&
+                (satSub.DeficientBlocks>0 || satSub.SpanDeficientBlocks>0);
             RepairRequests++;
             var solver=solvers[index];
             sat[index]=Task.Run(()=>{
@@ -417,7 +474,7 @@ internal static unsafe partial class RankGpu
 
         private void Launch(int slot,int seed,Candidate[] parents,bool allowSat,bool lowerOnly){
             if(allowSat)for(int i=0;i<sat.Length;i++)
-                if(sat[i]==null && (!lowerOnly || Primes[i]!=2))RepairWindow(seed^(i*0x1ab23c7),i,lowerOnly);
+                if(sat[i]==null && (Skip47 || !lowerOnly || Primes[i]!=2))RepairWindow(seed^(i*0x1ab23c7),i,lowerOnly);
             StartResearch(slot,seed);
             if(parents.Length==0)return;
             StartExploration(slot,seed^0x29be71d,parents);
@@ -482,14 +539,16 @@ internal static unsafe partial class RankGpu
         public List<int[]> Drain(Candidate[][] population,Progress[] history,int round){
             Defect.DrainStagedJoint();
             List<int[]> proofs=[];
-            Walk.Graph.Survey(round,true,Walk.Pending);
-            Walk.Graph.WideTick(round,true,Walk.Pending);
-            Walk.Graph.BeamTick(round,true,Walk.Pending);
-            while(Walk.Pending.Count>0){
-                var factors=Walk.Step(0,1,out int field);
-                if(Lift(factors,field,48) is {} exact)proofs.Add(exact);
+            if(!Skip47){
+                Walk.Graph.Survey(round,true,Walk.Pending);
+                Walk.Graph.WideTick(round,true,Walk.Pending);
+                Walk.Graph.BeamTick(round,true,Walk.Pending);
+                while(Walk.Pending.Count>0){
+                    var factors=Walk.Step(0,1,out int field);
+                    if(Lift(factors,field,48) is {} exact)proofs.Add(exact);
+                }
             }
-            for(int slot=0;slot<2;slot++){
+            for(int slot=Skip47?1:0;slot<2;slot++){
                 List<Candidate> last=[];
                 while(Collect(slot,round,last,true) is {} proof)proofs.Add(proof);
                 foreach(var c in last){

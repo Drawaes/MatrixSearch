@@ -18,6 +18,7 @@ Some pages contain more than one kind of evidence. The tables distinguish the re
 | [At least seven higher-rank factors on each leg](tight-input-and-strassen-square-exclusions.md) | Theorem 1(2), length at most 47 over any field. |
 | [Independent thin panels cost at least 49 products](thin-panels.md) | Full independent calls on normal or transposed two-vectors over the rationals. |
 | [Rank-sum error floor and decoupled loop layers](partial-61-monomial-identities-and-signed-orbit-obstructions.md) | Theorems 2–3. The factored layout caps the ranks of all three factors. |
+| [Local $\langle 2, 2, 2 \rangle$ conciseness, paired-column Winograd rank, $2 \times 2$ cross-flattening rank sums, single-pass cuts, and Jacobian escape](local-2x2x2-conciseness-paired-rank-and-partition-floors.md) | Theorems 1–3, Corollary 2.1, and Proposition 2 over any field $\mathbb{F}$: mutually independent $s_{b,a}(P) = 4$, $\rho_{b,a}(P) \ge 7$, and $\sigma_{b,a}(P) \ge 8$, $\|\Pi_b(T_4 - P)\|_ 0 \ge \max(\mathbf{1}_ {\Pi_b(P) \ne T_2},\, 2(4 - \min_a s_{b,a}),\, 7 - \min_a \rho_{b,a},\, 8 - \min_a \sigma_{b,a})$, per-frame 27-partition error floors, monotone replacement covers, single-pass editable-leg cuts, and full-Jacobian coupled two-leg escape. |
 
 ## Reproducible computational certificates
 
@@ -30,6 +31,7 @@ Some pages contain more than one kind of evidence. The tables distinguish the re
 | [Rank-48 tangents and plane incidence](rank-48-moduli-and-coplanarity-kernel.md) | .NET checks for the ten-dimensional tangent quotient, 55 quadratic pairs, 28 curves and 1,440 plane-pair tests. |
 | [Four 61-monomial partial identities and signed symmetries](partial-61-monomial-identities-and-signed-orbit-obstructions.md) | `Profiles.cs` and `Loops.cs` check the integer decompositions, cyclic idempotents, subgroup layouts and reference loop identities. |
 | [$216$ $\langle 2, 2, 2 \rangle$ subproblem deficits and frozen-core Jacobian obstruction](subtensor-2x2x2-deficits-and-frozen-core-obstruction.md) | `Subproblems216.cs` verifies all $216$ restrictions on `rank48.json` and proves the $42$-product ($21$ two-leg-vanishing + $21$ three-leg-vanishing) zero-Jacobian obstruction on `fixtures/partial.json`. |
+| [Local $\langle 2, 2, 2 \rangle$ conciseness, paired-column Winograd rank, $2 \times 2$ rank-sum floors, and separation witnesses](local-2x2x2-conciseness-paired-rank-and-partition-floors.md) | `Subproblems216.cs` verifies $s_{b,a} = 4$, $\min_{b,a} \rho_{b,a} = 7$, and $\min_{b,a} \sigma_{b,a} = 8$ across all $216$ blocks of `rank48.json` over $\mathbb{Q}, \mathbb{F}_ 7, \mathbb{F}_ {11}, \mathbb{F}_ {13}$, universal separation witnesses for all three conditions, and tight double $I_4$ floor witnesses. |
 | [Binary paths and lift obstructions](binary-quotient-connectivity-and-2adic-obstructions.md) | `ChecksCircuit` replays 20 ordered paths between five representatives and tests the two endpoints of the stored bridge modulo four. |
 
 ## Additional audit results and replay requirements

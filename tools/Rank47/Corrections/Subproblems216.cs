@@ -207,6 +207,153 @@ static int Inv(int v, int p)
     }
 }
 
+static int RankSmallMod(int[] src, int rows, int cols, int p)
+{
+    if (cols == 0) return 0;
+    int[] m = (int[])src.Clone();
+    int rk = 0;
+    for (int c = 0; c < cols && rk < rows; c++)
+    {
+        int piv = rk;
+        while (piv < rows && m[piv * cols + c] == 0) piv++;
+        if (piv == rows) continue;
+        if (piv != rk)
+            for (int j = c; j < cols; j++) (m[rk * cols + j], m[piv * cols + j]) = (m[piv * cols + j], m[rk * cols + j]);
+        int inv = Inv(m[rk * cols + c], p);
+        for (int j = c; j < cols; j++) m[rk * cols + j] = m[rk * cols + j] * inv % p;
+        for (int i = rk + 1; i < rows; i++)
+        {
+            int f = m[i * cols + c];
+            if (f == 0) continue;
+            for (int j = c; j < cols; j++) m[i * cols + j] = Mod(m[i * cols + j] - f * m[rk * cols + j], p);
+        }
+        rk++;
+    }
+    return rk;
+}
+
+int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
+
+(int SpanDefCount, int PairedDefCount, int RankSumDefCount, int PairedOnlyCount, int SpanOnlyCount, int ExactBlocks, int MinSpan, int MinPaired, int MinRankSum, int PartitionFloor, int StructuralFloor)
+    AuditLocalConcisenessAndPairedRank(ReadOnlySpan<int> flat, int p)
+{
+    int n = flat.Length / 48;
+    int spanDef = 0, pairedDef = 0, rankSumDef = 0, pairedOnly = 0, spanOnly = 0, exact = 0;
+    int minSpan = 4, minPaired = n + 1, minRankSum = 2 * n + 1;
+    int[] blockMinSpan = new int[216];
+    int[] blockMinPaired = new int[216];
+    int[] blockMinRankSum = new int[216];
+    int[] blockInexactFlag = new int[216];
+    int[] blockErrs = new int[216];
+    int[] actProds = new int[n];
+    int[] legMat = new int[4 * Math.Max(1, n)];
+    int[] pairMat = new int[16 * Math.Max(1, n)];
+
+    for (int b = 0; b < 216; b++)
+    {
+        var bc = blockCoords[b];
+        int ac = 0;
+        for (int t = 0; t < n; t++)
+        {
+            bool ok = true;
+            for (int leg = 0; leg < 3; leg++)
+            {
+                int off = 48 * t + 16 * leg;
+                var ca = bc[leg];
+                if (Mod(flat[off + ca[0]], p) == 0 && Mod(flat[off + ca[1]], p) == 0 &&
+                    Mod(flat[off + ca[2]], p) == 0 && Mod(flat[off + ca[3]], p) == 0)
+                { ok = false; break; }
+            }
+            if (ok) actProds[ac++] = t;
+        }
+
+        int bMinS = 4, bMinP = ac, bMinSig = 2 * ac;
+        for (int leg = 0; leg < 3; leg++)
+        {
+            var ca = bc[leg];
+            int sig = 0;
+            for (int idx = 0; idx < ac; idx++)
+            {
+                int off = 48 * actProds[idx] + 16 * leg;
+                for (int r = 0; r < 4; r++) legMat[r * ac + idx] = Mod(flat[off + ca[r]], p);
+                int det2 = (legMat[idx] * legMat[3 * ac + idx] - legMat[ac + idx] * legMat[2 * ac + idx]) % p;
+                sig += det2 == 0 ? 1 : 2;
+            }
+            if (sig < bMinSig) bMinSig = sig;
+            int sr = RankSmallMod(legMat, 4, ac, p);
+            if (sr < bMinS) bMinS = sr;
+
+            int bAx = (leg + 1) % 3, cAx = (leg + 2) % 3;
+            var cb = bc[bAx];
+            var cc = bc[cAx];
+            for (int idx = 0; idx < ac; idx++)
+            {
+                int offB = 48 * actProds[idx] + 16 * bAx;
+                int offC = 48 * actProds[idx] + 16 * cAx;
+                for (int j = 0; j < 4; j++)
+                    for (int k = 0; k < 4; k++)
+                        pairMat[(4 * j + k) * ac + idx] = Mod(flat[offB + cb[j]], p) * Mod(flat[offC + cc[k]], p) % p;
+            }
+            int pr = RankSmallMod(pairMat, 16, ac, p);
+            if (pr < bMinP) bMinP = pr;
+        }
+        blockMinSpan[b] = bMinS;
+        blockMinPaired[b] = Math.Min(7, bMinP);
+        blockMinRankSum[b] = Math.Min(8, bMinSig);
+        if (bMinS < 4) spanDef++;
+        if (bMinP < 7) pairedDef++;
+        if (bMinSig < 8) rankSumDef++;
+        if (bMinS == 4 && bMinP < 7) pairedOnly++;
+        if (bMinS < 4 && bMinP >= 7) spanOnly++;
+        if (bMinS < minSpan) minSpan = bMinS;
+        if (bMinP < minPaired) minPaired = bMinP;
+        if (bMinSig < minRankSum) minRankSum = bMinSig;
+
+        int bErr = 0;
+        foreach (int u0 in bc[0])
+            foreach (int u1 in bc[1])
+                foreach (int u2 in bc[2])
+                {
+                    int want = (u0 & 3) == (u1 >> 2) && (u1 & 3) == (u2 >> 2) && (u2 & 3) == (u0 >> 2) ? 1 : 0;
+                    int got = 0;
+                    for (int idx = 0; idx < ac; idx++)
+                    {
+                        int t = actProds[idx];
+                        got = (got + Mod(flat[48 * t + u0], p) * Mod(flat[48 * t + 16 + u1], p) % p * Mod(flat[48 * t + 32 + u2], p)) % p;
+                    }
+                    if (Mod(want - got, p) != 0) bErr++;
+                }
+        blockErrs[b] = bErr;
+        if (bErr == 0) exact++;
+        else blockInexactFlag[b] = 1;
+        int structLb = Math.Max(2 * (4 - bMinS), Math.Max(7 - Math.Min(7, bMinP), 8 - Math.Min(8, bMinSig)));
+        int singleLb = Math.Max(blockInexactFlag[b], structLb);
+        Check(bErr >= singleLb, $"Strengthened single-block floor violated on block {b}");
+    }
+
+    int bestPartFloor = 0, bestStructFloor = 0;
+    for (int pi = 0; pi < 3; pi++)
+        for (int pj = 0; pj < 3; pj++)
+            for (int pk = 0; pk < 3; pk++)
+            {
+                int sumLb = 0, sumStruct = 0, sumActual = 0;
+                foreach (int ii in disjointPairSplits[pi])
+                    foreach (int jj in disjointPairSplits[pj])
+                        foreach (int kk in disjointPairSplits[pk])
+                        {
+                            int b = 36 * ii + 6 * jj + kk;
+                            int st = Math.Max(2 * (4 - blockMinSpan[b]), Math.Max(7 - blockMinPaired[b], 8 - blockMinRankSum[b]));
+                            sumStruct += st;
+                            sumLb += Math.Max(blockInexactFlag[b], st);
+                            sumActual += blockErrs[b];
+                        }
+                Check(sumActual >= sumLb && sumLb >= sumStruct, "Strengthened 27-partition floor violated");
+                if (sumLb > bestPartFloor) bestPartFloor = sumLb;
+                if (sumStruct > bestStructFloor) bestStructFloor = sumStruct;
+            }
+    return (spanDef, pairedDef, rankSumDef, pairedOnly, spanOnly, exact, minSpan, minPaired, minRankSum, bestPartFloor, bestStructFloor);
+}
+
 // 1. Verify known exact rational rank-48 control passes all 216 <2, 2, 2> restrictions over Q, F_7, F_11, F_13.
 {
     using var doc48 = JsonDocument.Parse(File.ReadAllBytes("fixtures/rank48.json"));
@@ -243,9 +390,154 @@ static int Inv(int v, int p)
                 }
         Check(Tensor.Defect(mod48, new PrimeField(p)).All(v => v == 0), $"rank48 F_{p} residual");
         var pAudit = AuditMod(mod48, p);
-        Check(pAudit.DeficientCount == 0 && pAudit.MinActive >= 7, $"rank48 F_{p} 216-block control");
+        var pStrong = AuditLocalConcisenessAndPairedRank(mod48, p);
+        Check(pAudit.DeficientCount == 0 && pAudit.MinActive >= 7 &&
+            pStrong.SpanDefCount == 0 && pStrong.PairedDefCount == 0 && pStrong.RankSumDefCount == 0 &&
+            pStrong.ExactBlocks == 216 && pStrong.MinSpan == 4 && pStrong.MinPaired == 7 && pStrong.MinRankSum >= 8,
+            $"rank48 F_{p} 216-block conciseness, paired-rank & rank-sum control");
     }
-    Console.WriteLine($"Rank-48 control verified across all 4,096 rational entries and 216 <2,2,2> subproblems (minActive={qAudit.MinActive}, deficient=0/216 over Q, F7, F11, F13).");
+    Console.WriteLine($"Rank-48 control verified across all 4,096 rational entries and 216 <2,2,2> subproblems (minActive={qAudit.MinActive}, minSpan=4, minPaired=7, minLocalRankSum>=8, exact=216/216 over Q, F7, F11, F13).");
+}
+
+// 1b. Verify strict hierarchy witness (Theorem 2(1): |A_b| = 8 >= 7 and s_{b,0}=s_{b,1}=s_{b,2}=4, yet rho_{b,0} = 5 < 7)
+//     and sharpness of Theorem 1(2) double-I_4 floor ||Pi_b(T_4 - P)||_0 = 2*(4 - d).
+{
+    var b0 = blockCoords[0]; // {0,1}x{0,1}x{0,1}
+    int[] sepWitness = new int[8 * 48];
+    for (int r = 0; r < 4; r++)
+    {
+        sepWitness[48 * r + b0[0][r]] = 1;
+        sepWitness[48 * r + 16 + b0[1][r]] = 1;
+        sepWitness[48 * r + 32 + b0[2][r]] = 1;
+    }
+    for (int m = 0; m < 4; m++)
+    {
+        int t = 4 + m;
+        sepWitness[48 * t + b0[0][m]] = 1;
+        sepWitness[48 * t + 16 + b0[1][0]] = 1;
+        sepWitness[48 * t + 32 + b0[2][1]] = 1;
+    }
+    int[] leg0 = new int[4 * 8], leg1 = new int[4 * 8], leg2 = new int[4 * 8], pair0 = new int[16 * 8];
+    for (int t = 0; t < 8; t++)
+    {
+        for (int r = 0; r < 4; r++)
+        {
+            leg0[r * 8 + t] = sepWitness[48 * t + b0[0][r]];
+            leg1[r * 8 + t] = sepWitness[48 * t + 16 + b0[1][r]];
+            leg2[r * 8 + t] = sepWitness[48 * t + 32 + b0[2][r]];
+        }
+        for (int j = 0; j < 4; j++)
+            for (int k = 0; k < 4; k++)
+                pair0[(4 * j + k) * 8 + t] = sepWitness[48 * t + 16 + b0[1][j]] * sepWitness[48 * t + 32 + b0[2][k]];
+    }
+    Check(RankSmallMod(leg0, 4, 8, 7) == 4 && RankSmallMod(leg1, 4, 8, 7) == 4 && RankSmallMod(leg2, 4, 8, 7) == 4 &&
+        RankSmallMod(pair0, 16, 8, 7) == 5, "Theorem 2(1) paired-fails-while-span-passes separation witness");
+
+    // Converse separation witness over every field (Astra's 7-of-9 Z/3Z Latin triples e_i x e_j x e_{(i+j) mod 3}):
+    // |A_{b_0}| = 7 >= 7 and rho_{b_0, 0} = rho_{b_0, 1} = rho_{b_0, 2} = 7 >= 7, yet s_{b_0, 0} = s_{b_0, 1} = s_{b_0, 2} = 3 < 4.
+    int[] convWitness = new int[7 * 48];
+    int cw = 0;
+    for (int i = 0; i < 3 && cw < 7; i++)
+        for (int j = 0; j < 3 && cw < 7; j++)
+        {
+            int k = (i + j) % 3;
+            convWitness[48 * cw + b0[0][i]] = 1;
+            convWitness[48 * cw + 16 + b0[1][j]] = 1;
+            convWitness[48 * cw + 32 + b0[2][k]] = 1;
+            cw++;
+        }
+    foreach (int p in new[] { 2, 3, 5, 7, 11, 13 })
+    {
+        for (int leg = 0; leg < 3; leg++)
+        {
+            int[] lMat = new int[4 * 7];
+            int[] pMat = new int[16 * 7];
+            int bAx = (leg + 1) % 3, cAx = (leg + 2) % 3;
+            for (int t = 0; t < 7; t++)
+            {
+                for (int r = 0; r < 4; r++)
+                    lMat[r * 7 + t] = convWitness[48 * t + 16 * leg + b0[leg][r]];
+                for (int j = 0; j < 4; j++)
+                    for (int k = 0; k < 4; k++)
+                        pMat[(4 * j + k) * 7 + t] = convWitness[48 * t + 16 * bAx + b0[bAx][j]] * convWitness[48 * t + 16 * cAx + b0[cAx][k]];
+            }
+            Check(RankSmallMod(lMat, 4, 7, p) == 3 && RankSmallMod(pMat, 16, 7, p) == 7,
+                $"Theorem 2(1) span-fails-while-paired-passes separation witness failed mod {p}");
+        }
+    }
+
+    for (int d = 0; d <= 4; d++)
+    {
+        int[] sharp = new int[Math.Max(1, 2 * d) * 48];
+        int pos = 0;
+        for (int ij = 0; ij < d; ij++)
+        {
+            int i = ij / 2, j = ij % 2;
+            for (int k = 0; k < 2; k++)
+            {
+                sharp[48 * pos + 4 * i + j] = 1;
+                sharp[48 * pos + 16 + 4 * j + k] = 1;
+                sharp[48 * pos + 32 + 4 * k + i] = 1;
+                pos++;
+            }
+        }
+        int errB0 = 0;
+        foreach (int u0 in b0[0])
+            foreach (int u1 in b0[1])
+                foreach (int u2 in b0[2])
+                {
+                    int want = (u0 & 3) == (u1 >> 2) && (u1 & 3) == (u2 >> 2) && (u2 & 3) == (u0 >> 2) ? 1 : 0;
+                    int got = 0;
+                    for (int t = 0; t < pos; t++)
+                        got = (got + sharp[48 * t + u0] * sharp[48 * t + 16 + u1] * sharp[48 * t + 32 + u2]) % 7;
+                    if (Mod(want - got, 7) != 0) errB0++;
+                }
+        Check(errB0 == 2 * (4 - d), $"Theorem 1(2) double-I_4 sharpness failed at d={d}");
+    }
+
+    // Theorem 3(1) universal 7-term separation witness over every field F (including char F = 2):
+    // |A_{b_0}| = 7 >= 7, s = (4,4,4), rho = (7,7,7), yet sigma_{b_0, 0} = 7 < 8 (sigma = (7,9,9)).
+    int[] rankSumWitness = new int[7 * 48];
+    for (int r = 0; r < 4; r++)
+    {
+        rankSumWitness[48 * r + b0[0][r]] = 1;
+        rankSumWitness[48 * r + 16 + b0[1][r]] = 1;
+        rankSumWitness[48 * r + 32 + b0[2][r]] = 1;
+    }
+    rankSumWitness[48 * 4 + b0[0][0]] = 1;
+    rankSumWitness[48 * 4 + 16 + b0[1][0]] = 1; rankSumWitness[48 * 4 + 16 + b0[1][3]] = 1;
+    rankSumWitness[48 * 4 + 32 + b0[2][1]] = 1;
+    rankSumWitness[48 * 5 + b0[0][1]] = 1;
+    rankSumWitness[48 * 5 + 16 + b0[1][2]] = 1;
+    rankSumWitness[48 * 5 + 32 + b0[2][0]] = 1; rankSumWitness[48 * 5 + 32 + b0[2][3]] = 1;
+    rankSumWitness[48 * 6 + b0[0][2]] = 1;
+    rankSumWitness[48 * 6 + 16 + b0[1][1]] = 1; rankSumWitness[48 * 6 + 16 + b0[1][2]] = 1;
+    rankSumWitness[48 * 6 + 32 + b0[2][1]] = 1; rankSumWitness[48 * 6 + 32 + b0[2][2]] = 1;
+
+    foreach (int p in new[] { 2, 3, 5, 7, 11, 13 })
+    {
+        int[] sigs = new int[3];
+        for (int leg = 0; leg < 3; leg++)
+        {
+            int[] lMat = new int[4 * 7];
+            int[] pMat = new int[16 * 7];
+            int bAx = (leg + 1) % 3, cAx = (leg + 2) % 3;
+            for (int t = 0; t < 7; t++)
+            {
+                for (int r = 0; r < 4; r++)
+                    lMat[r * 7 + t] = rankSumWitness[48 * t + 16 * leg + b0[leg][r]];
+                int det2 = (lMat[t] * lMat[21 + t] - lMat[7 + t] * lMat[14 + t]) % p;
+                sigs[leg] += det2 == 0 ? 1 : 2;
+                for (int j = 0; j < 4; j++)
+                    for (int k = 0; k < 4; k++)
+                        pMat[(4 * j + k) * 7 + t] = rankSumWitness[48 * t + 16 * bAx + b0[bAx][j]] * rankSumWitness[48 * t + 16 * cAx + b0[cAx][k]];
+            }
+            Check(RankSmallMod(lMat, 4, 7, p) == 4 && RankSmallMod(pMat, 16, 7, p) == 7,
+                $"Theorem 3(1) witness failed span=4 or paired=7 mod {p}");
+        }
+        Check(sigs[0] == 7 && sigs[1] == 9 && sigs[2] == 9, $"Theorem 3(1) witness local rank sums mismatch mod {p}");
+    }
+    Console.WriteLine("Verified Theorem 1(2) double-I_4 sharpness (d=0..4), Theorem 2(1) bidirectional complementary separation, and Theorem 3(1) universal local 2x2 rank-sum separation (s=(4,4,4), rho=(7,7,7), sigma=(7,9,9)).");
 }
 
 // 2. Verify all four 47-product 61-monomial partial identities fail Winograd's <2, 2, 2> bound
@@ -262,8 +554,9 @@ static int Inv(int v, int p)
         Check(raw.Length == 47, $"partial {name} term count");
         int[] flat = raw.SelectMany(t => t.SelectMany(l => l)).ToArray();
         var audit = AuditMod(flat, p);
+        var strong = AuditLocalConcisenessAndPairedRank(flat, p);
         var jac = RestrictedBlockJacobian(flat, p, audit.WorstBlock);
-        Console.WriteLine($"Partial [{idx}] '{name}' (F_{p}): deficient={audit.DeficientCount}/216, worst={blockLabels[audit.WorstBlock]}, " +
+        Console.WriteLine($"Partial [{idx}] '{name}' (F_{p}): actDef={audit.DeficientCount}/216, spanDef={strong.SpanDefCount}/216, pairedDef={strong.PairedDefCount}/216, exact={strong.ExactBlocks}/216, partFloor={strong.PartitionFloor}, worst={blockLabels[audit.WorstBlock]}, " +
             $"active={audit.Active3}/7 (2-leg={audit.Active2}, 1-leg={audit.Active1}, 0-leg={audit.Active0}), " +
             $"outsideJCols={jac.OutsideNonzeroCols}, rk(J|_b)={jac.JacRank} < rk([J|_b|R|_b])={jac.AugRank}.");
         Check(audit.DeficientCount >= 1 && audit.MinActive < 7, $"partial {name} must have <7 active products on a 2x2x2 block");
@@ -280,29 +573,218 @@ static int Inv(int v, int p)
     Check(idx == 4, "Expected 4 partial identities");
 }
 
-// 3. Optional live checkpoint audit (--checkpoint <path>).
+// 3. Optional live checkpoint audit (--checkpoint <path>):
+//    audits ALL retained champion slots (FeasibleBest, RepairBest, BlockBest, ExactBlockBest, CrossBest, and ParetoFrontier)
+//    across BOTH working and restored BasisInv frames, reporting lowest-error FeasibleBest leaders and archive-wide extrema.
 if (args is ["--checkpoint", var cpPath])
 {
+    int[] UnapplyFrameLocal(ReadOnlySpan<int> y, int[]? basisInv, int p)
+    {
+        if (basisInv is not { Length: 48 }) return y.ToArray();
+        bool id = true;
+        for (int a = 0; a < 3 && id; a++)
+            for (int i = 0; i < 4 && id; i++)
+                for (int j = 0; j < 4 && id; j++)
+                    if (basisInv[16 * a + 4 * i + j] != (i == j ? 1 : 0)) id = false;
+        if (id) return y.ToArray();
+
+        int[] hFwd = new int[48];
+        for (int a = 0; a < 3; a++)
+        {
+            int[] aug = new int[32];
+            for (int i = 0; i < 4; i++)
+            {
+                for (int j = 0; j < 4; j++) aug[8 * i + j] = Mod(basisInv[16 * a + 4 * i + j], p);
+                aug[8 * i + 4 + i] = 1;
+            }
+            for (int col = 0; col < 4; col++)
+            {
+                int piv = col;
+                while (piv < 4 && aug[8 * piv + col] == 0) piv++;
+                if (piv == 4) return y.ToArray();
+                if (piv != col)
+                    for (int j = col; j < 8; j++) (aug[8 * col + j], aug[8 * piv + j]) = (aug[8 * piv + j], aug[8 * col + j]);
+                int inv = Inv(aug[8 * col + col], p);
+                for (int j = col; j < 8; j++) aug[8 * col + j] = aug[8 * col + j] * inv % p;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i == col || aug[8 * i + col] == 0) continue;
+                    int f = aug[8 * i + col];
+                    for (int j = col; j < 8; j++) aug[8 * i + j] = Mod(aug[8 * i + j] - f * aug[8 * col + j], p);
+                }
+            }
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++)
+                    hFwd[16 * a + 4 * i + j] = aug[8 * i + 4 + j];
+        }
+
+        int[] orig = new int[y.Length];
+        int[] tmp = new int[16];
+        for (int t = 0; t < y.Length; t += 48)
+            for (int a = 0; a < 3; a++)
+            {
+                int lBase = 16 * a, rBase = 16 * ((a + 1) % 3), mBase = t + 16 * a;
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 4; j++)
+                    {
+                        int s = 0;
+                        for (int k = 0; k < 4; k++) s += basisInv[lBase + 4 * i + k] * y[mBase + 4 * k + j];
+                        tmp[4 * i + j] = Mod(s, p);
+                    }
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 4; j++)
+                    {
+                        int s = 0;
+                        for (int k = 0; k < 4; k++) s += tmp[4 * i + k] * hFwd[rBase + 4 * k + j];
+                        orig[mBase + 4 * i + j] = Mod(s, p);
+                    }
+            }
+        return orig;
+    }
+
+    (int Errors, int TargetHoles, int OffTargetErrors, int[] CfRanks) EvalTensorAndCrossLocal(ReadOnlySpan<int> flat, int p)
+    {
+        int n = flat.Length / 48;
+        int errors = 0, holes = 0, offTarget = 0;
+        int[][] cf = [new int[64 * 64], new int[64 * 64], new int[64 * 64]];
+        for (int u = 0; u < 4096; u++)
+        {
+            int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
+            bool isTarget = (u0 & 3) == (u1 >> 2) && (u1 & 3) == (u2 >> 2) && (u2 & 3) == (u0 >> 2);
+            int got = 0;
+            for (int t = 0; t < n; t++)
+            {
+                int v0 = Mod(flat[48 * t + u0], p);
+                if (v0 == 0) continue;
+                int v1 = Mod(flat[48 * t + 16 + u1], p);
+                if (v1 == 0) continue;
+                int v2 = Mod(flat[48 * t + 32 + u2], p);
+                if (v2 == 0) continue;
+                got = (got + v0 * v1 % p * v2) % p;
+            }
+            int want = isTarget ? 1 : 0;
+            if (got != want)
+            {
+                errors++;
+                if (isTarget) holes++;
+                else offTarget++;
+            }
+            if (got != 0)
+            {
+                int r0 = ((u0 >> 2) << 4) | u1, c0 = ((u2 & 3) << 4) | ((u0 & 3) << 2) | (u2 >> 2);
+                int r1 = ((u1 >> 2) << 4) | u2, c1 = ((u0 & 3) << 4) | ((u1 & 3) << 2) | (u0 >> 2);
+                int r2 = ((u2 >> 2) << 4) | u0, c2 = ((u1 & 3) << 4) | ((u2 & 3) << 2) | (u1 >> 2);
+                cf[0][64 * r0 + c0] = got;
+                cf[1][64 * r1 + c1] = got;
+                cf[2][64 * r2 + c2] = got;
+            }
+        }
+        int[] cfRks = [RankSmallMod(cf[0], 64, 64, p), RankSmallMod(cf[1], 64, 64, p), RankSmallMod(cf[2], 64, 64, p)];
+        Check(errors >= 64 - cfRks.Min(), "Cross-flattening error floor violated");
+        return (errors, holes, offTarget, cfRks);
+    }
+
     using var doc = JsonDocument.Parse(File.ReadAllBytes(cpPath));
     var lanes = doc.RootElement.GetProperty("Live").GetProperty("PrimeLanes");
-    int totalFeas = 0, passedAll216 = 0;
+    int totalFeas = 0, feasPassedAll216Act = 0, distinctRecords = 0, distinctDualAct0 = 0, distinctDualSpan0 = 0, distinctDualPaired0 = 0, distinctDualRankSum0 = 0;
+    int lowerDistinct = 0, lowerDualAct0 = 0, lowerDualSpan0 = 0, lowerDualPaired0 = 0, lowerDualRankSum0 = 0;
+    var seenHashes = new HashSet<string>(StringComparer.Ordinal);
+    var records = new List<(int Rank, int P, string Origin, string Slot, int Errors, int TargetHoles, int OffTarget,
+        int DualActDef, int DualSpanDef, int DualPairedDef, int DualRankSumDef, int WorkExact, int WorkFloor, int StructFloor, int[] CfRanks)>();
+
     foreach (var l in lanes.EnumerateArray())
     {
         int p = l.GetProperty("P").GetInt32();
         int rank = l.GetProperty("Rank").GetInt32();
         string origin = l.GetProperty("Origin").GetString()!;
-        int[] feas = l.GetProperty("FeasibleBest").Deserialize<int[]>()!;
-        if (feas.Length != 48 * rank) continue;
-        totalFeas++;
-        var a = AuditMod(feas, p);
-        if (a.DeficientCount == 0) passedAll216++;
-        if (l.GetProperty("FeasibleErrors").GetInt32() <= 12)
+        int[]? basisInv = l.TryGetProperty("BasisInv", out var biElem) ? biElem.Deserialize<int[]>() : null;
+
+        var slotList = new List<(string Name, int[] Factors)>();
+        foreach (string sName in new[] { "FeasibleBest", "RepairBest", "BlockBest", "ExactBlockBest", "CrossBest" })
         {
-            var jac = a.DeficientCount > 0 ? RestrictedBlockJacobian(feas, p, a.WorstBlock) : (0, 0, 0);
-            Console.WriteLine($"  Champion R{rank} F_{p} {origin} (err={l.GetProperty("FeasibleErrors").GetInt32()}): " +
-                $"deficient={a.DeficientCount}/216, minActive={a.MinActive}, worst={blockLabels[a.WorstBlock]} " +
-                $"(2-leg={a.Active2}, 1-leg={a.Active1}, 0-leg={a.Active0}), outsideJ={jac.Item1}, rkJ={jac.Item2}/{jac.Item3}");
+            if (l.TryGetProperty(sName, out var sElem) && sElem.ValueKind == JsonValueKind.Array && sElem.GetArrayLength() == 48 * rank)
+                slotList.Add((sName, sElem.Deserialize<int[]>()!));
+        }
+        if (l.TryGetProperty("ParetoFrontier", out var pfElem) && pfElem.ValueKind == JsonValueKind.Array)
+        {
+            int pi = 0;
+            foreach (var pt in pfElem.EnumerateArray())
+            {
+                if (pt.TryGetProperty("Factors", out var fElem) && fElem.GetArrayLength() == 48 * rank)
+                    slotList.Add(($"Pareto[{pi}]", fElem.Deserialize<int[]>()!));
+                pi++;
+            }
+        }
+
+        foreach (var (slotName, arr) in slotList)
+        {
+            if (slotName == "FeasibleBest")
+            {
+                totalFeas++;
+                var fa = AuditMod(arr, p);
+                if (fa.DeficientCount == 0) feasPassedAll216Act++;
+            }
+            int[] origArr = UnapplyFrameLocal(arr, basisInv, p);
+            byte[] keyBytes = new byte[2 + arr.Length + origArr.Length];
+            keyBytes[0] = (byte)p;
+            keyBytes[1] = (byte)rank;
+            for (int i = 0; i < arr.Length; i++) keyBytes[2 + i] = (byte)Mod(arr[i], p);
+            for (int i = 0; i < origArr.Length; i++) keyBytes[2 + arr.Length + i] = (byte)Mod(origArr[i], p);
+            string hKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(keyBytes));
+            if (!seenHashes.Add(hKey)) continue;
+
+            distinctRecords++;
+            var actWork = AuditMod(arr, p);
+            var actOrig = AuditMod(origArr, p);
+            var strWork = AuditLocalConcisenessAndPairedRank(arr, p);
+            var strOrig = AuditLocalConcisenessAndPairedRank(origArr, p);
+            var tenWork = EvalTensorAndCrossLocal(arr, p);
+            Check(tenWork.Errors >= strWork.PartitionFloor, "Working-frame 27-partition floor exceeded actual errors");
+
+            int dualAct = Math.Max(actWork.DeficientCount, actOrig.DeficientCount);
+            int dualSpan = Math.Max(strWork.SpanDefCount, strOrig.SpanDefCount);
+            int dualPaired = Math.Max(strWork.PairedDefCount, strOrig.PairedDefCount);
+            int dualRankSum = Math.Max(strWork.RankSumDefCount, strOrig.RankSumDefCount);
+            bool isLower = rank <= 46;
+            if (isLower) lowerDistinct++;
+            if (dualAct == 0)
+            {
+                distinctDualAct0++;
+                if (isLower) lowerDualAct0++;
+                if (dualSpan == 0)
+                {
+                    distinctDualSpan0++;
+                    if (isLower) lowerDualSpan0++;
+                    if (dualPaired == 0)
+                    {
+                        distinctDualPaired0++;
+                        if (isLower) lowerDualPaired0++;
+                        if (dualRankSum == 0)
+                        {
+                            distinctDualRankSum0++;
+                            if (isLower) lowerDualRankSum0++;
+                        }
+                    }
+                }
+            }
+            records.Add((rank, p, origin, slotName, tenWork.Errors, tenWork.TargetHoles, tenWork.OffTargetErrors,
+                dualAct, dualSpan, dualPaired, dualRankSum, strWork.ExactBlocks, strWork.PartitionFloor, strWork.StructuralFloor, tenWork.CfRanks));
         }
     }
-    Console.WriteLine($"Checkpoint '{cpPath}': {passedAll216}/{totalFeas} prime FeasibleBest champions pass all 216 <2,2,2> subproblems.");
+
+    Console.WriteLine($"Checkpoint '{cpPath}': {distinctRecords} distinct retained records (R40-46: {lowerDistinct}; " +
+        $"R40-46 dual-frame act=0: {lowerDualAct0}, +span=0: {lowerDualSpan0}, +paired=0: {lowerDualPaired0}, +rankSum=0: {lowerDualRankSum0}; " +
+        $"all-ranks act=0: {distinctDualAct0}, +span=0: {distinctDualSpan0}, +paired=0: {distinctDualPaired0}, +rankSum=0: {distinctDualRankSum0}).");
+    foreach (int rk in records.Select(r => r.Rank).Distinct().OrderByDescending(r => r))
+    {
+        var atRk = records.Where(r => r.Rank == rk).ToArray();
+        var minErrRec = atRk.OrderBy(r => r.Errors).ThenBy(r => r.DualActDef).ThenBy(r => r.DualSpanDef).First();
+        var maxExactRec = atRk.OrderByDescending(r => r.WorkExact).ThenBy(r => r.DualActDef).ThenBy(r => r.Errors).First();
+        var bestBlockRec = atRk.OrderBy(r => r.DualActDef).ThenBy(r => r.DualSpanDef).ThenBy(r => r.DualPairedDef).ThenBy(r => r.DualRankSumDef).ThenBy(r => r.Errors).First();
+        Console.WriteLine($"  R{rk} lowestErr: {minErrRec.Errors} ({minErrRec.TargetHoles} holes + {minErrRec.OffTarget} off, F_{minErrRec.P} {minErrRec.Origin} {minErrRec.Slot}, " +
+            $"cf=({string.Join(',', minErrRec.CfRanks)}), exact={minErrRec.WorkExact}/216, dualActDef={minErrRec.DualActDef}, dualSpanDef={minErrRec.DualSpanDef}, dualPairedDef={minErrRec.DualPairedDef}, dualRankSumDef={minErrRec.DualRankSumDef}, floor={minErrRec.WorkFloor})");
+        Console.WriteLine($"  R{rk} archiveExtrema: maxExact={maxExactRec.WorkExact}/216 (F_{maxExactRec.P} {maxExactRec.Origin} {maxExactRec.Slot}, err={maxExactRec.Errors}); " +
+            $"bestDualBlock=(actDef={bestBlockRec.DualActDef}, spanDef={bestBlockRec.DualSpanDef}, pairedDef={bestBlockRec.DualPairedDef}, rankSumDef={bestBlockRec.DualRankSumDef}, exact={bestBlockRec.WorkExact}/216, " +
+            $"err={bestBlockRec.Errors} [{bestBlockRec.TargetHoles} holes + {bestBlockRec.OffTarget} off], cf=({string.Join(',', bestBlockRec.CfRanks)}), floor={bestBlockRec.WorkFloor}/{bestBlockRec.StructFloor}, F_{bestBlockRec.P} {bestBlockRec.Origin} {bestBlockRec.Slot})");
+    }
 }
