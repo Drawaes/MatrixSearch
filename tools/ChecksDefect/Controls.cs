@@ -236,6 +236,7 @@ internal static unsafe partial class RankGpu
 
         internal static void Controls(string[] args)
         {
+            if (args is ["--worker-results"]) { LiveState.WorkerResultControls(); return; }
             if (args is ["--resume-field", var state]) { ResumeField(state); return; }
             if (args is ["--loops"]) { LoopControls(); return; }
             if (args is ["--independent"]) { IndependentControls(); return; }

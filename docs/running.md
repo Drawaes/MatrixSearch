@@ -64,13 +64,13 @@ The default `rank-gpu` portfolio targets 47 down to 40 products. It uses seed `2
 | Option | Behavior |
 |---|---|
 | `--live` | Runs the [live scheduler](rank-search.md#scheduling-and-recovery) with its own batch sizes. Requires the exploratory portfolio. Use a separate directory for `--core` or dedicated symmetry trials. |
-| `--skip-47` | Restricts a live campaign to lower ranks. Saves the restriction in that checkpoint. To retain an unrestricted branch, copy a stopped campaign before enabling it. |
+| `--skip-47` | Restricts a live campaign to ranks 40–46 and saves the restriction. To retain an unrestricted branch, copy a stopped campaign first. See [scheduling and recovery](rank-search.md#scheduling-and-recovery) for GPU time targets and worker checkpoint handling. |
 | `--core` | Adds the [15-product residual search](rank-search.md#fifteen-product-core-search) and related full-formula experiments to the exploratory portfolio. One route fixes 32 products and tries to replace the remaining 16 with 15. |
 | `--rank 47` or `--rank 45-47` | Selects specific targets instead of the portfolio. Omit `--core`. The solver also accepts 48 as a control. |
 | `--explore off` | Disables the exploratory strategies for a comparison run. Omit `--core` because it requires exploration. |
 | `--source none` | Omits the default source formula. The separate `rank-gpu-blind` benchmark targets 48 from random starts. |
 | `--parents PATH` and `--warm-start PATH` | Import checkpoint candidates for deletion or for the same ranks, respectively, when starting a run. |
-| `--resume` | Restores the saved solver settings, populations and counters. Supply the same output directory and a new duration or round limit. |
+| `--resume` | Restores settings, populations, rank timing estimates and counters. Pending modular worker results enter the lift path before the first round. Supply the same output directory and a new duration or round limit. |
 | `--inject PATH` | Imports additional candidates at matching ranks during resume. You can repeat `--parents`, `--warm-start` or `--inject` to read multiple checkpoints. |
 
 For a supervised run, choose a separate output directory.

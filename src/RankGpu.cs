@@ -210,6 +210,14 @@ internal static unsafe partial class RankGpu
         DyadicGpuSearch.Verify(directory);
     }
 
+    private static void SaveLiveSolution(string directory, int round, int[] proof)
+    {
+        if (proof.Length == 0 || proof.Length % Width != 0 || !Exact(proof))
+            throw new InvalidDataException("Invalid live promotion");
+        SaveSolution(directory, new(proof.Length / Width, round, -1, 0, 0, "live", 0,
+            Array.ConvertAll(proof, x => x / (double)Scale)), proof);
+    }
+
     private static Candidate Inspect(Batch batch, int lane, int rank, int round)
     {
         double[] factors = batch.Factors.AsSpan(lane * rank * Width, rank * Width).ToArray();
@@ -460,6 +468,15 @@ internal static unsafe partial class RankGpu
         bool Finished() => verifiedRank != null && (!settings.Portfolio || verifiedRank <= OrdinaryFloor);
         Checkpoint Snapshot() => new(settings, completed, population, checkpoint.Seconds + timer.Elapsed.TotalSeconds,
             history, settings.Portfolio ? budget : null, archive?.Mark, settings.Portfolio ? verifiedRank : null,live);
+        void PromoteLive(int[] proof)
+        {
+            int rank = proof.Length / Width;
+            if (rank >= (verifiedRank ?? 48)) return;
+            SaveLiveSolution(directory, completed, proof);
+            verifiedRank = rank;
+            source = Promote(proof, completed, population, history, true);
+            Console.WriteLine($"Verified rank {rank} at round {completed}");
+        }
         bool verifiedControl = false;
         if (resume && settings.Ranks.Contains(48) && File.Exists(Path.Combine(directory, "best.json")))
         {
@@ -528,6 +545,8 @@ internal static unsafe partial class RankGpu
         try
         {
             var audits = new ReleaseWorker();
+            // Resume queued endpoints even if the restored rank or a stop file prevents another live round.
+            while (live?.TakeWorkerProof() is { } pendingProof) PromoteLive(pendingProof);
             Status("running");
             double nextReport = 0, nextCoreStatus=0;
             while (!Finished() && completed - checkpoint.Rounds < rounds && timer.Elapsed.TotalMinutes < minutes &&
@@ -549,17 +568,7 @@ internal static unsafe partial class RankGpu
                     }
                     archive?.Commit();
                     budget.Record(slot, skip47 || verifiedRank == 47 ? [0,100,0,0,0,0] : [60,40,0,0,0,0], result.DeviceMs);
-                    if (result.Proof is {} proof)
-                    {
-                        int solvedRank = proof.Length / Width;
-                        if (solvedRank >= (verifiedRank ?? 48) || !Exact(proof))
-                            throw new InvalidDataException("Invalid live promotion");
-                        SaveSolution(directory, new(solvedRank,completed,-1,0,0,"live",0,
-                            Array.ConvertAll(proof,x=>x/(double)Scale)), proof);
-                        verifiedRank = solvedRank;
-                        source = Promote(proof, completed, population, history, true);
-                        Console.WriteLine($"Verified rank {solvedRank} at round {completed}");
-                    }
+                    if (result.Proof is {} proof) PromoteLive(proof);
                     live.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
                     completed++;
                     live.Elapsed[slot] += timer.Elapsed.TotalMilliseconds - start;
@@ -813,14 +822,7 @@ internal static unsafe partial class RankGpu
                 }
             }
             if(live!=null){
-                foreach(var exact in live.Drain(population,history,completed)){
-                    int rank=exact.Length/Width;
-                    if(rank>=(verifiedRank??48))continue;
-                    SaveSolution(directory,new(rank,completed,-1,0,0,"live",0,
-                        Array.ConvertAll(exact,x=>x/(double)Scale)),exact);
-                    verifiedRank=rank;
-                    source=Promote(exact,completed,population,history,true);
-                }
+                foreach(var exact in live.Drain(population,history,completed)) PromoteLive(exact);
                 live.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
             }
             audits.Tick(history, settings.Ranks, verifiedRank ?? (skip47 ? 47 : 48), true);

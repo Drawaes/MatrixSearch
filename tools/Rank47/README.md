@@ -2,6 +2,8 @@
 
 The [core proofs and verifiers](../../proofs/) run from a fresh checkout. References to ZIP archives and campaign directories below document historical runs and require local copies.
 
+In a live `--skip-47` campaign, `live.scheduler.lowerGpu` reports estimated GPU milliseconds for ranks 40–46, including mixed symmetry and repair batches. Field selection uses these estimates to balance the [rank targets](../../docs/rank-search.md#scheduling-and-recovery). Compare the same checkpoint intervals when measuring rates. The CPU-only `dotnet run --project tools/ChecksDefect -- --worker-results` control checks delivery of exact modular endpoints across a checkpoint.
+
 **The 4 × 4 matrix multiplication tensor has border rank at most 47 over the rationals.** The [cyclic integer certificate](ExactBorder/border47.json) and a [second integer reconstruction](Geometry/exact.json) both pass coefficient verification. These are upper bounds. We do not claim minimality, novelty or inequivalence of the two certificates. Ordinary rank at most 47 remains open in this repository. The [48-product family](../../proofs/Family48/Family.md) is the ordinary-rank baseline.
 
 ## Verify the result

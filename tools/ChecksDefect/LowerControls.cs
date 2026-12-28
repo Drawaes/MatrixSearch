@@ -7,6 +7,9 @@ internal static unsafe partial class RankGpu
     {
         private static void LowerControls()
         {
+            LowerSchedulingControls();
+            LowerGpuControls();
+            CheckHomogeneousFeedback();
             using var state = new LiveState();
             state.Allocation.Exclude47();
             state.UpgradeScheduler();
@@ -484,6 +487,9 @@ internal static unsafe partial class RankGpu
             stagLane.RecruitParentCursor = 3;
             using var saved = state.Freeze();
             saved.UpgradeScheduler();
+            Require(saved.LowerGpu.PrimeSlots == 400 && saved.LowerGpu.PrimeMs.All(ms => ms > 0) &&
+                saved.LowerGpu.JointMs.All(ms => ms > 0) && ReferenceEquals(saved.LowerGpu, saved.Defect.LowerGpu),
+                "lower GPU charges survive checkpoint and reconnect to joint dispatch");
             var restoredStag = saved.PrimeLanes.First(l => l.Rank == 44 && l.P == 7 && l.Origin == stagLane.Origin);
             Require(restoredStag.StagnantJointStreak == 15 && restoredStag.RecruitParentCursor == 3,
                 "checkpoint UpgradeScheduler reset StagnantJointStreak or RecruitParentCursor");

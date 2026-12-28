@@ -2038,7 +2038,10 @@ internal static unsafe partial class RankGpu
             int SelectedSupportCovered,
             int ActualContribCovered,
             int ExactCoeffCleared,
-            int HomogeneousQuiet = 0);
+            int HomogeneousQuiet = 0,
+            HomogeneousCheck FullCheck = default,
+            bool AdaptiveTried = false,
+            bool AdaptiveKept = false);
 
         internal static int TargetNonlinearProductWidth(int rank, int coverMin, Random rng, bool initClean = false, bool allowPartialCover = false)
         {
@@ -2329,10 +2332,11 @@ internal static unsafe partial class RankGpu
 
             // Precompute witness coupling matrices and required coordinate masks for BOTH orientations ori in {0, 1} per slot:
             // ori == 0: first leg a = (f+1)%3, second leg b = (f+2)%3; ori == 1: first leg a = (f+2)%3, second leg b = (f+1)%3.
-            var homWits = errCells.Length <= 96 && mw.HomogeneousGuards is { Length: > 0 } hg ? hg : [];
+            var homWits = mw.HomogeneousGuards ?? [];
             int mHom = homWits.Length;
+            int guardCapacity = mHom + HomogeneousQuotient.MaxFeedback;
             int[] coupling = new int[2 * k * m * 256];
-            int[] homCoupling = mHom > 0 ? new int[2 * k * mHom * 256] : [];
+            int[] homCoupling = new int[2 * k * guardCapacity * 256];
             var activeCaPerSlotOri = new int[2 * k][];
             var preferredCaPerSlotOri = new int[2 * k][];
             ushort[] reqCaMaskOri = new ushort[2 * k];
@@ -2391,26 +2395,6 @@ internal static unsafe partial class RankGpu
                         }
                     }
 
-                    if (mHom > 0)
-                    {
-                        int hKoBase = ko * mHom * 256;
-                        for (int hq = 0; hq < mHom; hq++)
-                        {
-                            var hw = homWits[hq];
-                            int hBase = hKoBase + hq * 256;
-                            for (int wi = 0; wi < hw.Length; wi++)
-                            {
-                                var (cell, weight) = hw[wi];
-                                int cv = Mod(baseX[offF + ((cell >> shF) & 15)], p);
-                                if (cv == 0) continue;
-                                int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15;
-                                if (lockedCol48[16 * aAx + ca] || lockedCol48[16 * bAx + cb]) continue;
-                                int idx = hBase + (ca << 4) + cb;
-                                homCoupling[idx] = (homCoupling[idx] + weight * cv) % p;
-                            }
-                        }
-                    }
-
                     ushort resCaMask = 0, resCbMask = rCb;
                     for (int ei = 0; ei < errCells.Length; ei++)
                     {
@@ -2445,6 +2429,27 @@ internal static unsafe partial class RankGpu
                 preferredOri[sl] = slotSpillCostOri[2 * sl + 1] < slotSpillCostOri[2 * sl] ? 1 : 0;
             }
 
+            void AddGuard(int hq, (int Cell, int Weight)[] guard, ReadOnlySpan<bool> locks)
+            {
+                for (int ko = 0; ko < 2 * k; ko++)
+                {
+                    var (t, fAx, _, _) = chosen[ko / 2];
+                    int aAx = (fAx + 1 + ko % 2) % 3, bAx = (fAx + 2 - ko % 2) % 3;
+                    int hBase = (ko * guardCapacity + hq) * 256;
+                    foreach (var (cell, weight) in guard)
+                    {
+                        int cf = (cell >> (8 - 4 * fAx)) & 15;
+                        int cv = Mod(baseX[t * Width + 16 * fAx + cf], p);
+                        if (cv == 0) continue;
+                        int ca = (cell >> (8 - 4 * aAx)) & 15, cb = (cell >> (8 - 4 * bAx)) & 15;
+                        if (locks[16 * aAx + ca] || locks[16 * bAx + cb]) continue;
+                        int idx = hBase + (ca << 4) + cb;
+                        homCoupling[idx] = (homCoupling[idx] + weight * cv) % p;
+                    }
+                }
+            }
+            for (int hi = 0; hi < mHom; hi++) AddGuard(hi, homWits[hi], lockedCol48);
+
             Span<int> inv = stackalloc int[p];
             for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
             Span<int> cbAnchorCa = stackalloc int[16];
@@ -2452,10 +2457,10 @@ internal static unsafe partial class RankGpu
 
             int colsB = 16 * k;
             int strideG = colsB + 1;
-            int maxRowsG = m + mHom;
+            int maxRowsG = m + guardCapacity;
             int[] matG = new int[maxRowsG * strideG];
             int[] pivColG = new int[maxRowsG];
-            int[] homRowWork = mHom > 0 ? new int[strideG] : [];
+            int[] homRowWork = new int[strideG];
             bool[] isPivCol = new bool[colsB];
             bool[] isReqCbCol = new bool[colsB];
             int[] exactTargetDb = new int[colsB];
@@ -2478,7 +2483,9 @@ internal static unsafe partial class RankGpu
             bool bestFullCover = false;
             int bestActualContrib = -1;
             int bestExactCleared = -1;
-            int bestQuiet = 0;
+            HomogeneousQuotient? quotient = null;
+            HomogeneousCheck bestCheck = default;
+            bool adaptiveTried = false, adaptiveKept = false;
 
             // Exact zero-cell linear spill scorer for setting deltaA[ca] = daVal on slot (t, aAx, bAx, fAx).
             int ScoreFirstLegLinearSpill(int prod, int aAx, int bAx, int fAx, int ca, int daVal)
@@ -2704,6 +2711,7 @@ internal static unsafe partial class RankGpu
 
                 // Append consistent homogeneous cokernel equations u^T Delta_quad = 0 (mod p) for u in K_0 = ker(J^T) \cap R_0^\perp
                 // using spare non-isReqCbCol pivots so clearing active witnesses W stops exciting new cokernel obstructions.
+                bool adaptivePivot = false;
                 if (mHom > 0)
                 {
                     int reqCbCount = 0;
@@ -2712,7 +2720,9 @@ internal static unsafe partial class RankGpu
                     int homBudget = Math.Max(0, Math.Min(mHom, colsB - reqCbCount - rkG - 2));
                     for (int hi = 0; hi < mHom && homBudget > 0; hi++)
                     {
-                        int hq = (hi + 3 * trial) % mHom;
+                        int added = mHom - homWits.Length;
+                        int hq = hi < added ? homWits.Length + hi : (hi - added + 3 * trial) % homWits.Length;
+                        if (hi < added) adaptiveTried = true;
                         Array.Clear(homRowWork, 0, strideG);
                         for (int sl = 0; sl < k; sl++)
                         {
@@ -2720,7 +2730,7 @@ internal static unsafe partial class RankGpu
                             int ko = 2 * sl + ori;
                             int fAx = chosen[sl].FixedAxis;
                             int bAx = ori == 0 ? (fAx + 2) % 3 : (fAx + 1) % 3;
-                            int hBase = (ko * mHom + hq) * 256;
+                            int hBase = (ko * guardCapacity + hq) * 256;
                             for (int cb = 0; cb < 16; cb++)
                             {
                                 if (lockedCol48[16 * bAx + cb]) continue;
@@ -2754,6 +2764,7 @@ internal static unsafe partial class RankGpu
                             }
                         }
                         if (hPivCol < 0) continue;
+                        if (hi < added) adaptivePivot = true;
                         int hSc = inv[homRowWork[hPivCol]];
                         int dstOff = rkG * strideG;
                         for (int j = 0; j <= colsB; j++)
@@ -2934,14 +2945,16 @@ internal static unsafe partial class RankGpu
                         activeNlMask |= 1UL << t;
                     }
                 }
-                if (activeNlMask == 0 || !FullFeasible(cand, p)) continue;
-
-                Evaluate216FastGate(cand, p, evalBasis, out int dOut, out int sOut);
-                if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks) continue;
                 int[] cRes = FieldResidual(cand, p);
                 int cErr = cRes.Count(v => v != 0);
                 if (cErr > errCap) continue;
-                if (checkFullSub)
+                if (cErr != 0)
+                {
+                    if (activeNlMask == 0 || !FullFeasible(cand, p)) continue;
+                    Evaluate216FastGate(cand, p, evalBasis, out int dOut, out int sOut);
+                    if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks) continue;
+                }
+                if (checkFullSub && cErr != 0)
                 {
                     var cSub = Evaluate216(cand, p, evalBasis, cRes);
                     if (cSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks) continue;
@@ -2954,29 +2967,25 @@ internal static unsafe partial class RankGpu
                     actualContrib == initCover.InvisibleErrors;
 
                 int cleared = CountAnnihilatedWitnesses(mw.Witnesses, cRes, p);
-                int quietNow = mHom > 0 ? CountAnnihilatedWitnesses(homWits, cRes, p) : 0;
+                quotient ??= ParentReduction(mw, baseX, res);
+                var check = quotient.Check(cRes);
                 CountInvisibleAndColdFast(cand, p, cRes, out int invNow, out int coldNow);
 
-                bool fullClear = cleared >= mSolve;
-                bool bestFullClear = bestCleared >= mSolve;
-                int curMetric = bestCleared < 0 ? int.MaxValue : bestErr + 8 * bestInv - 16 * bestCleared - 6 * bestExactCleared - 3 * bestQuiet;
-                int candMetric = cErr + 8 * invNow - 16 * cleared - 6 * exactCleared - 3 * quietNow;
-
-                // Antisymmetric lexicographic comparator with coordinate-level completeness as the strict first key in both directions.
-                bool better = bestCand == null ||
+                // The discrepancy count depends on the pivot order. Prefer actual
+                // linear compatibility, then trade two discrepancies for one error.
+                int Score(int errors, int invisible, int active, int exact, HomogeneousCheck test) =>
+                    2 * (errors + 8 * invisible - 6 * active - 6 * exact - (active >= mSolve ? 8 : 0)) + test.Violations;
+                bool better = cErr == 0 || bestCand == null ||
                     (candComplete != bestFullCover
                         ? candComplete
                         : actualContrib != bestActualContrib && !candComplete
                             ? actualContrib > bestActualContrib
+                            : check.LinearCompatible != bestCheck.LinearCompatible
+                                ? check.LinearCompatible
                             : coldNow != bestCold
                                 ? coldNow < bestCold
-                                : fullClear != bestFullClear
-                                    ? fullClear
-                                    : fullClear
-                                        ? candMetric < curMetric
-                                        : cleared != bestCleared
-                                            ? cleared > bestCleared
-                                            : candMetric < curMetric);
+                                : Score(cErr, invNow, cleared, exactCleared, check) <
+                                    Score(bestErr, bestInv, bestCleared, bestExactCleared, bestCheck));
                 if (better)
                 {
                     bestCand = cand;
@@ -2989,9 +2998,18 @@ internal static unsafe partial class RankGpu
                     bestFullCover = candComplete;
                     bestActualContrib = actualContrib;
                     bestExactCleared = exactCleared;
-                    bestQuiet = quietNow;
-                    if (candComplete && cleared >= mSolve && invNow == 0 && cErr <= initErr + 4)
+                    bestCheck = check;
+                    adaptiveKept = adaptivePivot;
+                    if (cErr == 0 || (check.Quiet && candComplete && cleared >= mSolve && invNow == 0 && cErr <= initErr + 4))
                         break;
+                    // Add a single batch of violated constraints. Later trials use the same
+                    // products and solve these rows first within the spare pivot budget.
+                    if (!check.Quiet && mHom == homWits.Length && trial < 13)
+                    {
+                        List<(int Cell, int Weight)[]> cuts = [];
+                        quotient.Check(cRes, cuts);
+                        foreach (var cut in cuts) AddGuard(mHom++, cut, lockedCol48);
+                    }
                 }
             }
 
@@ -3087,11 +3105,11 @@ internal static unsafe partial class RankGpu
 
             // Re-verify final coordinate-level coverage and witness clearance directly on the returned state bestCand / bestRes!
             CountOriginalInvisibleCoverage(bestCand, p, bestRes, invCells, out int finalActualContrib, out int finalExactCleared);
-            int finalHomQuiet = mHom > 0 ? CountAnnihilatedWitnesses(homWits, bestRes, p) : 0;
+            int finalHomQuiet = CountAnnihilatedWitnesses(homWits, bestRes, p);
             bool finalComplete = initCover.ColdErrors == 0 && invCount == initCover.InvisibleErrors &&
                 finalActualContrib == initCover.InvisibleErrors;
             coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered,
-                finalActualContrib, finalExactCleared, finalHomQuiet);
+                finalActualContrib, finalExactCleared, finalHomQuiet, quotient!.Check(bestRes), adaptiveTried, adaptiveKept);
             if (!allowPartialCover && !finalComplete)
             {
                 escapedX = baseX;

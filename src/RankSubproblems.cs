@@ -1533,7 +1533,11 @@ internal static unsafe partial class RankGpu
             int NormalWeight,
             int InvisibleWitnessCount,
             (int Cell, int Weight)[][] Witnesses,
-            (int Cell, int Weight)[][]? HomogeneousGuards = null);
+            (int Cell, int Weight)[][]? HomogeneousGuards = null)
+        {
+            // Keep the sparse rows reusable without pinning every elimination in the witness cache.
+            internal WeakReference<HomogeneousQuotient>? Reduction { get; init; }
+        }
 
         // Exact distinct-product two-leg fixed-support set-cover profile for linearly invisible residual coordinates
         // (cells u = (i, j, k) with R_u != 0 where every product vanishes on at least two of (i, j, k), forcing e_u^T J(x) = 0).
@@ -2069,8 +2073,13 @@ internal static unsafe partial class RankGpu
             return built.Witnesses.Length > capW ? built with { Witnesses = built.Witnesses[..capW] } : built;
         }
 
-        private static MultiWitnessProfile ComputeMultiWitnessObstructionCore(int[] x, int p, ulong hash, int maxWitnesses, int[]? precomputedResidual)
+        private static MultiWitnessProfile ComputeMultiWitnessObstructionCore(int[] x, int p, ulong hash, int maxWitnesses, int[]? precomputedResidual) =>
+            ComputeMultiWitnessObstructionCore(x, p, hash, maxWitnesses, precomputedResidual, out _);
+
+        private static MultiWitnessProfile ComputeMultiWitnessObstructionCore(int[] x, int p, ulong hash, int maxWitnesses,
+            int[]? precomputedResidual, out HomogeneousQuotient? quotient)
         {
+            quotient = null;
             int n = x.Length / Width;
             Span<byte> inv = stackalloc byte[16];
             for (int v = 1; v < p; v++) inv[v] = (byte)Reciprocal(v, p);
@@ -2349,7 +2358,8 @@ internal static unsafe partial class RankGpu
             for (int i = 0; i < takeHom; i++)
                 outHomogeneous[i] = homList[i].Vec;
 
-            return new(hash, p, rkJ, normalWeight, invCount, outWitnesses, outHomogeneous);
+            quotient = new HomogeneousQuotient(p, rows, work);
+            return new(hash, p, rkJ, normalWeight, invCount, outWitnesses, outHomogeneous) { Reduction = new(quotient) };
         }
     }
 }

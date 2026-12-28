@@ -61,9 +61,28 @@ internal static unsafe partial class RankGpu
         private sealed record Recovery(double[] Refined,Candidate Parent,int[]? Exact);
         private sealed record SatResult(int Slot,int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island,string? PrimeOrigin=null,int Partial=-1,int LoopIndex=-1,int[]? LoopZ=null,int[]? LoopSectors=null,int LoopTensorErrors=4097);
 
+        // Checkpoint the field endpoint before Lift records its deduplication key. Only a caller
+        // that can deliver the returned proof to the solution writer may consume the endpoint.
+        public sealed record WorkerHit(int P,int[] Factors);
+        public Queue<WorkerHit> PendingWorkerHits {get;set;}=new();
+        private void QueueWorkerHit(int[] factors,int p){
+            var hit=CompactHit(factors);
+            if(hit.Length==0 || FieldResidual(hit,p).Any(v=>v!=0))
+                throw new InvalidDataException("Bad prime worker endpoint");
+            PendingWorkerHits.Enqueue(new(p,hit));
+        }
+        private void CollectPrimeWorkers(bool finish){
+            // Accepting a tight-loop improvement can enqueue another CPU polish.
+            CollectTightLoopStep(finish);
+            CollectCleanCpuPolish(finish);
+        }
+        internal int[]? TakeWorkerProof(int ceiling=48){
+            while(PendingWorkerHits.TryDequeue(out var hit))
+                if(Lift(hit.Factors,hit.P,ceiling) is {} proof)return proof;
+            return null;
+        }
         public LiveState Freeze(){
-            CollectCleanCpuPolish(finish:true);
-            CollectTightLoopStep(finish:true);
+            CollectPrimeWorkers(finish:true);
             return JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
         }
         private RankLiveUsage? usage;
@@ -206,8 +225,8 @@ internal static unsafe partial class RankGpu
         }
 
         private int[]? Collect(int slot,int round,List<Candidate> candidates,bool finish){
-            CollectCleanCpuPolish(finish);
-            if(CollectTightLoopStep(finish) is {} tightHit)return tightHit;
+            CollectPrimeWorkers(finish);
+            if(TakeWorkerProof() is {} workerHit)return workerHit;
             if(CollectLoops(finish) is {} loopHit)return loopHit;
             int beforeGpu=candidates.Count;
             var gpu=CollectGpu(slot,round,candidates,finish);
@@ -329,21 +348,28 @@ internal static unsafe partial class RankGpu
         internal static PrimeLane? LowerRepairLane(IReadOnlyList<PrimeLane> lanes,long request,
             HashSet<PrimeLane>? picked,bool sat)
         {
-            for(int i=0;i<lanes.Count;i++)lanes[i].EnsureSessionBaselines();
             int rank=LowerRank(request);
             bool Eligible(PrimeLane l)=>l.Rank is >=40 and <=46 && l.P is 7 or 11 or 13 &&
-                l.FeasibleBest.Length==l.Rank*Width && l.FeasibleErrors is >0 and <=4096 &&
-                (picked==null || !picked.Contains(l));
-            var atRank=lanes.Where(l=>l.Rank==rank && Eligible(l)).ToArray();
+                l.FeasibleBest.Length==l.Rank*Width && l.FeasibleErrors is >0 and <=4096;
+            bool Available(PrimeLane l)=>Eligible(l) && (picked==null || !picked.Contains(l));
+            // Joint visits commit only when a batch launches. A pick advances its rank's
+            // turn provisionally and excludes that lane without removing its history.
+            long rankReq=0;
+            for(int i=0;i<lanes.Count;i++)
+            {
+                var lane=lanes[i];
+                lane.EnsureSessionBaselines();
+                if(lane.Rank!=rank || !Eligible(lane))continue;
+                rankReq+=sat?lane.SessionSatRequests:lane.JointVisits;
+                if(picked?.Contains(lane)==true)rankReq++;
+            }
+            var atRank=lanes.Where(l=>l.Rank==rank && Available(l)).ToArray();
             if(atRank.Length==0)
-                return lanes.Where(Eligible).MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
+                return lanes.Where(Available).MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
                     l.BlockBestDeficient,l.FeasibleErrors,l.P));
 
             // Reserve every 6th cycle at each rank across ALL eligible lanes at that rank by unweighted session visits
             // so neglected lanes outside the tight qualified set still receive Joint and CP-SAT exploration.
-            long rankReq=0;
-            for(int i=0;i<atRank.Length;i++)
-                rankReq+=sat?atRank[i].SessionSatRequests:atRank[i].SessionJointVisits;
             bool exploreDiversity=rankReq%6==5;
             if(exploreDiversity)
                 return atRank.MinBy(l=>(sat?l.SessionSatRequests:l.SessionJointVisits,
@@ -572,6 +598,9 @@ internal static unsafe partial class RankGpu
                 Remember(slot,last);
                 if(last.Count>0)population[slot]=SelectPopulation(population[slot].Concat(last),history[slot]);
             }
+            // A late SAT or orbit result can enqueue fresh polish during the last Collect.
+            CollectPrimeWorkers(finish:true);
+            while(TakeWorkerProof() is {} proof)proofs.Add(proof);
             return proofs;
         }
     }

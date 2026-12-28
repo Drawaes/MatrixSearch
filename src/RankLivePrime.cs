@@ -3537,7 +3537,7 @@ internal static unsafe partial class RankGpu
         public long PrimeStalePrefetchRebuilt { get; set; }
         public long PrimeStaleContinuations { get; set; }
 
-        private readonly ConcurrentQueue<(PrimeLane Lane, int[] SnapshotX, int StartErr, int[] BasisSnap, int Seed)> cleanPolishPending = new();
+        private readonly Queue<(PrimeLane Lane, int[] SnapshotX, int[] BasisSnap, int Seed)> cleanPolishPending = new();
         private readonly ConcurrentQueue<(PrimeLane Lane, int[] ImprovedX, int ImprovedErr)> cleanPolishDone = new();
         private readonly object cleanPolishGate = new();
         private Task? cleanPolishWorker;
@@ -3556,22 +3556,31 @@ internal static unsafe partial class RankGpu
             if (directory.Length == 0 || snapshot.Length != lane.Rank * Width || errors <= 0) return;
             if (Skip47 && lane.Rank >= 47) return;
             ulong h = HashFactors64(snapshot);
-            if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64) return;
-            lane.LastCleanPolishedHash = h;
-            int seed = Interlocked.Add(ref cleanPolishSeedCounter, 157);
-            cleanPolishPending.Enqueue((lane, snapshot.ToArray(), errors, lane.BasisInv.ToArray(), seed));
-            CleanCpuPolishQueued++;
             lock (cleanPolishGate)
             {
-                if (cleanPolishWorker == null || cleanPolishWorker.IsCompleted)
-                    cleanPolishWorker = Task.Run(RunCleanCpuPolishLoop);
+                if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64) return;
+                lane.LastCleanPolishedHash = h;
+                cleanPolishSeedCounter = unchecked(cleanPolishSeedCounter + 157);
+                cleanPolishPending.Enqueue((lane, snapshot.ToArray(), lane.BasisInv.ToArray(), cleanPolishSeedCounter));
+                CleanCpuPolishQueued++;
+                cleanPolishWorker ??= Task.Run(RunCleanCpuPolishLoop);
             }
         }
 
         private void RunCleanCpuPolishLoop()
         {
-            while (cleanPolishPending.TryDequeue(out var item))
+            while (true)
             {
+                (PrimeLane Lane, int[] SnapshotX, int[] BasisSnap, int Seed) item;
+                lock (cleanPolishGate)
+                {
+                    // Retire under the producer lock so a concurrent enqueue always has a consumer.
+                    if (!cleanPolishPending.TryDequeue(out item))
+                    {
+                        cleanPolishWorker = null;
+                        return;
+                    }
+                }
                 bool improved = PolishCleanRecordCpu(item.SnapshotX, item.Lane.P, item.BasisSnap, item.Seed,
                     out int[] impX, out int impErr, maxDescentSteps: 48, maxPlateauSteps: 36);
                 cleanPolishDone.Enqueue((item.Lane, improved ? impX : [], improved ? impErr : -1));
@@ -3589,7 +3598,12 @@ internal static unsafe partial class RankGpu
             while (cleanPolishDone.TryDequeue(out var done))
             {
                 CleanCpuPolishRuns++;
-                if (done.ImprovedErr > 0 && done.ImprovedX.Length == done.Lane.Rank * Width)
+                if (done.ImprovedErr == 0)
+                {
+                    QueueWorkerHit(done.ImprovedX, done.Lane.P);
+                    CleanCpuPolishGains++;
+                }
+                else if (done.ImprovedErr > 0 && done.ImprovedX.Length == done.Lane.Rank * Width)
                 {
                     done.Lane.LastCleanPolishedHash = HashFactors64(done.ImprovedX);
                     AcceptJointFeasible(done.Lane, done.ImprovedX, done.ImprovedErr, out bool rec, precheckedFeasible: true);
@@ -3600,16 +3614,15 @@ internal static unsafe partial class RankGpu
 
         private Task<(PrimeLane Lane, int[] LoopY, int LoopErr, bool LoopImp)>? tightLoopWork;
 
-        internal int[]? CollectTightLoopStep(bool finish)
+        private void CollectTightLoopStep(bool finish)
         {
             if (tightLoopWork is not { } task || (!finish && !task.IsCompleted))
-                return null;
+                return;
             tightLoopWork = null;
             var (tightLane, loopY, loopErr, loopImp) = task.GetAwaiter().GetResult();
-            if (!loopImp) return null;
-            if (loopErr == 0) return Lift(CompactHit(loopY), tightLane.P, 48);
-            AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
-            return null;
+            if (!loopImp) return;
+            if (loopErr == 0) QueueWorkerHit(loopY, tightLane.P);
+            else AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
         }
 
         private sealed record PrimeSlotPlan(
@@ -3867,9 +3880,9 @@ internal static unsafe partial class RankGpu
         internal (int[]? Hit, double Ms, double Reward) ConsumeOrRunPrimeBatch(int slot, int rank, int seed,
             int batchCount = 16, int trials = 2048, Action? beforeLaunch = null)
         {
-            CollectCleanCpuPolish(finish: false);
-            if (CollectTightLoopStep(finish: false) is { } tightHit)
-                return (tightHit, 0, 0);
+            CollectPrimeWorkers(finish: false);
+            if (TakeWorkerProof() is { } workerHit)
+                return (workerHit, 0, 0);
             if ((uint)slot < 2 && stagedPrime[slot] is { } task)
             {
                 stagedPrime[slot] = null;
@@ -4102,6 +4115,11 @@ internal static unsafe partial class RankGpu
                 lane.Absorptions += absorbed;
                 lane.Current = y;
                 lane.KernelMs += perMs;
+                if (Skip47)
+                {
+                    LowerGpu.PrimeMs[r - 40] += perMs;
+                    LowerGpu.PrimeSlots++;
+                }
                 if (errors == 0)
                 {
                     lane.Current = lane.Best;
@@ -4141,7 +4159,8 @@ internal static unsafe partial class RankGpu
 
             // Periodically sweep unsymmetrized 64x64 direct-sum BA = I_64 affine kernels
             // on tight-leg (sum rk = 64) CrossBest / FeasibleBest candidates off the GPU dispatch thread.
-            hit ??= CollectTightLoopStep(finish: false);
+            CollectTightLoopStep(finish: false);
+            hit ??= TakeWorkerProof();
             if (hit == null && count >= 16 && (PrimeDispatches & 127) < 16 && tightLoopWork == null)
             {
                 var tightLane = PrimeLanes

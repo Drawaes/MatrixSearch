@@ -151,7 +151,23 @@ $$
 U_0^{\mathsf{T}}\bigl(T_4 - P(\theta + \Delta)\bigr) = -\sum_{t \in S_2} B_{U_0, t}\bigl(\Delta L_t^{(a_t)},\, \Delta L_t^{(b_t)}\bigr),
 $$
 
-which is likewise **identically independent** of every single-leg helper displacement $\{\Delta L_h^{(e_h)}\}_ {h \in S_1}$. In particular, if $(\Delta L_t^{(a_t)}, \Delta L_t^{(b_t)})_ {t \in S_2}$ annihilates the inhomogeneous witnesses $W^{\mathsf{T}}(T_4 - P(\theta')) = 0$ while exciting a nonzero homogeneous projection $u^{\mathsf{T}} \Delta_{\mathrm{quad}} \ne 0$ for some $u \in K_0$, then $u^{\mathsf{T}}(T_4 - P(\theta' + \Delta_{S_1})) = -u^{\mathsf{T}} \Delta_{\mathrm{quad}} \ne 0$ obstructs every subsequent single-pass linear helper solve on $S_1$. Appending consistent homogeneous guard rows $\sum_{t \in S_2} G_{U_0, t}(\Delta L_t^{(a_t)})\, \Delta L_t^{(b_t)} = 0$ across spare non-required second-leg pivots (`HomogeneousGuards` in `GetMultiWitnessObstructionBasis` and `JointMultiHomogeneousQuiet` in `TryMultiProductNonlinearRepair`) suppresses collateral $K_0$-obstruction creation while preserving $W^{\mathsf{T}}(T_4 - P(\theta + \Delta)) = 0$.
+which is likewise **identically independent** of every single-leg helper displacement $\{\Delta L_h^{(e_h)}\}_ {h \in S_1}$. In particular, if $(\Delta L_t^{(a_t)}, \Delta L_t^{(b_t)})_ {t \in S_2}$ annihilates the inhomogeneous witnesses $W^{\mathsf{T}}(T_4 - P(\theta')) = 0$ while exciting a nonzero homogeneous projection $u^{\mathsf{T}} \Delta_{\mathrm{quad}} \ne 0$ for some $u \in K_0$, then $u^{\mathsf{T}}(T_4 - P(\theta' + \Delta_{S_1})) = -u^{\mathsf{T}} \Delta_{\mathrm{quad}} \ne 0$ obstructs every subsequent single-pass linear helper solve on $S_1$.
+
+**Complete test for Corollary 1.1.** Choose a linear elimination map $E$ with kernel $\mathrm{im}\,J(P)$. Use this same map for the parent residual $R_0$ and candidate residual $R'$. Write $r=E R_0$ and $r'=E R'$. All homogeneous projections vanish on the candidate precisely when
+
+$$
+r' \in \mathrm{span}\{r\}.
+$$
+
+Indeed, the annihilator of $K_0$ is $\mathrm{im}\,J(P)+\mathrm{span}\{R_0\}$ by finite-dimensional duality. Applying $E$ gives the stated criterion. For $r=0$ the test requires $r'=0$. Otherwise choose $i$ with $r_i \ne 0$. Test every coordinate $j$ for $r_i r_j'=r_i' r_j$. Each failed equality gives the separating row
+
+$$
+u_j^{\mathsf T}=\left(e_j^{\mathsf T} - \frac{r_j}{r_i}e_i^{\mathsf T}\right) E.
+$$
+
+This row vanishes on every column of the parent Jacobian and on $R_0$, and evaluates nontrivially on $R'$. A failure at $r_j=0$ detects new support. Other failures detect inconsistent ratios on the original support. When $r'$ is a nonzero multiple of $r$, all homogeneous tests pass and the parent linear system still cannot cancel $R'$. Even $r'=0$ only certifies compatibility with the full parent linear system. A restricted helper window can have a smaller image.
+
+[The implementation](../../src/RankHomogeneous.cs) pulls separating rows back through the sparse pivots in reverse order. The [nonlinear solver](../../src/RankBlockRecruit.cs) uses up to six of these rows as feedback and checks the full condition again after CPU helpers. Run `dotnet run --project tools/ChecksDefect -- --lower` to exercise the pivot, proportionality, support and high-error controls.
 
 ---
 

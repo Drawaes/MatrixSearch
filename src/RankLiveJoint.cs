@@ -445,6 +445,12 @@ internal static unsafe partial class RankGpu
         public long JointMultiActualInvisibleCovered { get; set; }
         public long JointMultiExactInvisibleCleared { get; set; }
         public long JointMultiHomogeneousQuiet { get; set; }
+        public long JointMultiFullTested { get; set; }
+        public long JointMultiFullQuiet { get; set; }
+        public long JointMultiNewSpill { get; set; }
+        public long JointMultiRatioMismatch { get; set; }
+        public long JointMultiAdaptiveTried { get; set; }
+        public long JointMultiAdaptiveKept { get; set; }
         public long JointMultiWitnessesBeforeHelper { get; set; }
         public long JointMultiWitnessesCleared { get; set; }
         public long JointMultiWitnessesAfterGpu { get; set; }
@@ -552,7 +558,7 @@ internal static unsafe partial class RankGpu
             internal required bool[] MultiNonlinearStillObstructed;
             internal required int[] MultiActualInvisibleCovered;
             internal required int[] MultiExactInvisibleCleared;
-            internal required int[] MultiHomogeneousQuiet;
+            internal required LiveState.NonlinearCoverageMetrics[] MultiCoverage;
             internal required int[] MultiWitnessesBeforeHelper;
             internal required int[] MultiWitnessesCleared;
             internal required (int Cell, int Weight)[][][] MultiBaseWitnesses;
@@ -754,7 +760,7 @@ internal static unsafe partial class RankGpu
             bool[] multiNonlinearStillObstructed = new bool[m];
             int[] multiActualInvisibleCovered = new int[m];
             int[] multiExactInvisibleCleared = new int[m];
-            int[] multiHomogeneousQuiet = new int[m];
+            var multiCoverage = new LiveState.NonlinearCoverageMetrics[m];
             int[] multiWitnessesBeforeHelper = new int[m];
             int[] multiWitnessesCleared = new int[m];
             var multiBaseWitnesses = new (int Cell, int Weight)[m][][];
@@ -1212,7 +1218,7 @@ internal static unsafe partial class RankGpu
                             multiNonlinearStillObstructed[k] = stillObs;
                             multiActualInvisibleCovered[k] = nlCov.ActualContribCovered;
                             multiExactInvisibleCleared[k] = nlCov.ExactCoeffCleared;
-                            multiHomogeneousQuiet[k] = nlCov.HomogeneousQuiet;
+                            multiCoverage[k] = nlCov;
                             multiWitnessesBeforeHelper[k] = beforeHelperCleared;
                             multiWitnessesCleared[k] = witCleared;
                             multiBaseWitnesses[k] = baseWits;
@@ -1381,7 +1387,7 @@ internal static unsafe partial class RankGpu
                 MultiNonlinearStillObstructed = multiNonlinearStillObstructed,
                 MultiActualInvisibleCovered = multiActualInvisibleCovered,
                 MultiExactInvisibleCleared = multiExactInvisibleCleared,
-                MultiHomogeneousQuiet = multiHomogeneousQuiet,
+                MultiCoverage = multiCoverage,
                 MultiWitnessesBeforeHelper = multiWitnessesBeforeHelper,
                 MultiWitnessesCleared = multiWitnessesCleared,
                 MultiBaseWitnesses = multiBaseWitnesses,
@@ -1479,7 +1485,14 @@ internal static unsafe partial class RankGpu
                     else JointMultiNonlinearPartialExploratory++;
                     JointMultiActualInvisibleCovered += batch.MultiActualInvisibleCovered[k];
                     JointMultiExactInvisibleCleared += batch.MultiExactInvisibleCleared[k];
-                    JointMultiHomogeneousQuiet += batch.MultiHomogeneousQuiet[k];
+                    var coverage = batch.MultiCoverage[k];
+                    JointMultiHomogeneousQuiet += coverage.HomogeneousQuiet;
+                    JointMultiFullTested++;
+                    if (coverage.FullCheck.Quiet) JointMultiFullQuiet++;
+                    if (coverage.FullCheck.NewSpill > 0) JointMultiNewSpill++;
+                    if (coverage.FullCheck.RatioMismatch > 0) JointMultiRatioMismatch++;
+                    if (coverage.AdaptiveTried) JointMultiAdaptiveTried++;
+                    if (coverage.AdaptiveKept) JointMultiAdaptiveKept++;
                     JointMultiWitnessesBeforeHelper += batch.MultiWitnessesBeforeHelper[k];
                     JointMultiWitnessesCleared += batch.MultiWitnessesCleared[k];
                     if (batch.MultiNonlinearStillObstructed[k]) JointMultiNonlinearStillObstructed++;
@@ -1679,6 +1692,7 @@ internal static unsafe partial class RankGpu
                     var res = solved[idx];
                     JointMs += res.Ms;
                     totalMs += res.Ms;
+                    if (LowerGpu is { } budget) budget.JointMs[st.ParentRank - 40] += res.Ms;
                     bool acceptedProposal = !res.X.AsSpan().SequenceEqual(st.X);
                     st.X = res.X;
                     activeStates[k] = st;

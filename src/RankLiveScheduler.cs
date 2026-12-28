@@ -57,6 +57,9 @@ internal static unsafe partial class RankGpu
         private double Spent(int i)=>Device[2*i]+Device[2*i+1];
         private object ScheduleSummary()=>new{
             ScheduleRound,Skip47,LabRecords,AlternateRecords,
+            lowerGpu=Skip47?LowerGpu.Summary():null,
+            Defect.JointMultiFullTested,Defect.JointMultiFullQuiet,Defect.JointMultiNewSpill,Defect.JointMultiRatioMismatch,
+            Defect.JointMultiAdaptiveTried,Defect.JointMultiAdaptiveKept,
             Sat46,SatLower,SatRoutes,LoopSatAttempts,ExtraRequests,PartialRequests,PrimeDispatches,SignedDispatches,
             CleanCpuPolishQueued,CleanCpuPolishRuns,CleanCpuPolishGains,PrimeStalePrefetchRebuilt,PrimeStaleContinuations,
             partialTargets=Defect.Targets.Select(t=>new{t.Id,t.P,t.Visits,t.Solves,t.Leader.Errors}),
@@ -93,6 +96,7 @@ internal static unsafe partial class RankGpu
                 }
             }
             Defect.LowerRankRotation=Skip47;
+            Defect.LowerGpu=Skip47?LowerGpu:null;
             InitializePrimes();
             InitializeLoops();
             if(Skip47)return;
@@ -310,6 +314,7 @@ internal static unsafe partial class RankGpu
             Launch(slot,seed,parents,Skip47 || verified==47 || slot==0,Skip47 || verified==47);
             var watch=Stopwatch.StartNew();
             double ms;
+            bool jointBatch=false;
             switch(engine){
                 case 0:{
                     double before=Walk.KernelMs;
@@ -331,6 +336,7 @@ internal static unsafe partial class RankGpu
                         long gains=Defect.JointGains;
                         var joint=Defect.ConsumeOrRunJointBatch(slot,rank,JointBatchSeed(settings.Seed,slot,Batches[index]),batchSize:6,trials:4096,feasibleLanes:PrimeLanes);
                         if(joint.Ms>0 || joint.Hit!=null){
+                            jointBatch=true;
                             ms=joint.Ms;
                             reward=Defect.JointGains-gains;
                             hit=Lift(joint.Hit,joint.P,verified??48);
@@ -392,6 +398,7 @@ internal static unsafe partial class RankGpu
                     break;
             }
             if(!double.IsFinite(ms)||ms<0)throw new InvalidDataException("Invalid CUDA timing");
+            if(Skip47 && engine<7 && !jointBatch)LowerGpu.FixedMs+=ms;
             Device[index]+=ms;
             Batches[index]++;
             double elapsed=watch.Elapsed.TotalMilliseconds;
