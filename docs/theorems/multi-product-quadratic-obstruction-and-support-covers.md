@@ -145,6 +145,30 @@ Left-multiplying $T_4 - P(\theta + \Delta) = R_0 - (P(\theta + \Delta) - P(\thet
 
 (2) Expanding $\Delta L_t^{(b_t)} = \sum_{j=0}^{15} (\Delta L_t^{(b_t)})_ j E_j$ inside $B_{W, t}(\Delta L_t^{(a_t)}, \Delta L_t^{(b_t)})$ yields $G_t(\Delta L_t^{(a_t)})\,\Delta L_t^{(b_t)}$. Finally, for any helper update $\Delta_{S_1}$ supported on one leg per product $h \in S_1$ with $S_1 \cap S_2 = \varnothing$, each product $h \in S_1$ has identical paired legs at $\theta'$ and at $\theta$ $(\theta'_ h = \theta_h)$, so $P(\theta' + \Delta_{S_1}) - P(\theta') = \sum_{h \in S_1} J_h(P(\theta'))\,\Delta_h = \sum_{h \in S_1} J_h(P(\theta))\,\Delta_h \in \mathrm{im}\, J(P(\theta)) \subseteq \ker W^{\mathsf{T}}$, proving $W^{\mathsf{T}}(T_4 - P(\theta' + \Delta_{S_1})) = W^{\mathsf{T}}(T_4 - P(\theta')) = 0$. $\square$
 
+**Corollary 1.1 (Homogeneous cokernel $K_0$-invariance and quiet second-leg lifting).** Let $K_0 = \ker(J(P)^{\mathsf{T}}) \cap R_0^{\perp}$ denote the homogeneous cokernel subspace orthogonal to $R_0$. For any guard matrix $U_0 = [u_1 \;\cdots\; u_s] \in \mathbb{F}^{4096 \times s}$ with columns in $K_0$ $(U_0^{\mathsf{T}} J(P) = 0$ and $U_0^{\mathsf{T}} R_0 = 0)$ and any simultaneous update $\Delta$ on $S_2 \sqcup S_1 \sqcup S_0$ satisfying the hypotheses of Theorem 1:
+
+$$
+U_0^{\mathsf{T}}\bigl(T_4 - P(\theta + \Delta)\bigr) = -\sum_{t \in S_2} B_{U_0, t}\bigl(\Delta L_t^{(a_t)},\, \Delta L_t^{(b_t)}\bigr),
+$$
+
+which is likewise **identically independent** of every single-leg helper displacement $\{\Delta L_h^{(e_h)}\}_ {h \in S_1}$. In particular, if $(\Delta L_t^{(a_t)}, \Delta L_t^{(b_t)})_ {t \in S_2}$ annihilates the inhomogeneous witnesses $W^{\mathsf{T}}(T_4 - P(\theta')) = 0$ while exciting a nonzero homogeneous projection $u^{\mathsf{T}} \Delta_{\mathrm{quad}} \ne 0$ for some $u \in K_0$, then $u^{\mathsf{T}}(T_4 - P(\theta' + \Delta_{S_1})) = -u^{\mathsf{T}} \Delta_{\mathrm{quad}} \ne 0$ obstructs every subsequent single-pass linear helper solve on $S_1$.
+
+**Complete test for Corollary 1.1.** Choose a linear elimination map $E$ with kernel $\mathrm{im}\,J(P)$. Use this same map for the parent residual $R_0$ and candidate residual $R'$. Write $r=E R_0$ and $r'=E R'$. All homogeneous projections vanish on the candidate precisely when
+
+$$
+r' \in \mathrm{span}\{r\}.
+$$
+
+Indeed, the annihilator of $K_0$ is $\mathrm{im}\,J(P)+\mathrm{span}\{R_0\}$ by finite-dimensional duality. Applying $E$ gives the stated criterion. For $r=0$ the test requires $r'=0$. Otherwise choose $i$ with $r_i \ne 0$. Test every coordinate $j$ for $r_i r_j'=r_i' r_j$. Each failed equality gives the separating row
+
+$$
+u_j^{\mathsf T}=\left(e_j^{\mathsf T} - \frac{r_j}{r_i}e_i^{\mathsf T}\right) E.
+$$
+
+This row vanishes on every column of the parent Jacobian and on $R_0$, and evaluates nontrivially on $R'$. A failure at $r_j=0$ detects new support. Other failures detect inconsistent ratios on the original support. When $r'$ is a nonzero multiple of $r$, all homogeneous tests pass and the parent linear system still cannot cancel $R'$. Even $r'=0$ only certifies compatibility with the full parent linear system. A restricted helper window can have a smaller image.
+
+[The implementation](../../src/RankHomogeneous.cs) pulls separating rows back through the sparse pivots in reverse order. The [nonlinear solver](../../src/RankBlockRecruit.cs) uses up to six of these rows as feedback and checks the full condition again after CPU helpers. Run `dotnet run --project tools/ChecksDefect -- --lower` to exercise the pivot, proportionality, support and high-error controls.
+
 ---
 
 ## 3. Intrinsic single-pass $\langle 2, 2, 2 \rangle$ activity reachability and the $0 \times 0$ donor saddle
@@ -178,21 +202,21 @@ $$
 
 Across the one-hour `--skip-47` lower-rank checkpoint (`round 2,490,644`), Proposition 1(3)–(4) certifies $\kappa_2(P) \in [3, 6]$ simultaneous two-leg products (versus $\kappa_{2, 1}(P) \in [8, 15]$ under single-coordinate first-leg edits) on the minimum-error feasible leaders at ranks $40$ through $45$, while Proposition 2 explains why `0 / 85` flat-screen-viable width-24 exact windows on the top $12$ lower-rank lanes passed raw `CanCloseAll216InOnePass` before donor pre-seeding (`57 / 85` viable immediately after `TrySeedExactWindowDonors`, including `57 / 60 = 95.0%` across the four leading rank-46 `orbit/Split` and `orbit/Skew` lanes at $8$ to $10$ errors).
 
-Simultaneous four-criterion optimization (`BlockNeed4Law` + four-law-guarded GPU fibre descent `CleanGuard` + exhaustive standalone scalar and sparsity-preferring plateau CPU descent `PolishCleanRecordCpu` in [`src/RankBlockRecruit.cs`](../../src/RankBlockRecruit.cs)) establishes twelve explicit finite-field candidates across **every rank** $40 \le R \le 46$ passing global feasibility (`(16, 16, 16)` leg spans, `(R, R, R)` paired ranks, $\ge 64$ matrix-rank sums) and **all four local $\langle 2, 2, 2 \rangle$ conditions simultaneously (`0 / 0 / 0 / 0` failures across all $216$ blocks)** in [`fixtures/field/clean_lower40_45.json`](../../fixtures/field/clean_lower40_45.json) (notably, both rank-40 seeds and the rank-41 $\mathbb{F}_ 7$ `orbit/SkewS3` seed reproduce **all $64$ target multiplication monomials** with zero target holes):
+Simultaneous four-criterion optimization (`BlockNeed4Law` / `IsBlockClean4Law` + incremental dual-frame four-law-guarded GPU fibre descent `CleanGuard` + exhaustive standalone scalar, sparsity-preferring plateau, and exact tensor-preserving proportional-leg $\mathrm{GL}_ 2(\mathbb{F}_ p)$ two-product shear CPU descent `PolishCleanRecordCpu` in [`src/RankBlockRecruit.cs`](../../src/RankBlockRecruit.cs)—where whenever $L_{t_1}^{(a)} = \lambda L_{t_2}^{(a)}$, setting $L_{t_1}^{(b)\ast} = L_{t_1}^{(b)} + s L_{t_2}^{(b)}$ and $L_{t_2}^{(c)\ast} = L_{t_2}^{(c)} - s\lambda L_{t_1}^{(c)}$ preserves $P(\theta)$ identically across all $4,096$ entries while rotating restricted $2 \times 2$ factor bases out of 1-coordinate local minima) establishes twelve explicit finite-field candidates across **every rank** $40 \le R \le 46$ passing global feasibility (`(16, 16, 16)` leg spans, `(R, R, R)` paired ranks, $\ge 64$ matrix-rank sums) and **all four local $\langle 2, 2, 2 \rangle$ conditions simultaneously (`0 / 0 / 0 / 0` failures across all $216$ blocks)** in [`fixtures/field/clean_lower40_45.json`](../../fixtures/field/clean_lower40_45.json) (notably, both rank-40 seeds reproduce **all $64$ target multiplication monomials** with zero target holes):
 
 | Clean seed (`fixtures/field/clean_lower40_45.json`) | Field | Errors | Local failures (act / span / paired / rank-sum) | Exact blocks | Missing target terms |
 |---|---|---:|---|---:|---:|
-| Rank 40 `tied/H4` | $\mathbb{F}_ {11}$ | $136$ | $0 / 0 / 0 / 0$ | $25 / 216$ | $0$ |
-| Rank 40 `tied/H8` | $\mathbb{F}_ 7$ | $140$ | $0 / 0 / 0 / 0$ | $34 / 216$ | $0$ |
+| Rank 40 `tied/H4` | $\mathbb{F}_ {11}$ | $133$ | $0 / 0 / 0 / 0$ | $32 / 216$ | $0$ |
+| Rank 40 `tied/H8` | $\mathbb{F}_ 7$ | $140$ | $0 / 0 / 0 / 0$ | $36 / 216$ | $0$ |
+| Rank 41 `orbit/Cycle` | $\mathbb{F}_ 7$ | $129$ | $0 / 0 / 0 / 0$ | $16 / 216$ | $7$ |
 | Rank 41 `orbit/SplitS3` | $\mathbb{F}_ {11}$ | $137$ | $0 / 0 / 0 / 0$ | $11 / 216$ | $2$ |
-| Rank 41 `orbit/SkewS3` | $\mathbb{F}_ 7$ | $141$ | $0 / 0 / 0 / 0$ | $24 / 216$ | $0$ |
-| Rank 42 `tied/SkewS3` | $\mathbb{F}_ {11}$ | $82$ | $0 / 0 / 0 / 0$ | $3 / 216$ | $13$ |
+| Rank 42 `tied/SkewS3` | $\mathbb{F}_ {11}$ | $76$ | $0 / 0 / 0 / 0$ | $8 / 216$ | $12$ |
 | Rank 43 `orbit/Cycle` | $\mathbb{F}_ 7$ | $105$ | $0 / 0 / 0 / 0$ | $38 / 216$ | $1$ |
-| Rank 44 `orbit/Skew` | $\mathbb{F}_ 7$ | $78$ | $0 / 0 / 0 / 0$ | $6 / 216$ | $17$ |
+| Rank 44 `orbit/Skew` | $\mathbb{F}_ 7$ | $76$ | $0 / 0 / 0 / 0$ | $9 / 216$ | $17$ |
 | Rank 44 `loop/H8` | $\mathbb{F}_ {13}$ | $83$ | $0 / 0 / 0 / 0$ | $10 / 216$ | $10$ |
 | Rank 45 `tied/A4` | $\mathbb{F}_ 7$ | $60$ | $0 / 0 / 0 / 0$ | $24 / 216$ | $14$ |
 | Rank 45 `orbit/Split` | $\mathbb{F}_ {11}$ | $65$ | $0 / 0 / 0 / 0$ | $54 / 216$ | $4$ |
-| Rank 46 `orbit/Split` | $\mathbb{F}_ 7$ | $41$ | $0 / 0 / 0 / 0$ | $91 / 216$ | $3$ |
+| Rank 46 `orbit/Split` | $\mathbb{F}_ 7$ | $39$ | $0 / 0 / 0 / 0$ | $101 / 216$ | $2$ |
 | Rank 46 `orbit/Skew` | $\mathbb{F}_ {11}$ | $42$ | $0 / 0 / 0 / 0$ | $105 / 216$ | $1$ |
 
 > [!IMPORTANT]

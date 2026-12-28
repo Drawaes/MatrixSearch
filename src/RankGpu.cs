@@ -73,7 +73,7 @@ internal static unsafe partial class RankGpu
             int status = Fit(factors, masks, policies, rank, batch.Masks.Length, sweeps, cycles, penalty, losses, steps, &milliseconds,
                 terminal, terminalLoss);
             if (status != 0) throw new InvalidOperationException($"CUDA rank solver failed with status {status}");
-            batch.SolverMs=milliseconds;
+            batch.SolverMs = milliseconds;
             return milliseconds;
         }
     }
@@ -210,6 +210,14 @@ internal static unsafe partial class RankGpu
         DyadicGpuSearch.Verify(directory);
     }
 
+    private static void SaveLiveSolution(string directory, int round, int[] proof)
+    {
+        if (proof.Length == 0 || proof.Length % Width != 0 || !Exact(proof))
+            throw new InvalidDataException("Invalid live promotion");
+        SaveSolution(directory, new(proof.Length / Width, round, -1, 0, 0, "live", 0,
+            Array.ConvertAll(proof, x => x / (double)Scale)), proof);
+    }
+
     private static Candidate Inspect(Batch batch, int lane, int rank, int round)
     {
         double[] factors = batch.Factors.AsSpan(lane * rank * Width, rank * Width).ToArray();
@@ -235,7 +243,7 @@ internal static unsafe partial class RankGpu
     internal static void Run(string[] args)
     {
         bool blind = args[0] == "rank-gpu-blind";
-        bool useLive=false, skip47=false;
+        bool useLive = false, skip47 = false;
         bool portfolio = !blind;
         string directory = blind ? "results/rank-blind" : "results/rank-gpu";
         string? sourcePath = blind ? null : DefaultSource;
@@ -248,15 +256,15 @@ internal static unsafe partial class RankGpu
         DateTime? deadline = null;
         bool resume = false, customized = false, explore = !blind;
         int symmetrySeconds = 0;
-        bool useCore=false;
+        bool useCore = false;
         for (int index = 1; index < args.Length; index++)
         {
             string option = args[index];
             if (blind && option is "--rank" or "--source" or "--parents" or "--warm-start") throw new ArgumentException("The blind benchmark fixes rank 48 and forbids source formulas");
             if (option == "--resume") { resume = true; continue; }
-            if (option == "--core" && !blind) { useCore=true; continue; }
-            if (option == "--live" && !blind) { useLive=true; continue; }
-            if (option == "--skip-47" && !blind) { skip47=true; continue; }
+            if (option == "--core" && !blind) { useCore = true; continue; }
+            if (option == "--live" && !blind) { useLive = true; continue; }
+            if (option == "--skip-47" && !blind) { skip47 = true; continue; }
             if (++index >= args.Length) throw new ArgumentException($"Missing value for {option}");
             string value = args[index];
             if (option == "--symmetry-seconds" && !blind)
@@ -303,10 +311,10 @@ internal static unsafe partial class RankGpu
         using FileStream runLock = new(Path.Combine(directory, "run.lock"), resume ? FileMode.OpenOrCreate : FileMode.CreateNew, FileAccess.Write, FileShare.None);
         string checkpointPath = Path.Combine(directory, "checkpoint.json"), sourceCopy = Path.Combine(directory, "source.json");
         Checkpoint checkpoint;
-        bool fallback=false;
+        bool fallback = false;
         if (resume)
         {
-            checkpoint = LoadCheckpoint(checkpointPath,out fallback);
+            checkpoint = LoadCheckpoint(checkpointPath, out fallback);
             if (checkpoint.Options.Blind != blind || blind && (checkpoint.Options.Explore || checkpoint.Options.Source != null || checkpoint.Options.WarmStarts is { Length: > 0 } ||
                 !checkpoint.Options.Ranks.SequenceEqual(new[] { 48 })))
                 throw new InvalidDataException("Benchmark and search checkpoints are separate");
@@ -339,16 +347,16 @@ internal static unsafe partial class RankGpu
             checkpoint = new(new(seed, walks, sweeps, ranks, sourcePath, penalty, portfolio, blind, warmPaths.ToArray(), explore), 0, imported, 0, initial);
         }
         Options settings = checkpoint.Options;
-        LiveState? live=checkpoint.Live??(useLive?new LiveState():null);
+        LiveState? live = checkpoint.Live ?? (useLive ? new LiveState() : null);
         if (skip47 && live == null) throw new ArgumentException("--skip-47 requires a live campaign");
         if (skip47) live!.Allocation.Exclude47();
-        skip47=live?.Allocation.Skip47==true;
-        if(live!=null && (useCore||symmetrySeconds>0||!settings.Portfolio||!settings.Explore||blind))
+        skip47 = live?.Allocation.Skip47 == true;
+        if (live != null && (useCore || symmetrySeconds > 0 || !settings.Portfolio || !settings.Explore || blind))
             throw new ArgumentException("--live requires an exploratory portfolio without --core or a symmetry trial");
         Budget budget = checkpoint.Schedule ?? new();
-        if (settings.Portfolio) budget.Restore(checkpoint.Rounds-(checkpoint.History?.FirstOrDefault()?.Core?.Rounds??0));
+        if (settings.Portfolio) budget.Restore(checkpoint.Rounds - (checkpoint.History?.FirstOrDefault()?.Core?.Rounds ?? 0));
         double[]? source = settings.Source == null ? null : Load(sourceCopy);
-        if (symmetrySeconds > 0 && (!settings.Portfolio || !settings.Explore || source?.Length != 48*Width))
+        if (symmetrySeconds > 0 && (!settings.Portfolio || !settings.Explore || source?.Length != 48 * Width))
             throw new ArgumentException("Symmetry trials require the exploratory portfolio and a rank-48 source");
         Candidate[][] population = checkpoint.Elites.Select(group => group.OfType<Candidate>().OrderBy(item => item.Loss).ToArray()).ToArray();
         Progress[] history = checkpoint.History ?? settings.Ranks.Select(_ => new Progress
@@ -360,21 +368,21 @@ internal static unsafe partial class RankGpu
         if (history.Length != population.Length || history.Any(item => !(item.Gain >= 0 && item.Gain <= 1) ||
             item.Starts < 0 || item.Deletions < 0 || item.Reductions < 0 || item.Probes < 0 || (item.LearnedMask & ~0xeee) != 0))
             throw new InvalidDataException("Invalid rank allocation history");
-        if(useCore)history[0].Core??=new();
-        if(history[0].Core is {} corePlan)
+        if (useCore) history[0].Core ??= new();
+        if (history[0].Core is { } corePlan)
         {
-            if(!settings.Portfolio || !settings.Explore || settings.Ranks[0]!=47)
+            if (!settings.Portfolio || !settings.Explore || settings.Ranks[0] != 47)
                 throw new InvalidOperationException("Core search requires the exploratory rank portfolio");
-            history[0].Core=UpgradeCore(corePlan);
+            history[0].Core = UpgradeCore(corePlan);
             ValidateCore(history[0].Core!);
-            history[0].Core=Wide.CertifyParents(RefreshSpacePool(history[0].Core!));
+            history[0].Core = Wide.CertifyParents(RefreshSpacePool(history[0].Core!));
         }
         for (int slot = 0; slot < history.Length; slot++)
         {
             if (history[slot].PairOrder is { } savedOrder && !savedOrder.Order().SequenceEqual(Enumerable.Range(0, settings.Ranks[slot])))
                 throw new InvalidDataException("Invalid pairing order");
             Progress item = history[slot];
-            if (!(item.StructuralCredit is >=0 and <=1) || item.WindowFits<0 || item.WindowVisits<item.WindowFits)
+            if (!(item.StructuralCredit is >= 0 and <= 1) || item.WindowFits < 0 || item.WindowVisits < item.WindowFits)
                 throw new InvalidDataException("Invalid structural allocation history");
             UpgradeTiers(item);
             if (item.LastWave < -1 || item.LastWave > item.Visits || item.PeakAttempts < 0 ||
@@ -396,11 +404,11 @@ internal static unsafe partial class RankGpu
                 throw new InvalidDataException("Invalid adaptive allocation");
             if (!ValidFields(item.Fields, settings.Ranks[slot])) throw new InvalidDataException("Invalid modular population");
             ValidateResearch(item, settings.Ranks[slot]);
-            ValidateOrbitFits(item,settings.Ranks[slot]);
-            if(item.OrbitFields.Length>40 || item.OrbitTurns<0 ||
-               item.OrbitFields.DistinctBy(w=>(w.Prime,w.Plan)).Count()!=item.OrbitFields.Length)
+            ValidateOrbitFits(item, settings.Ranks[slot]);
+            if (item.OrbitFields.Length > 40 || item.OrbitTurns < 0 ||
+               item.OrbitFields.DistinctBy(w => (w.Prime, w.Plan)).Count() != item.OrbitFields.Length)
                 throw new InvalidDataException("Bad orbit field history");
-            foreach(var walk in item.OrbitFields)ValidateOrbitWalk(walk);
+            foreach (var walk in item.OrbitFields) ValidateOrbitWalk(walk);
             RestoreLocal(item);
             RestoreObjectives(item);
             RestoreFrontier(item);
@@ -443,23 +451,32 @@ internal static unsafe partial class RankGpu
             Program.Save(checkpointPath, checkpoint with { Archive = archive?.Mark, History = history, Elites = population });
             if (archive != null) File.Delete(Path.Combine(directory, StartIndex.FileName + ".import"));
         }
-        RecordStore? records=settings.Portfolio && archive!=null ? new(directory,archive.Mark.Id,settings.Seed) : null;
-        if(records!=null)
-            foreach(int slot in order)
+        RecordStore? records = settings.Portfolio && archive != null ? new(directory, archive.Mark.Id, settings.Seed) : null;
+        if (records != null)
+            foreach (int slot in order)
             {
-                int r=settings.Ranks[slot];
-                if(r>=(verifiedRank??48) || (skip47 && r==47))continue;
-                population[slot]=records.Recover(r,population[slot],history[slot]);
-                records.CaptureRank(r,completed,population[slot],history[slot]);
+                int r = settings.Ranks[slot];
+                if (r >= (verifiedRank ?? 48) || (skip47 && r == 47)) continue;
+                population[slot] = records.Recover(r, population[slot], history[slot]);
+                records.CaptureRank(r, completed, population[slot], history[slot]);
             }
         using CheckpointWriter writer = new(checkpointPath, completed);
-        live?.Initialize(population,completed,directory,verifiedRank);
+        live?.Initialize(population, completed, directory, verifiedRank);
         string stop = Path.Combine(directory, "stop");
         bool cancelled = false;
         Stopwatch timer = Stopwatch.StartNew();
         bool Finished() => verifiedRank != null && (!settings.Portfolio || verifiedRank <= OrdinaryFloor);
         Checkpoint Snapshot() => new(settings, completed, population, checkpoint.Seconds + timer.Elapsed.TotalSeconds,
-            history, settings.Portfolio ? budget : null, archive?.Mark, settings.Portfolio ? verifiedRank : null,live);
+            history, settings.Portfolio ? budget : null, archive?.Mark, settings.Portfolio ? verifiedRank : null, live);
+        void PromoteLive(int[] proof)
+        {
+            int rank = proof.Length / Width;
+            if (rank >= (verifiedRank ?? 48)) return;
+            SaveLiveSolution(directory, completed, proof);
+            verifiedRank = rank;
+            source = Promote(proof, completed, population, history, true);
+            Console.WriteLine($"Verified rank {rank} at round {completed}");
+        }
         bool verifiedControl = false;
         if (resume && settings.Ranks.Contains(48) && File.Exists(Path.Combine(directory, "best.json")))
         {
@@ -469,7 +486,7 @@ internal static unsafe partial class RankGpu
         }
         ConsoleCancelEventHandler handler = (_, eventArgs) => { eventArgs.Cancel = true; Volatile.Write(ref cancelled, true); };
         DateTime started = DateTime.UtcNow;
-        SymmetryTrial? trial = symmetrySeconds > 0 && verifiedRank == null ? new(started,symmetrySeconds) : null;
+        SymmetryTrial? trial = symmetrySeconds > 0 && verifiedRank == null ? new(started, symmetrySeconds) : null;
         if (deadline != null) minutes = Math.Max(0, (deadline.Value - started).TotalMinutes);
         int deferredReports = 0;
         bool reported = false;
@@ -479,46 +496,84 @@ internal static unsafe partial class RankGpu
             bool published = Program.SaveStatus(Path.Combine(directory, "status.json"), new
             {
                 deferredReports,
-                phase, pid = Environment.ProcessId, updatedUtc = DateTime.UtcNow, startedUtc = started, deadlineUtc = started.AddMinutes(minutes),
-                settings, completedRounds = completed, savedRounds = writer.Saved, seconds,
-                totalStarts = history.Sum(item => item.Starts)+(history[0].Core?.Arms.Where((_,i)=>i!=4).Sum(a=>a.Starts)??0),
-                coreSearch=CoreSummary(history[0].Core),
-                live=live?.Summary(),
+                phase,
+                pid = Environment.ProcessId,
+                updatedUtc = DateTime.UtcNow,
+                startedUtc = started,
+                deadlineUtc = started.AddMinutes(minutes),
+                settings,
+                completedRounds = completed,
+                savedRounds = writer.Saved,
+                seconds,
+                totalStarts = history.Sum(item => item.Starts) + (history[0].Core?.Arms.Where((_, i) => i != 4).Sum(a => a.Starts) ?? 0),
+                coreSearch = CoreSummary(history[0].Core),
+                live = live?.Summary(),
                 symmetryTrial = trial,
                 gpuBudget = settings.Portfolio ? Tracks.Select((name, track) => new
                 {
-                    name, targetPercent = 100 * budget.Targets[track] / Math.Max(1e-9, budget.Milliseconds.Sum()),
-                    milliseconds = budget.Milliseconds[track], batches = budget.Batches[track],
+                    name,
+                    targetPercent = 100 * budget.Targets[track] / Math.Max(1e-9, budget.Milliseconds.Sum()),
+                    milliseconds = budget.Milliseconds[track],
+                    batches = budget.Batches[track],
                     actualPercent = 100 * budget.Milliseconds[track] / Math.Max(1e-9, budget.Milliseconds.Sum())
                 }) : null,
                 allocation = order.Select(slot => new { rank = settings.Ranks[slot], history = Summary(history[slot]), populationSize = population[slot].Length }),
                 blindBenchmark = blind ? (verifiedControl ? "passed" : phase == "running" ? "running" : "unsolved") : null,
-                verifiedRank, verifiedControl, scheduledRanks = skip47 ? scheduledRanks.Where(r => r < 47).ToArray() : scheduledRanks,
+                verifiedRank,
+                verifiedControl,
+                scheduledRanks = skip47 ? scheduledRanks.Where(r => r < 47).ToArray() : scheduledRanks,
                 focusRank = settings.Portfolio && verifiedRank > OrdinaryFloor ? verifiedRank - 1 : null,
                 indexedStarts = archive?.Mark.Rows,
-                recoveredPreviousCheckpoint=fallback, records=records?.Summary(),
-                normLimits = NormLimits, normCandidates = population.SelectMany(NormSummary),
+                recoveredPreviousCheckpoint = fallback,
+                records = records?.Summary(),
+                normLimits = NormLimits,
+                normCandidates = population.SelectMany(NormSummary),
                 boundedCandidates = population.Select(group => group.FirstOrDefault(item => FitsScale(item.Factors)))
                     .OfType<Candidate>().Select(item => new
                     {
-                        item.Rank, item.Mode, item.Round, item.Loss, item.Policy, item.Trace, relativeError = Math.Sqrt(item.Loss) / 8,
-                        peakTermNorm = PeakTermNorm(item.Factors), normRatio = NormRatio(item.Factors),
+                        item.Rank,
+                        item.Mode,
+                        item.Round,
+                        item.Loss,
+                        item.Policy,
+                        item.Trace,
+                        relativeError = Math.Sqrt(item.Loss) / 8,
+                        peakTermNorm = PeakTermNorm(item.Factors),
+                        normRatio = NormRatio(item.Factors),
                         geometry = item.Rank >= 45 ? Geometry(item.Factors) : (ProductGeometry?)null
                     }),
                 compactCandidates = population.Where(group => group.Length > 0).Select(group =>
                     group.MinBy(item => CompactScore(item.Factors, item.Loss))!).Select(item => new
                     {
-                        item.Rank, item.Mode, item.Round, item.Loss, item.Policy, peakTermNorm = PeakTermNorm(item.Factors),
+                        item.Rank,
+                        item.Mode,
+                        item.Round,
+                        item.Loss,
+                        item.Policy,
+                        peakTermNorm = PeakTermNorm(item.Factors),
                         fitsNormalizedMagnitude = FitsScale(item.Factors)
                     }),
                 byStrategy = population.SelectMany(group => group.DistinctBy(item => item.Mode)).Select(item => new { item.Rank, item.Mode, item.Loss, peakTermNorm = PeakTermNorm(item.Factors) }),
                 bestNumerical = Enumerable.Range(0, population.Length).Select(Best).Select(item => item == null ? null : new
                 {
-                    item.Rank, item.Round, item.Lane, item.Mode, item.Mask, item.Sweep, item.Policy, item.ParentRound, item.DeletedTerm, item.Trace, squaredError = item.Loss, normRatio = NormRatio(item.Factors),
-                    relativeError = Math.Sqrt(item.Loss) / 8, peakTermNorm = PeakTermNorm(item.Factors),
+                    item.Rank,
+                    item.Round,
+                    item.Lane,
+                    item.Mode,
+                    item.Mask,
+                    item.Sweep,
+                    item.Policy,
+                    item.ParentRound,
+                    item.DeletedTerm,
+                    item.Trace,
+                    squaredError = item.Loss,
+                    normRatio = NormRatio(item.Factors),
+                    relativeError = Math.Sqrt(item.Loss) / 8,
+                    peakTermNorm = PeakTermNorm(item.Factors),
                     geometry = item.Rank >= 45 ? Geometry(item.Factors) : (ProductGeometry?)null
                 }),
-                error, scope = "Checkpoint factors are numerical approximations. Only independently verified identities count as discoveries."
+                error,
+                scope = "Checkpoint factors are numerical approximations. Only independently verified identities count as discoveries."
             }, intermediate: reported && phase == "running");
             if (published) reported = true;
             else if (++deferredReports == 1)
@@ -528,8 +583,10 @@ internal static unsafe partial class RankGpu
         try
         {
             var audits = new ReleaseWorker();
+            // Resume queued endpoints even if the restored rank or a stop file prevents another live round.
+            while (live?.TakeWorkerProof() is { } pendingProof) PromoteLive(pendingProof);
             Status("running");
-            double nextReport = 0, nextCoreStatus=0;
+            double nextReport = 0, nextCoreStatus = 0;
             while (!Finished() && completed - checkpoint.Rounds < rounds && timer.Elapsed.TotalMinutes < minutes &&
                 (deadline == null || DateTime.UtcNow < deadline) && !Volatile.Read(ref cancelled) && !File.Exists(stop))
             {
@@ -548,18 +605,8 @@ internal static unsafe partial class RankGpu
                         records?.CaptureRank(rank, completed, population[slot], history[slot]);
                     }
                     archive?.Commit();
-                    budget.Record(slot, skip47 || verifiedRank == 47 ? [0,100,0,0,0,0] : [60,40,0,0,0,0], result.DeviceMs);
-                    if (result.Proof is {} proof)
-                    {
-                        int solvedRank = proof.Length / Width;
-                        if (solvedRank >= (verifiedRank ?? 48) || !Exact(proof))
-                            throw new InvalidDataException("Invalid live promotion");
-                        SaveSolution(directory, new(solvedRank,completed,-1,0,0,"live",0,
-                            Array.ConvertAll(proof,x=>x/(double)Scale)), proof);
-                        verifiedRank = solvedRank;
-                        source = Promote(proof, completed, population, history, true);
-                        Console.WriteLine($"Verified rank {solvedRank} at round {completed}");
-                    }
+                    budget.Record(slot, skip47 || verifiedRank == 47 ? [0, 100, 0, 0, 0, 0] : [60, 40, 0, 0, 0, 0], result.DeviceMs);
+                    if (result.Proof is { } proof) PromoteLive(proof);
                     live.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
                     completed++;
                     live.Elapsed[slot] += timer.Elapsed.TotalMilliseconds - start;
@@ -567,7 +614,7 @@ internal static unsafe partial class RankGpu
                     if (timer.Elapsed.TotalSeconds >= nextReport || previousRank != verifiedRank)
                     {
                         Status("running");
-                        Console.WriteLine($"Round {completed}, live visits {string.Join('/',live.Visits)}, walks {live.Walk.Walks}");
+                        Console.WriteLine($"Round {completed}, live visits {string.Join('/', live.Visits)}, walks {live.Walk.Walks}");
                         nextReport = timer.Elapsed.TotalSeconds + 5;
                     }
                     continue;
@@ -575,48 +622,48 @@ internal static unsafe partial class RankGpu
                 if (settings.Explore) audits.Tick(history, settings.Ranks, verifiedRank ?? 48);
                 bool focused = trial is { EndedUtc: null } && DateTime.UtcNow < trial.UntilUtc && verifiedRank == null;
                 if (!focused) trial?.End(directory);
-                bool coreActive=live==null && !focused && verifiedRank==null && history[0].Core!=null;
-                int coreIndex=coreActive?NextCore(history[0].Core!):4;
-                double coreStarted=timer.Elapsed.TotalMilliseconds;
-                if(coreIndex!=4)
+                bool coreActive = live == null && !focused && verifiedRank == null && history[0].Core != null;
+                int coreIndex = coreActive ? NextCore(history[0].Core!) : 4;
+                double coreStarted = timer.Elapsed.TotalMilliseconds;
+                if (coreIndex != 4)
                 {
-                    long improvements=history[0].Core!.Projection.Improvements;
-                    var proof=RunCoreRound(history[0],coreIndex,settings.Seed,completed,4096,history,population[0]);
-                    var arm=history[0].Core!.Arms[coreIndex];
-                    bool released=arm.ReleasedLoss is {} freeLoss && (arm.Best==null || freeLoss<arm.Best);
-                    var bestCore=released?arm.Released:arm.Leader;
-                    double? coreLoss=released?arm.ReleasedLoss:arm.Best;
-                    if(proof!=null)
+                    long improvements = history[0].Core!.Projection.Improvements;
+                    var proof = RunCoreRound(history[0], coreIndex, settings.Seed, completed, 4096, history, population[0]);
+                    var arm = history[0].Core!.Arms[coreIndex];
+                    bool released = arm.ReleasedLoss is { } freeLoss && (arm.Best == null || freeLoss < arm.Best);
+                    var bestCore = released ? arm.Released : arm.Leader;
+                    double? coreLoss = released ? arm.ReleasedLoss : arm.Best;
+                    if (proof != null)
                     {
-                        var identity=new Candidate(47,completed,-1,0,0,"core-"+arm.Name,0,Array.ConvertAll(proof,x=>x/(double)Scale));
-                        SaveSolution(directory,identity,proof);
-                        verifiedRank=47;
-                        source=Promote(proof,completed,population,history,true);
+                        var identity = new Candidate(47, completed, -1, 0, 0, "core-" + arm.Name, 0, Array.ConvertAll(proof, x => x / (double)Scale));
+                        SaveSolution(directory, identity, proof);
+                        verifiedRank = 47;
+                        source = Promote(proof, completed, population, history, true);
                         Console.WriteLine($"Verified rank 47 from {arm.Name} at round {completed}");
                     }
-                    else if(coreIndex==19 && history[0].Core!.Projection.Improvements>improvements)
+                    else if (coreIndex == 19 && history[0].Core!.Projection.Improvements > improvements)
                     {
-                        var bounded=history[0].Core!.Projection.Champions.OfType<Candidate>();
-                        population[0]=SelectPopulation(population[0].Concat(bounded),history[0]);
-                        records?.CaptureRank(47,completed,population[0],history[0]);
+                        var bounded = history[0].Core!.Projection.Champions.OfType<Candidate>();
+                        population[0] = SelectPopulation(population[0].Concat(bounded), history[0]);
+                        records?.CaptureRank(47, completed, population[0], history[0]);
                     }
-                    else if(bestCore!=null && coreLoss<(Best(0)?.Loss??double.MaxValue))
+                    else if (bestCore != null && coreLoss < (Best(0)?.Loss ?? double.MaxValue))
                     {
-                        var leader=Link(new(47,completed,-1,0,0,"rebuild",coreLoss!.Value,bestCore),null,"core-"+arm.Name);
-                        population[0]=SelectPopulation(population[0].Append(leader),history[0]);
-                        records?.CaptureRank(47,completed,population[0],history[0]);
+                        var leader = Link(new(47, completed, -1, 0, 0, "rebuild", coreLoss!.Value, bestCore), null, "core-" + arm.Name);
+                        population[0] = SelectPopulation(population[0].Append(leader), history[0]);
+                        records?.CaptureRank(47, completed, population[0], history[0]);
                     }
                     completed++;
-                    writer.Save(Snapshot(),final:verifiedRank!=previousRank);
-                    if(timer.Elapsed.TotalSeconds>=nextCoreStatus || proof!=null)
+                    writer.Save(Snapshot(), final: verifiedRank != previousRank);
+                    if (timer.Elapsed.TotalSeconds >= nextCoreStatus || proof != null)
                     {
                         Status("running");
-                        nextCoreStatus=timer.Elapsed.TotalSeconds+1;
+                        nextCoreStatus = timer.Elapsed.TotalSeconds + 1;
                     }
-                    if(timer.Elapsed.TotalSeconds>=nextReport)
+                    if (timer.Elapsed.TotalSeconds >= nextReport)
                     {
                         Console.WriteLine($"Round {completed}, core {arm.Name}, {arm.Starts} starts, best full loss {coreLoss:G8}");
-                        nextReport=timer.Elapsed.TotalSeconds+5;
+                        nextReport = timer.Elapsed.TotalSeconds + 5;
                     }
                     continue;
                 }
@@ -655,8 +702,8 @@ internal static unsafe partial class RankGpu
                     if (focused)
                     {
                         candidates = [];
-                        milliseconds = OrbitTrial(progress,rank,settings.Seed,completed,candidates,trial);
-                        starts = 4*OrbitSamples;
+                        milliseconds = OrbitTrial(progress, rank, settings.Seed, completed, candidates, trial);
+                        starts = 4 * OrbitSamples;
                     }
                     else if (compress)
                     {
@@ -687,12 +734,12 @@ internal static unsafe partial class RankGpu
                             candidates.AddRange(batch.Transfers);
                         }
                     }
-                    bool orbit=settings.Explore && settings.Portfolio && verifiedRank==null &&
-                        source?.Length==48*Width && rank is 46 or 47 && !compress;
-                    if(!focused && orbit && (progress.SymmetricVisits==0 || progress.Visits%6==0))
+                    bool orbit = settings.Explore && settings.Portfolio && verifiedRank == null &&
+                        source?.Length == 48 * Width && rank is 46 or 47 && !compress;
+                    if (!focused && orbit && (progress.SymmetricVisits == 0 || progress.Visits % 6 == 0))
                     {
-                        milliseconds+=OrbitTrial(progress,rank,settings.Seed,completed,candidates);
-                        starts+=4*OrbitSamples;
+                        milliseconds += OrbitTrial(progress, rank, settings.Seed, completed, candidates);
+                        starts += 4 * OrbitSamples;
                     }
                     progress.LastBatch = starts;
                     progress.Starts += starts;
@@ -700,8 +747,8 @@ internal static unsafe partial class RankGpu
                     if (!focused && settings.Explore && rank < 48 && !compress && track != 4)
                     {
                         Candidate[] all = elites.Concat(candidates).OrderBy(item => item.Loss).ToArray();
-                        bool structural = source?.Length == 48*Width && verifiedRank == null &&
-                            progress.Throttled && all[0].Loss > Near && progress.Visits%5==2;
+                        bool structural = source?.Length == 48 * Width && verifiedRank == null &&
+                            progress.Throttled && all[0].Loss > Near && progress.Visits % 5 == 2;
                         if (structural) progress.DriftRoutes++;
                         else milliseconds += RefineBatch(all, progress, completed, settings.Portfolio, candidates);
 
@@ -722,27 +769,27 @@ internal static unsafe partial class RankGpu
                                 Array.ConvertAll(discovery, x => x / (double)Scale));
                         }
                     }
-                    if(orbit && discovery==null && rank==47)
+                    if (orbit && discovery == null && rank == 47)
                     {
-                        discovery=OrbitFieldTrial(progress,settings.Seed);
-                        if(discovery!=null)
-                            origin=new(discovery.Length/Width,completed,-1,0,0,"symmetric modular lift",0,
-                                Array.ConvertAll(discovery,x=>x/(double)Scale));
+                        discovery = OrbitFieldTrial(progress, settings.Seed);
+                        if (discovery != null)
+                            origin = new(discovery.Length / Width, completed, -1, 0, 0, "symmetric modular lift", 0,
+                                Array.ConvertAll(discovery, x => x / (double)Scale));
                     }
                     if (settings.Portfolio) budget.Record(track, weights, milliseconds);
-                    if(coreActive && history[0].Core is {} plan)
+                    if (coreActive && history[0].Core is { } plan)
                     {
-                        var arm=plan.Arms[4];
-                        bool improved=rank is >0 and <48 && elites.Length>0 &&
-                            candidates.Any(item=>item.Loss<elites[0].Loss);
-                        if(improved)
+                        var arm = plan.Arms[4];
+                        bool improved = rank is > 0 and < 48 && elites.Length > 0 &&
+                            candidates.Any(item => item.Loss < elites[0].Loss);
+                        if (improved)
                         {
-                            var wins=(long[])plan.GeneralWins.Clone();
+                            var wins = (long[])plan.GeneralWins.Clone();
                             wins[rank]++;
-                            plan=plan with{GeneralWins=wins};
-                            arm=arm with{Records=arm.Records+1,LastRecord=arm.Visits+1};
+                            plan = plan with { GeneralWins = wins };
+                            arm = arm with { Records = arm.Records + 1, LastRecord = arm.Visits + 1 };
                         }
-                        history[0].Core=ChargeCore(plan,4,arm with {Starts=arm.Starts+starts},timer.Elapsed.TotalMilliseconds-coreStarted);
+                        history[0].Core = ChargeCore(plan, 4, arm with { Starts = arm.Starts + starts }, timer.Elapsed.TotalMilliseconds - coreStarted);
                     }
                     List<Candidate> pool = [.. elites, .. candidates];
                     Candidate best = candidates.MinBy(item => item.Loss)!;
@@ -760,7 +807,7 @@ internal static unsafe partial class RankGpu
                         if (!families.Add(candidate.Mode) && !priority && !compress) continue;
                         int[]? exact = Reconstruct(candidate.Factors);
                         if (exact == null && priority) exact = Complete(candidate.Factors);
-                        if (exact == null && near && candidate.Mode=="orbit-fit") exact=SnapOrbit(candidate.Factors);
+                        if (exact == null && near && candidate.Mode == "orbit-fit") exact = SnapOrbit(candidate.Factors);
                         if (exact == null && near && settings.Explore && rank < 48 && escalated++ < 2)
                             exact = Escalate(candidate.Factors, progress);
                         if (exact == null) continue;
@@ -774,7 +821,7 @@ internal static unsafe partial class RankGpu
                         break;
                     }
                     Candidate[] survivors = population[slot] = SelectPopulation(pool, progress);
-                    records?.CaptureRank(rank,completed,survivors,progress);
+                    records?.CaptureRank(rank, completed, survivors, progress);
                     if (focused && discovery == null) continue;
                     if (settings.Explore && rank < 48) RecordGains(scheduledHistory, scheduledRanks, slot, elites, survivors, completed, verifiedRank ?? 48);
                     if (settings.Explore && rank < 48 && !compress && track != 4)
@@ -805,22 +852,16 @@ internal static unsafe partial class RankGpu
                         Capture(settings, history, slot, population[slot]);
                 completed++;
                 writer.Save(Snapshot(), final: previousRank != verifiedRank);
-                if(live==null || timer.Elapsed.TotalSeconds>=nextReport || previousRank!=verifiedRank) Status("running");
+                if (live == null || timer.Elapsed.TotalSeconds >= nextReport || previousRank != verifiedRank) Status("running");
                 if (timer.Elapsed.TotalSeconds >= nextReport)
                 {
                     Console.WriteLine($"Round {completed}, best squared errors: {string.Join(", ", order.Where(slot => Best(slot) != null).Select(slot => $"r{settings.Ranks[slot]}={Best(slot)!.Loss:G7}"))}");
                     nextReport = timer.Elapsed.TotalSeconds + 5;
                 }
             }
-            if(live!=null){
-                foreach(var exact in live.Drain(population,history,completed)){
-                    int rank=exact.Length/Width;
-                    if(rank>=(verifiedRank??48))continue;
-                    SaveSolution(directory,new(rank,completed,-1,0,0,"live",0,
-                        Array.ConvertAll(exact,x=>x/(double)Scale)),exact);
-                    verifiedRank=rank;
-                    source=Promote(exact,completed,population,history,true);
-                }
+            if (live != null)
+            {
+                foreach (var exact in live.Drain(population, history, completed)) PromoteLive(exact);
                 live.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
             }
             audits.Tick(history, settings.Ranks, verifiedRank ?? (skip47 ? 47 : 48), true);

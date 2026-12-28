@@ -5,18 +5,20 @@ internal static unsafe partial class RankGpu
     // never requests a catch-up batch for hours of historical GPU time.
     private sealed class LiveAllocation : System.Text.Json.Serialization.IJsonOnDeserialized
     {
-        private const int ScaledEngine=6,BoostWindows=6;
-        private const double WindowDurationMs=8000;
-        public double GraphWallMs {get;set;}
-        public double GraphKernelMs {get;set;}
-        private static readonly double[] Baseline=[15,26,1.5,1.5,.5,1.5,5,31,18];
-        private static readonly double[] Floors=[9,15,.5,.5,.25,.5,0,18,10];
-        private static readonly double[] LowerBaseline=[0,18,1.5,1.5,.5,1.5,5,44,28];
-        private static readonly double[] LowerFloors=[0,9,.5,.5,.25,.5,0,26,18];
+        private const int ScaledEngine = 6, BoostWindows = 6;
+        private const double WindowDurationMs = 8000;
+        public double GraphWallMs { get; set; }
+        public double GraphKernelMs { get; set; }
+        private static readonly double[] Baseline = [15, 26, 1.5, 1.5, .5, 1.5, 5, 31, 18];
+        private static readonly double[] Floors = [9, 15, .5, .5, .25, .5, 0, 18, 10];
+        // Leave room for field feedback. Numerical, scaled and ordinary defect
+        // batches spend their entire device budget on rank 46.
+        private static readonly double[] LowerBaseline = [0, 14, 1, 1, .5, 1.5, 2, 52, 28];
+        private static readonly double[] LowerFloors = [0, 9, .5, .5, .25, .5, 0, 26, 18];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
         public long ScaledUntilWindow { get; set; }
-        public double[] Targets { get; set; } = [..Baseline];
+        public double[] Targets { get; set; } = [.. Baseline];
         public double[] Credit { get; set; } = new double[9];
         public double[] Work { get; set; } = new double[9];
         public double[] Host { get; set; } = new double[9];
@@ -28,8 +30,8 @@ internal static unsafe partial class RankGpu
         public int[] Nontrivial
         {
             get;
-            set => field=value.Length==6?[..value,4097,4097]:value;
-        } = Enumerable.Repeat(4097,8).ToArray();
+            set => field = value.Length == 6 ? [.. value, 4097, 4097] : value;
+        } = Enumerable.Repeat(4097, 8).ToArray();
         public long[] TierRecords { get; set; } = new long[9];
         public bool Promoted { get; set; }
         public bool Skip47 { get; set; }
@@ -43,112 +45,114 @@ internal static unsafe partial class RankGpu
             Rebalance();
         }
 
-        public double[] Assisted {get;set;}=new double[9];
-        public long CpuRecords {get;set;}
+        public double[] Assisted { get; set; } = new double[9];
+        public long CpuRecords { get; set; }
 
         void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
         {
             // Extend the ledger while preserving partial windows and credits.
             if (Targets.Length >= 7)
             {
-                static T[] Grow<T>(T[] a) => a.Length is 7 or 8 ? [..a,..new T[9-a.Length]] : a;
-                Targets=Grow(Targets);
-                Credit=Grow(Credit);
-                Work=Grow(Work);
-                Host=Grow(Host);
-                WindowMs=Grow(WindowMs);
-                WindowCost=Grow(WindowCost);
-                Signal=Grow(Signal);
-                Rate=Grow(Rate);
-                LifetimeReward=Grow(LifetimeReward);
-                Assisted=Grow(Assisted);
-                TierRecords=Grow(TierRecords);
+                static T[] Grow<T>(T[] a) => a.Length is 7 or 8 ? [.. a, .. new T[9 - a.Length]] : a;
+                Targets = Grow(Targets);
+                Credit = Grow(Credit);
+                Work = Grow(Work);
+                Host = Grow(Host);
+                WindowMs = Grow(WindowMs);
+                WindowCost = Grow(WindowCost);
+                Signal = Grow(Signal);
+                Rate = Grow(Rate);
+                LifetimeReward = Grow(LifetimeReward);
+                Assisted = Grow(Assisted);
+                TierRecords = Grow(TierRecords);
             }
             // Older checkpoints could owe the walk engine many windows of
             // CPU-only graph work. Discard that deficit, keeping the history.
-            if(Credit.Length==Baseline.Length && Credit[0] < -WindowDurationMs)
+            if (Credit.Length == Baseline.Length && Credit[0] < -WindowDurationMs)
                 Array.Clear(Credit);
-            if(Targets.Length==Baseline.Length)Rebalance();
+            if (Targets.Length == Baseline.Length) Rebalance();
         }
 
-        public void Attribute(Candidate c,int owner,double gain)
+        public void Attribute(Candidate c, int owner, double gain)
         {
-            if(gain<1e-6)return;
-            if(owner<0)CpuRecords++;
-            if(c.Trace is not {} trace)return;
-            int mask=Provenance(trace);
-            var ancestors=Enumerable.Range(0,Baseline.Length).Where(i=>i!=owner && (mask&(1<<i))!=0).ToArray();
-            foreach(int i in ancestors){
-                double credit=.25*Math.Min(2,Math.Log(1+100*gain))/ancestors.Length;
-                Assisted[i]+=credit;
-                Signal[i]+=credit;
-                LifetimeReward[i]+=credit;
+            if (gain < 1e-6) return;
+            if (owner < 0) CpuRecords++;
+            if (c.Trace is not { } trace) return;
+            int mask = Provenance(trace);
+            var ancestors = Enumerable.Range(0, Baseline.Length).Where(i => i != owner && (mask & (1 << i)) != 0).ToArray();
+            foreach (int i in ancestors)
+            {
+                double credit = .25 * Math.Min(2, Math.Log(1 + 100 * gain)) / ancestors.Length;
+                Assisted[i] += credit;
+                Signal[i] += credit;
+                LifetimeReward[i] += credit;
             }
         }
 
         public int Next(bool promoted)
         {
-            if (promoted!=Promoted)
+            if (promoted != Promoted)
             {
-                Promoted=promoted;
+                Promoted = promoted;
                 Array.Clear(Credit);
                 Rebalance();
             }
-            int first=WalkDisabled?1:0;
-            for (int i=first;i<Baseline.Length;i++) if (Work[i]==0) return i;
-            int best=first;
-            for (int i=first+1;i<Baseline.Length;i++) if (Credit[i]>Credit[best]) best=i;
+            int first = WalkDisabled ? 1 : 0;
+            for (int i = first; i < Baseline.Length; i++) if (Work[i] == 0) return i;
+            int best = first;
+            for (int i = first + 1; i < Baseline.Length; i++) if (Credit[i] > Credit[best]) best = i;
             return best;
         }
 
         internal int ReadyAlternative()
         {
-            int best=WalkDisabled?2:0;
-            for(int i=2;i<Baseline.Length;i++)
-                if(Credit[i]>Credit[best]) best=i;
+            int best = WalkDisabled ? 2 : 0;
+            for (int i = 2; i < Baseline.Length; i++)
+                if (Credit[i] > Credit[best]) best = i;
             return best;
         }
 
-        public void Charge(int engine,double ms,double wall,double reward)
-            => Account(engine,ms,wall,reward,false);
+        public void Charge(int engine, double ms, double wall, double reward)
+            => Account(engine, ms, wall, reward, false);
 
         // These tasks run alongside every engine. Their CPU time remains in
         // the throughput ledger but cannot spend the regular walk GPU quota.
-        public void ChargeGraph(double ms,double wall,double reward)
+        public void ChargeGraph(double ms, double wall, double reward)
         {
-            Account(0,ms,wall,reward,true);
-            GraphWallMs+=wall;
-            GraphKernelMs+=ms;
+            Account(0, ms, wall, reward, true);
+            GraphWallMs += wall;
+            GraphKernelMs += ms;
         }
 
-        private void Account(int engine,double ms,double wall,double reward,bool graph)
+        private void Account(int engine, double ms, double wall, double reward, bool graph)
         {
-            if (!double.IsFinite(ms+wall+reward) || ms<0 || wall<0 || reward<0)
+            if (!double.IsFinite(ms + wall + reward) || ms < 0 || wall < 0 || reward < 0)
                 throw new InvalidDataException("Invalid allocation sample");
             // Limit CPU preparation charges, retaining the full wall time
             // for throughput estimates and the kernel/wall diagnostics.
-            double cost=graph ? ms : engine is 1 or 7 or 8 && ms>0 ? Math.Clamp(wall,ms,1.35*ms) : Math.Max(wall,ms);
-            for (int i=0;i<Baseline.Length;i++) Credit[i]+=cost*Targets[i]/100;
-            Credit[engine]-=cost;
-            Work[engine]+=ms;
-            Host[engine]+=wall;
-            WindowMs[engine]+=ms;
-            WindowCost[engine]+=Math.Max(ms,wall);
-            Signal[engine]+=reward;
-            LifetimeReward[engine]+=reward;
+            double cost = graph ? ms : engine is 1 or 7 or 8 && ms > 0 ? Math.Clamp(wall, ms, 1.35 * ms) : Math.Max(wall, ms);
+            for (int i = 0; i < Baseline.Length; i++) Credit[i] += cost * Targets[i] / 100;
+            Credit[engine] -= cost;
+            Work[engine] += ms;
+            Host[engine] += wall;
+            WindowMs[engine] += ms;
+            WindowCost[engine] += Math.Max(ms, wall);
+            Signal[engine] += reward;
+            LifetimeReward[engine] += reward;
             // Scaled.Step pays two units per verified new modulus above q.
             // Neither historical rates nor assisted credit can renew this.
-            if(engine==ScaledEngine && reward>=2){
-                ScaledUntilWindow=Windows+BoostWindows;
+            if (engine == ScaledEngine && reward >= 2)
+            {
+                ScaledUntilWindow = Windows + BoostWindows;
                 Rebalance();
             }
-            if (WindowMs.Sum()<WindowDurationMs) return;
-            for (int i=0;i<Baseline.Length;i++)
+            if (WindowMs.Sum() < WindowDurationMs) return;
+            for (int i = 0; i < Baseline.Length; i++)
             {
                 // Saturate rewards. A flood of small steps must not starve
                 // slow routes or acquire credit for solving a different rank.
-                double value=1000*Signal[i]/Math.Max(250,WindowCost[i]);
-                Rate[i]=.65*Rate[i]+.35*Math.Min(2,value);
+                double value = 1000 * Signal[i] / Math.Max(250, WindowCost[i]);
+                Rate[i] = .65 * Rate[i] + .35 * Math.Min(2, value);
             }
             Windows++;
             Rebalance();
@@ -159,56 +163,72 @@ internal static unsafe partial class RankGpu
 
         private void Rebalance()
         {
-            int first=WalkDisabled?1:0;
-            var baseline=Skip47?LowerBaseline:Baseline;
-            var floors=Skip47?LowerFloors:Floors;
-            bool boosted=Windows<ScaledUntilWindow;
-            Targets[ScaledEngine]=boosted?10:baseline[ScaledEngine];
-            double spare=100-Targets[ScaledEngine]-floors.Skip(first).Sum();
-            double total=0;
-            for (int i=first;i<Baseline.Length;i++)
+            int first = WalkDisabled ? 1 : 0;
+            var baseline = Skip47 ? LowerBaseline : Baseline;
+            var floors = Skip47 ? LowerFloors : Floors;
+            bool boosted = Windows < ScaledUntilWindow;
+            Targets[ScaledEngine] = boosted ? 10 : baseline[ScaledEngine];
+            double spare = 100 - Targets[ScaledEngine] - floors.Skip(first).Sum();
+            double total = 0;
+            for (int i = first; i < Baseline.Length; i++)
             {
-                if(i==ScaledEngine)continue;
-                double share=baseline[i];
-                Targets[i]=(share-floors[i])*(1+Rate[i]);
-                total+=Targets[i];
+                if (i == ScaledEngine) continue;
+                double share = baseline[i];
+                Targets[i] = (share - floors[i]) * (1 + Rate[i]);
+                total += Targets[i];
             }
-            if (WalkDisabled) Targets[0]=0;
-            for (int i=first;i<Baseline.Length;i++)
-                if(i!=ScaledEngine) Targets[i]=floors[i]+spare*Targets[i]/total;
+            if (WalkDisabled) Targets[0] = 0;
+            for (int i = first; i < Baseline.Length; i++)
+                if (i != ScaledEngine) Targets[i] = floors[i] + spare * Targets[i] / total;
         }
 
-        public HashSet<ulong> FieldNeighborhoods {get;set;}=[];
+        public HashSet<ulong> FieldNeighborhoods { get; set; } = [];
 
         public double Measure(LiveDefect.Population pool)
         {
-            int i=2*(pool.P switch {3=>0,5=>1,101=>2,7=>3,_=>throw new InvalidDataException()})+47-pool.Rank;
-            int errors=pool.Archive.Where(e=>!e.Demoted).Min(e=>(int?)e.Errors)??4097;
-            int old=Nontrivial[i];
-            Nontrivial[i]=Math.Min(old,errors);
-            double bonus=0;
-            if (pool.P==7 && pool.Rank==47 && errors<=6 && FieldNeighborhoods.Count<256 &&
-                pool.Archive.FirstOrDefault(e=>e.Trap) is {} anchor)
+            int i = 2 * (pool.P switch { 3 => 0, 5 => 1, 101 => 2, 7 => 3, _ => throw new InvalidDataException() }) + 47 - pool.Rank;
+            int errors = pool.Archive.Where(e => !e.Demoted).Min(e => (int?)e.Errors) ?? 4097;
+            int old = Nontrivial[i];
+            Nontrivial[i] = Math.Min(old, errors);
+            double bonus = 0;
+            if (pool.P == 7 && pool.Rank == 47 && errors <= 6 && FieldNeighborhoods.Count < 256 &&
+                pool.Archive.FirstOrDefault(e => e.Trap) is { } anchor)
             {
-                foreach(var e in pool.Archive)
+                foreach (var e in pool.Archive)
                 {
-                    if(e.Demoted || e.Errors is <2 or >6)continue;
-                    if(FieldNeighborhoods.Count>=256)break;
-                    if(FieldNeighborhoods.Add(LiveDefect.Neighborhood(anchor,e)))bonus=.1;
+                    if (e.Demoted || e.Errors is < 2 or > 6) continue;
+                    if (FieldNeighborhoods.Count >= 256) break;
+                    if (FieldNeighborhoods.Add(LiveDefect.Neighborhood(anchor, e))) bonus = .1;
                 }
             }
-            if (old==4097 || errors>=old) return bonus;
-            return bonus+1+Math.Log((1.0+old)/(1+errors));
+            if (old == 4097 || errors >= old) return bonus;
+            return bonus + 1 + Math.Log((1.0 + old) / (1 + errors));
         }
 
-        public object Summary(string[] engines)=>new
+        public object Summary(string[] engines) => new
         {
-            FirstRound,Windows,ScaledUntilWindow,CpuRecords,Promoted,Skip47,Nontrivial,GraphWallMs,GraphKernelMs,
-            fieldNeighborhoods=FieldNeighborhoods.Count,
-            engines=engines.Select((name,i)=>new
+            FirstRound,
+            Windows,
+            ScaledUntilWindow,
+            CpuRecords,
+            Promoted,
+            Skip47,
+            Nontrivial,
+            GraphWallMs,
+            GraphKernelMs,
+            fieldNeighborhoods = FieldNeighborhoods.Count,
+            engines = engines.Select((name, i) => new
             {
-                name,targetPercent=Targets[i],actualPercent=100*Work[i]/Math.Max(1e-9,Work.Sum()),
-                wallPercent=100*Host[i]/Math.Max(1e-9,Host.Sum()),assisted=Assisted[i],kernelMs=Work[i],wallMs=Host[i],reward=LifetimeReward[i],rate=Rate[i],tierRecords=TierRecords[i]
+                name,
+                targetPercent = Targets[i],
+                actualPercent = 100 * Work[i] / Math.Max(1e-9, Work.Sum()),
+                wallPercent = 100 * Host[i] / Math.Max(1e-9, Host.Sum()),
+                assisted = Assisted[i],
+                kernelMs = Work[i],
+                wallMs = Host[i],
+                reward = LifetimeReward[i],
+                rate = Rate[i],
+                tierRecords = TierRecords[i]
             })
         };
     }

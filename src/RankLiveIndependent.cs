@@ -4,15 +4,26 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveState
     {
-        // Independent dispatch counters use the same rank weights. Interleave the
-        // two probe ranks so a six-job joint batch never needs a duplicate lane.
+        // Joint and SAT job rotation, also used for Prime warm-up:
+        // R46: 28%, R45: 22%, R44: 20%, R42: 18%, R43: 5%, R41: 5%, R40: 2% (R47: 0%).
+        // Low-discrepancy Bresenham interleaving bounds every 16-slot Prime wave to <=5 per rank
+        // and every 6-slot Joint wave to <=3 per rank so batches never exhaust distinct lanes.
         private static readonly int[] LowerCycle =
-            [46,45,44,42,40,43,46,45,44,42,40,46,45,44,42,40,41,46,45,44,42,40];
+        [
+            46,45,44,42,46,45,44,42,46,43,41,45,46,44,42,45,46,44,42,46,
+            45,44,46,40,45,42,46,44,45,46,42,43,44,41,46,45,42,46,44,45,
+            46,42,44,45,46,42,44,45,46,43,41,46,45,44,42,46,45,44,42,46,
+            45,46,44,42,45,46,44,43,42,46,45,41,44,46,45,42,46,44,40,45,
+            46,42,44,46,45,42,46,44,45,43,46,42,44,45,41,46,42,44,45,46,
+        ];
         internal static int LowerRank(long turn) => LowerCycle[(int)(turn % LowerCycle.Length)];
         private int OrbitLimit(int rank) => Skip47 ? 20 + 2 * (47 - rank) : 20;
 
         public long PrimeDispatches { get; set; }
         public long SignedDispatches { get; set; }
+        // Count skipped positions separately so TiedVisits measures only dispatched solves.
+        // Older checkpoints resume at TiedVisits with no accumulated skips.
+        public long TiedSkipped { get; set; }
         public List<PrimeLane> SignedLanes { get; set; } = [];
 
         private static int[] CompactHit(int[] x) => x.Chunk(Width)
@@ -140,6 +151,14 @@ internal static unsafe partial class RankGpu
                 EnsurePrimeSessionBaselines();
                 long request = simDispatches++;
                 int requested = LowerRank(request);
+                if (LowerGpu.PrimeSlots >= 400 && simRankOffsets.Length >= 7)
+                {
+                    int available = 0;
+                    foreach (var lane in PrimeLanes)
+                        if (lane.Rank is >= 40 and <= 46 && lane.Rank <= rank && exclude?.Contains(lane) != true)
+                            available |= 1 << (lane.Rank - 40);
+                    requested = LowerGpu.Choose(request, available, simRankOffsets);
+                }
                 int rIdx = Math.Clamp(requested - 40, 0, 7);
                 long rankSessionTurn = simRankOffsets.Length > rIdx ? simRankOffsets[rIdx]++ : 0;
                 for (int i = 0; i < PrimeLanes.Count; i++)
@@ -170,6 +189,8 @@ internal static unsafe partial class RankGpu
                             int cleanScore = l.HasActiveProtectedClean ? l.CleanBestErrors : l.FeasibleErrors;
                             return (wrongRank, busyInFlight, notBurst, notClean, sessVis, 0, cleanScore, l.Visits);
                         }
+                        if (mode == 2 && sessVis == 0)
+                            return (wrongRank, busyInFlight, notBurst, 0, 0L, l.Visits == 0 ? 0 : 1, l.FeasibleErrors, l.Visits);
                         bool focused = l.FeasibleErrors <= 36 + 8 * (47 - l.Rank) ||
                             l.HasActiveProtectedClean ||
                             l.BlockBestDeficient == 0 ||
@@ -315,6 +336,7 @@ internal static unsafe partial class RankGpu
             int Pairs,
             int SignedTrials,
             int TiedTrials,
+            long Skipped,
             SignedPairPlan[] Items);
 
         private sealed record PreparedSignedBatch(
@@ -329,7 +351,7 @@ internal static unsafe partial class RankGpu
             var items = new SignedPairPlan[pairCount];
             var simSignedVisits = new Dictionary<PrimeLane, (long Visits, long LastReseed)>(pairCount);
             var simTiedVisits = new Dictionary<PrimeLane, long>(pairCount);
-            long sDisp = SignedDispatches, tDisp = TiedVisits;
+            long sDisp = SignedDispatches, tiedStart = TiedVisits + TiedSkipped, tDisp = tiedStart;
 
             for (int k = 0; k < pairCount; k++)
             {
@@ -345,9 +367,16 @@ internal static unsafe partial class RankGpu
                 int[] sAnchor = sLane.FeasibleBest.Length > 0 ? sLane.FeasibleBest : sLane.Best;
 
                 int tSeed = unchecked(seed + (2 * k + 1) * 1000000007) & int.MaxValue;
-                var tLane = TiedLanes[(int)(tDisp++ % TiedLanes.Count)];
-                if (!simTiedVisits.TryGetValue(tLane, out long tVis))
-                    tVis = tLane.Visits;
+                PrimeLane tLane;
+                long tVis;
+                while (true)
+                {
+                    long pos = tDisp++;
+                    tLane = TiedLanes[(int)(pos % TiedLanes.Count)];
+                    if (!simTiedVisits.TryGetValue(tLane, out tVis)) tVis = tLane.Visits;
+                    // Admit every new lane once, then rank 40 on one full sweep in eight.
+                    if (!Skip47 || tLane.Rank != 40 || tVis == 0 || ((pos / TiedLanes.Count) & 7) == 0) break;
+                }
                 bool tReseed = tVis % 18 == 0 || tLane.Current.Length != tLane.Rank * Width;
                 simTiedVisits[tLane] = tVis + 1;
 
@@ -365,7 +394,7 @@ internal static unsafe partial class RankGpu
                     tSeed);
             }
 
-            return new SignedBatchPlan(pairCount, signedTrials, tiedTrials, items);
+            return new SignedBatchPlan(pairCount, signedTrials, tiedTrials, tDisp - tiedStart - pairCount, items);
         }
 
         private static PreparedSignedBatch BuildPreparedSignedBatch(SignedBatchPlan plan)
@@ -433,14 +462,14 @@ internal static unsafe partial class RankGpu
             return CommitAndExecuteSignedBatch(prepared, beforeLaunch);
         }
 
-        private (int[]? Hit, double Ms, double Reward) CommitAndExecuteSignedBatch(PreparedSignedBatch batch, Action? beforeLaunch)
+        private void CommitSignedInputs(PreparedSignedBatch batch)
         {
             var plan = batch.Plan;
             var preps = batch.Preps;
-            int pairCount = plan.Pairs, total = 2 * pairCount;
-            SignedDispatches += pairCount;
-            TiedVisits += pairCount;
-            for (int k = 0; k < pairCount; k++)
+            SignedDispatches += plan.Pairs;
+            TiedVisits += plan.Pairs;
+            TiedSkipped += plan.Skipped;
+            for (int k = 0; k < plan.Pairs; k++)
             {
                 var item = plan.Items[k];
                 var sLane = item.SignedLane;
@@ -457,7 +486,14 @@ internal static unsafe partial class RankGpu
                 if (item.TiedReseed) tLane.Reseeds++;
                 tLane.Current = preps[2 * k + 1].X;
             }
+        }
 
+        private (int[]? Hit, double Ms, double Reward) CommitAndExecuteSignedBatch(PreparedSignedBatch batch, Action? beforeLaunch)
+        {
+            CommitSignedInputs(batch);
+            var plan = batch.Plan;
+            var preps = batch.Preps;
+            int total = 2 * plan.Pairs;
             var solved = JointBatchStep(preps, beforeLaunch);
             double totalMs = 0, totalReward = 0;
             int[]? hit = null;
@@ -465,6 +501,12 @@ internal static unsafe partial class RankGpu
             {
                 var (x, errors, ms) = solved[idx];
                 totalMs += ms;
+                if (Skip47)
+                {
+                    var pair = plan.Items[idx / 2];
+                    var charged = (idx & 1) == 0 ? pair.SignedLane : pair.TiedLane;
+                    LowerGpu.SymmetryMs[charged.Rank - 40] += ms;
+                }
                 if ((idx & 1) == 0)
                 {
                     var (sHit, sRew) = CommitSignedResult(plan.Items[idx / 2].SignedLane, x, errors, ms);

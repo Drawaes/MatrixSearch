@@ -69,7 +69,7 @@ internal static unsafe partial class RankGpu
                     FieldResidual(Expand(e.Factors), p).SequenceEqual(target)), $"circuit {p}/{axis}/{size}");
                 slice[17 * (size - 1)] = 0;
                 slice[255] = 1;
-                Relation r = size switch { 1 => new(-1,-1,0,0,0), 2 => new(0,-1,1,1,0), _ => new(0,1,2,1,1) };
+                Relation r = size switch { 1 => new(-1, -1, 0, 0, 0), 2 => new(0, -1, 1, 1, 0), _ => new(0, 1, 2, 1, 1) };
                 var projected = Circuit(x, r, axis, column, slice, size - 1, p, inv, rng, out bool exact);
                 Require(!exact && (projected == null || HasProducts(Expand(projected))), "false closure");
             }
@@ -120,7 +120,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static int[] Objectives(Entry e) => [e.Errors, e.Total, ..e.Defects];
+        private static int[] Objectives(Entry e) => [e.Errors, e.Total, .. e.Defects];
 
         private void RoundTrip(Population s)
         {
@@ -137,8 +137,8 @@ internal static unsafe partial class RankGpu
                 var best = s.Archive.Concat(s.Projection).Select(Objectives).ToList();
                 for (int i = 0; i < count; i++)
                 {
-                    int[] d = scores[(3*i)..(3*i+3)].Select(v => v & 31).ToArray();
-                    best.Add([scores[3*i] >> 5, d.Sum(), ..d]);
+                    int[] d = scores[(3 * i)..(3 * i + 3)].Select(v => v & 31).ToArray();
+                    best.Add([scores[3 * i] >> 5, d.Sum(), .. d]);
                 }
                 Require(Select(s, count, rng) == null, "unexpected hit");
                 s.Pending.RemoveRange(0, pending);
@@ -236,6 +236,7 @@ internal static unsafe partial class RankGpu
 
         internal static void Controls(string[] args)
         {
+            if (args is ["--worker-results"]) { LiveState.WorkerResultControls(); return; }
             if (args is ["--resume-field", var state]) { ResumeField(state); return; }
             if (args is ["--loops"]) { LoopControls(); return; }
             if (args is ["--independent"]) { IndependentControls(); return; }

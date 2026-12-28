@@ -2055,10 +2055,28 @@ internal static unsafe partial class RankGpu
         [ThreadStatic]
         private static byte[]? tlsPairedBasis;
 
-        internal static bool FullPairedRanks(int[] x, int p)
+        internal static bool HasProductsOnAxis(ReadOnlySpan<int> x, int axis, int p)
+        {
+            for (int off = 16 * axis; off < x.Length; off += Width)
+            {
+                bool any = false;
+                for (int c = 0; c < 16; c++)
+                    if (Mod(x[off + c], p) != 0) { any = true; break; }
+                if (!any) return false;
+            }
+            return true;
+        }
+
+        internal static bool FullPairedRanks(int[] x, int p) =>
+            FullPairedRanksCore(x, p, skipMode: -1);
+
+        internal static bool FullPairedRanksSkippingMode(int[] x, int skipMode, int p) =>
+            FullPairedRanksCore(x, p, skipMode);
+
+        private static bool FullPairedRanksCore(int[] x, int p, int skipMode)
         {
             int n = x.Length / Width;
-            if (n > 64 || p > 15) return FullPairedRanksGeneral(x, p);
+            if (n > 64 || p > 15) return FullPairedRanksGeneral(x, p, skipMode);
             byte[] basis = tlsPairedBasis ??= new byte[64 * 256];
             Span<byte> row = stackalloc byte[256];
             Span<int> pivCol = stackalloc int[64];
@@ -2071,6 +2089,7 @@ internal static unsafe partial class RankGpu
 
             for (int a = 0; a < 3; a++)
             {
+                if (a == skipMode) continue;
                 int b = 16 * ((a + 1) % 3), c = 16 * ((a + 2) % 3);
                 for (int t = 0; t < n; t++)
                 {
@@ -2124,12 +2143,13 @@ internal static unsafe partial class RankGpu
             return true;
         }
 
-        private static bool FullPairedRanksGeneral(int[] x, int p)
+        private static bool FullPairedRanksGeneral(int[] x, int p, int skipMode = -1)
         {
             int n = x.Length / Width;
             int[] m = new int[256 * n];
             for (int a = 0; a < 3; a++)
             {
+                if (a == skipMode) continue;
                 int b = (a + 1) % 3, c = (a + 2) % 3;
                 Array.Clear(m);
                 for (int t = 0; t < n; t++)
@@ -3037,11 +3057,11 @@ internal static unsafe partial class RankGpu
         [ThreadStatic]
         private static PrimeTopBuffers? tlsPrimeBuffers;
 
-        private sealed record ModePrepared(int P, int Rank, int Axis, int Trials, int Keep, uint Seed,
+        internal sealed record ModePrepared(int P, int Rank, int Axis, int Trials, int Keep, uint Seed,
             int[] X, int[] Offsets, int[] Terms, byte[] Rhs, int[] OrigFibreScore, bool InputKnownFeasible,
             bool CleanGuard = false, int[]? EvalBasis = null);
 
-        private static ModePrepared PrepareModeSystem(int[] x, int p, int axis, int seed, int trials,
+        internal static ModePrepared PrepareModeSystem(int[] x, int p, int axis, int seed, int trials,
             bool inputKnownFeasible = false, bool cleanGuard = false, int[]? evalBasis = null)
         {
             int rank = x.Length / Width;
@@ -3101,7 +3121,7 @@ internal static unsafe partial class RankGpu
                 inputKnownFeasible, cleanGuard, evalBasis);
         }
 
-        private static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) PostProcessModeSystemTop(
+        internal static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) PostProcessModeSystemTop(
             ModePrepared prep, ReadOnlySpan<byte> topDelta, ReadOnlySpan<int> topScores, ReadOnlySpan<int> topCounts, bool absorb)
         {
             int p = prep.P, rank = prep.Rank, axis = prep.Axis, keep = prep.Keep;
@@ -3128,106 +3148,169 @@ internal static unsafe partial class RankGpu
             }
 
             // Four-law (0/0/0/0) manifold-preserving fibre descent when optimizing Protected Clean Archive records:
-            // tests GPU-sorted R-product linear fibre proposals fibre-by-fibre and accepts strict drops (plus at most one
-            // bounded zero-delta plateau fibre move in <=3 tries) that preserve all 216 local activity, 4D span, 16D paired-rank,
-            // and >=8 local 2x2 rank-sum conditions alongside global FullFeasible without stalling the 6 ms CUDA pipeline.
-            if (prep.CleanGuard && absorb)
+            // checks cheap global axis invariants first, evaluates only the 54 incident working-frame blocks via IsBlockClean4Law,
+            // maintains restored-frame origClean incrementally on sheared (!idBasis) lanes without UnapplyBasisFrame/FieldResidual
+            // allocations, and skips the unchanged axis mode in paired-column RREF.
+            if (prep.CleanGuard && absorb && (prep.InputKnownFeasible || FullFeasible(x, p)))
             {
-                Evaluate216FastGate(x, p, prep.EvalBasis, out int xDef, out int xSpan);
-                if (xDef == 0 && xSpan == 0)
+                bool idBasis = prep.EvalBasis is not { Length: 48 } || IsIdentityFrame48(prep.EvalBasis);
+                Span<int> inv = stackalloc int[p];
+                for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+                bool initClean4 = true;
+                for (int b = 0; b < 216; b++)
+                    if (!IsBlockClean4Law(x, p, b, inv)) { initClean4 = false; break; }
+                int[]? origClean = null;
+                if (initClean4 && !idBasis)
                 {
-                    bool idBasis = prep.EvalBasis is not { Length: 48 } || IsIdentityFrame48(prep.EvalBasis);
-                    Span<int> inv = stackalloc int[p];
-                    for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
-                    bool initClean4 = true;
+                    origClean = UnapplyBasisFrame(x, prep.EvalBasis!, p);
                     for (int b = 0; b < 216; b++)
-                        if (BlockNeed4Law(x, p, b, inv) > 0) { initClean4 = false; break; }
-                    if (initClean4 && !idBasis)
-                    {
-                        var xSub = Evaluate216(x, p, prep.EvalBasis);
-                        initClean4 = xSub.PairedDeficientBlocks == 0 && xSub.LocalRankSumDeficientBlocks == 0;
-                    }
-                    if (initClean4)
-                    {
-                        int[] yClean = x.ToArray();
-                        int curTotalErr = 0;
-                        for (int i = 0; i < 16; i++) curTotalErr += origFibreScore[i];
-                        int[] fOrder = Enumerable.Range(0, 16).OrderByDescending(i => origFibreScore[i]).ToArray();
-                        Span<int> savedCol = stackalloc int[rank];
-                        int strictAccepted = 0, plateauAccepted = 0, plateauTries = 0;
+                        if (!IsBlockClean4Law(origClean, p, b, inv)) { initClean4 = false; break; }
+                }
+                if (initClean4)
+                {
+                    int[] yClean = x.ToArray();
+                    int curTotalErr = 0;
+                    for (int i = 0; i < 16; i++) curTotalErr += origFibreScore[i];
+                    int[] fOrder = Enumerable.Range(0, 16).OrderByDescending(i => origFibreScore[i]).ToArray();
+                    Span<int> savedCol = stackalloc int[rank];
+                    Span<int> hRightAxis = stackalloc int[16];
+                    if (!idBasis)
+                        Invert4x4Mod(prep.EvalBasis!.AsSpan(16 * ((axis + 1) % 3), 16), hRightAxis, p);
+                    Span<int> origTouchCoord = stackalloc int[16];
+                    Span<int> origTouchWeight = stackalloc int[16];
+                    Span<int> origAffBlocks = stackalloc int[216];
+                    Span<ulong> origBlockSeen = stackalloc ulong[4];
+                    int[]? savedOrigCols = idBasis ? null : new int[16 * rank];
+                    int strictAccepted = 0, plateauAccepted = 0, plateauTries = 0;
 
-                        foreach (int i in fOrder)
+                    foreach (int i in fOrder)
+                    {
+                        int kept = topCounts[i];
+                        if (kept <= 0) continue;
+                        int origSc = origFibreScore[i];
+                        int sBase = i * keep;
+                        if (topScores[sBase] > origSc) continue;
+                        if (topScores[sBase] == origSc && (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3))
+                            continue;
+
+                        int dBase = sBase * rank;
+                        for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
+                        var affBlocks = CoordToBlocks216[16 * axis + i];
+                        int origTouchCount = 0, origAffCount = 0;
+                        if (!idBasis)
                         {
-                            int kept = topCounts[i];
-                            if (kept <= 0) continue;
-                            int origSc = origFibreScore[i];
-                            int sBase = i * keep;
-                            if (topScores[sBase] > origSc) continue;
-                            if (topScores[sBase] == origSc && (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3))
-                                continue;
-
-                            int dBase = sBase * rank;
-                            for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
-                            var affBlocks = CoordToBlocks216[16 * axis + i];
-                            int strictTriedOnFibre = 0;
-
-                            for (int q = 0; q < kept; q++)
+                            origBlockSeen.Clear();
+                            var hLeftAxis = prep.EvalBasis!.AsSpan(16 * axis, 16);
+                            int r0 = i >> 2, c0 = i & 3;
+                            for (int r = 0; r < 4; r++)
                             {
-                                int sc = topScores[sBase + q];
-                                bool isPlateau = sc == origSc;
-                                if (sc > origSc) break;
-                                if (isPlateau)
+                                int hl = Mod(hLeftAxis[4 * r + r0], p);
+                                if (hl == 0) continue;
+                                for (int c = 0; c < 4; c++)
                                 {
-                                    if (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3) break;
-                                }
-                                else if (strictTriedOnFibre >= 6)
-                                {
-                                    break;
-                                }
-
-                                int off = dBase + q * rank;
-                                bool anyDiff = false;
-                                for (int t = 0; t < rank; t++)
-                                {
-                                    byte dv = topDelta[off + t];
-                                    if (dv != 0) anyDiff = true;
-                                    yClean[Width * t + 16 * axis + i] = (savedCol[t] + dv) % p;
-                                }
-                                if (!anyDiff) continue;
-                                if (isPlateau) plateauTries++;
-                                else strictTriedOnFibre++;
-
-                                bool localOk = true;
-                                for (int bi = 0; bi < affBlocks.Length; bi++)
-                                    if (BlockNeed4Law(yClean, p, affBlocks[bi], inv) > 0)
-                                    { localOk = false; break; }
-                                if (localOk && !idBasis)
-                                {
-                                    Evaluate216FastGate(yClean, p, prep.EvalBasis, out int d2, out int s2);
-                                    if (d2 != 0 || s2 != 0) localOk = false;
-                                    else
+                                    int w = hl * hRightAxis[4 * c0 + c] % p;
+                                    if (w == 0) continue;
+                                    int oc = 4 * r + c;
+                                    int ti = origTouchCount++;
+                                    origTouchCoord[ti] = oc;
+                                    origTouchWeight[ti] = w;
+                                    int baseSave = ti * rank, baseAxis = 16 * axis + oc;
+                                    for (int t = 0; t < rank; t++)
+                                        savedOrigCols![baseSave + t] = origClean![Width * t + baseAxis];
+                                    var ob = CoordToBlocks216[baseAxis];
+                                    for (int bi = 0; bi < ob.Length; bi++)
                                     {
-                                        var sub2 = Evaluate216(yClean, p, prep.EvalBasis);
-                                        if (sub2.PairedDeficientBlocks != 0 || sub2.LocalRankSumDeficientBlocks != 0)
-                                            localOk = false;
+                                        int blk = ob[bi];
+                                        ulong bit = 1UL << (blk & 63);
+                                        int word = blk >> 6;
+                                        if ((origBlockSeen[word] & bit) == 0)
+                                        {
+                                            origBlockSeen[word] |= bit;
+                                            origAffBlocks[origAffCount++] = blk;
+                                        }
                                     }
                                 }
-                                if (localOk && HasProducts(yClean) &&
-                                    LegRank(yClean, axis, p) == 16 &&
-                                    AxisMatrixRankSum(yClean, axis, p) >= 64 &&
-                                    FullPairedRanks(yClean, p))
-                                {
-                                    curTotalErr += sc - origSc;
-                                    if (isPlateau) plateauAccepted++;
-                                    else strictAccepted++;
-                                    for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
-                                    break;
-                                }
-                                for (int t = 0; t < rank; t++) yClean[Width * t + 16 * axis + i] = savedCol[t];
                             }
                         }
-                        return (yClean, curTotalErr, 0, true);
+
+                        int strictTriedOnFibre = 0;
+                        for (int q = 0; q < kept; q++)
+                        {
+                            int sc = topScores[sBase + q];
+                            bool isPlateau = sc == origSc;
+                            if (sc > origSc) break;
+                            if (isPlateau)
+                            {
+                                if (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3) break;
+                            }
+                            else if (strictTriedOnFibre >= 6)
+                            {
+                                break;
+                            }
+
+                            int off = dBase + q * rank;
+                            bool anyDiff = false;
+                            for (int t = 0; t < rank; t++)
+                            {
+                                byte dv = topDelta[off + t];
+                                if (dv != 0) anyDiff = true;
+                                yClean[Width * t + 16 * axis + i] = (savedCol[t] + dv) % p;
+                            }
+                            if (!anyDiff) continue;
+                            if (isPlateau) plateauTries++;
+                            else strictTriedOnFibre++;
+
+                            bool localOk = HasProductsOnAxis(yClean, axis, p) &&
+                                AxisMatrixRankSum(yClean, axis, p) >= 64 &&
+                                LegRank(yClean, axis, p) == 16;
+                            for (int bi = 0; localOk && bi < affBlocks.Length; bi++)
+                                if (!IsBlockClean4Law(yClean, p, affBlocks[bi], inv))
+                                    localOk = false;
+
+                            bool origDirty = false;
+                            if (localOk && !idBasis && origTouchCount > 0)
+                            {
+                                origDirty = true;
+                                for (int ti = 0; ti < origTouchCount; ti++)
+                                {
+                                    int oc = origTouchCoord[ti];
+                                    int w = origTouchWeight[ti];
+                                    int baseSave = ti * rank, baseAxis = 16 * axis + oc;
+                                    for (int t = 0; t < rank; t++)
+                                    {
+                                        int dMod = topDelta[off + t] % p;
+                                        origClean![Width * t + baseAxis] = dMod == 0
+                                            ? savedOrigCols![baseSave + t]
+                                            : (savedOrigCols![baseSave + t] + w * dMod) % p;
+                                    }
+                                }
+                                for (int bi = 0; bi < origAffCount; bi++)
+                                    if (!IsBlockClean4Law(origClean!, p, origAffBlocks[bi], inv))
+                                    { localOk = false; break; }
+                            }
+
+                            if (localOk && FullPairedRanksSkippingMode(yClean, axis, p))
+                            {
+                                curTotalErr += sc - origSc;
+                                if (isPlateau) plateauAccepted++;
+                                else strictAccepted++;
+                                for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
+                                break;
+                            }
+
+                            for (int t = 0; t < rank; t++) yClean[Width * t + 16 * axis + i] = savedCol[t];
+                            if (origDirty)
+                            {
+                                for (int ti = 0; ti < origTouchCount; ti++)
+                                {
+                                    int baseSave = ti * rank, baseAxis = 16 * axis + origTouchCoord[ti];
+                                    for (int t = 0; t < rank; t++)
+                                        origClean![Width * t + baseAxis] = savedOrigCols![baseSave + t];
+                                }
+                            }
+                        }
                     }
+                    return (yClean, curTotalErr, 0, true);
                 }
             }
 
@@ -3454,7 +3537,7 @@ internal static unsafe partial class RankGpu
         public long PrimeStalePrefetchRebuilt { get; set; }
         public long PrimeStaleContinuations { get; set; }
 
-        private readonly ConcurrentQueue<(PrimeLane Lane, int[] SnapshotX, int StartErr, int[] BasisSnap, int Seed)> cleanPolishPending = new();
+        private readonly Queue<(PrimeLane Lane, int[] SnapshotX, int[] BasisSnap, int Seed)> cleanPolishPending = new();
         private readonly ConcurrentQueue<(PrimeLane Lane, int[] ImprovedX, int ImprovedErr)> cleanPolishDone = new();
         private readonly object cleanPolishGate = new();
         private Task? cleanPolishWorker;
@@ -3473,22 +3556,31 @@ internal static unsafe partial class RankGpu
             if (directory.Length == 0 || snapshot.Length != lane.Rank * Width || errors <= 0) return;
             if (Skip47 && lane.Rank >= 47) return;
             ulong h = HashFactors64(snapshot);
-            if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64) return;
-            lane.LastCleanPolishedHash = h;
-            int seed = Interlocked.Add(ref cleanPolishSeedCounter, 157);
-            cleanPolishPending.Enqueue((lane, snapshot.ToArray(), errors, lane.BasisInv.ToArray(), seed));
-            CleanCpuPolishQueued++;
             lock (cleanPolishGate)
             {
-                if (cleanPolishWorker == null || cleanPolishWorker.IsCompleted)
-                    cleanPolishWorker = Task.Run(RunCleanCpuPolishLoop);
+                if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64) return;
+                lane.LastCleanPolishedHash = h;
+                cleanPolishSeedCounter = unchecked(cleanPolishSeedCounter + 157);
+                cleanPolishPending.Enqueue((lane, snapshot.ToArray(), lane.BasisInv.ToArray(), cleanPolishSeedCounter));
+                CleanCpuPolishQueued++;
+                cleanPolishWorker ??= Task.Run(RunCleanCpuPolishLoop);
             }
         }
 
         private void RunCleanCpuPolishLoop()
         {
-            while (cleanPolishPending.TryDequeue(out var item))
+            while (true)
             {
+                (PrimeLane Lane, int[] SnapshotX, int[] BasisSnap, int Seed) item;
+                lock (cleanPolishGate)
+                {
+                    // Retire under the producer lock so a concurrent enqueue always has a consumer.
+                    if (!cleanPolishPending.TryDequeue(out item))
+                    {
+                        cleanPolishWorker = null;
+                        return;
+                    }
+                }
                 bool improved = PolishCleanRecordCpu(item.SnapshotX, item.Lane.P, item.BasisSnap, item.Seed,
                     out int[] impX, out int impErr, maxDescentSteps: 48, maxPlateauSteps: 36);
                 cleanPolishDone.Enqueue((item.Lane, improved ? impX : [], improved ? impErr : -1));
@@ -3506,13 +3598,31 @@ internal static unsafe partial class RankGpu
             while (cleanPolishDone.TryDequeue(out var done))
             {
                 CleanCpuPolishRuns++;
-                if (done.ImprovedErr > 0 && done.ImprovedX.Length == done.Lane.Rank * Width)
+                if (done.ImprovedErr == 0)
+                {
+                    QueueWorkerHit(done.ImprovedX, done.Lane.P);
+                    CleanCpuPolishGains++;
+                }
+                else if (done.ImprovedErr > 0 && done.ImprovedX.Length == done.Lane.Rank * Width)
                 {
                     done.Lane.LastCleanPolishedHash = HashFactors64(done.ImprovedX);
                     AcceptJointFeasible(done.Lane, done.ImprovedX, done.ImprovedErr, out bool rec, precheckedFeasible: true);
                     if (rec) CleanCpuPolishGains++;
                 }
             }
+        }
+
+        private Task<(PrimeLane Lane, int[] LoopY, int LoopErr, bool LoopImp)>? tightLoopWork;
+
+        private void CollectTightLoopStep(bool finish)
+        {
+            if (tightLoopWork is not { } task || (!finish && !task.IsCompleted))
+                return;
+            tightLoopWork = null;
+            var (tightLane, loopY, loopErr, loopImp) = task.GetAwaiter().GetResult();
+            if (!loopImp) return;
+            if (loopErr == 0) QueueWorkerHit(loopY, tightLane.P);
+            else AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
         }
 
         private sealed record PrimeSlotPlan(
@@ -3770,7 +3880,9 @@ internal static unsafe partial class RankGpu
         internal (int[]? Hit, double Ms, double Reward) ConsumeOrRunPrimeBatch(int slot, int rank, int seed,
             int batchCount = 16, int trials = 2048, Action? beforeLaunch = null)
         {
-            CollectCleanCpuPolish(finish: false);
+            CollectPrimeWorkers(finish: false);
+            if (TakeWorkerProof() is { } workerHit)
+                return (workerHit, 0, 0);
             if ((uint)slot < 2 && stagedPrime[slot] is { } task)
             {
                 stagedPrime[slot] = null;
@@ -4003,6 +4115,11 @@ internal static unsafe partial class RankGpu
                 lane.Absorptions += absorbed;
                 lane.Current = y;
                 lane.KernelMs += perMs;
+                if (Skip47)
+                {
+                    LowerGpu.PrimeMs[r - 40] += perMs;
+                    LowerGpu.PrimeSlots++;
+                }
                 if (errors == 0)
                 {
                     lane.Current = lane.Best;
@@ -4041,8 +4158,10 @@ internal static unsafe partial class RankGpu
             }
 
             // Periodically sweep unsymmetrized 64x64 direct-sum BA = I_64 affine kernels
-            // on tight-leg (sum rk = 64) CrossBest / FeasibleBest candidates to melt frozen cores.
-            if (hit == null && count >= 16 && (PrimeDispatches & 127) < 16)
+            // on tight-leg (sum rk = 64) CrossBest / FeasibleBest candidates off the GPU dispatch thread.
+            CollectTightLoopStep(finish: false);
+            hit ??= TakeWorkerProof();
+            if (hit == null && count >= 16 && (PrimeDispatches & 127) < 16 && tightLoopWork == null)
             {
                 var tightLane = PrimeLanes
                     .Where(l => l.Rank <= rank && (Skip47 || (rank - l.Rank) % 2 == 0) && l.P is 7 or 11 &&
@@ -4059,12 +4178,27 @@ internal static unsafe partial class RankGpu
                 if (tightLane != null)
                 {
                     int[] tightSrc = tightLane.CrossBest.Length == tightLane.Rank * Width ? tightLane.CrossBest : tightLane.FeasibleBest;
-                    var (loopY, loopErr, loopImp) = AsymmetricDirectSumLoopStep(
-                        tightSrc, tightLane.P, tightLane.BasisInv, unchecked(seed ^ 0x27d4eb2f));
-                    if (loopImp)
+                    int tightSeed = unchecked(seed ^ 0x27d4eb2f);
+                    if (directory.Length > 0)
                     {
-                        if (loopErr == 0) hit ??= Lift(CompactHit(loopY), tightLane.P, 48);
-                        else AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
+                        int[] srcSnap = tightSrc.ToArray();
+                        int[] basisSnap = tightLane.BasisInv.ToArray();
+                        int tightP = tightLane.P;
+                        tightLoopWork = Task.Run(() =>
+                        {
+                            var (ly, le, li) = AsymmetricDirectSumLoopStep(srcSnap, tightP, basisSnap, tightSeed);
+                            return (tightLane, ly, le, li);
+                        });
+                    }
+                    else
+                    {
+                        var (loopY, loopErr, loopImp) = AsymmetricDirectSumLoopStep(
+                            tightSrc, tightLane.P, tightLane.BasisInv, tightSeed);
+                        if (loopImp)
+                        {
+                            if (loopErr == 0) hit ??= Lift(CompactHit(loopY), tightLane.P, 48);
+                            else AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
+                        }
                     }
                 }
             }
