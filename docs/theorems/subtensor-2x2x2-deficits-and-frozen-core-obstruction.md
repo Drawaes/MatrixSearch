@@ -2,7 +2,7 @@
 
 This document states and proves the **$216$-subproblem $\langle 2, 2, 2 \rangle$ active-product necessary conditions, replacement-window cover inequality, and zero first-order restricted Jacobian obstruction** explaining why global matrix-rank and cross-flattening feasibility still admit local $\langle 2, 2, 2 \rangle$ traps in characteristic $p$ and $0$.
 
-For Winograd's external rank-$7$ theorem on $2 \times 2$ matrix multiplication ($R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$ over every field $\mathbb{F}$), see [`docs/known-bounds-and-foundations.md`](../known-bounds-and-foundations.md#4-rectangular-bounds-koszul-flattenings-and-shifted-chain-extraction).
+For Winograd's external rank-$7$ theorem on $2 \times 2$ matrix multiplication ($R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$ over every field $\mathbb{F}$), see [`docs/known-bounds-and-foundations.md`](../known-bounds-and-foundations.md#4-rectangular-bounds-koszul-flattenings-and-shifted-chain-extraction). For the strictly stronger local $4$-dimensional conciseness, $16$-dimensional paired-column Winograd rank $\rho_{b,a}(P) \ge 7$, co-loop matroid replacement covers, and $27$-partition disjoint subtensor error floors, see [`local-2x2x2-conciseness-paired-rank-and-partition-floors.md`](local-2x2x2-conciseness-paired-rank-and-partition-floors.md).
 
 ---
 

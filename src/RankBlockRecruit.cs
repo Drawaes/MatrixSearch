@@ -91,6 +91,121 @@ internal static unsafe partial class RankGpu
             return map;
         }
 
+        internal static int[]?[] BuildLockedMultiBlockMask48(ReadOnlySpan<int> blockIds)
+        {
+            var map = new int[]?[Width];
+            foreach (int bid in blockIds)
+            {
+                if ((uint)bid >= 216) continue;
+                var coords = BlockCoords216[bid];
+                for (int a = 0; a < 3; a++)
+                    foreach (int c in coords[a])
+                        map[16 * a + c] = [];
+            }
+            return map;
+        }
+
+        internal static bool BlockHasFullLocalSpan(ReadOnlySpan<int> x, int p, int blockId)
+        {
+            var coords = BlockCoords216[blockId];
+            int n = x.Length / Width;
+            Span<int> actProds = stackalloc int[64];
+            int ac = 0;
+            for (int t = 0; t < n; t++)
+            {
+                bool ok = true;
+                for (int a = 0; a < 3; a++)
+                {
+                    int off = Width * t + 16 * a;
+                    var ca = coords[a];
+                    if (x[off + ca[0]] == 0 && x[off + ca[1]] == 0 && x[off + ca[2]] == 0 && x[off + ca[3]] == 0)
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) actProds[ac++] = t;
+            }
+            if (ac < 7) return false;
+            Span<int> inv = stackalloc int[p];
+            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            Span<int> mat = stackalloc int[4 * 64];
+            for (int a = 0; a < 3; a++)
+            {
+                var ca = coords[a];
+                for (int idx = 0; idx < ac; idx++)
+                {
+                    int off = Width * actProds[idx] + 16 * a;
+                    mat[idx] = Mod(x[off + ca[0]], p);
+                    mat[ac + idx] = Mod(x[off + ca[1]], p);
+                    mat[2 * ac + idx] = Mod(x[off + ca[2]], p);
+                    mat[3 * ac + idx] = Mod(x[off + ca[3]], p);
+                }
+                int rk = 0;
+                for (int col = 0; col < ac && rk < 4; col++)
+                {
+                    int piv = rk;
+                    while (piv < 4 && mat[piv * ac + col] == 0) piv++;
+                    if (piv == 4) continue;
+                    if (piv != rk)
+                        for (int j = col; j < ac; j++) (mat[rk * ac + j], mat[piv * ac + j]) = (mat[piv * ac + j], mat[rk * ac + j]);
+                    int scale = inv[mat[rk * ac + col]];
+                    for (int j = col + 1; j < ac; j++) mat[rk * ac + j] = mat[rk * ac + j] * scale % p;
+                    for (int i = rk + 1; i < 4; i++)
+                    {
+                        int f = mat[i * ac + col];
+                        if (f == 0) continue;
+                        int mult = p - f;
+                        for (int j = col + 1; j < ac; j++) mat[i * ac + j] = (mat[i * ac + j] + mult * mat[rk * ac + j]) % p;
+                    }
+                    rk++;
+                }
+                if (rk < 4) return false;
+            }
+            return true;
+        }
+
+        // Find missing standard basis coordinates in F_p^4 outside span{u_{b,r}^{(a)} : r in active}.
+        private static int MissingLocalBasisCoords(ReadOnlySpan<int> y, int p, int blockId, int axis, ulong activeMask, Span<int> missingCoordsOut)
+        {
+            var ca = BlockCoords216[blockId][axis];
+            int ac = BitOperations.PopCount(activeMask);
+            if (ac == 0)
+            {
+                for (int h = 0; h < 4; h++) missingCoordsOut[h] = ca[h];
+                return 4;
+            }
+            Span<int> rref = stackalloc int[4 * 4];
+            rref.Clear();
+            Span<bool> hasPiv = stackalloc bool[4];
+            int rk = 0;
+            for (ulong bits = activeMask; bits != 0 && rk < 4; bits &= bits - 1)
+            {
+                int t = BitOperations.TrailingZeroCount(bits);
+                int off = Width * t + 16 * axis;
+                Span<int> v = [Mod(y[off + ca[0]], p), Mod(y[off + ca[1]], p), Mod(y[off + ca[2]], p), Mod(y[off + ca[3]], p)];
+                for (int c = 0; c < 4; c++)
+                {
+                    if (!hasPiv[c] || v[c] == 0) continue;
+                    int f = v[c];
+                    for (int j = c; j < 4; j++) v[j] = Mod(v[j] - f * rref[4 * c + j], p);
+                }
+                for (int c = 0; c < 4; c++)
+                {
+                    if (v[c] == 0) continue;
+                    int inv = Reciprocal(v[c], p);
+                    for (int j = c; j < 4; j++) rref[4 * c + j] = v[j] * inv % p;
+                    hasPiv[c] = true;
+                    rk++;
+                    break;
+                }
+            }
+            int miss = 0;
+            for (int h = 0; h < 4; h++)
+                if (!hasPiv[h]) missingCoordsOut[miss++] = ca[h];
+            return miss;
+        }
+
         internal static int ActiveProductsOnBlock(ReadOnlySpan<int> x, int blockId)
         {
             var coords = BlockCoords216[blockId];
@@ -238,8 +353,9 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        // Build one nonlinearly recruited seed for a deficient <2, 2, 2> block, opening both missing legs
-        // on 2-3 outside donors simultaneously and returning the recruited product mask + spillover cancellation window.
+        // Build one nonlinearly recruited seed for a deficient <2, 2, 2> block (either < 7 active products
+        // or failing the 4D local leg-span / 16D local paired-rank check), simultaneously opening missing legs
+        // and missing 4D subspace directions while returning the recruited product mask + spillover window.
         internal static bool TryCreateBlockRecruitProposal(
             int[] sourceX, int p, int[]? basisInv48, int seed, bool strassenMode,
             out int[] workX, out int blockId, out bool unappliedFrame, out ulong recruitedBlockMask, out int[] windowIds)
@@ -247,7 +363,8 @@ internal static unsafe partial class RankGpu
             var rng = new Random(seed);
             int[] res0 = FieldResidual(sourceX, p);
             var sub = Evaluate216(sourceX, p, basisInv48, res0);
-            if (sub.DeficientBlocks == 0 || sub.MinActive >= 7)
+            bool spanOnlyMode = sub.DeficientBlocks == 0 || sub.MinActive >= 7;
+            if (spanOnlyMode && sub.SpanDeficientBlocks == 0 && sub.PairedDeficientBlocks == 0)
             {
                 workX = sourceX;
                 blockId = 0;
@@ -257,10 +374,154 @@ internal static unsafe partial class RankGpu
                 return false;
             }
 
-            unappliedFrame = sub.WorstFromOriginalFrame && basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48);
+            bool wantOrig = spanOnlyMode ? sub.WorstSpanFromOriginalFrame : sub.WorstFromOriginalFrame;
+            unappliedFrame = wantOrig && basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48);
             int[] baseX = unappliedFrame ? UnapplyBasisFrame(sourceX, basisInv48!, p) : sourceX.ToArray();
+            int[] baseRes = unappliedFrame ? FieldResidual(baseX, p) : res0;
             if (unappliedFrame)
-                sub = Evaluate216SingleFrame(baseX, FieldResidual(baseX, p), fromOriginalFrame: false);
+                sub = Evaluate216SingleFrame(baseX, baseRes, fromOriginalFrame: false, p: p);
+
+            if (spanOnlyMode)
+            {
+                if (sub.WorstSpanBlock < 0)
+                {
+                    workX = sourceX;
+                    blockId = 0;
+                    unappliedFrame = false;
+                    recruitedBlockMask = 0;
+                    windowIds = [];
+                    return false;
+                }
+                blockId = sub.WorstSpanBlock;
+                int nSpan = baseX.Length / Width;
+                int[] ySpan = baseX.ToArray();
+                ulong spanActive = sub.WorstSpanActiveMask;
+                ulong redundantActive = spanActive & ~sub.WorstSpanCoLoopsMask;
+                var coordsSpan = BlockCoords216[blockId];
+                ulong spanTeam = spanActive;
+
+                if (strassenMode && rng.Next(2) == 0)
+                {
+                    // Replace up to 7 active products (preferring redundant non-co-loops first) with a full-span gauged Strassen block.
+                    var scheme = BuildGaugedStrassen2x2(blockId, p, rng);
+                    var teamList = new List<int>(8);
+                    for (ulong b = redundantActive; b != 0 && teamList.Count < 7; b &= b - 1)
+                        teamList.Add(BitOperations.TrailingZeroCount(b));
+                    for (ulong b = spanActive & ~redundantActive; b != 0 && teamList.Count < 7; b &= b - 1)
+                        teamList.Add(BitOperations.TrailingZeroCount(b));
+                    for (int sj = 0; sj < Math.Min(7, teamList.Count); sj++)
+                    {
+                        int t = teamList[sj];
+                        for (int a = 0; a < 3; a++)
+                            foreach (int c in coordsSpan[a])
+                                ySpan[Width * t + 16 * a + c] = scheme[sj][16 * a + c];
+                    }
+                }
+                else
+                {
+                    // Directly inject missing 4D basis coordinates onto redundant active products or newly opened outside donors,
+                    // while leaving non-intersecting already-exact blocks undisturbed.
+                    ulong exactTouchMask = 0;
+                    for (int eb = 0; eb < 216; eb++)
+                    {
+                        if (eb == blockId) continue;
+                        var ebc = BlockCoords216[eb];
+                        bool isExact = true;
+                        for (int i0 = 0; i0 < 4 && isExact; i0++)
+                            for (int i1 = 0; i1 < 4 && isExact; i1++)
+                                for (int i2 = 0; i2 < 4; i2++)
+                                    if (baseRes[(ebc[0][i0] << 8) | (ebc[1][i1] << 4) | ebc[2][i2]] != 0) { isExact = false; break; }
+                        if (!isExact) continue;
+                        for (int t = 0; t < nSpan; t++)
+                        {
+                            bool actE = true;
+                            for (int a = 0; a < 3; a++)
+                            {
+                                int off = Width * t + 16 * a;
+                                if (ySpan[off + ebc[a][0]] == 0 && ySpan[off + ebc[a][1]] == 0 &&
+                                    ySpan[off + ebc[a][2]] == 0 && ySpan[off + ebc[a][3]] == 0)
+                                { actE = false; break; }
+                            }
+                            if (actE) exactTouchMask |= 1UL << t;
+                        }
+                    }
+
+                    Span<int> missCoords = stackalloc int[4];
+                    ulong used = 0;
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int mCnt = MissingLocalBasisCoords(ySpan, p, blockId, a, spanTeam, missCoords);
+                        for (int mi = 0; mi < mCnt; mi++)
+                        {
+                            int targetCoord = missCoords[mi];
+                            // Prefer redundant active products not touching exact blocks, then outside donors not touching exact blocks.
+                            ulong pref1 = redundantActive & ~used & ~exactTouchMask;
+                            ulong pref2 = (~spanTeam & ((1UL << nSpan) - 1)) & ~used & ~exactTouchMask;
+                            ulong pref3 = (redundantActive | (~spanTeam & ((1UL << nSpan) - 1))) & ~used;
+                            ulong pool = pref1 != 0 ? pref1 : pref2 != 0 ? pref2 : pref3;
+                            if (pool == 0) break;
+                            int pick = rng.Next(BitOperations.PopCount(pool));
+                            int chosen = -1;
+                            for (ulong bits = pool; bits != 0; bits &= bits - 1)
+                                if (pick-- == 0) { chosen = BitOperations.TrailingZeroCount(bits); break; }
+                            if (chosen < 0) break;
+
+                            ySpan[Width * chosen + 16 * a + targetCoord] = rng.Next(1, p);
+                            for (int oa = 0; oa < 3; oa++)
+                            {
+                                if (oa == a) continue;
+                                var ca = coordsSpan[oa];
+                                int off = Width * chosen + 16 * oa;
+                                if (ySpan[off + ca[0]] == 0 && ySpan[off + ca[1]] == 0 &&
+                                    ySpan[off + ca[2]] == 0 && ySpan[off + ca[3]] == 0)
+                                {
+                                    int idx1 = rng.Next(4);
+                                    ySpan[off + ca[idx1]] = rng.Next(1, p);
+                                    if (rng.Next(2) == 0) ySpan[off + ca[idx1 ^ 3]] = rng.Next(1, p);
+                                }
+                            }
+                            used |= 1UL << chosen;
+                            spanTeam |= 1UL << chosen;
+                        }
+                    }
+                    // If paired rank was deficient while 4D spans were already 4, perturb one redundant active product's 2x2 slice diagonally.
+                    if (used == 0)
+                    {
+                        ulong pool = redundantActive != 0 ? redundantActive : spanActive;
+                        if (pool != 0)
+                        {
+                            int pick = rng.Next(BitOperations.PopCount(pool));
+                            int chosen = 0;
+                            for (ulong bits = pool; bits != 0; bits &= bits - 1)
+                                if (pick-- == 0) { chosen = BitOperations.TrailingZeroCount(bits); break; }
+                            for (int a = 0; a < 3; a++)
+                            {
+                                var ca = coordsSpan[a];
+                                int cIdx = rng.Next(4);
+                                ySpan[Width * chosen + 16 * a + ca[cIdx]] = (ySpan[Width * chosen + 16 * a + ca[cIdx]] + rng.Next(1, p)) % p;
+                            }
+                        }
+                    }
+                }
+
+                RestoreRankSumsOutsideBlock(ySpan, p, blockId, spanTeam, rng);
+                int[] spanRes = FieldResidual(ySpan, p);
+                int spanWinW = Math.Min(24, nSpan);
+                int[] spanQuot = SelectQuotientWindow(ySpan, spanRes, p, spanWinW, rng, out _);
+                var spanWinSet = new HashSet<int>(spanWinW);
+                for (ulong b = spanTeam; b != 0 && spanWinSet.Count < Math.Min(12, spanWinW); b &= b - 1)
+                    spanWinSet.Add(BitOperations.TrailingZeroCount(b));
+                foreach (int t in spanQuot)
+                {
+                    if (spanWinSet.Count >= spanWinW) break;
+                    spanWinSet.Add(t);
+                }
+                for (int t = 0; t < nSpan && spanWinSet.Count < spanWinW; t++) spanWinSet.Add(t);
+                workX = ySpan;
+                recruitedBlockMask = spanTeam;
+                windowIds = [.. spanWinSet];
+                return true;
+            }
 
             blockId = sub.WorstBlock;
             var coords = BlockCoords216[blockId];
@@ -396,6 +657,255 @@ internal static unsafe partial class RankGpu
 
             workX = y;
             recruitedBlockMask = newBlockActive;
+            windowIds = [.. winSet];
+            return true;
+        }
+
+        // Simultaneous multi-block nonlinear reconstruction & exact-block-preserving intersecting repair:
+        // recruits shared outside donors across 2-3 intersecting defective <2, 2, 2> blocks (and actively melts
+        // frozen partial-identity cores when detected) while protecting already-exact <2, 2, 2> blocks.
+        internal static bool TryCreateMultiBlockRecruitProposal(
+            int[] sourceX, int p, int[]? basisInv48, int seed,
+            out int[] workX, out int[] targetBlocks, out int[] protectedExactBlocks,
+            out bool unappliedFrame, out ulong recruitedMask, out int[] windowIds)
+        {
+            var rng = new Random(seed);
+            int[] res0 = FieldResidual(sourceX, p);
+            var sub = Evaluate216(sourceX, p, basisInv48, res0);
+            if (sub.DeficientBlocks == 0 && sub.SpanDeficientBlocks == 0 && sub.PairedDeficientBlocks == 0)
+            {
+                workX = sourceX;
+                targetBlocks = [];
+                protectedExactBlocks = [];
+                unappliedFrame = false;
+                recruitedMask = 0;
+                windowIds = [];
+                return false;
+            }
+
+            bool wantOrig = (sub.DeficientBlocks > 0 ? sub.WorstFromOriginalFrame : sub.WorstSpanFromOriginalFrame) &&
+                basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48);
+            unappliedFrame = wantOrig;
+            int[] baseX = wantOrig ? UnapplyBasisFrame(sourceX, basisInv48!, p) : sourceX.ToArray();
+            int[] baseRes = wantOrig ? FieldResidual(baseX, p) : res0;
+            if (wantOrig)
+                sub = Evaluate216SingleFrame(baseX, baseRes, fromOriginalFrame: false, p: p);
+
+            int n = baseX.Length / Width;
+            int primaryBlock = sub.DeficientBlocks > 0 ? sub.WorstBlock : sub.WorstSpanBlock;
+            if (primaryBlock < 0) primaryBlock = 0;
+            var (pm0, pm1, pm2) = BlockMaskTriples216[primaryBlock];
+
+            // Partition all 216 blocks into exact blocks and defective blocks, finding defective neighbors sharing >=1 leg submatrix.
+            var exactList = new List<int>(64);
+            var defectiveNeighbors = new List<(int BlockId, int SharedLegs, int DeficitScore)>(32);
+            var activeMasks216 = new ulong[216];
+
+            for (int b = 0; b < 216; b++)
+            {
+                var bc = BlockCoords216[b];
+                ulong act = 0;
+                for (int t = 0; t < n; t++)
+                {
+                    bool ok = true;
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int off = Width * t + 16 * a;
+                        if (baseX[off + bc[a][0]] == 0 && baseX[off + bc[a][1]] == 0 &&
+                            baseX[off + bc[a][2]] == 0 && baseX[off + bc[a][3]] == 0)
+                        { ok = false; break; }
+                    }
+                    if (ok) act |= 1UL << t;
+                }
+                activeMasks216[b] = act;
+
+                bool isExact = true;
+                for (int i0 = 0; i0 < 4 && isExact; i0++)
+                    for (int i1 = 0; i1 < 4 && isExact; i1++)
+                        for (int i2 = 0; i2 < 4; i2++)
+                            if (baseRes[(bc[0][i0] << 8) | (bc[1][i1] << 4) | bc[2][i2]] != 0) { isExact = false; break; }
+                if (isExact)
+                {
+                    exactList.Add(b);
+                    continue;
+                }
+                if (b == primaryBlock) continue;
+                int cnt = BitOperations.PopCount(act);
+                bool spanOk = cnt >= 7 && BlockHasFullLocalSpan(baseX, p, b);
+                if (cnt < 7 || !spanOk)
+                {
+                    var (bm0, bm1, bm2) = BlockMaskTriples216[b];
+                    int shared = (bm0 == pm0 ? 1 : 0) + (bm1 == pm1 ? 1 : 0) + (bm2 == pm2 ? 1 : 0);
+                    if (shared > 0)
+                        defectiveNeighbors.Add((b, shared, 16 * Math.Max(0, 7 - cnt) + (spanOk ? 0 : 4)));
+                }
+            }
+
+            var chosenTargets = new List<int>(3) { primaryBlock };
+            foreach (var nb in defectiveNeighbors
+                .OrderByDescending(x => x.SharedLegs)
+                .ThenByDescending(x => x.DeficitScore + rng.Next(5))
+                .Take(2))
+            {
+                chosenTargets.Add(nb.BlockId);
+            }
+
+            // Pick up to 4 coordinate-disjoint exact blocks to lock on untouched team coordinates so exact blocks stay exact.
+            var targetCoordMask = new ushort[3];
+            foreach (int tb in chosenTargets)
+            {
+                var (tm0, tm1, tm2) = BlockMaskTriples216[tb];
+                targetCoordMask[0] |= SubmatrixMasks36[tm0];
+                targetCoordMask[1] |= SubmatrixMasks36[tm1];
+                targetCoordMask[2] |= SubmatrixMasks36[tm2];
+            }
+            var keptExact = new List<int>(8);
+            foreach (int eb in exactList)
+            {
+                var (em0, em1, em2) = BlockMaskTriples216[eb];
+                if ((SubmatrixMasks36[em0] & targetCoordMask[0]) == 0 &&
+                    (SubmatrixMasks36[em1] & targetCoordMask[1]) == 0 &&
+                    (SubmatrixMasks36[em2] & targetCoordMask[2]) == 0)
+                {
+                    keptExact.Add(eb);
+                    if (keptExact.Count >= 4) break;
+                }
+            }
+
+            int[] exactTouch = new int[n];
+            foreach (int eb in exactList)
+                for (ulong bits = activeMasks216[eb]; bits != 0; bits &= bits - 1)
+                    exactTouch[BitOperations.TrailingZeroCount(bits)]++;
+
+            // Prioritize frozen-core products if stuck on a 42-product partial-identity core, while minimizing exact-block disruption.
+            var (frozenCore, frozenNeed) = DetectPartialAncestorConstraint(baseX, p, null);
+            int[] y = baseX.ToArray();
+            ulong teamMask = 0;
+            Span<int> missCoords = stackalloc int[4];
+
+            foreach (int tb in chosenTargets)
+            {
+                var coords = BlockCoords216[tb];
+                ulong curAct = 0;
+                for (int t = 0; t < n; t++)
+                {
+                    bool ok = true;
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int off = Width * t + 16 * a;
+                        if (y[off + coords[a][0]] == 0 && y[off + coords[a][1]] == 0 &&
+                            y[off + coords[a][2]] == 0 && y[off + coords[a][3]] == 0)
+                        { ok = false; break; }
+                    }
+                    if (ok) curAct |= 1UL << t;
+                }
+
+                int deficit = Math.Max(0, 7 - BitOperations.PopCount(curAct));
+                int[] donorOrder = Enumerable.Range(0, n)
+                    .Where(t => ((curAct >> t) & 1UL) == 0)
+                    .OrderByDescending(t =>
+                    {
+                        int legsOnTb = 0;
+                        for (int a = 0; a < 3; a++)
+                        {
+                            int off = Width * t + 16 * a;
+                            if (y[off + coords[a][0]] != 0 || y[off + coords[a][1]] != 0 ||
+                                y[off + coords[a][2]] != 0 || y[off + coords[a][3]] != 0)
+                                legsOnTb++;
+                        }
+                        int coreBonus = frozenNeed > 0 && ((frozenCore >> t) & 1UL) != 0 ? 18 : 0;
+                        int sharedTeamBonus = ((teamMask >> t) & 1UL) != 0 ? 14 : 0;
+                        return 12 * legsOnTb + coreBonus + sharedTeamBonus - 6 * exactTouch[t] + rng.Next(9);
+                    })
+                    .ToArray();
+
+                int recruited = 0;
+                for (int di = 0; di < donorOrder.Length && recruited < deficit; di++)
+                {
+                    int t = donorOrder[di];
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int mCnt = MissingLocalBasisCoords(y, p, tb, a, curAct, missCoords);
+                        int off = Width * t + 16 * a;
+                        bool hasLeg = y[off + coords[a][0]] != 0 || y[off + coords[a][1]] != 0 ||
+                            y[off + coords[a][2]] != 0 || y[off + coords[a][3]] != 0;
+                        if (!hasLeg)
+                        {
+                            int cOpen = mCnt > 0 ? missCoords[0] : coords[a][rng.Next(4)];
+                            y[off + cOpen] = rng.Next(1, p);
+                            int cDiag = coords[a][(Array.IndexOf(coords[a], cOpen) ^ 3) & 3];
+                            if (rng.Next(2) == 0) y[off + cDiag] = rng.Next(1, p);
+                        }
+                    }
+                    curAct |= 1UL << t;
+                    teamMask |= 1UL << t;
+                    recruited++;
+                }
+
+                // Restore full 4D local span across all 3 legs of tb.
+                for (int a = 0; a < 3; a++)
+                {
+                    int mCnt = MissingLocalBasisCoords(y, p, tb, a, curAct, missCoords);
+                    for (int mi = 0; mi < mCnt; mi++)
+                    {
+                        int cMiss = missCoords[mi];
+                        int chosen = donorOrder.FirstOrDefault(t => ((teamMask >> t) & 1UL) == 0, -1);
+                        if (chosen < 0)
+                        {
+                            // Fall back to least-exact-touching active product on tb.
+                            int bestAct = -1, bestEt = int.MaxValue;
+                            for (ulong bits = curAct; bits != 0; bits &= bits - 1)
+                            {
+                                int candT = BitOperations.TrailingZeroCount(bits);
+                                if (exactTouch[candT] < bestEt) { bestEt = exactTouch[candT]; bestAct = candT; }
+                            }
+                            chosen = bestAct;
+                        }
+                        if (chosen < 0) break;
+                        y[Width * chosen + 16 * a + cMiss] = rng.Next(1, p);
+                        for (int oa = 0; oa < 3; oa++)
+                        {
+                            if (oa == a) continue;
+                            int off = Width * chosen + 16 * oa;
+                            if (y[off + coords[oa][0]] == 0 && y[off + coords[oa][1]] == 0 &&
+                                y[off + coords[oa][2]] == 0 && y[off + coords[oa][3]] == 0)
+                            {
+                                y[off + coords[oa][rng.Next(4)]] = rng.Next(1, p);
+                            }
+                        }
+                        curAct |= 1UL << chosen;
+                        teamMask |= 1UL << chosen;
+                    }
+                }
+                teamMask |= curAct;
+            }
+
+            RestoreRankSumsOutsideBlock(y, p, primaryBlock, teamMask, rng);
+            int[] spillRes = FieldResidual(y, p);
+            int winWidth = Math.Min(24, n);
+            int[] quotWin = SelectQuotientWindow(y, spillRes, p, winWidth, rng, out _);
+            var winSet = new HashSet<int>(winWidth);
+            for (ulong b = teamMask; b != 0 && winSet.Count < Math.Min(16, winWidth); b &= b - 1)
+                winSet.Add(BitOperations.TrailingZeroCount(b));
+            if (frozenNeed > 0)
+            {
+                for (ulong b = frozenCore & ~teamMask; b != 0 && winSet.Count < Math.Min(18, winWidth); b &= b - 1)
+                {
+                    int t = BitOperations.TrailingZeroCount(b);
+                    if (rng.Next(3) == 0) winSet.Add(t);
+                }
+            }
+            foreach (int t in quotWin)
+            {
+                if (winSet.Count >= winWidth) break;
+                winSet.Add(t);
+            }
+            for (int t = 0; t < n && winSet.Count < winWidth; t++) winSet.Add(t);
+
+            workX = y;
+            targetBlocks = [.. chosenTargets];
+            protectedExactBlocks = [.. keptExact];
+            recruitedMask = teamMask;
             windowIds = [.. winSet];
             return true;
         }

@@ -6,11 +6,23 @@ internal static unsafe partial class RankGpu
     private sealed partial class LiveState
     {
         // 216 coordinate-pair restrictions (I, J, K) in C(4, 2)^3 mapping T_4 to <2, 2, 2>.
-        // By Winograd (1971), every exact decomposition over any field requires >= 7 active
-        // products (all three restricted 2x2 submatrices nonzero) on each of the 216 blocks.
+        // Over every field F:
+        // (1) Winograd (1971): |A_b(P)| >= 7 active products on each of the 216 blocks;
+        // (2) Local 4D conciseness: dim span{u_{b,r}^{(a)} : r in A_b(P)} = 4 on all 3 legs,
+        //     with ||Pi_b(T_4 - P)||_0 >= 2 * (4 - min_a s_{b,a}(P)) and 27 disjoint 8-block partition floors;
+        // (3) Local 16D paired-column Winograd rank: rk{u_{b,r}^{(b)} x u_{b,r}^{(c)} : r in A_b(P)} >= 7,
+        //     yielding monotone co-loop matroid replacement covers |S \ C_{b,a}(P)| >= 7 - rho_{b,a}(P)
+        //     and |S \ L_{b,a}(P)| >= 4 - s_{b,a}(P).
         internal static readonly int[][] IndexPairs2x2 =
         [
             [0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]
+        ];
+
+        // The 3 partitions of {0, 1, 2, 3} into two complementary 2-element index pairs:
+        // ({0,1}, {2,3}) -> (0, 5), ({0,2}, {1,3}) -> (1, 4), ({0,3}, {1,2}) -> (2, 3).
+        private static readonly int[][] DisjointPairSplits3 =
+        [
+            [0, 5], [1, 4], [2, 3]
         ];
 
         internal static readonly ushort[] SubmatrixMasks36 = BuildSubmatrixMasks36();
@@ -82,7 +94,18 @@ internal static unsafe partial class RankGpu
             ulong WorstOneLegDonors,
             ulong WorstZeroLegDonors,
             ulong[] DeficientActiveMasks,
-            int[] DeficientBlockIds);
+            int[] DeficientBlockIds,
+            int SpanDeficientBlocks = 0,
+            int SpanTotalDeficit = 0,
+            int PairedDeficientBlocks = 0,
+            int ExactBlocks = 0,
+            int PartitionErrorFloor = 0,
+            int WorstSpanBlock = -1,
+            bool WorstSpanFromOriginalFrame = false,
+            ulong WorstSpanActiveMask = 0,
+            ulong WorstSpanCoLoopsMask = 0,
+            int MaxCoLoopNeed = 0,
+            (ulong CoLoopMask, byte NeedOutside)[]? CoLoopCovers = null);
 
         internal static int[] IdentityFrame48()
         {
@@ -174,7 +197,201 @@ internal static unsafe partial class RankGpu
             return orig;
         }
 
-        internal static SubproblemSummary Evaluate216SingleFrame(ReadOnlySpan<int> x, ReadOnlySpan<int> residual, bool fromOriginalFrame = false)
+        // Fast 4-row RREF over F_p returning rank in [0, 4] and co-loop product bitmask.
+        private static int Rank4WithCoLoops(Span<int> mat, int cols, int p, ReadOnlySpan<int> inv, ReadOnlySpan<int> colProds, out ulong coLoops)
+        {
+            coLoops = 0;
+            if (cols == 0) return 0;
+            Span<int> pivCol = stackalloc int[4];
+            int rk = 0;
+            for (int c = 0; c < cols && rk < 4; c++)
+            {
+                int piv = rk;
+                while (piv < 4 && mat[piv * cols + c] == 0) piv++;
+                if (piv == 4) continue;
+                if (piv != rk)
+                    for (int j = c; j < cols; j++) (mat[rk * cols + j], mat[piv * cols + j]) = (mat[piv * cols + j], mat[rk * cols + j]);
+                int scale = inv[mat[rk * cols + c]];
+                mat[rk * cols + c] = 1;
+                for (int j = c + 1; j < cols; j++) mat[rk * cols + j] = mat[rk * cols + j] * scale % p;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i == rk) continue;
+                    int f = mat[i * cols + c];
+                    if (f == 0) continue;
+                    mat[i * cols + c] = 0;
+                    int mult = p - f;
+                    for (int j = c + 1; j < cols; j++) mat[i * cols + j] = (mat[i * cols + j] + mult * mat[rk * cols + j]) % p;
+                }
+                pivCol[rk++] = c;
+            }
+            for (int r = 0; r < rk; r++)
+            {
+                int w = 0;
+                int rowOff = r * cols;
+                for (int j = pivCol[r]; j < cols; j++)
+                    if (mat[rowOff + j] != 0 && ++w > 1) break;
+                if (w == 1) coLoops |= 1UL << colProds[pivCol[r]];
+            }
+            return rk;
+        }
+
+        // Fast 16-row paired-slice RREF over F_p with early stop once rank reaches 7 (Winograd threshold).
+        // Whenever rank < 7, completes full RREF back-substitution on the <=6 pivot rows to extract exact co-loops.
+        private static int PairedRankCap7WithCoLoops(Span<int> mat, int cols, int p, ReadOnlySpan<int> inv, ReadOnlySpan<int> colProds, out ulong coLoops)
+        {
+            coLoops = 0;
+            if (cols == 0) return 0;
+            Span<int> pivCol = stackalloc int[7];
+            int rk = 0;
+            for (int c = 0; c < cols; c++)
+            {
+                int piv = rk;
+                while (piv < 16 && mat[piv * cols + c] == 0) piv++;
+                if (piv == 16) continue;
+                if (rk == 6) return 7; // Guaranteed >= 7; not paired-deficient and emits no cover constraint.
+                if (piv != rk)
+                    for (int j = c; j < cols; j++) (mat[rk * cols + j], mat[piv * cols + j]) = (mat[piv * cols + j], mat[rk * cols + j]);
+                int scale = inv[mat[rk * cols + c]];
+                mat[rk * cols + c] = 1;
+                for (int j = c + 1; j < cols; j++) mat[rk * cols + j] = mat[rk * cols + j] * scale % p;
+                for (int i = rk + 1; i < 16; i++)
+                {
+                    int f = mat[i * cols + c];
+                    if (f == 0) continue;
+                    mat[i * cols + c] = 0;
+                    int mult = p - f;
+                    for (int j = c + 1; j < cols; j++) mat[i * cols + j] = (mat[i * cols + j] + mult * mat[rk * cols + j]) % p;
+                }
+                pivCol[rk++] = c;
+            }
+            // Rank is < 7: back-substitute upper triangle on the <=6 pivot rows to identify weight-1 co-loops.
+            for (int r = rk - 1; r > 0; r--)
+            {
+                int pc = pivCol[r];
+                for (int i = 0; i < r; i++)
+                {
+                    int f = mat[i * cols + pc];
+                    if (f == 0) continue;
+                    mat[i * cols + pc] = 0;
+                    int mult = p - f;
+                    for (int j = pc + 1; j < cols; j++) mat[i * cols + j] = (mat[i * cols + j] + mult * mat[r * cols + j]) % p;
+                }
+            }
+            for (int r = 0; r < rk; r++)
+            {
+                int w = 0;
+                int rowOff = r * cols;
+                for (int j = pivCol[r]; j < cols; j++)
+                    if (mat[rowOff + j] != 0 && ++w > 1) break;
+                if (w == 1) coLoops |= 1UL << colProds[pivCol[r]];
+            }
+            return rk;
+        }
+
+        // Zero-allocation fast gate for hot JointBatchStep / BlockRecruit candidate acceptance checks.
+        internal static void Evaluate216FastGate(ReadOnlySpan<int> x, int p, int[]? basisInv48,
+            out int defBlocks, out int spanDefBlocks)
+        {
+            Evaluate216FastSingle(x, p, out defBlocks, out spanDefBlocks);
+            if (basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48))
+            {
+                int[] orig = UnapplyBasisFrame(x, basisInv48, p);
+                Evaluate216FastSingle(orig, p, out int origDef, out int origSpanDef);
+                if (origDef > defBlocks) defBlocks = origDef;
+                if (origSpanDef > spanDefBlocks) spanDefBlocks = origSpanDef;
+            }
+
+            static void Evaluate216FastSingle(ReadOnlySpan<int> cand, int mod, out int actDefOut, out int spanDefOut)
+            {
+                int n = cand.Length / Width;
+                Span<ulong> legSubActive = stackalloc ulong[3 * 36];
+                legSubActive.Clear();
+                for (int t = 0; t < n; t++)
+                {
+                    ulong bit = 1UL << t;
+                    for (int a = 0; a < 3; a++)
+                    {
+                        ushort nz = 0;
+                        int baseOff = Width * t + 16 * a;
+                        for (int c = 0; c < 16; c++)
+                            if (cand[baseOff + c] != 0) nz |= (ushort)(1 << c);
+                        if (nz == 0) continue;
+                        int legBase = 36 * a;
+                        for (int m = 0; m < 36; m++)
+                            if ((nz & SubmatrixMasks36[m]) != 0) legSubActive[legBase + m] |= bit;
+                    }
+                }
+                Span<int> inv = stackalloc int[Math.Max(2, mod)];
+                if (mod >= 2)
+                    for (int v = 1; v < mod; v++) inv[v] = Reciprocal(v, mod);
+
+                Span<int> actProds = stackalloc int[64];
+                Span<int> legMat = stackalloc int[4 * 64];
+                int actDef = 0, spanDef = 0;
+                for (int b = 0; b < 216; b++)
+                {
+                    var (m0, m1, m2) = BlockMaskTriples216[b];
+                    ulong active = legSubActive[m0] & legSubActive[36 + m1] & legSubActive[72 + m2];
+                    int count = BitOperations.PopCount(active);
+                    if (count < 7) actDef++;
+                    if (mod < 2) continue;
+                    if (count < 4) { spanDef++; continue; }
+                    int ac = 0;
+                    for (ulong bits = active; bits != 0; bits &= bits - 1)
+                        actProds[ac++] = BitOperations.TrailingZeroCount(bits);
+                    var bc = BlockCoords216[b];
+                    bool blockSpanFail = false;
+                    for (int a = 0; a < 3; a++)
+                    {
+                        var ca = bc[a];
+                        for (int idx = 0; idx < ac; idx++)
+                        {
+                            int off = Width * actProds[idx] + 16 * a;
+                            legMat[idx] = Mod(cand[off + ca[0]], mod);
+                            legMat[ac + idx] = Mod(cand[off + ca[1]], mod);
+                            legMat[2 * ac + idx] = Mod(cand[off + ca[2]], mod);
+                            legMat[3 * ac + idx] = Mod(cand[off + ca[3]], mod);
+                        }
+                        if (Rank4WithCoLoops(legMat.Slice(0, 4 * ac), ac, mod, inv, actProds.Slice(0, ac), out _) < 4)
+                        {
+                            blockSpanFail = true;
+                            break;
+                        }
+                    }
+                    if (blockSpanFail) spanDef++;
+                }
+                actDefOut = actDef;
+                spanDefOut = spanDef;
+            }
+        }
+
+        // Count how many of the 216 <2, 2, 2> blocks compute T_2 with zero error in the given residual.
+        internal static int CountExactBlocksFromResidual(ReadOnlySpan<int> residual)
+        {
+            if (residual.Length < 4096) return 0;
+            int exact = 0;
+            for (int b = 0; b < 216; b++)
+            {
+                var bc = BlockCoords216[b];
+                bool ok = true;
+                for (int i0 = 0; i0 < 4 && ok; i0++)
+                {
+                    int u0 = bc[0][i0] << 8;
+                    for (int i1 = 0; i1 < 4 && ok; i1++)
+                    {
+                        int u01 = u0 | (bc[1][i1] << 4);
+                        for (int i2 = 0; i2 < 4; i2++)
+                            if (residual[u01 | bc[2][i2]] != 0) { ok = false; break; }
+                    }
+                }
+                if (ok) exact++;
+            }
+            return exact;
+        }
+
+        internal static SubproblemSummary Evaluate216SingleFrame(ReadOnlySpan<int> x, ReadOnlySpan<int> residual,
+            bool fromOriginalFrame = false, int p = 0)
         {
             int n = x.Length / Width;
             ulong fullMask = n >= 64 ? ulong.MaxValue : (1UL << n) - 1;
@@ -197,14 +414,45 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            Span<int> inv = stackalloc int[Math.Max(2, p)];
+            if (p >= 2)
+                for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+
             int minActive = n + 1;
             int deficientBlocks = 0;
             int totalDeficit = 0;
+            int spanDeficientBlocks = 0;
+            int spanTotalDeficit = 0;
+            int pairedDeficientBlocks = 0;
+            int exactBlocks = 0;
             int worstBlock = 0;
             int worstResHits = -1;
             ulong worstActive = 0, worstTwo = 0, worstOne = 0, worstZero = 0;
+
+            int worstSpanBlock = -1;
+            int worstSpanScore = int.MaxValue;
+            ulong worstSpanActive = 0, worstSpanCoLoops = 0;
+            int maxCoLoopNeed = 0;
+
             var defMasks = new List<ulong>(16);
             var defIds = new List<int>(16);
+            Dictionary<ulong, byte>? coLoopNeeds = p >= 2 ? new(32) : null;
+
+            Span<int> blockMinSpan = stackalloc int[216];
+            Span<byte> blockDefFlag = stackalloc byte[216];
+            Span<int> actProds = stackalloc int[64];
+            Span<int> legMat = stackalloc int[4 * 64];
+            Span<int> pairMat = stackalloc int[16 * 64];
+
+            void AddCover(ulong coLoopMask, int need)
+            {
+                if (need <= 0) return;
+                if (need > maxCoLoopNeed) maxCoLoopNeed = need;
+                if (coLoopNeeds == null) return;
+                byte nb = (byte)need;
+                if (!coLoopNeeds.TryGetValue(coLoopMask, out byte cur) || nb > cur)
+                    coLoopNeeds[coLoopMask] = nb;
+            }
 
             for (int b = 0; b < 216; b++)
             {
@@ -215,19 +463,103 @@ internal static unsafe partial class RankGpu
                 if (count < 7)
                 {
                     deficientBlocks++;
-                    totalDeficit += 7 - count;
+                    int actNeed = 7 - count;
+                    totalDeficit += actNeed;
                     defMasks.Add(active);
                     defIds.Add(b);
+                    blockDefFlag[b] = 1;
+                    AddCover(active, actNeed);
                 }
 
                 int resHits = 0;
-                if (!residual.IsEmpty && count <= minActive)
+                if (!residual.IsEmpty)
                 {
                     var bc = BlockCoords216[b];
-                    foreach (int u0 in bc[0])
-                        foreach (int u1 in bc[1])
-                            foreach (int u2 in bc[2])
-                                if (residual[(u0 << 8) | (u1 << 4) | u2] != 0) resHits++;
+                    for (int i0 = 0; i0 < 4; i0++)
+                    {
+                        int u0 = bc[0][i0] << 8;
+                        for (int i1 = 0; i1 < 4; i1++)
+                        {
+                            int u01 = u0 | (bc[1][i1] << 4);
+                            for (int i2 = 0; i2 < 4; i2++)
+                                if (residual[u01 | bc[2][i2]] != 0) resHits++;
+                        }
+                    }
+                    if (resHits == 0) exactBlocks++;
+                }
+
+                if (p >= 2)
+                {
+                    int ac = 0;
+                    for (ulong bits = active; bits != 0; bits &= bits - 1)
+                        actProds[ac++] = BitOperations.TrailingZeroCount(bits);
+                    var bc = BlockCoords216[b];
+                    int minS = 4;
+                    int minP = 7;
+                    ulong spanDefCoLoopUnion = 0;
+                    for (int a = 0; a < 3; a++)
+                    {
+                        var ca = bc[a];
+                        for (int idx = 0; idx < ac; idx++)
+                        {
+                            int off = Width * actProds[idx] + 16 * a;
+                            legMat[idx] = Mod(x[off + ca[0]], p);
+                            legMat[ac + idx] = Mod(x[off + ca[1]], p);
+                            legMat[2 * ac + idx] = Mod(x[off + ca[2]], p);
+                            legMat[3 * ac + idx] = Mod(x[off + ca[3]], p);
+                        }
+                        int sRk = Rank4WithCoLoops(legMat.Slice(0, 4 * ac), ac, p, inv, actProds.Slice(0, ac), out ulong sCoLoops);
+                        if (sRk < 4)
+                        {
+                            spanTotalDeficit += 4 - sRk;
+                            AddCover(sCoLoops, 4 - sRk);
+                            spanDefCoLoopUnion |= sCoLoops;
+                        }
+                        if (sRk < minS) minS = sRk;
+
+                        int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+                        var cb = bc[bAx];
+                        var cc = bc[cAx];
+                        for (int idx = 0; idx < ac; idx++)
+                        {
+                            int offB = Width * actProds[idx] + 16 * bAx;
+                            int offC = Width * actProds[idx] + 16 * cAx;
+                            for (int j = 0; j < 4; j++)
+                            {
+                                int bv = Mod(x[offB + cb[j]], p);
+                                int rowBase = (4 * j) * ac + idx;
+                                pairMat[rowBase] = bv * Mod(x[offC + cc[0]], p) % p;
+                                pairMat[rowBase + ac] = bv * Mod(x[offC + cc[1]], p) % p;
+                                pairMat[rowBase + 2 * ac] = bv * Mod(x[offC + cc[2]], p) % p;
+                                pairMat[rowBase + 3 * ac] = bv * Mod(x[offC + cc[3]], p) % p;
+                            }
+                        }
+                        int pRk = PairedRankCap7WithCoLoops(pairMat.Slice(0, 16 * ac), ac, p, inv, actProds.Slice(0, ac), out ulong pCoLoops);
+                        if (pRk < 7)
+                        {
+                            AddCover(pCoLoops, 7 - pRk);
+                            if (sRk == 4) spanDefCoLoopUnion |= pCoLoops;
+                            if (pRk < minP) minP = pRk;
+                        }
+                    }
+                    blockMinSpan[b] = minS;
+                    if (minS < 4) { spanDeficientBlocks++; blockDefFlag[b] = 1; }
+                    if (minP < 7) { pairedDeficientBlocks++; blockDefFlag[b] = 1; }
+                    if (minS < 4 || minP < 7)
+                    {
+                        int sc = 64 * minS + 8 * minP + count - resHits;
+                        if (sc < worstSpanScore)
+                        {
+                            worstSpanScore = sc;
+                            worstSpanBlock = b;
+                            worstSpanActive = active;
+                            worstSpanCoLoops = spanDefCoLoopUnion;
+                        }
+                    }
+                }
+                else
+                {
+                    blockMinSpan[b] = 4;
                 }
 
                 if (count < minActive || (count == minActive && resHits > worstResHits))
@@ -242,6 +574,35 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            int partitionFloor = 0;
+            if (p >= 2)
+            {
+                for (int pi = 0; pi < 3; pi++)
+                    for (int pj = 0; pj < 3; pj++)
+                        for (int pk = 0; pk < 3; pk++)
+                        {
+                            int sumLb = 0;
+                            foreach (int ii in DisjointPairSplits3[pi])
+                                foreach (int jj in DisjointPairSplits3[pj])
+                                    foreach (int kk in DisjointPairSplits3[pk])
+                                    {
+                                        int b = 36 * ii + 6 * jj + kk;
+                                        int sFloor = 2 * (4 - blockMinSpan[b]);
+                                        sumLb += sFloor > 0 ? sFloor : blockDefFlag[b];
+                                    }
+                            if (sumLb > partitionFloor) partitionFloor = sumLb;
+                        }
+            }
+
+            (ulong CoLoopMask, byte NeedOutside)[]? coversArr = null;
+            if (coLoopNeeds is { Count: > 0 })
+            {
+                coversArr = new (ulong, byte)[coLoopNeeds.Count];
+                int ci = 0;
+                foreach (var kv in coLoopNeeds)
+                    coversArr[ci++] = (kv.Key, kv.Value);
+            }
+
             return new(
                 minActive,
                 deficientBlocks,
@@ -253,21 +614,69 @@ internal static unsafe partial class RankGpu
                 worstOne,
                 worstZero,
                 [.. defMasks],
-                [.. defIds]);
+                [.. defIds],
+                spanDeficientBlocks,
+                spanTotalDeficit,
+                pairedDeficientBlocks,
+                exactBlocks,
+                partitionFloor,
+                worstSpanBlock,
+                fromOriginalFrame,
+                worstSpanActive,
+                worstSpanCoLoops,
+                maxCoLoopNeed,
+                coversArr);
         }
 
         internal static SubproblemSummary Evaluate216(ReadOnlySpan<int> x, int p, int[]? basisInv48 = null, ReadOnlySpan<int> residual = default)
         {
-            var cur = Evaluate216SingleFrame(x, residual, fromOriginalFrame: false);
+            var cur = Evaluate216SingleFrame(x, residual, fromOriginalFrame: false, p: p);
             if (basisInv48 is not { Length: 48 } || IsIdentityFrame48(basisInv48))
                 return cur;
             int[] origX = UnapplyBasisFrame(x, basisInv48, p);
             int[] origRes = residual.IsEmpty ? [] : FieldResidual(origX, p);
-            var orig = Evaluate216SingleFrame(origX, origRes, fromOriginalFrame: true);
-            if (orig.DeficientBlocks == 0 && cur.DeficientBlocks == 0)
-                return cur with { MinActive = Math.Min(cur.MinActive, orig.MinActive) };
+            var orig = Evaluate216SingleFrame(origX, origRes, fromOriginalFrame: true, p: p);
 
-            // Combine deficient active-product constraints from both frames (each product index t is invariant under basis change!).
+            // Merge co-loop cover inequalities across both frames (product index t is invariant under basis change!).
+            (ulong CoLoopMask, byte NeedOutside)[]? mergedCovers = cur.CoLoopCovers;
+            if (orig.CoLoopCovers is { Length: > 0 })
+            {
+                var map = new Dictionary<ulong, byte>((cur.CoLoopCovers?.Length ?? 0) + orig.CoLoopCovers.Length);
+                if (cur.CoLoopCovers != null)
+                    foreach (var (m, need) in cur.CoLoopCovers) map[m] = need;
+                foreach (var (m, need) in orig.CoLoopCovers)
+                    if (!map.TryGetValue(m, out byte prev) || need > prev) map[m] = need;
+                mergedCovers = new (ulong, byte)[map.Count];
+                int pos = 0;
+                foreach (var kv in map) mergedCovers[pos++] = (kv.Key, kv.Value);
+            }
+
+            bool pickOrigSpan = orig.SpanDeficientBlocks > cur.SpanDeficientBlocks ||
+                (orig.SpanDeficientBlocks == cur.SpanDeficientBlocks && orig.PairedDeficientBlocks > cur.PairedDeficientBlocks);
+            int mergedWorstSpanBlock = pickOrigSpan && orig.WorstSpanBlock >= 0 ? orig.WorstSpanBlock : cur.WorstSpanBlock;
+            bool mergedWorstSpanOrig = pickOrigSpan && orig.WorstSpanBlock >= 0;
+            ulong mergedWorstSpanActive = mergedWorstSpanOrig ? orig.WorstSpanActiveMask : cur.WorstSpanActiveMask;
+            ulong mergedWorstSpanCoLoops = mergedWorstSpanOrig ? orig.WorstSpanCoLoopsMask : cur.WorstSpanCoLoopsMask;
+
+            if (orig.DeficientBlocks == 0 && cur.DeficientBlocks == 0)
+            {
+                return cur with
+                {
+                    MinActive = Math.Min(cur.MinActive, orig.MinActive),
+                    SpanDeficientBlocks = Math.Max(cur.SpanDeficientBlocks, orig.SpanDeficientBlocks),
+                    SpanTotalDeficit = Math.Max(cur.SpanTotalDeficit, orig.SpanTotalDeficit),
+                    PairedDeficientBlocks = Math.Max(cur.PairedDeficientBlocks, orig.PairedDeficientBlocks),
+                    ExactBlocks = cur.ExactBlocks,
+                    PartitionErrorFloor = Math.Max(cur.PartitionErrorFloor, orig.PartitionErrorFloor),
+                    WorstSpanBlock = mergedWorstSpanBlock,
+                    WorstSpanFromOriginalFrame = mergedWorstSpanOrig,
+                    WorstSpanActiveMask = mergedWorstSpanActive,
+                    WorstSpanCoLoopsMask = mergedWorstSpanCoLoops,
+                    MaxCoLoopNeed = Math.Max(cur.MaxCoLoopNeed, orig.MaxCoLoopNeed),
+                    CoLoopCovers = mergedCovers,
+                };
+            }
+
             var mergedMasks = new List<ulong>(cur.DeficientActiveMasks.Length + orig.DeficientActiveMasks.Length);
             var mergedIds = new List<int>(cur.DeficientBlockIds.Length + orig.DeficientBlockIds.Length);
             var seenMasks = new HashSet<ulong>();
@@ -294,13 +703,22 @@ internal static unsafe partial class RankGpu
                 TotalDeficit = Math.Max(cur.TotalDeficit, orig.TotalDeficit),
                 DeficientActiveMasks = [.. mergedMasks],
                 DeficientBlockIds = [.. mergedIds],
+                SpanDeficientBlocks = Math.Max(cur.SpanDeficientBlocks, orig.SpanDeficientBlocks),
+                SpanTotalDeficit = Math.Max(cur.SpanTotalDeficit, orig.SpanTotalDeficit),
+                PairedDeficientBlocks = Math.Max(cur.PairedDeficientBlocks, orig.PairedDeficientBlocks),
+                ExactBlocks = cur.ExactBlocks,
+                PartitionErrorFloor = Math.Max(cur.PartitionErrorFloor, orig.PartitionErrorFloor),
+                WorstSpanBlock = mergedWorstSpanBlock,
+                WorstSpanFromOriginalFrame = mergedWorstSpanOrig,
+                WorstSpanActiveMask = mergedWorstSpanActive,
+                WorstSpanCoLoopsMask = mergedWorstSpanCoLoops,
+                MaxCoLoopNeed = Math.Max(cur.MaxCoLoopNeed, orig.MaxCoLoopNeed),
+                CoLoopCovers = mergedCovers,
             };
         }
 
         // Necessary condition for an exact single-step replacement on windowMask:
-        // for every <2, 2, 2> block b with |A_b| < 7, replacing windowMask leaves |A_b \ windowMask|
-        // untouched active products plus at most |windowMask| replaced products, so
-        // |A_b \ windowMask| + |windowMask| = |A_b| + |windowMask \ A_b| >= 7  <=>  |windowMask \ A_b| >= 7 - |A_b|.
+        // |windowMask \ A_b| >= 7 - |A_b|.
         internal static bool Violates216BlockCover(ReadOnlySpan<ulong> deficientActiveMasks, ulong windowMask)
         {
             for (int i = 0; i < deficientActiveMasks.Length; i++)
@@ -308,6 +726,20 @@ internal static unsafe partial class RankGpu
                 ulong a = deficientActiveMasks[i];
                 int needOutside = 7 - BitOperations.PopCount(a);
                 if (needOutside > 0 && BitOperations.PopCount(windowMask & ~a) < needOutside)
+                    return true;
+            }
+            return false;
+        }
+
+        // Stronger co-loop matroid replacement cover across all 216 <2, 2, 2> subproblems:
+        // enforces |S \ C_{b,a}(P)| >= 7 - rho_{b,a}(P) and |S \ L_{b,a}(P)| >= 4 - s_{b,a}(P)
+        // in addition to |S \ A_b(P)| >= 7 - |A_b(P)|, remaining valid when |A_b(P)| >= 7.
+        internal static bool Violates216CoLoopCover(ReadOnlySpan<(ulong CoLoopMask, byte NeedOutside)> covers, ulong windowMask)
+        {
+            for (int i = 0; i < covers.Length; i++)
+            {
+                var (coLoops, need) = covers[i];
+                if (BitOperations.PopCount(windowMask & ~coLoops) < need)
                     return true;
             }
             return false;
@@ -418,8 +850,6 @@ internal static unsafe partial class RankGpu
                             shared++;
                         }
                     }
-                    // At most 47 - RequiredChangesFrom47 products of the 47-product partial identity
-                    // can remain untouched in any exact <= 47-product decomposition over F_p.
                     int maxRetainable = 47 - r.RequiredChangesFrom47;
                     int needDrops = shared - maxRetainable;
                     if (needDrops > bestNeed)

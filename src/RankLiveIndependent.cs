@@ -136,8 +136,10 @@ internal static unsafe partial class RankGpu
                 return PrimeLanes.Where(l => l.Rank is >= 40 and <= 46 && l.Rank <= rank &&
                         (exclude == null || !exclude.Contains(l)))
                     .MinBy(l => (l.Rank == requested ? 0 : 1, l.PendingBurst > 0 ? 0 : 1,
-                        l.Visits == 0 ? 0 : 1, focus && l.FeasibleErrors > 36 + 8 * (47 - l.Rank) ? 1 : 0,
-                        l.Visits / l.FrontierWeight, l.FeasibleErrors, l.Visits))
+                        l.Visits == 0 ? 0 : 1,
+                        focus && l.FeasibleErrors > 36 + 8 * (47 - l.Rank) &&
+                            l.BlockBestDeficient > 0 && l.CrossBestMinRank < l.Rank + 3 && l.ExactBlockBestCount < 16 ? 1 : 0,
+                        l.Visits / l.EffectiveRecentWeight, l.FeasibleErrors, l.Visits))
                     ?? throw new InvalidOperationException("No distinct lower-rank field lane");
             }
             var urgent = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
@@ -308,7 +310,7 @@ internal static unsafe partial class RankGpu
                 var tLane = TiedLanes[(int)(tDisp++ % TiedLanes.Count)];
                 if (!simTiedVisits.TryGetValue(tLane, out long tVis))
                     tVis = tLane.Visits;
-                bool tReseed = tVis % 18 == 0;
+                bool tReseed = tVis % 18 == 0 || tLane.Current.Length != tLane.Rank * Width;
                 simTiedVisits[tLane] = tVis + 1;
 
                 items[k] = new SignedPairPlan(
@@ -355,7 +357,7 @@ internal static unsafe partial class RankGpu
                 else
                 {
                     var tLane = item.TiedLane;
-                    var tPlan = new LiveModularOrbit.TiedPlan(tLane.Origin, tLane.P);
+                    var tPlan = new LiveModularOrbit.TiedPlan(tLane.Origin, tLane.P, tLane.Rank);
                     int[] tInput = item.TiedReseed ? tPlan.Draw(new Random(item.TiedSeed)) : item.TiedBase;
                     preps[idx] = tPlan.Prepare(tInput, item.TiedSeed, plan.TiedTrials);
                 }
@@ -442,8 +444,19 @@ internal static unsafe partial class RankGpu
                         continue;
                     }
                     lane.Current = x;
-                    if (errors >= lane.Errors) continue;
-                    double reward = lane.Errors == 4097 ? 0 : Math.Log((lane.Errors + 1.0) / (errors + 1));
+                    double reward = UpdateFeasibleChampions(lane, x, errors, out bool feasRecord);
+                    if (feasRecord && errors <= 160 && OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors) is { } bridgedFeas)
+                    {
+                        hit ??= bridgedFeas;
+                        totalReward += 4;
+                        continue;
+                    }
+                    if (errors >= lane.Errors)
+                    {
+                        totalReward += reward;
+                        continue;
+                    }
+                    reward = Math.Max(reward, lane.Errors == 4097 ? 0 : Math.Log((lane.Errors + 1.0) / (errors + 1)));
                     lane.Errors = errors;
                     lane.Best = x;
                     lane.Gains++;

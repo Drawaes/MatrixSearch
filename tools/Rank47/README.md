@@ -6,7 +6,7 @@ The [core proofs and verifiers](../../proofs/) run from a fresh checkout. Refere
 
 ## Verify the result
 
-For ordinary-rank searches at ranks 40–46, see the [lower-rank scheduler](../../docs/rank-search.md#scheduling-and-recovery). The live option `--skip-47` excludes rank 47 from a campaign without claiming an obstruction or a solution. Run `dotnet run --project tools/ChecksDefect -- --lower` to check seed imports, CUDA dispatch, SAT parent rotation and checkpoint recovery.
+For ordinary-rank searches at ranks 40–46, see the [lower-rank scheduler](../../docs/rank-search.md#scheduling-and-recovery) and the [local $\langle 2, 2, 2 \rangle$ conciseness and paired-rank bounds](../../docs/theorems/local-2x2x2-conciseness-paired-rank-and-partition-floors.md). The live option `--skip-47` excludes rank 47 from a campaign without claiming an obstruction or a solution. Run `dotnet run --project tools/ChecksDefect -- --lower` to check seed imports, lower-rank GPU tied symmetry lanes, local span/co-loop recruitment, adaptive exact repair widths, recent-window parent rotation and checkpoint recovery.
 
 From this directory with .NET 11, the following command verifies both original certificates and the [reduced correction](Corrections/reduced.json) on CPU. No numerical library, search data or GPU is needed. A successful limit verification returns exit code 0.
 

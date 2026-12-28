@@ -317,8 +317,9 @@ internal static unsafe partial class RankGpu
         public long ExtraRequests {get;set;}
         public long PartialRequests {get;set;}
 
-        // Admit a small band above each rank's best full-structure candidate.
-        // A global 44-error ceiling excluded every rank-42 parent in the pilot.
+        // Admit each rank's structural, super-rank, near-covered, and exact-block frontiers
+        // plus a guaranteed diversity floor of >=4 distinct lanes per rank, scheduled by
+        // decayed recent-window activity so historical visit backlogs never monopolise a rank.
         internal static PrimeLane? LowerRepairLane(IReadOnlyList<PrimeLane> lanes,long request,
             HashSet<PrimeLane>? picked,bool sat)
         {
@@ -326,14 +327,43 @@ internal static unsafe partial class RankGpu
             bool Eligible(PrimeLane l)=>l.Rank is >=40 and <=46 && l.P is 7 or 11 or 13 &&
                 l.FeasibleBest.Length==l.Rank*Width && l.FeasibleErrors is >0 and <=4096 &&
                 (picked==null || !picked.Contains(l));
-            int best=4097;
-            foreach(var l in lanes)
-                if(l.Rank==rank && Eligible(l))best=Math.Min(best,l.FeasibleErrors);
-            int limit=Math.Max(44,best+12);
-            return lanes.Where(l=>Eligible(l) && (best==4097 || l.Rank==rank) &&
-                    (l.FeasibleErrors<=limit || (l.BlockBestDeficient==0 && l.BlockBestErrors<=72)))
-                .MinBy(l=>((sat?l.SatRequests:l.JointVisits)/l.FrontierWeight,
+            var atRank=lanes.Where(l=>l.Rank==rank && Eligible(l)).ToArray();
+            if(atRank.Length==0)
+                return lanes.Where(Eligible).MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
                     l.BlockBestDeficient,l.FeasibleErrors,l.P));
+
+            int best=atRank.Min(l=>l.FeasibleErrors);
+            int bestDef=atRank.Min(l=>Math.Min(l.FeasibleDeficientBlocks,l.BlockBestDeficient));
+            int limit=Math.Max(48+4*(46-rank),best+16);
+            int blockCeil=BlockErrorCeiling(rank);
+            var qualified=atRank.Where(l=>
+                l.FeasibleErrors<=limit ||
+                (l.BlockBest.Length==l.Rank*Width && l.BlockBestErrors<=blockCeil &&
+                    (l.BlockBestDeficient==0 || l.BlockBestDeficient<=Math.Max(8,bestDef+4))) ||
+                (l.CrossBest.Length==l.Rank*Width && l.CrossBestMinRank>=l.Rank+3) ||
+                l.ExactBlockBestCount>=16).ToList();
+
+            if(qualified.Count<Math.Min(6,atRank.Length))
+            {
+                foreach(var extra in atRank
+                    .OrderBy(l=>l.FeasibleErrors+2*Math.Min(l.FeasibleDeficientBlocks,l.BlockBestDeficient)
+                        -4*Math.Max(0,l.CrossBestMinRank-l.Rank)-l.ExactBlockBestCount))
+                {
+                    if(!qualified.Contains(extra))qualified.Add(extra);
+                    if(qualified.Count>=Math.Min(6,atRank.Length))break;
+                }
+            }
+
+            // Reserve every 8th request at each rank for the least-visited lane overall to guarantee exploration diversity.
+            bool exploreDiversity=(request/22)%8==7;
+            if(exploreDiversity)
+                return qualified.MinBy(l=>(sat?l.SatRequests:l.JointVisits,l.FeasibleErrors,l.P));
+
+            return qualified.MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
+                l.BlockBestDeficient==0 && l.BlockBestSpanDeficient==0?0:l.BlockBestDeficient==0?1:2,
+                l.BlockBestDeficient,
+                l.BlockBestSpanDeficient,
+                l.FeasibleErrors,l.P));
         }
 
         // Bound partial-identity work separately (initial sweep of 12 partials,
@@ -366,6 +396,9 @@ internal static unsafe partial class RankGpu
                     l.FeasibleBest.Length>0?l.FeasibleErrors:l.Errors,l.Rank,l.P));
             if(lane==null)return null;
             long req=lane.SatRequests++;
+            lane.RecentSatRequests++;
+            if((ExtraRequests&127)==0)
+                foreach(var pl in PrimeLanes)pl.RecentSatRequests>>=1;
             bool canFeasible=lane.FeasibleBest.Length==lane.Rank*Width &&
                 (Skip47 || lane.FeasibleErrors<=40 || (lane.BlockBest.Length==lane.Rank*Width && lane.BlockBestDeficient==0 && lane.BlockBestErrors<=64));
             bool canRaw=lane.Best.Length==lane.Rank*Width && lane.Errors is >0 and <=24 &&
@@ -409,7 +442,9 @@ internal static unsafe partial class RankGpu
                 x=Array.ConvertAll(entry.Factors,b=>(int)b);
             }
             bool useBlockExplore=primeOrigin!=null && partial<0 && prime is 7 or 11 or 13 &&
-                Repairs[index]%3==1 && Evaluate216SingleFrame(x,default).DeficientBlocks>0;
+                Repairs[index]%3==1 &&
+                Evaluate216SingleFrame(x,default,p:prime) is var satSub &&
+                (satSub.DeficientBlocks>0 || satSub.SpanDeficientBlocks>0);
             RepairRequests++;
             var solver=solvers[index];
             sat[index]=Task.Run(()=>{

@@ -10,11 +10,18 @@ internal static unsafe partial class RankGpu
             private readonly int[] starts;
             private readonly int[][][] blocks;
 
-            internal TiedPlan(string name, int prime)
+            internal TiedPlan(string name, int prime, int rank = 0)
             {
                 p = prime;
                 var field = Tables(name, p);
-                int[] ids = name == "A4" ? [0, 0, 0, 1, 1, 1] : new int[7];
+                int[] ids = (name, rank) switch
+                {
+                    ("A4", _) => [0, 0, 0, 1, 1, 1],
+                    ("H8", 44) => [0, 0, 0, 0, 0, 1],
+                    ("H8", 40) => new int[5],
+                    ("H4", 40) => new int[10],
+                    _ => new int[7],
+                };
                 blocks = ids.Select(id => field.Maps[id]).ToArray();
                 starts = new int[ids.Length + 1];
                 for (int i = 0; i < ids.Length; i++) starts[i + 1] = starts[i] + blocks[i][0].Length;
@@ -103,8 +110,8 @@ internal static unsafe partial class RankGpu
         internal (int[]? Hit, double Ms, double Reward) TiedStep(int seed, int trials = 512)
         {
             var lane = TiedLanes[(int)(TiedVisits++ % TiedLanes.Count)];
-            var plan = new LiveModularOrbit.TiedPlan(lane.Origin, lane.P);
-            if (lane.Visits++ % 18 == 0)
+            var plan = new LiveModularOrbit.TiedPlan(lane.Origin, lane.P, lane.Rank);
+            if (lane.Visits++ % 18 == 0 || lane.Current.Length != lane.Rank * Width)
             {
                 lane.Current = plan.Draw(new Random(seed));
                 lane.Reseeds++;
@@ -113,8 +120,11 @@ internal static unsafe partial class RankGpu
             lane.KernelMs += ms;
             if (errors == 0) return (Lift(CompactHit(x), lane.P, 48), ms, 4);
             lane.Current = x;
-            if (errors >= lane.Errors) return (null, ms, 0);
-            double reward = lane.Errors == 4097 ? 0 : Math.Log((lane.Errors + 1.0) / (errors + 1));
+            double reward = UpdateFeasibleChampions(lane, x, errors, out bool feasRecord);
+            if (feasRecord && errors <= 160 && OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors) is { } bridgedFeas)
+                return (bridgedFeas, ms, 4);
+            if (errors >= lane.Errors) return (null, ms, reward);
+            reward = Math.Max(reward, lane.Errors == 4097 ? 0 : Math.Log((lane.Errors + 1.0) / (errors + 1)));
             lane.Errors = errors;
             lane.Best = x;
             lane.Gains++;

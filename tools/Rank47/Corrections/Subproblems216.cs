@@ -207,6 +207,136 @@ static int Inv(int v, int p)
     }
 }
 
+static int RankSmallMod(int[] src, int rows, int cols, int p)
+{
+    if (cols == 0) return 0;
+    int[] m = (int[])src.Clone();
+    int rk = 0;
+    for (int c = 0; c < cols && rk < rows; c++)
+    {
+        int piv = rk;
+        while (piv < rows && m[piv * cols + c] == 0) piv++;
+        if (piv == rows) continue;
+        if (piv != rk)
+            for (int j = c; j < cols; j++) (m[rk * cols + j], m[piv * cols + j]) = (m[piv * cols + j], m[rk * cols + j]);
+        int inv = Inv(m[rk * cols + c], p);
+        for (int j = c; j < cols; j++) m[rk * cols + j] = m[rk * cols + j] * inv % p;
+        for (int i = rk + 1; i < rows; i++)
+        {
+            int f = m[i * cols + c];
+            if (f == 0) continue;
+            for (int j = c; j < cols; j++) m[i * cols + j] = Mod(m[i * cols + j] - f * m[rk * cols + j], p);
+        }
+        rk++;
+    }
+    return rk;
+}
+
+int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
+
+(int SpanDefCount, int PairedDefCount, int ExactBlocks, int MinSpan, int MinPaired, int PartitionFloor)
+    AuditLocalConcisenessAndPairedRank(ReadOnlySpan<int> flat, int p)
+{
+    int n = flat.Length / 48;
+    int spanDef = 0, pairedDef = 0, exact = 0;
+    int minSpan = 4, minPaired = n + 1;
+    int[] blockMinSpan = new int[216];
+    int[] blockNonExactFlag = new int[216];
+    int[] blockErrs = new int[216];
+    int[] actProds = new int[n];
+    int[] legMat = new int[4 * Math.Max(1, n)];
+    int[] pairMat = new int[16 * Math.Max(1, n)];
+
+    for (int b = 0; b < 216; b++)
+    {
+        var bc = blockCoords[b];
+        int ac = 0;
+        for (int t = 0; t < n; t++)
+        {
+            bool ok = true;
+            for (int leg = 0; leg < 3; leg++)
+            {
+                int off = 48 * t + 16 * leg;
+                var ca = bc[leg];
+                if (Mod(flat[off + ca[0]], p) == 0 && Mod(flat[off + ca[1]], p) == 0 &&
+                    Mod(flat[off + ca[2]], p) == 0 && Mod(flat[off + ca[3]], p) == 0)
+                { ok = false; break; }
+            }
+            if (ok) actProds[ac++] = t;
+        }
+
+        int bMinS = 4, bMinP = ac;
+        for (int leg = 0; leg < 3; leg++)
+        {
+            var ca = bc[leg];
+            for (int idx = 0; idx < ac; idx++)
+            {
+                int off = 48 * actProds[idx] + 16 * leg;
+                for (int r = 0; r < 4; r++) legMat[r * ac + idx] = Mod(flat[off + ca[r]], p);
+            }
+            int sr = RankSmallMod(legMat, 4, ac, p);
+            if (sr < bMinS) bMinS = sr;
+
+            int bAx = (leg + 1) % 3, cAx = (leg + 2) % 3;
+            var cb = bc[bAx];
+            var cc = bc[cAx];
+            for (int idx = 0; idx < ac; idx++)
+            {
+                int offB = 48 * actProds[idx] + 16 * bAx;
+                int offC = 48 * actProds[idx] + 16 * cAx;
+                for (int j = 0; j < 4; j++)
+                    for (int k = 0; k < 4; k++)
+                        pairMat[(4 * j + k) * ac + idx] = Mod(flat[offB + cb[j]], p) * Mod(flat[offC + cc[k]], p) % p;
+            }
+            int pr = RankSmallMod(pairMat, 16, ac, p);
+            if (pr < bMinP) bMinP = pr;
+        }
+        blockMinSpan[b] = bMinS;
+        if (bMinS < 4) spanDef++;
+        if (bMinP < 7) { pairedDef++; blockNonExactFlag[b] = 1; }
+        if (bMinS < minSpan) minSpan = bMinS;
+        if (bMinP < minPaired) minPaired = bMinP;
+
+        int bErr = 0;
+        foreach (int u0 in bc[0])
+            foreach (int u1 in bc[1])
+                foreach (int u2 in bc[2])
+                {
+                    int want = (u0 & 3) == (u1 >> 2) && (u1 & 3) == (u2 >> 2) && (u2 & 3) == (u0 >> 2) ? 1 : 0;
+                    int got = 0;
+                    for (int idx = 0; idx < ac; idx++)
+                    {
+                        int t = actProds[idx];
+                        got = (got + Mod(flat[48 * t + u0], p) * Mod(flat[48 * t + 16 + u1], p) % p * Mod(flat[48 * t + 32 + u2], p)) % p;
+                    }
+                    if (Mod(want - got, p) != 0) bErr++;
+                }
+        blockErrs[b] = bErr;
+        if (bErr == 0) exact++;
+        int singleLb = Math.Max(bMinP < 7 ? 1 : 0, 2 * (4 - bMinS));
+        Check(bErr >= singleLb, $"Theorem 1(2) double-I_4 floor violated on block {b}");
+    }
+
+    int bestPartFloor = 0;
+    for (int pi = 0; pi < 3; pi++)
+        for (int pj = 0; pj < 3; pj++)
+            for (int pk = 0; pk < 3; pk++)
+            {
+                int sumLb = 0, sumActual = 0;
+                foreach (int ii in disjointPairSplits[pi])
+                    foreach (int jj in disjointPairSplits[pj])
+                        foreach (int kk in disjointPairSplits[pk])
+                        {
+                            int b = 36 * ii + 6 * jj + kk;
+                            sumLb += Math.Max(blockNonExactFlag[b], 2 * (4 - blockMinSpan[b]));
+                            sumActual += blockErrs[b];
+                        }
+                Check(sumActual >= sumLb, "Theorem 1(3) 27-partition floor violated");
+                if (sumLb > bestPartFloor) bestPartFloor = sumLb;
+            }
+    return (spanDef, pairedDef, exact, minSpan, minPaired, bestPartFloor);
+}
+
 // 1. Verify known exact rational rank-48 control passes all 216 <2, 2, 2> restrictions over Q, F_7, F_11, F_13.
 {
     using var doc48 = JsonDocument.Parse(File.ReadAllBytes("fixtures/rank48.json"));
@@ -243,9 +373,78 @@ static int Inv(int v, int p)
                 }
         Check(Tensor.Defect(mod48, new PrimeField(p)).All(v => v == 0), $"rank48 F_{p} residual");
         var pAudit = AuditMod(mod48, p);
-        Check(pAudit.DeficientCount == 0 && pAudit.MinActive >= 7, $"rank48 F_{p} 216-block control");
+        var pStrong = AuditLocalConcisenessAndPairedRank(mod48, p);
+        Check(pAudit.DeficientCount == 0 && pAudit.MinActive >= 7 &&
+            pStrong.SpanDefCount == 0 && pStrong.PairedDefCount == 0 &&
+            pStrong.ExactBlocks == 216 && pStrong.MinSpan == 4 && pStrong.MinPaired == 7,
+            $"rank48 F_{p} 216-block conciseness & paired-rank control");
     }
-    Console.WriteLine($"Rank-48 control verified across all 4,096 rational entries and 216 <2,2,2> subproblems (minActive={qAudit.MinActive}, deficient=0/216 over Q, F7, F11, F13).");
+    Console.WriteLine($"Rank-48 control verified across all 4,096 rational entries and 216 <2,2,2> subproblems (minActive={qAudit.MinActive}, minSpan=4, minPaired=7, exact=216/216 over Q, F7, F11, F13).");
+}
+
+// 1b. Verify strict hierarchy witness (Theorem 2(1): |A_b| = 8 >= 7 and s_{b,0}=s_{b,1}=s_{b,2}=4, yet rho_{b,0} = 5 < 7)
+//     and sharpness of Theorem 1(2) double-I_4 floor ||Pi_b(T_4 - P)||_0 = 2*(4 - d).
+{
+    var b0 = blockCoords[0]; // {0,1}x{0,1}x{0,1}
+    int[] sepWitness = new int[8 * 48];
+    for (int r = 0; r < 4; r++)
+    {
+        sepWitness[48 * r + b0[0][r]] = 1;
+        sepWitness[48 * r + 16 + b0[1][r]] = 1;
+        sepWitness[48 * r + 32 + b0[2][r]] = 1;
+    }
+    for (int m = 0; m < 4; m++)
+    {
+        int t = 4 + m;
+        sepWitness[48 * t + b0[0][m]] = 1;
+        sepWitness[48 * t + 16 + b0[1][0]] = 1;
+        sepWitness[48 * t + 32 + b0[2][1]] = 1;
+    }
+    int[] leg0 = new int[4 * 8], leg1 = new int[4 * 8], leg2 = new int[4 * 8], pair0 = new int[16 * 8];
+    for (int t = 0; t < 8; t++)
+    {
+        for (int r = 0; r < 4; r++)
+        {
+            leg0[r * 8 + t] = sepWitness[48 * t + b0[0][r]];
+            leg1[r * 8 + t] = sepWitness[48 * t + 16 + b0[1][r]];
+            leg2[r * 8 + t] = sepWitness[48 * t + 32 + b0[2][r]];
+        }
+        for (int j = 0; j < 4; j++)
+            for (int k = 0; k < 4; k++)
+                pair0[(4 * j + k) * 8 + t] = sepWitness[48 * t + 16 + b0[1][j]] * sepWitness[48 * t + 32 + b0[2][k]];
+    }
+    Check(RankSmallMod(leg0, 4, 8, 7) == 4 && RankSmallMod(leg1, 4, 8, 7) == 4 && RankSmallMod(leg2, 4, 8, 7) == 4 &&
+        RankSmallMod(pair0, 16, 8, 7) == 5, "Theorem 2(1) strict separation witness");
+
+    for (int d = 0; d <= 4; d++)
+    {
+        int[] sharp = new int[Math.Max(1, 2 * d) * 48];
+        int pos = 0;
+        for (int ij = 0; ij < d; ij++)
+        {
+            int i = ij / 2, j = ij % 2;
+            for (int k = 0; k < 2; k++)
+            {
+                sharp[48 * pos + 4 * i + j] = 1;
+                sharp[48 * pos + 16 + 4 * j + k] = 1;
+                sharp[48 * pos + 32 + 4 * k + i] = 1;
+                pos++;
+            }
+        }
+        int errB0 = 0;
+        foreach (int u0 in b0[0])
+            foreach (int u1 in b0[1])
+                foreach (int u2 in b0[2])
+                {
+                    int want = (u0 & 3) == (u1 >> 2) && (u1 & 3) == (u2 >> 2) && (u2 & 3) == (u0 >> 2) ? 1 : 0;
+                    int got = 0;
+                    for (int t = 0; t < pos; t++)
+                        got = (got + sharp[48 * t + u0] * sharp[48 * t + 16 + u1] * sharp[48 * t + 32 + u2]) % 7;
+                    if (Mod(want - got, 7) != 0) errB0++;
+                }
+        Check(errB0 == 2 * (4 - d), $"Theorem 1(2) double-I_4 sharpness failed at d={d}");
+    }
+    Console.WriteLine("Verified Theorem 1(2) double-I_4 sharpness (d=0..4) and Theorem 2(1) strict paired-rank separation (|A_b|=8, spans=(4,4,4), pairedRank=5<7).");
 }
 
 // 2. Verify all four 47-product 61-monomial partial identities fail Winograd's <2, 2, 2> bound
@@ -262,8 +461,9 @@ static int Inv(int v, int p)
         Check(raw.Length == 47, $"partial {name} term count");
         int[] flat = raw.SelectMany(t => t.SelectMany(l => l)).ToArray();
         var audit = AuditMod(flat, p);
+        var strong = AuditLocalConcisenessAndPairedRank(flat, p);
         var jac = RestrictedBlockJacobian(flat, p, audit.WorstBlock);
-        Console.WriteLine($"Partial [{idx}] '{name}' (F_{p}): deficient={audit.DeficientCount}/216, worst={blockLabels[audit.WorstBlock]}, " +
+        Console.WriteLine($"Partial [{idx}] '{name}' (F_{p}): actDef={audit.DeficientCount}/216, spanDef={strong.SpanDefCount}/216, pairedDef={strong.PairedDefCount}/216, exact={strong.ExactBlocks}/216, partFloor={strong.PartitionFloor}, worst={blockLabels[audit.WorstBlock]}, " +
             $"active={audit.Active3}/7 (2-leg={audit.Active2}, 1-leg={audit.Active1}, 0-leg={audit.Active0}), " +
             $"outsideJCols={jac.OutsideNonzeroCols}, rk(J|_b)={jac.JacRank} < rk([J|_b|R|_b])={jac.AugRank}.");
         Check(audit.DeficientCount >= 1 && audit.MinActive < 7, $"partial {name} must have <7 active products on a 2x2x2 block");

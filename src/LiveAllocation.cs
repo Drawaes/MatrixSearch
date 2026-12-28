@@ -11,8 +11,8 @@ internal static unsafe partial class RankGpu
         public double GraphKernelMs {get;set;}
         private static readonly double[] Baseline=[15,26,1.5,1.5,.5,1.5,5,31,18];
         private static readonly double[] Floors=[9,15,.5,.5,.25,.5,0,18,10];
-        private static readonly double[] LowerBaseline=[0,22,1.5,1.5,.5,1.5,5,42,26];
-        private static readonly double[] LowerFloors=[0,12,.5,.5,.25,.5,0,24,16];
+        private static readonly double[] LowerBaseline=[0,18,1.5,1.5,.5,1.5,5,44,28];
+        private static readonly double[] LowerFloors=[0,9,.5,.5,.25,.5,0,26,18];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
         public long ScaledUntilWindow { get; set; }
