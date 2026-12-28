@@ -412,12 +412,19 @@ internal static unsafe partial class RankGpu
             bool spanOnlyMode = sub.DeficientBlocks == 0 || sub.MinActive >= 7;
             if (spanOnlyMode && sub.SpanDeficientBlocks == 0 && sub.PairedDeficientBlocks == 0 && sub.LocalRankSumDeficientBlocks == 0)
             {
-                workX = sourceX;
+                bool cleanOrig = basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48) && (seed & 3) == 0;
+                int[] cleanBase = cleanOrig ? UnapplyBasisFrame(sourceX, basisInv48!, p) : sourceX.ToArray();
+                int[]? cleanBasis = cleanOrig ? null : basisInv48;
+                if (TryCompensatedCleanSwapPolish(cleanBase, p, cleanBasis, maxSteps: 24, rng, out int[] cleanPolished))
+                    cleanBase = cleanPolished;
+                int[] cRes = FieldResidual(cleanBase, p);
+                int wClean = Math.Min(24, cleanBase.Length / Width);
+                workX = cleanBase;
                 blockId = 0;
-                unappliedFrame = false;
+                unappliedFrame = cleanOrig;
                 recruitedBlockMask = 0;
-                windowIds = [];
-                return false;
+                windowIds = SelectQuotientWindow(cleanBase, cRes, p, wClean, rng, out _);
+                return windowIds.Length > 0;
             }
 
             bool wantOrig = spanOnlyMode ? sub.WorstSpanFromOriginalFrame : sub.WorstFromOriginalFrame;
@@ -769,39 +776,34 @@ internal static unsafe partial class RankGpu
                 bool cleanOrig = basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48) && (seed & 3) == 0;
                 int[] cleanBase = cleanOrig ? UnapplyBasisFrame(sourceX, basisInv48!, p) : sourceX.ToArray();
                 int[]? cleanBasis = cleanOrig ? null : basisInv48;
+                int initCleanErr = (cleanOrig ? FieldResidual(cleanBase, p) : res0).Count(v => v != 0);
                 bool movedClean = TryCompensatedCleanSwapPolish(cleanBase, p, cleanBasis, maxSteps: 28, rng, out int[] swappedClean);
-                ulong nlMask = 0;
+                int swappedErr = movedClean ? FieldResidual(swappedClean, p).Count(v => v != 0) : initCleanErr;
                 int[] nlWin = [];
-                if (((seed & 1) == 1 || !movedClean) &&
+                // Preserve strict 0/0/0/0 error reductions from compensated polish immediately instead of overwriting
+                // them with an uphill nonlinear step; when at a swap plateau, alternate 50/50 between unperturbed
+                // 4-pass 24-product 0/0/0/0-guarded CUDA descent and low-collateral 2-4 product nonlinear witness repair.
+                if (swappedErr >= initCleanErr && (seed & 1) == 1 &&
                     TryMultiProductNonlinearRepair(movedClean ? swappedClean : cleanBase, p, cleanBasis, [], rng,
-                        out int[] nlClean, out nlMask, out nlWin, out _, out _))
+                        out int[] nlClean, out _, out nlWin, out _, out _))
                 {
                     swappedClean = nlClean;
                     movedClean = true;
                 }
-                if (movedClean && !swappedClean.AsSpan().SequenceEqual(cleanBase))
+                int[] outClean = movedClean ? swappedClean : cleanBase;
+                if (nlWin.Length == 0)
                 {
-                    if (nlWin.Length == 0)
-                    {
-                        int[] cRes = FieldResidual(swappedClean, p);
-                        int wClean = Math.Min(24, n0);
-                        nlWin = SelectQuotientWindow(swappedClean, cRes, p, wClean, rng, out _);
-                    }
-                    workX = swappedClean;
-                    targetBlocks = [0, 215];
-                    protectedExactBlocks = [];
-                    unappliedFrame = cleanOrig;
-                    recruitedMask = 0;
-                    windowIds = nlWin;
-                    return true;
+                    int[] cRes = FieldResidual(outClean, p);
+                    int wClean = Math.Min(24, n0);
+                    nlWin = SelectQuotientWindow(outClean, cRes, p, wClean, rng, out _);
                 }
-                workX = sourceX;
-                targetBlocks = [];
+                workX = outClean;
+                targetBlocks = [0, 215];
                 protectedExactBlocks = [];
-                unappliedFrame = false;
+                unappliedFrame = cleanOrig;
                 recruitedMask = 0;
-                windowIds = [];
-                return false;
+                windowIds = nlWin;
+                return nlWin.Length > 0;
             }
 
             // Simultaneous 4-criterion lower-rank structural optimizer (activity + 4D span + 16D paired rank + >=8 local rank sums):
@@ -2023,8 +2025,10 @@ internal static unsafe partial class RankGpu
             return true;
         }
 
-        internal static int TargetNonlinearProductWidth(int rank, int coverMin, Random rng)
+        internal static int TargetNonlinearProductWidth(int rank, int coverMin, Random rng, bool initClean = false)
         {
+            if (initClean && coverMin == 0)
+                return Math.Clamp(2 + rng.Next(3), 2, Math.Min(rank, 4));
             int band = rank >= 46
                 ? 2 + rng.Next(3)
                 : rank == 45
@@ -2038,19 +2042,33 @@ internal static unsafe partial class RankGpu
         internal static int TargetLinearHelperWidth(int rank, Random rng) =>
             Math.Min(rank, rank >= 45 ? 12 + 4 * rng.Next(3) : 16 + 4 * rng.Next(3));
 
-        // Simultaneous multi-product two-leg nonlinear repair across k in [2..8] support-cover-selected products:
-        // solves W^T (R(x) - sum_{t in S_nl} Delta A_t x Delta B_t x C_t) = 0 (mod p) jointly against up to 20
-        // linearly independent left-null Jacobian witnesses, then selects 12-24 linear helper products.
         internal static bool TryMultiProductNonlinearRepair(
             int[] baseX, int p, int[]? evalBasis, ReadOnlySpan<int> lockedExactBlocks, Random rng,
             out int[] escapedX, out ulong nonlinearMask, out int[] helperWindowIds,
-            out int witnessesCleared, out bool stillObstructed)
+            out int witnessesCleared, out bool stillObstructed) =>
+            TryMultiProductNonlinearRepair(baseX, p, evalBasis, lockedExactBlocks, rng,
+                out escapedX, out nonlinearMask, out helperWindowIds, out _,
+                out _, out witnessesCleared, out stillObstructed, out _, strictSingleLegHelpers: true);
+
+        // Simultaneous multi-product two-leg nonlinear repair across k in [2..8] distinct support-cover-selected products:
+        // solves W^T (R(x) - sum_{t in S_2} Delta A_t x Delta B_t x C_t) = 0 (mod p) jointly against up to 20
+        // linearly independent left-null Jacobian witnesses, preserves 100% of distinct-product invisible coverage through
+        // homogeneous nullspace lifting over F_p, projects first-order collateral on 12-24 disjoint helpers S_1 (S_1 \cap S_2 = empty)
+        // with one locked editable leg per helper when strictSingleLegHelpers is true, and recomputes witness clearance on return.
+        internal static bool TryMultiProductNonlinearRepair(
+            int[] baseX, int p, int[]? evalBasis, ReadOnlySpan<int> lockedExactBlocks, Random rng,
+            out int[] escapedX, out ulong nonlinearMask, out int[] helperWindowIds, out int[] helperAxes,
+            out int beforeHelperWitnessesCleared, out int witnessesCleared, out bool stillObstructed,
+            out (int Cell, int Weight)[][] baseWitnesses, bool strictSingleLegHelpers = true)
         {
             escapedX = baseX;
             nonlinearMask = 0;
             helperWindowIds = [];
+            helperAxes = [];
+            beforeHelperWitnessesCleared = 0;
             witnessesCleared = 0;
             stillObstructed = true;
+            baseWitnesses = [];
             if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0) return false;
 
             int n = baseX.Length / Width;
@@ -2066,48 +2084,30 @@ internal static unsafe partial class RankGpu
                         lockedCol48[16 * a + ebc[a][h]] = true;
             }
 
-            int[] workBase = baseX.ToArray();
-            int[] res = FieldResidual(workBase, p);
-            var initSub = Evaluate216(workBase, p, evalBasis, res);
-            bool initClean = initSub.DeficientBlocks == 0 && initSub.SpanDeficientBlocks == 0 &&
-                initSub.PairedDeficientBlocks == 0 && initSub.LocalRankSumDeficientBlocks == 0;
-            var initCover = ComputeNonlinearSupportCover(workBase, p, res);
-
-            // Pre-open at most one unlocked fixed-leg coordinate if a cold (0-leg) residual coordinate exists.
-            if (initCover.ColdCells.Length > 0 && !initClean)
-            {
-                int coldCell = initCover.ColdCells[0];
-                int cAxis = rng.Next(3);
-                int cCoord = (coldCell >> (8 - 4 * cAxis)) & 15;
-                if (!lockedCol48[16 * cAxis + cCoord])
-                {
-                    int tPick = rng.Next(n);
-                    int[] coldTry = workBase.ToArray();
-                    coldTry[Width * tPick + 16 * cAxis + cCoord] = 1 + rng.Next(p - 1);
-                    if (FullFeasible(coldTry, p))
-                    {
-                        Evaluate216FastGate(coldTry, p, evalBasis, out int cd, out int cs);
-                        if (cd <= initSub.DeficientBlocks && cs <= initSub.SpanDeficientBlocks)
-                        {
-                            workBase = coldTry;
-                            res = FieldResidual(workBase, p);
-                            initCover = ComputeNonlinearSupportCover(workBase, p, res);
-                        }
-                    }
-                }
-            }
-
-            var mw = GetMultiWitnessObstructionBasis(workBase, p, maxWitnesses: 20, res);
+            int[] res = FieldResidual(baseX, p);
+            var mw = GetMultiWitnessObstructionBasis(baseX, p, maxWitnesses: 20, res);
             int m = mw.Witnesses.Length;
+            baseWitnesses = mw.Witnesses;
             if (mw.NormalWeight == 0 || m == 0)
             {
                 stillObstructed = false;
                 return false;
             }
 
-            int targetK = TargetNonlinearProductWidth(n, initCover.TwoLegCoverSize, rng);
-            var chosen = new List<(int Prod, int FixedAxis)>(targetK);
+            var initSub = Evaluate216(baseX, p, evalBasis, res);
+            bool initClean = initSub.DeficientBlocks == 0 && initSub.SpanDeficientBlocks == 0 &&
+                initSub.PairedDeficientBlocks == 0 && initSub.LocalRankSumDeficientBlocks == 0;
+            var initCover = ComputeNonlinearSupportCover(baseX, p, res);
+            if (initCover.ColdCells.Length > 0 && strictSingleLegHelpers)
+            {
+                // By Proposition 1(2), any cold residual coordinate (0 nonzero legs on every product) cannot be closed
+                // without a 3-leg product change, so strict 2-leg + 1-leg helper decomposition skips to exploratory 3-leg routes.
+            }
+
+            int targetK = TargetNonlinearProductWidth(n, initCover.SelectedCover.Length, rng, initClean);
+            var chosen = new List<(int Prod, int FixedAxis, bool RequiredCover)>(targetK);
             ulong usedProds = 0;
+            UInt128 coveredInvisible = UInt128.Zero;
 
             foreach (var (prod, fixedAx) in initCover.SelectedCover)
             {
@@ -2121,11 +2121,15 @@ internal static unsafe partial class RankGpu
                     if (!lockedCol48[16 * bAx + c]) hasFreeB = true;
                 }
                 if (!hasFreeA || !hasFreeB) continue;
-                chosen.Add((prod, fixedAx));
+                chosen.Add((prod, fixedAx, true));
                 usedProds |= 1UL << prod;
+                if (initCover.SlotSupportMasks != null)
+                    coveredInvisible |= initCover.SlotSupportMasks[3 * prod + fixedAx];
             }
+            int reqCoverSlots = chosen.Count;
+            bool fullCoverSelected = initCover.AllInvisibleMask == UInt128.Zero || coveredInvisible == initCover.AllInvisibleMask;
 
-            // Score all (product, fixedAxis) pairs against the multi-witness basis W^T to fill remaining nonlinear slots.
+            // Score remaining (product, fixedAxis) pairs against the multi-witness basis W^T to fill nonlinear slots.
             int[] slotWitnessHits = new int[3 * n];
             for (int q = 0; q < m; q++)
             {
@@ -2138,9 +2142,9 @@ internal static unsafe partial class RankGpu
                     for (int wi = 0; wi < wq.Length; wi++)
                     {
                         int cell = wq[wi].Cell;
-                        if (!hit0 && Mod(workBase[baseT + (cell >> 8)], p) != 0) hit0 = true;
-                        if (!hit1 && Mod(workBase[baseT + 16 + ((cell >> 4) & 15)], p) != 0) hit1 = true;
-                        if (!hit2 && Mod(workBase[baseT + 32 + (cell & 15)], p) != 0) hit2 = true;
+                        if (!hit0 && Mod(baseX[baseT + (cell >> 8)], p) != 0) hit0 = true;
+                        if (!hit1 && Mod(baseX[baseT + 16 + ((cell >> 4) & 15)], p) != 0) hit1 = true;
+                        if (!hit2 && Mod(baseX[baseT + 32 + (cell & 15)], p) != 0) hit2 = true;
                         if (hit0 && hit1 && hit2) break;
                     }
                     if (hit0) slotWitnessHits[3 * t]++;
@@ -2149,7 +2153,7 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            var (ancMask, ancNeed) = DetectPartialAncestorConstraint(workBase, p, evalBasis);
+            var (ancMask, ancNeed) = DetectPartialAncestorConstraint(baseX, p, evalBasis);
             while (chosen.Count < targetK)
             {
                 int bestT = -1, bestFixed = -1, bestSc = 0;
@@ -2174,37 +2178,52 @@ internal static unsafe partial class RankGpu
                     }
                 }
                 if (bestT < 0) break;
-                chosen.Add((bestT, bestFixed));
+                chosen.Add((bestT, bestFixed, false));
                 usedProds |= 1UL << bestT;
             }
 
             int k = chosen.Count;
             if (k == 0) return false;
 
-            // Precompute bilinear witness coupling M[slot, q, 16*ca + cb] = sum_{u in w_q} w_q[u] * L_t^{(c_t)}[u_c] (mod p),
-            // plus residual-targeted ca/cb masks and leg sparsity weights so Gauss-Jordan picks minimum-collateral pivots.
             int[] errCells = new int[res.Count(v => v != 0)];
+            bool[] isInvCell = new bool[4096];
             {
                 int ep = 0;
                 for (int u = 0; u < 4096; u++)
-                    if (Mod(res[u], p) != 0) errCells[ep++] = u;
+                {
+                    if (Mod(res[u], p) == 0) continue;
+                    errCells[ep++] = u;
+                    int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
+                    bool ge2 = false;
+                    for (int t = 0; t < n; t++)
+                    {
+                        int bt = Width * t;
+                        int lc = (Mod(baseX[bt + u0], p) != 0 ? 1 : 0) +
+                            (Mod(baseX[bt + 16 + u1], p) != 0 ? 1 : 0) +
+                            (Mod(baseX[bt + 32 + u2], p) != 0 ? 1 : 0);
+                        if (lc >= 2) { ge2 = true; break; }
+                    }
+                    if (!ge2) isInvCell[u] = true;
+                }
             }
+
             int[] coupling = new int[k * m * 256];
             var activeCaPerSlot = new int[k][];
             var preferredCaPerSlot = new int[k][];
+            var invCbForSlot = new int[k][];
             ushort[] resHitCbPerSlot = new ushort[k];
             int[] slotColCost = new int[k];
             for (int sl = 0; sl < k; sl++)
             {
-                var (t, cAx) = chosen[sl];
+                var (t, cAx, _) = chosen[sl];
                 int aAx = (cAx + 1) % 3, bAx = (cAx + 2) % 3;
                 int shC = 8 - 4 * cAx, shA = 8 - 4 * aAx, shB = 8 - 4 * bAx;
                 int offA = Width * t + 16 * aAx, offC = Width * t + 16 * cAx;
                 int nnzA = 0, nnzC = 0;
                 for (int c = 0; c < 16; c++)
                 {
-                    if (Mod(workBase[offA + c], p) != 0) nnzA++;
-                    if (Mod(workBase[offC + c], p) != 0) nnzC++;
+                    if (Mod(baseX[offA + c], p) != 0) nnzA++;
+                    if (Mod(baseX[offC + c], p) != 0) nnzC++;
                 }
                 slotColCost[sl] = nnzA * nnzC;
                 int slBase = sl * m * 256;
@@ -2216,7 +2235,7 @@ internal static unsafe partial class RankGpu
                     for (int wi = 0; wi < wq.Length; wi++)
                     {
                         var (cell, weight) = wq[wi];
-                        int cv = Mod(workBase[offC + ((cell >> shC) & 15)], p);
+                        int cv = Mod(baseX[offC + ((cell >> shC) & 15)], p);
                         if (cv == 0) continue;
                         int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15;
                         if (lockedCol48[16 * aAx + ca] || lockedCol48[16 * bAx + cb]) continue;
@@ -2230,26 +2249,51 @@ internal static unsafe partial class RankGpu
                             if (coupling[qBase + (ca << 4) + cb] != 0) { caMask |= (ushort)(1 << ca); break; }
                     }
                 }
-                ushort resCaMask = 0, resCbMask = 0;
+                ushort resCaMask = 0, resCbMask = 0, invCaMask = 0, invCbMask = 0;
                 for (int ei = 0; ei < errCells.Length; ei++)
                 {
                     int cell = errCells[ei];
-                    if (Mod(workBase[offC + ((cell >> shC) & 15)], p) == 0) continue;
+                    if (Mod(baseX[offC + ((cell >> shC) & 15)], p) == 0) continue;
                     int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15;
-                    if (!lockedCol48[16 * aAx + ca] && (caMask & (1 << ca)) != 0) resCaMask |= (ushort)(1 << ca);
-                    if (!lockedCol48[16 * bAx + cb]) resCbMask |= (ushort)(1 << cb);
+                    if (!lockedCol48[16 * aAx + ca])
+                    {
+                        if ((caMask & (1 << ca)) != 0) resCaMask |= (ushort)(1 << ca);
+                        if (isInvCell[cell]) { invCaMask |= (ushort)(1 << ca); caMask |= (ushort)(1 << ca); }
+                    }
+                    if (!lockedCol48[16 * bAx + cb])
+                    {
+                        resCbMask |= (ushort)(1 << cb);
+                        if (isInvCell[cell]) invCbMask |= (ushort)(1 << cb);
+                    }
                 }
                 resHitCbPerSlot[sl] = resCbMask;
                 var caList = new List<int>(16);
                 var prefList = new List<int>(16);
-                for (int ca = 0; ca < 16; ca++)
+                var invCaList = new List<int>(16);
+                var invCbList = new List<int>(16);
+                for (int c = 0; c < 16; c++)
                 {
-                    if ((caMask & (1 << ca)) == 0) continue;
-                    caList.Add(ca);
-                    if ((resCaMask & (1 << ca)) != 0) prefList.Add(ca);
+                    if ((caMask & (1 << c)) != 0)
+                    {
+                        caList.Add(c);
+                        if ((resCaMask & (1 << c)) != 0) prefList.Add(c);
+                        if ((invCaMask & (1 << c)) != 0) invCaList.Add(c);
+                    }
+                    if ((invCbMask & (1 << c)) != 0) invCbList.Add(c);
+                }
+                if (caList.Count == 0)
+                {
+                    for (int c = 0; c < 16; c++)
+                        if (!lockedCol48[16 * aAx + c]) caList.Add(c);
                 }
                 activeCaPerSlot[sl] = [.. caList];
-                preferredCaPerSlot[sl] = prefList.Count > 0 ? [.. prefList] : activeCaPerSlot[sl];
+                preferredCaPerSlot[sl] = invCaList.Count > 0 ? [.. invCaList] : prefList.Count > 0 ? [.. prefList] : activeCaPerSlot[sl];
+                if (invCbList.Count == 0)
+                {
+                    for (int c = 0; c < 16; c++)
+                        if (!lockedCol48[16 * bAx + c]) invCbList.Add(c);
+                }
+                invCbForSlot[sl] = [.. invCbList];
             }
 
             Span<int> inv = stackalloc int[p];
@@ -2259,17 +2303,20 @@ internal static unsafe partial class RankGpu
             int strideG = colsB + 1;
             int[] matG = new int[m * strideG];
             int[] pivColG = new int[m];
+            bool[] isPivCol = new bool[colsB];
             int[] deltaA = new int[16 * k];
             int[] deltaB = new int[colsB];
 
+            // Prioritize required distinct-product cover slots first so Gauss-Jordan naturally assigns pivots to them.
             int[] colOrder = Enumerable.Range(0, colsB)
                 .OrderBy(col =>
                 {
                     int sl = col / 16, cb = col % 16;
                     int bAx = (chosen[sl].FixedAxis + 2) % 3;
-                    bool isZeroB = Mod(workBase[Width * chosen[sl].Prod + 16 * bAx + cb], p) == 0;
+                    bool isZeroB = Mod(baseX[Width * chosen[sl].Prod + 16 * bAx + cb], p) == 0;
                     bool hitsRes = ((resHitCbPerSlot[sl] >> cb) & 1) != 0;
-                    int tier = (isZeroB ? 0 : 2) + (hitsRes ? 0 : 1);
+                    int reqTier = sl < reqCoverSlots ? 0 : 1;
+                    int tier = (reqTier << 2) + (isZeroB ? 0 : 2) + (hitsRes ? 0 : 1);
                     return (tier << 16) + (cb << 10) + (slotColCost[sl] << 3) + sl;
                 })
                 .ToArray();
@@ -2277,7 +2324,7 @@ internal static unsafe partial class RankGpu
             int initErr = errCells.Length;
             int primaryMSolve = initClean
                 ? Math.Min(m, Math.Max(2, k))
-                : Math.Min(m, Math.Max(4, k + 1));
+                : Math.Min(m, Math.Max(Math.Max(4, reqCoverSlots), k + 1));
             bool checkFullSub = initClean || initSub.PairedDeficientBlocks <= 8;
             int[]? bestCand = null;
             int[]? bestRes = null;
@@ -2286,11 +2333,12 @@ internal static unsafe partial class RankGpu
             int bestCold = int.MaxValue;
             int bestInv = int.MaxValue;
             int bestErr = int.MaxValue;
+            bool bestFullCover = false;
 
             for (int trial = 0; trial < 12; trial++)
             {
-                int mSolve = trial >= 9 && bestCand == null ? Math.Min(m, 2) : primaryMSolve;
-                int errCap = initErr + 48 * mSolve + 64;
+                int mSolve = trial >= 9 && bestCand == null ? Math.Min(m, Math.Max(2, reqCoverSlots)) : primaryMSolve;
+                int errCap = initErr + 48 * Math.Max(mSolve, k) + 80;
                 Array.Clear(deltaA, 0, deltaA.Length);
                 for (int sl = 0; sl < k; sl++)
                 {
@@ -2302,18 +2350,16 @@ internal static unsafe partial class RankGpu
                     for (int tries = 0; tries < 4; tries++)
                     {
                         int candC = caOpts[rng.Next(caOpts.Length)];
-                        if (Mod(workBase[offA + candC], p) == 0) { c1 = candC; break; }
+                        if (Mod(baseX[offA + candC], p) == 0) { c1 = candC; break; }
                     }
-                    deltaA[16 * sl + c1] = DrawNonCancellingDelta(Mod(workBase[offA + c1], p), p, rng);
+                    deltaA[16 * sl + c1] = DrawNonCancellingDelta(Mod(baseX[offA + c1], p), p, rng);
                 }
 
-                // Assemble G * deltaB = 1 (mod p) across all m independent left-null witnesses and pivot up to mSolve rows:
-                // rows 0..rkG-1 form I_{rkG} on pivColG[0..rkG-1], clearing rkG == mSolve independent witnesses with <= mSolve nonzeros.
                 Array.Clear(matG, 0, m * strideG);
                 for (int q = 0; q < m; q++)
                 {
                     int rowOff = q * strideG;
-                    matG[rowOff + colsB] = 1; // Each normalized witness satisfies w_q^T R(workBase) == 1 (mod p).
+                    matG[rowOff + colsB] = 1;
                     for (int sl = 0; sl < k; sl++)
                     {
                         int bAx = (chosen[sl].FixedAxis + 2) % 3;
@@ -2333,6 +2379,7 @@ internal static unsafe partial class RankGpu
                 }
 
                 int rkG = 0;
+                Array.Clear(isPivCol, 0, colsB);
                 for (int ci = 0; ci < colsB && rkG < mSolve; ci++)
                 {
                     int col = colOrder[(ci + (trial % 5) * k) % colsB];
@@ -2354,7 +2401,9 @@ internal static unsafe partial class RankGpu
                         for (int j = 0; j <= colsB; j++)
                             matG[r * strideG + j] = (matG[r * strideG + j] + mult * matG[rkG * strideG + j]) % p;
                     }
-                    pivColG[rkG++] = col;
+                    pivColG[rkG] = col;
+                    isPivCol[col] = true;
+                    rkG++;
                 }
                 if (rkG == 0) continue;
 
@@ -2362,25 +2411,88 @@ internal static unsafe partial class RankGpu
                 for (int r = 0; r < rkG; r++)
                     deltaB[pivColG[r]] = matG[r * strideG + colsB];
 
-                int[] cand = workBase.ToArray();
+                // Ensure every required distinct-product cover slot (0 <= sl < reqCoverSlots) has a nonzero second-leg deltaB
+                // by adding a homogeneous nullspace vector of the RREF rows 0..rkG-1 (preserving all rkG witness clearances!).
+                for (int sl = 0; sl < reqCoverSlots; sl++)
+                {
+                    bool hasSlotB = false;
+                    for (int c = 0; c < 16; c++)
+                        if (deltaB[16 * sl + c] != 0) { hasSlotB = true; break; }
+                    if (hasSlotB) continue;
+
+                    var cbCandidates = invCbForSlot[sl];
+                    if (cbCandidates.Length == 0) continue;
+                    int freeCol = -1;
+                    for (int ci = 0; ci < cbCandidates.Length; ci++)
+                    {
+                        int colCand = 16 * sl + cbCandidates[(ci + trial) % cbCandidates.Length];
+                        if (!isPivCol[colCand]) { freeCol = colCand; break; }
+                    }
+                    if (freeCol < 0) continue;
+
+                    // Pick v in {1 .. p-1} that does not zero out the sole nonzero deltaB entry of any earlier required cover slot.
+                    int chosenV = 0;
+                    for (int vTry = 1; vTry < p; vTry++)
+                    {
+                        int v = 1 + (vTry - 1 + trial) % (p - 1);
+                        bool safe = true;
+                        for (int r = 0; r < rkG; r++)
+                        {
+                            int coeff = matG[r * strideG + freeCol];
+                            if (coeff == 0) continue;
+                            int pCol = pivColG[r];
+                            int pSl = pCol / 16;
+                            if (pSl >= reqCoverSlots || pSl == sl) continue;
+                            int newPivVal = Mod(deltaB[pCol] - v * coeff, p);
+                            if (newPivVal == 0)
+                            {
+                                int otherNz = 0;
+                                for (int c = 0; c < 16; c++)
+                                    if (c != pCol % 16 && deltaB[16 * pSl + c] != 0) otherNz++;
+                                if (otherNz == 0) { safe = false; break; }
+                            }
+                        }
+                        if (safe) { chosenV = v; break; }
+                    }
+                    if (chosenV == 0) chosenV = 1;
+                    deltaB[freeCol] = chosenV;
+                    for (int r = 0; r < rkG; r++)
+                    {
+                        int coeff = matG[r * strideG + freeCol];
+                        if (coeff != 0)
+                            deltaB[pivColG[r]] = Mod(deltaB[pivColG[r]] - chosenV * coeff, p);
+                    }
+                }
+
+                int[] cand = baseX.ToArray();
                 ulong activeNlMask = 0;
+                UInt128 activeCoverBits = UInt128.Zero;
                 for (int sl = 0; sl < k; sl++)
                 {
-                    bool hasDb = false;
+                    bool hasDa = false, hasDb = false;
                     for (int c = 0; c < 16; c++)
-                        if (deltaB[16 * sl + c] != 0) { hasDb = true; break; }
-                    if (!hasDb) continue;
-                    var (t, cAx) = chosen[sl];
+                    {
+                        if (deltaA[16 * sl + c] != 0) hasDa = true;
+                        if (deltaB[16 * sl + c] != 0) hasDb = true;
+                    }
+                    // Include product t in nonlinearMask iff BOTH non-fixed legs genuinely change relative to baseX.
+                    if (!hasDa || !hasDb) continue;
+                    var (t, cAx, _) = chosen[sl];
                     int aAx = (cAx + 1) % 3, bAx = (cAx + 2) % 3;
                     int offA = Width * t + 16 * aAx, offB = Width * t + 16 * bAx;
-                    bool slotMoved = false;
                     for (int c = 0; c < 16; c++)
                     {
                         int da = deltaA[16 * sl + c], db = deltaB[16 * sl + c];
-                        if (da != 0) { cand[offA + c] = (Mod(cand[offA + c], p) + da) % p; slotMoved = true; }
-                        if (db != 0) { cand[offB + c] = (Mod(cand[offB + c], p) + db) % p; slotMoved = true; }
+                        if (da != 0) cand[offA + c] = (Mod(cand[offA + c], p) + da) % p;
+                        if (db != 0) cand[offB + c] = (Mod(cand[offB + c], p) + db) % p;
                     }
-                    if (slotMoved) activeNlMask |= 1UL << t;
+                    if (!baseX.AsSpan(offA, 16).SequenceEqual(cand.AsSpan(offA, 16)) &&
+                        !baseX.AsSpan(offB, 16).SequenceEqual(cand.AsSpan(offB, 16)))
+                    {
+                        activeNlMask |= 1UL << t;
+                        if (initCover.SlotSupportMasks != null)
+                            activeCoverBits |= initCover.SlotSupportMasks[3 * t + cAx];
+                    }
                 }
                 if (activeNlMask == 0 || !FullFeasible(cand, p)) continue;
 
@@ -2397,28 +2509,22 @@ internal static unsafe partial class RankGpu
                 }
                 if (lockedExactBlocks.Length > 0 && !BlocksAreExact(cand, p, lockedExactBlocks, cRes)) continue;
 
-                int cleared = 0;
-                for (int q = 0; q < m; q++)
-                {
-                    int dot = 0;
-                    var wq = mw.Witnesses[q];
-                    for (int wi = 0; wi < wq.Length; wi++)
-                        dot += wq[wi].Weight * cRes[wq[wi].Cell];
-                    if (dot % p == 0) cleared++;
-                }
+                int cleared = CountAnnihilatedWitnesses(mw.Witnesses, cRes, p);
                 CountInvisibleAndColdFast(cand, p, cRes, out int invNow, out int coldNow);
+                bool coversAllOrigInv = !fullCoverSelected || activeCoverBits == initCover.AllInvisibleMask;
 
-                // Require full mSolve witness clearance whenever attainable, then minimize linear collateral + invisible errors.
                 bool fullClear = cleared >= mSolve;
                 bool bestFullClear = bestCleared >= mSolve;
                 int curMetric = bestCleared < 0 ? int.MaxValue : bestErr + 8 * bestInv - 16 * bestCleared;
                 int candMetric = cErr + 8 * invNow - 16 * cleared;
-                bool better = (coldNow < bestCold) ||
-                    (coldNow == bestCold && (fullClear != bestFullClear
-                        ? fullClear
-                        : fullClear
-                            ? candMetric < curMetric
-                            : cleared > bestCleared || (cleared == bestCleared && candMetric < curMetric)));
+                bool better = (coversAllOrigInv != bestFullCover && (bestCleared < 0 || coversAllOrigInv))
+                    ? coversAllOrigInv
+                    : (coldNow < bestCold) ||
+                      (coldNow == bestCold && (fullClear != bestFullClear
+                          ? fullClear
+                          : fullClear
+                              ? candMetric < curMetric
+                              : cleared > bestCleared || (cleared == bestCleared && candMetric < curMetric)));
                 if (better)
                 {
                     bestCand = cand;
@@ -2428,45 +2534,53 @@ internal static unsafe partial class RankGpu
                     bestCold = coldNow;
                     bestInv = invNow;
                     bestErr = cErr;
-                    if (cleared >= mSolve && invNow == 0 && cErr <= initErr + 4)
+                    bestFullCover = coversAllOrigInv;
+                    if (coversAllOrigInv && cleared >= mSolve && invNow == 0 && cErr <= initErr + 4)
                         break;
                 }
             }
 
-            if (bestCand == null || bestRes == null) return false;
+            if (bestCand == null || bestRes == null || bestUsedMask == 0) return false;
 
-            nonlinearMask = bestUsedMask != 0 ? bestUsedMask : usedProds;
-            int helperW = TargetLinearHelperWidth(n, rng);
-            int[] quotHelpers = SelectQuotientWindow(bestCand, bestRes, p, Math.Min(n, helperW + k), rng, out _);
+            nonlinearMask = bestUsedMask;
+            beforeHelperWitnessesCleared = Math.Max(0, bestCleared);
+
+            // Enforce S_1 \cap S_2 == empty strictly: helperWindowIds never includes any product in nonlinearMask!
+            int maxDisjointHelpers = n - BitOperations.PopCount(nonlinearMask);
+            int helperW = Math.Min(maxDisjointHelpers, TargetLinearHelperWidth(n, rng));
+            int[] quotHelpers = SelectQuotientWindow(bestCand, bestRes, p, Math.Min(n, helperW + BitOperations.PopCount(nonlinearMask)), rng, out _);
             var hList = new List<int>(helperW);
             foreach (int t in quotHelpers)
             {
-                if (((nonlinearMask >> t) & 1UL) == 0)
+                if (((nonlinearMask >> t) & 1UL) == 0 && !hList.Contains(t))
                 {
                     hList.Add(t);
                     if (hList.Count >= helperW) break;
                 }
             }
-            foreach (int t in quotHelpers)
-            {
-                if (hList.Count >= helperW) break;
-                if (!hList.Contains(t)) hList.Add(t);
-            }
             for (int t = 0; t < n && hList.Count < helperW; t++)
-                if (!hList.Contains(t)) hList.Add(t);
+            {
+                if (((nonlinearMask >> t) & 1UL) == 0 && !hList.Contains(t))
+                    hList.Add(t);
+            }
             helperWindowIds = [.. hList];
 
             // Fast first-order 1-coordinate projection across disjoint linear helpers S_1:
-            // by Theorem 1, single-leg moves on S_1 \cap S_2 == empty preserve W^T R(x) identically while stripping immediate collateral.
+            // when strictSingleLegHelpers is true, each helper product t in S_1 is locked to AT MOST ONE leg across all steps
+            // (and that exact leg is returned in helperAxes for CUDA Pass 0), preserving Theorem 1's W^T R(x) = 0 invariant identically.
+            int[] lockedHelperAxis = new int[helperWindowIds.Length];
+            Array.Fill(lockedHelperAxis, -1);
             for (int step = 0; step < 8 && bestErr > 0; step++)
             {
-                int bestId = -1, bestVal = -1, bestDe = 0;
+                int bestHi = -1, bestId = -1, bestVal = -1, bestDe = 0;
                 for (int hi = 0; hi < helperWindowIds.Length; hi++)
                 {
                     int t = helperWindowIds[hi];
-                    if (((nonlinearMask >> t) & 1UL) != 0) continue;
                     int baseT = Width * t;
-                    for (int h = 0; h < Width; h++)
+                    int fixedAx = strictSingleLegHelpers ? lockedHelperAxis[hi] : -1;
+                    int hStart = fixedAx >= 0 ? 16 * fixedAx : 0;
+                    int hEnd = fixedAx >= 0 ? 16 * fixedAx + 16 : Width;
+                    for (int h = hStart; h < hEnd; h++)
                     {
                         if (lockedCol48[h]) continue;
                         int curV = Mod(bestCand[baseT + h], p);
@@ -2475,7 +2589,7 @@ internal static unsafe partial class RankGpu
                             if (nv == curV) continue;
                             if (initClean && nv == 0 && curV != 0) continue;
                             int de = SingleCoordErrorDelta(bestCand, p, bestRes, baseT + h, nv);
-                            if (de < bestDe) { bestDe = de; bestId = baseT + h; bestVal = nv; }
+                            if (de < bestDe) { bestDe = de; bestHi = hi; bestId = baseT + h; bestVal = nv; }
                         }
                     }
                 }
@@ -2502,10 +2616,20 @@ internal static unsafe partial class RankGpu
                 }
                 ApplySingleCoordResidualDelta(bestCand, p, bestRes, bestId, prevV, bestVal);
                 bestErr += bestDe;
+                if (strictSingleLegHelpers && lockedHelperAxis[bestHi] < 0)
+                    lockedHelperAxis[bestHi] = bestId % Width / 16;
             }
 
+            helperAxes = helperWindowIds.Length > 0
+                ? SelectBlockAwareJointAxes(bestCand, p, helperWindowIds, null, rng)
+                : [];
+            for (int hi = 0; hi < lockedHelperAxis.Length; hi++)
+                if (lockedHelperAxis[hi] >= 0)
+                    helperAxes[hi] = lockedHelperAxis[hi];
+
+            // Always recompute witness clearance directly on the actual returned residual bestRes!
             escapedX = bestCand;
-            witnessesCleared = Math.Max(0, bestCleared);
+            witnessesCleared = CountAnnihilatedWitnesses(mw.Witnesses, bestRes, p);
             stillObstructed = GetJacobianObstructionWitness(bestCand, p, bestRes).Obstructed;
             return true;
 
@@ -2546,6 +2670,21 @@ internal static unsafe partial class RankGpu
                     }
                 }
             }
+        }
+
+        internal static int CountAnnihilatedWitnesses((int Cell, int Weight)[][] witnesses, ReadOnlySpan<int> residual, int p)
+        {
+            if (witnesses.Length == 0 || residual.Length < 4096 || p < 2) return 0;
+            int cleared = 0;
+            for (int q = 0; q < witnesses.Length; q++)
+            {
+                int dot = 0;
+                var wq = witnesses[q];
+                for (int wi = 0; wi < wq.Length; wi++)
+                    dot += wq[wi].Weight * Mod(residual[wq[wi].Cell], p);
+                if (dot % p == 0) cleared++;
+            }
+            return cleared;
         }
 
         private static int[][]? s_coordToBlocks216;
@@ -3044,10 +3183,16 @@ internal static unsafe partial class RankGpu
         // (fixing 47-column subminor blindness) and accepts strict full-window tangential error drops.
         internal static bool TrySolveExactWindowLinearClosure(
             int[] x, int p, ReadOnlySpan<int> starts, ReadOnlySpan<int> axes, int[]?[][]? blocks,
-            Func<int[], bool>? accept, out int[] solvedX, out int solvedErrors)
+            Func<int[], bool>? accept, out int[] solvedX, out int solvedErrors) =>
+            TrySolveExactWindowLinearClosure(x, p, starts, axes, blocks, accept, out solvedX, out solvedErrors, out _);
+
+        internal static bool TrySolveExactWindowLinearClosure(
+            int[] x, int p, ReadOnlySpan<int> starts, ReadOnlySpan<int> axes, int[]?[][]? blocks,
+            Func<int[], bool>? accept, out int[] solvedX, out int solvedErrors, out bool linearConsistent)
         {
             solvedX = x;
             solvedErrors = -1;
+            linearConsistent = false;
             int w = starts.Length;
             int cols = 16 * w;
             if (w == 0 || cols > 384 || p is < 2 or > 15) return false;
@@ -3184,7 +3329,7 @@ internal static unsafe partial class RankGpu
                     if (u > rMax) rMax = u;
                 }
             }
-            if (initErr == 0) { solvedErrors = 0; return true; }
+            if (initErr == 0) { linearConsistent = true; solvedErrors = 0; return true; }
 
             int remNormal = 0;
             for (int cur = rMin; cur <= rMax; cur++)
@@ -3210,6 +3355,7 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            linearConsistent = remNormal == 0;
             if (remNormal >= initErr) return false;
 
             Span<byte> delta = stackalloc byte[cols];

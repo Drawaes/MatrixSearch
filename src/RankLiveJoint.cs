@@ -416,7 +416,10 @@ internal static unsafe partial class RankGpu
         public long JointExactFirstPassViable { get; set; }
         public long JointExactRawFirstPassViable { get; set; }
         public long JointExactSeededFirstPassViable { get; set; }
+        public long JointExactDispatchedFirstPassViable { get; set; }
         public long JointExactRotatedPassViable { get; set; }
+        public long JointExactLuTried { get; set; }
+        public long JointExactLuConsistent { get; set; }
         public long JointExactLuClosures { get; set; }
         public long JointExactLuDrops { get; set; }
         public long JointExactExchanged { get; set; }
@@ -437,10 +440,19 @@ internal static unsafe partial class RankGpu
         public long JointMultiNonlinearTried { get; set; }
         public long JointMultiNonlinearApplied { get; set; }
         public long JointMultiNonlinearStillObstructed { get; set; }
+        public long JointMultiWitnessesBeforeHelper { get; set; }
         public long JointMultiWitnessesCleared { get; set; }
+        public long JointMultiWitnessesAfterGpu { get; set; }
+        public long JointMultiPostGpuUnobstructed { get; set; }
         public long JointAboveCeilingBeforeCuda { get; set; }
         public long JointAboveCeilingAfterCuda { get; set; }
         public long JointReturnedBelowCeiling { get; set; }
+        public long JointPrepRecoveries { get; set; }
+        public long JointParentErrorDrops { get; set; }
+        public long JointRetainedArchiveGains { get; set; }
+        public long[] RankJointJobs { get; set; } = new long[8];
+        public long[] RankJointParentDrops { get; set; } = new long[8];
+        public long[] RankJointRetainedGains { get; set; } = new long[8];
         public long JointOnePassBlocked { get; set; }
         public long JointSolves { get; set; }
         public long JointGains { get; set; }
@@ -518,18 +530,22 @@ internal static unsafe partial class RankGpu
             internal required bool[] ExactFirstPassViable;
             internal required bool[] ExactRawFirstPassViable;
             internal required bool[] ExactSeededFirstPassViable;
+            internal required bool[] ExactDispatchedFirstPassViable;
             internal required bool[] ExactExchanged;
             internal required bool[] ExactFallback;
             internal required bool[] ExploratoryMode;
             internal required bool[] BlockRecruitMode;
             internal required bool[] MultiBlockRecruitMode;
             internal required bool[] BlockRecruitUnapplied;
+            internal required bool[] ParentFourLawClean;
             internal required bool[] OnePassBlocked;
             internal required bool[] WitnessEscaped;
             internal required bool[] MultiNonlinearTried;
             internal required bool[] MultiNonlinearApplied;
             internal required bool[] MultiNonlinearStillObstructed;
+            internal required int[] MultiWitnessesBeforeHelper;
             internal required int[] MultiWitnessesCleared;
+            internal required (int Cell, int Weight)[][][] MultiBaseWitnesses;
             internal required int[][]? MultiBlockTargets;
             internal required int[][]? MultiBlockProtected;
             internal required int[] LiveMap;
@@ -656,7 +672,7 @@ internal static unsafe partial class RankGpu
                             (primeLane.BlockBestDeficient == 0 && primeLane.BlockBestSpanDeficient == 0 &&
                              parent.Errors == primeLane.BlockBestErrors && parent.Errors <= LiveState.BlockErrorCeiling(parentRank)) ||
                             (primeLane.CleanBest.Length == parentRank * Width &&
-                             parent.Errors == primeLane.CleanBestErrors && parent.Errors <= LiveState.BlockErrorCeiling(parentRank));
+                             parent.Errors == primeLane.CleanBestErrors && parent.Errors <= LiveState.CleanErrorCeiling(parentRank));
                         exploratory = !blockRecruit && !parentIsSpanPassingClean &&
                             ((LowerRankRotation && parent.Errors > 44) ||
                              ((primeTurn + (jv >> 2) + (jv >> 4)) & 3) == 3);
@@ -712,18 +728,22 @@ internal static unsafe partial class RankGpu
             bool[] exactFirstPassViable = new bool[m];
             bool[] exactRawFirstPassViable = new bool[m];
             bool[] exactSeededFirstPassViable = new bool[m];
+            bool[] exactDispatchedFirstPassViable = new bool[m];
             bool[] exactExchanged = new bool[m];
             bool[] exactFallback = new bool[m];
             bool[] exploratoryMode = new bool[m];
             bool[] blockRecruitMode = new bool[m];
             bool[] multiBlockRecruitMode = new bool[m];
             bool[] blockRecruitUnapplied = new bool[m];
+            bool[] parentFourLawCleanArr = new bool[m];
             bool[] onePassBlocked = new bool[m];
             bool[] witnessEscaped = new bool[m];
             bool[] multiNonlinearTried = new bool[m];
             bool[] multiNonlinearApplied = new bool[m];
             bool[] multiNonlinearStillObstructed = new bool[m];
+            int[] multiWitnessesBeforeHelper = new int[m];
             int[] multiWitnessesCleared = new int[m];
+            var multiBaseWitnesses = new (int Cell, int Weight)[m][][];
             int[][] multiBlockTargets = new int[m][];
             int[][] multiBlockProtected = new int[m][];
 
@@ -842,6 +862,9 @@ internal static unsafe partial class RankGpu
                                 var initRecSub = guardPairedAndRankSum ? LiveState.Evaluate216(mRecX, p, laneBasisForRec) : default;
                                 int capPaired = initRecSub.PairedDeficientBlocks;
                                 int capRankSum = initRecSub.LocalRankSumDeficientBlocks;
+                                if (guardPairedAndRankSum && initRecSub.DeficientBlocks == 0 && initRecSub.SpanDeficientBlocks == 0 &&
+                                    capPaired == 0 && capRankSum == 0)
+                                    parentFourLawCleanArr[k] = true;
                                 Func<int[], bool> mAccept = cand =>
                                 {
                                     for (int ti = 0; ti < targetSet.Length; ti++)
@@ -896,6 +919,9 @@ internal static unsafe partial class RankGpu
                                 var initSingleSub = guardPairedSingle ? LiveState.Evaluate216(recX, p, laneBasisSingle) : default;
                                 int capSinglePaired = initSingleSub.PairedDeficientBlocks;
                                 int capSingleRankSum = initSingleSub.LocalRankSumDeficientBlocks;
+                                if (guardPairedSingle && initSingleSub.DeficientBlocks == 0 && initSingleSub.SpanDeficientBlocks == 0 &&
+                                    capSinglePaired == 0 && capSingleRankSum == 0)
+                                    parentFourLawCleanArr[k] = true;
                                 Func<int[], bool> recAccept = cand =>
                                 {
                                     if (LiveState.ActiveProductsOnBlock(cand, lockedBlock) < 7) return false;
@@ -922,10 +948,12 @@ internal static unsafe partial class RankGpu
                     int parentBound = Math.Max(prof.ThreeModeBound, prof.AncestorMinDrops);
                     bool parentFourLawClean = prof.Sub216.DeficientBlocks == 0 && prof.Sub216.SpanDeficientBlocks == 0 &&
                         prof.Sub216.PairedDeficientBlocks == 0 && prof.Sub216.LocalRankSumDeficientBlocks == 0;
+                    parentFourLawCleanArr[k] = parentFourLawClean;
                     // Switch directly to exploratory descent when recruitment fell through on an already-covered
                     // parent above ceiling or when the parent's exact single-step bound exceeds max window width 24.
                     bool forceExploratory = (!parentFourLawClean && job.Exploratory) ||
-                        (job.BlockRecruit && parent.Errors > (parentFourLawClean ? LiveState.BlockErrorCeiling(parentRank) : 36)) ||
+                        (parentFourLawClean && ((job.CutTurn + k) & 3) == 3) ||
+                        (job.BlockRecruit && parent.Errors > (parentFourLawClean ? LiveState.CleanErrorCeiling(parentRank) : 36)) ||
                         parentBound > Math.Min(parentRank, 24);
                     if (forceExploratory)
                     {
@@ -1085,19 +1113,12 @@ internal static unsafe partial class RankGpu
                     ? LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng)
                     : ids.Select(_ => rng.Next(3)).ToArray();
                 bool perturbed = false;
-                if (job.Perturb)
-                {
-                    for (int i = 0; i < Math.Min(2, starts.Length); i++)
-                        for (int a = 0; a < 3; a++) if (a != axes[i])
-                        {
-                            int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
-                            if (x[pos] == 0) { x[pos] = rng.Next(1, p); perturbed = true; }
-                        }
-                }
+
+                // Evaluate unperturbed exactRawFirstPassViable BEFORE job.Perturb, donor seeding, or witness escapes.
                 if (primeLane != null && exactMode[k])
                 {
-                    bool okPass0 = LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out int obs0);
-                    for (int attempt = 0; !okPass0 && attempt < 3; attempt++)
+                    bool okRaw0 = LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out int obs0);
+                    for (int attempt = 0; !okRaw0 && attempt < 3; attempt++)
                     {
                         var altAxes = attempt < 2
                             ? LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng)
@@ -1107,25 +1128,40 @@ internal static unsafe partial class RankGpu
                         {
                             axes = altAxes;
                             obs0 = obsAlt;
-                            okPass0 = okAlt;
+                            okRaw0 = okAlt;
                         }
                     }
-                    if (okPass0 && exactViable[k])
+                    if (okRaw0 && exactViable[k])
                     {
                         exactRawFirstPassViable[k] = true;
                         exactFirstPassViable[k] = true;
                     }
-                    else if (!okPass0 && exactViable[k] && (job.CutTurn & 3) != 3 &&
+                }
+
+                if (job.Perturb && !(primeLane != null && parentFourLawCleanArr[k] && exactMode[k] && ((job.CutTurn + k) & 1) == 0))
+                {
+                    for (int i = 0; i < Math.Min(2, starts.Length); i++)
+                        for (int a = 0; a < 3; a++) if (a != axes[i])
+                        {
+                            int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
+                            if (x[pos] == 0) { x[pos] = rng.Next(1, p); perturbed = true; }
+                        }
+                }
+
+                if (primeLane != null && exactMode[k])
+                {
+                    bool okCur0 = LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out int obsCur);
+                    if (!okCur0 && exactViable[k] && (job.CutTurn & 3) != 3 &&
                         LiveState.TrySeedExactWindowDonors(x, p, ids, axes, rng, out int[] seededExactX))
                     {
                         var seededAxes = LiveState.SelectBlockAwareJointAxes(seededExactX, p, ids, null, rng);
                         bool okSeeded = LiveState.CanCloseAll216InOnePass(seededExactX, p, starts, seededAxes, null, out int obsSeeded);
-                        if (okSeeded || obsSeeded < obs0)
+                        if (okSeeded || obsSeeded < obsCur)
                         {
                             x = seededExactX;
                             axes = seededAxes;
-                            obs0 = obsSeeded;
-                            okPass0 = okSeeded;
+                            obsCur = obsSeeded;
+                            okCur0 = okSeeded;
                             perturbed = true;
                             if (okSeeded)
                             {
@@ -1134,31 +1170,40 @@ internal static unsafe partial class RankGpu
                             }
                         }
                     }
-                    if (obs0 > 0) onePassBlocked[k] = true;
+                    if (obsCur > 0) onePassBlocked[k] = true;
                 }
-                // Coordinated multi-product nonlinear two-leg repair across 2-8 support-cover-selected products
-                // against up to 20 independent left-null Jacobian witnesses simultaneously, followed by 12-24 linear helpers.
-                // Preserve viable exact-closure windows undisturbed on half their turns (and use 1-product low-collateral
-                // witness escape on the other half), while routing 3/4 of exploratory or one-pass-blocked windows to multi-product repair.
-                if (primeLane != null && (exploratoryMode[k] || onePassBlocked[k]))
+
+                // Coordinated multi-product nonlinear two-leg repair across 2-8 distinct support-cover-selected products
+                // against up to 20 independent left-null Jacobian witnesses simultaneously, followed by 12-24 disjoint linear helpers.
+                // On 0/0/0/0 clean parents in exactMode, keep even turns unperturbed so multi-pass 24-product 0/0/0/0-guarded
+                // CUDA linear descent can lower residual errors directly without pre-CUDA perturbation damage.
+                bool holdCleanUnperturbed = parentFourLawCleanArr[k] && exactMode[k] && ((job.CutTurn + k) & 1) == 0;
+                if (primeLane != null && !holdCleanUnperturbed && (exploratoryMode[k] || onePassBlocked[k]))
                 {
                     if (((job.CutTurn + k) & 3) != 0)
                     {
                         multiNonlinearTried[k] = true;
+                        bool strictHelpers = ((job.CutTurn + (k >> 1)) & 3) != 0;
                         if (LiveState.TryMultiProductNonlinearRepair(x, p, primeLane.BasisInv, [], rng,
-                            out int[] multiNlX, out _, out int[] helperIds, out int witCleared, out bool stillObs))
+                            out int[] multiNlX, out _, out int[] helperIds, out int[] helperAxes,
+                            out int beforeHelperCleared, out int witCleared, out bool stillObs,
+                            out var baseWits, strictSingleLegHelpers: strictHelpers))
                         {
                             x = multiNlX;
                             perturbed = true;
                             witnessEscaped[k] = true;
                             multiNonlinearApplied[k] = true;
                             multiNonlinearStillObstructed[k] = stillObs;
+                            multiWitnessesBeforeHelper[k] = beforeHelperCleared;
                             multiWitnessesCleared[k] = witCleared;
+                            multiBaseWitnesses[k] = baseWits;
                             if (helperIds.Length > 0)
                             {
                                 ids = helperIds;
                                 starts = ids.Select(t => t * Width).ToArray();
-                                axes = LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng);
+                                axes = helperAxes.Length == helperIds.Length
+                                    ? helperAxes
+                                    : LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng);
                             }
                         }
                         else if (LiveState.TryApplyWitnessCoupledEscape(x, p, primeLane.BasisInv, [], rng, out int[] fbX, out int fbProd))
@@ -1199,6 +1244,13 @@ internal static unsafe partial class RankGpu
                         starts[^1] = exEscProd * Width;
                         axes = LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng);
                     }
+                }
+
+                // Recheck single-pass reachability immediately before dispatch (after all perturbations / escapes).
+                if (primeLane != null && exactMode[k] && exactViable[k] &&
+                    LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out _))
+                {
+                    exactDispatchedFirstPassViable[k] = true;
                 }
                 Func<int[], bool>? accept = null;
                 if (primeLane != null)
@@ -1269,10 +1321,10 @@ internal static unsafe partial class RankGpu
                     int k = liveMap[idx];
                     var st = activeStates[k];
                     bool unperturbed = st.Best >= 0;
+                    // Track Best strictly against the unperturbed parent score st.Parent.Errors so partial recovery
+                    // from a nonlinear perturbation never falsely registers as a parent error drop / JointGain.
                     if (!unperturbed)
-                        activeStates[k].Best = blockRecruitMode[k] || witnessEscaped[k] || exactSeededFirstPassViable[k]
-                            ? FieldResidual(st.X, st.P).Count(v => v != 0)
-                            : st.Parent.Errors;
+                        activeStates[k].Best = st.Parent.Errors;
                     pass0Preps[idx] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, passSeeds[idx], trials,
                         blocks: st.Blocks, accept: st.Accept, knownSparseSupport: unperturbed ? st.Parent.Support : null);
                 }
@@ -1294,18 +1346,22 @@ internal static unsafe partial class RankGpu
                 ExactFirstPassViable = exactFirstPassViable,
                 ExactRawFirstPassViable = exactRawFirstPassViable,
                 ExactSeededFirstPassViable = exactSeededFirstPassViable,
+                ExactDispatchedFirstPassViable = exactDispatchedFirstPassViable,
                 ExactExchanged = exactExchanged,
                 ExactFallback = exactFallback,
                 ExploratoryMode = exploratoryMode,
                 BlockRecruitMode = blockRecruitMode,
                 MultiBlockRecruitMode = multiBlockRecruitMode,
                 BlockRecruitUnapplied = blockRecruitUnapplied,
+                ParentFourLawClean = parentFourLawCleanArr,
                 OnePassBlocked = onePassBlocked,
                 WitnessEscaped = witnessEscaped,
                 MultiNonlinearTried = multiNonlinearTried,
                 MultiNonlinearApplied = multiNonlinearApplied,
                 MultiNonlinearStillObstructed = multiNonlinearStillObstructed,
+                MultiWitnessesBeforeHelper = multiWitnessesBeforeHelper,
                 MultiWitnessesCleared = multiWitnessesCleared,
+                MultiBaseWitnesses = multiBaseWitnesses,
                 MultiBlockTargets = multiBlockTargets,
                 MultiBlockProtected = multiBlockProtected,
                 LiveMap = liveMap,
@@ -1387,6 +1443,7 @@ internal static unsafe partial class RankGpu
                 if (batch.ExactFirstPassViable[k]) JointExactFirstPassViable++;
                 if (batch.ExactRawFirstPassViable[k]) JointExactRawFirstPassViable++;
                 if (batch.ExactSeededFirstPassViable[k]) JointExactSeededFirstPassViable++;
+                if (batch.ExactDispatchedFirstPassViable[k]) JointExactDispatchedFirstPassViable++;
                 if (batch.ExactExchanged[k]) JointExactExchanged++;
                 if (batch.ExactFallback[k]) JointExactFallback++;
                 if (batch.OnePassBlocked[k]) JointOnePassBlocked++;
@@ -1395,9 +1452,12 @@ internal static unsafe partial class RankGpu
                 if (batch.MultiNonlinearApplied[k])
                 {
                     JointMultiNonlinearApplied++;
+                    JointMultiWitnessesBeforeHelper += batch.MultiWitnessesBeforeHelper[k];
                     JointMultiWitnessesCleared += batch.MultiWitnessesCleared[k];
                     if (batch.MultiNonlinearStillObstructed[k]) JointMultiNonlinearStillObstructed++;
                 }
+                if (job.ParentRank is >= 40 and <= 47)
+                    RankJointJobs[job.ParentRank - 40]++;
                 if (batch.ExploratoryMode[k]) JointExploratoryWindows++;
                 if (batch.BlockRecruitMode[k])
                 {
@@ -1429,7 +1489,9 @@ internal static unsafe partial class RankGpu
             {
                 preparedStartSnap[k] = activeStates[k].X;
                 var st0 = activeStates[k];
-                preCudaErrors[k] = st0.Best >= 0 ? st0.Best : FieldResidual(st0.X, st0.P).Count(v => v != 0);
+                bool isPerturbedStart = batch.BlockRecruitMode[k] || batch.WitnessEscaped[k] ||
+                    batch.ExactSeededFirstPassViable[k] || !st0.X.AsSpan().SequenceEqual(Array.ConvertAll(st0.Parent.Factors, b => (int)b));
+                preCudaErrors[k] = isPerturbedStart ? FieldResidual(st0.X, st0.P).Count(v => v != 0) : st0.Parent.Errors;
                 if (st0.PrimeLane != null && preCudaErrors[k] > LiveState.BlockErrorCeiling(st0.ParentRank))
                     JointAboveCeilingBeforeCuda++;
             }
@@ -1551,8 +1613,11 @@ internal static unsafe partial class RankGpu
                         if (!isLastForSlot) return int.MaxValue;
                         var st = activeStates[k];
                         int blockCeil = LiveState.BlockErrorCeiling(st.ParentRank);
-                        if (batch.BlockRecruitMode[k]) return blockCeil;
+                        int cleanCap = Math.Max(blockCeil, Math.Min(LiveState.CleanErrorCeiling(st.ParentRank), Math.Max(blockCeil, st.Parent.Errors - 1)));
+                        if (batch.BlockRecruitMode[k])
+                            return st.PrimeLane != null && (batch.ParentFourLawClean[k] || st.Parent.Errors > blockCeil) ? cleanCap : blockCeil;
                         if (st.PrimeLane == null) return Math.Max(0, st.Best - 1);
+                        if (batch.ParentFourLawClean[k]) return cleanCap;
                         int feasCap = st.PrimeLane.FeasibleBest.Length == 0 ? blockCeil : Math.Max(st.PrimeLane.FeasibleErrors, LiveState.CrossErrorCeiling(st.ParentRank));
                         return Math.Max(st.Best - 1, feasCap);
                     }
@@ -1610,40 +1675,108 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            // Precompute post-CUDA residuals once in parallel and run exact window sparse LU only on low-error or
+            // dispatched-viable windows with zero linearly invisible cells (avoiding foreground RREF stalls on unreachable states).
+            var postResiduals = new int[jobs.Length][];
+            var postErrCounts = new int[jobs.Length];
+            var luResults = new (bool Tried, bool Consistent, bool Improved, int[]? X, int Err)[jobs.Length];
+            void PostProcessJob(int idx)
+            {
+                int k = liveMap[idx];
+                var st = activeStates[k];
+                int[] pRes = FieldResidual(st.X, st.P);
+                int pErr = pRes.Count(v => v != 0);
+                postResiduals[k] = pRes;
+                postErrCounts[k] = pErr;
+
+                bool wantLu = (batch.ExactMode[k] && batch.ExactDispatchedFirstPassViable[k] && pErr <= 64) ||
+                    ((batch.ExactMode[k] || batch.MultiNonlinearApplied[k]) && pErr <= 36);
+                if (wantLu && pErr > 0 && HasZeroInvisibleResidual(st.X, st.P, pRes))
+                {
+                    bool okLu = LiveState.TrySolveExactWindowLinearClosure(st.X, st.P, st.Starts, st.Axes, st.Blocks,
+                        st.Accept, out int[] luX, out int luErr, out bool linCons);
+                    luResults[k] = (true, linCons, okLu, okLu ? luX : null, luErr);
+                    if (okLu && luX != null)
+                    {
+                        postResiduals[k] = FieldResidual(luX, st.P);
+                        postErrCounts[k] = luErr;
+                    }
+                }
+            }
+            if (liveCount == 1) PostProcessJob(0);
+            else Parallel.For(0, liveCount, PostProcessJob);
+
+            static bool HasZeroInvisibleResidual(int[] x, int prime, int[] res)
+            {
+                int nProd = x.Length / Width;
+                for (int u = 0; u < 4096; u++)
+                {
+                    if (Mod(res[u], prime) == 0) continue;
+                    int i0 = u >> 8, i1 = (u >> 4) & 15, i2 = u & 15;
+                    bool has2 = false;
+                    for (int t = 0; t < nProd; t++)
+                    {
+                        int bt = Width * t;
+                        int cnt = (Mod(x[bt + i0], prime) != 0 ? 1 : 0) +
+                            (Mod(x[bt + 16 + i1], prime) != 0 ? 1 : 0) +
+                            (Mod(x[bt + 32 + i2], prime) != 0 ? 1 : 0);
+                        if (cnt >= 2) { has2 = true; break; }
+                    }
+                    if (!has2) return false;
+                }
+                return true;
+            }
+
             foreach (int k in liveMap)
             {
                 var st = activeStates[k];
-                // Exact full-window 4096 x (16*w) sparse LU closure check on viable exact and multi-product nonlinear jobs:
-                // catches exact 0-error linear closures or full-window tangential drops missed by 47-column subminors.
-                if ((batch.ExactMode[k] || batch.MultiNonlinearApplied[k]) &&
-                    LiveState.TrySolveExactWindowLinearClosure(st.X, st.P, st.Starts, st.Axes, st.Blocks, st.Accept, out int[] luX, out int luErr))
+                var lu = luResults[k];
+                if (lu.Tried)
                 {
-                    if (luErr == 0)
+                    JointExactLuTried++;
+                    if (lu.Consistent) JointExactLuConsistent++;
+                    if (lu.Improved && lu.X != null)
                     {
-                        JointExactLuClosures++;
-                        int[] hitX = batch.BlockRecruitMode[k] && batch.BlockRecruitUnapplied[k] && st.PrimeLane != null
-                            ? LiveState.ApplyBasisFrame(luX, st.PrimeLane.BasisInv, st.P)
-                            : luX;
-                        int[] hit = hitX.Chunk(Width).Where(t => HasProducts(t)).SelectMany(t => t).ToArray();
-                        return (hit, totalMs, st.P);
+                        if (lu.Err == 0)
+                        {
+                            JointExactLuClosures++;
+                            int[] hitX = batch.BlockRecruitMode[k] && batch.BlockRecruitUnapplied[k] && st.PrimeLane != null
+                                ? LiveState.ApplyBasisFrame(lu.X, st.PrimeLane.BasisInv, st.P)
+                                : lu.X;
+                            int[] hit = hitX.Chunk(Width).Where(t => HasProducts(t)).SelectMany(t => t).ToArray();
+                            return (hit, totalMs, st.P);
+                        }
+                        JointExactLuDrops++;
+                        st.X = lu.X;
+                        if (!batch.BlockRecruitMode[k] && lu.Err < st.Best)
+                        {
+                            st.Best = lu.Err;
+                            st.Winner = lu.X;
+                        }
+                        activeStates[k] = st;
+                        if (st.PrimeLane != null)
+                            TryOfferRecruitOrEscapedCandidate(k, lu.X, lu.Err, fromGpuPass: true);
+                        st = activeStates[k];
                     }
-                    JointExactLuDrops++;
-                    st.X = luX;
-                    if (!batch.BlockRecruitMode[k] && luErr < st.Best)
+                }
+
+                int postErr = postErrCounts[k];
+                if (postErr < preCudaErrors[k])
+                    JointPrepRecoveries++;
+
+                if (batch.MultiNonlinearApplied[k] && batch.MultiBaseWitnesses[k] is { Length: > 0 } baseW)
+                {
+                    JointMultiWitnessesAfterGpu += LiveState.CountAnnihilatedWitnesses(baseW, postResiduals[k], st.P);
+                    if (postErr <= 24 && HasZeroInvisibleResidual(st.X, st.P, postResiduals[k]) &&
+                        !LiveState.GetJacobianObstructionWitness(st.X, st.P, postResiduals[k]).Obstructed)
                     {
-                        st.Best = luErr;
-                        st.Winner = luX;
+                        JointMultiPostGpuUnobstructed++;
                     }
-                    activeStates[k] = st;
-                    if (st.PrimeLane != null)
-                        TryOfferRecruitOrEscapedCandidate(k, luX, luErr, fromGpuPass: true);
-                    st = activeStates[k];
                 }
 
                 if (st.PrimeLane != null)
                 {
                     int blockCeil = LiveState.BlockErrorCeiling(st.ParentRank);
-                    int postErr = FieldResidual(st.X, st.P).Count(v => v != 0);
                     if (postErr > blockCeil)
                         JointAboveCeilingAfterCuda++;
                     else if (preCudaErrors[k] > blockCeil)
@@ -1651,6 +1784,20 @@ internal static unsafe partial class RankGpu
 
                     if (!jobRetainedGain[k] && st.Parent.Errors > blockCeil && st.PrimeLane.CleanExploreBudget > 0)
                         st.PrimeLane.CleanExploreBudget--;
+                }
+
+                bool beatOriginalParent = jobParentErrorDrop[k] || (st.Winner != null && st.Best < st.Parent.Errors);
+                if (beatOriginalParent)
+                {
+                    JointParentErrorDrops++;
+                    if (st.ParentRank is >= 40 and <= 47)
+                        RankJointParentDrops[st.ParentRank - 40]++;
+                }
+                if (jobRetainedGain[k])
+                {
+                    JointRetainedArchiveGains++;
+                    if (st.ParentRank is >= 40 and <= 47)
+                        RankJointRetainedGains[st.ParentRank - 40]++;
                 }
 
                 if (st.PrimeLane != null && jobRetainedGain[k])

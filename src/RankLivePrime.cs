@@ -257,9 +257,10 @@ internal static unsafe partial class RankGpu
                 }
                 if (mod == 5)
                 {
-                    if (HasActiveProtectedClean && ((turn / 6) % 3 == 2))
+                    bool cleanAboveBlockCeil = HasActiveProtectedClean && CleanBestErrors > BlockErrorCeiling(Rank);
+                    if (HasActiveProtectedClean && (cleanAboveBlockCeil ? ((turn / 6) & 1) == 1 : (turn / 6) % 3 == 2))
                     {
-                        bool useAlt = CleanAlt.Length == width && CleanExploreBudget > 0 && (((turn / 18) & 1) == 1);
+                        bool useAlt = CleanAlt.Length == width && CleanExploreBudget > 0 && (((turn / 12) & 3) == 3);
                         return useAlt ? (15, CleanAlt, CleanAltErrors) : (14, CleanBest, CleanBestErrors);
                     }
                     bool hasDistinctExact = ExactBlockBest.Length == width && !ExactBlockBest.AsSpan().SequenceEqual(FeasibleBest);
@@ -1521,9 +1522,8 @@ internal static unsafe partial class RankGpu
             if (betterMain)
             {
                 int[] prevClean = lane.CleanBest;
+                int[] prevAlt = lane.CleanAlt;
                 int prevErr = lane.CleanBestErrors;
-                int prevEx = lane.CleanBestExactBlocks;
-                int prevCov = lane.CleanBestNonlinearCover;
 
                 bool renewBudget = lane.CleanBest.Length != w ||
                     errors < lane.CleanBestErrors ||
@@ -1555,16 +1555,7 @@ internal static unsafe partial class RankGpu
                         reward = 0.5;
                 }
 
-                if (prevClean.Length == w && FactorHammingDistance(prevClean, y) >= 24 &&
-                    (lane.CleanAlt.Length != w || prevCov < lane.CleanAltNonlinearCover ||
-                     (prevCov == lane.CleanAltNonlinearCover && (prevEx > lane.CleanAltExactBlocks ||
-                      (prevEx == lane.CleanAltExactBlocks && prevErr < lane.CleanAltErrors)))))
-                {
-                    lane.CleanAlt = prevClean;
-                    lane.CleanAltErrors = prevErr;
-                    lane.CleanAltExactBlocks = prevEx;
-                    lane.CleanAltNonlinearCover = prevCov;
-                }
+                RevalidateCleanAlt(lane, prevClean, prevAlt);
 
                 cleanRecord = true;
                 return reward;
@@ -1596,6 +1587,79 @@ internal static unsafe partial class RankGpu
             }
 
             return reward;
+        }
+
+        // Ensure CleanAlt always satisfies FactorHammingDistance(CleanBest, CleanAlt) >= 24 after CleanBest
+        // promotion or checkpoint restore, repopulating from old primary/alternative and retained lane champions.
+        internal static void RevalidateCleanAlt(PrimeLane lane, int[]? extra1 = null, int[]? extra2 = null)
+        {
+            int w = lane.Rank * Width, p = lane.P;
+            if (lane.CleanBest.Length != w)
+            {
+                lane.CleanAlt = [];
+                lane.CleanAltErrors = 4097;
+                lane.CleanAltExactBlocks = 0;
+                lane.CleanAltNonlinearCover = 99;
+                return;
+            }
+
+            int cleanCeil = CleanErrorCeiling(lane.Rank);
+            int[]? bestAlt = null;
+            int bestErr = 4097, bestEx = -1, bestCov = 99;
+
+            void Consider(int[]? cand)
+            {
+                if (cand == null || cand.Length != w) return;
+                if (FactorHammingDistance(lane.CleanBest, cand) < 24) return;
+                Evaluate216FastGate(cand, p, lane.BasisInv, out int dFast, out int sFast);
+                if (dFast != 0 || sFast != 0 || !FullFeasible(cand, p)) return;
+                int[] cRes = FieldResidual(cand, p);
+                int cErr = cRes.Count(v => v != 0);
+                if (cErr <= 0 || cErr > cleanCeil) return;
+                var cSub = Evaluate216(cand, p, lane.BasisInv, cRes);
+                if (cSub.DeficientBlocks != 0 || cSub.SpanDeficientBlocks != 0 ||
+                    cSub.PairedDeficientBlocks != 0 || cSub.LocalRankSumDeficientBlocks != 0)
+                    return;
+                var cov = ComputeNonlinearSupportCover(cand, p, cRes);
+                int nlCov = cov.TwoLegCoverSize + cov.ColdErrors;
+                bool better = bestAlt == null ||
+                    nlCov < bestCov ||
+                    (nlCov == bestCov && (cSub.ExactBlocks > bestEx ||
+                        (cSub.ExactBlocks == bestEx && cErr < bestErr)));
+                if (better)
+                {
+                    bestAlt = cand;
+                    bestCov = nlCov;
+                    bestEx = cSub.ExactBlocks;
+                    bestErr = cErr;
+                }
+            }
+
+            Consider(lane.CleanAlt);
+            Consider(extra1);
+            Consider(extra2);
+            Consider(lane.BlockBest);
+            Consider(lane.ExactBlockBest);
+            Consider(lane.FeasibleBest);
+            Consider(lane.CrossBest);
+            Consider(lane.RepairBest);
+            for (int i = 0; i < lane.ParetoFrontier.Count; i++)
+                Consider(lane.ParetoFrontier[i].Factors);
+
+            if (bestAlt != null)
+            {
+                lane.CleanAlt = bestAlt;
+                lane.CleanAltErrors = bestErr;
+                lane.CleanAltExactBlocks = bestEx;
+                lane.CleanAltNonlinearCover = bestCov;
+            }
+            else
+            {
+                lane.CleanAlt = [];
+                lane.CleanAltErrors = 4097;
+                lane.CleanAltExactBlocks = 0;
+                lane.CleanAltNonlinearCover = 99;
+            }
         }
 
         // Update all feasible champion slots (FeasibleBest, RepairBest, CrossBest, BlockBest, ExactBlockBest)
@@ -2766,6 +2830,7 @@ internal static unsafe partial class RankGpu
             lane.CleanExploreBudget = savedCleanBudget;
             lane.LastGain = savedLastGain;
             lane.StagnantJointStreak = savedStagnantStreak;
+            RevalidateCleanAlt(lane, prevCleanBest, prevCleanAlt);
         }
 
         private void AddPrime(int p, string name, int[] x, int errors, int[]? basisInv = null)
@@ -2918,9 +2983,11 @@ internal static unsafe partial class RankGpu
         private static PrimeTopBuffers? tlsPrimeBuffers;
 
         private sealed record ModePrepared(int P, int Rank, int Axis, int Trials, int Keep, uint Seed,
-            int[] X, int[] Offsets, int[] Terms, byte[] Rhs, int[] OrigFibreScore, bool InputKnownFeasible);
+            int[] X, int[] Offsets, int[] Terms, byte[] Rhs, int[] OrigFibreScore, bool InputKnownFeasible,
+            bool CleanGuard = false, int[]? EvalBasis = null);
 
-        private static ModePrepared PrepareModeSystem(int[] x, int p, int axis, int seed, int trials, bool inputKnownFeasible = false)
+        private static ModePrepared PrepareModeSystem(int[] x, int p, int axis, int seed, int trials,
+            bool inputKnownFeasible = false, bool cleanGuard = false, int[]? evalBasis = null)
         {
             int rank = x.Length / Width;
             int keep = Math.Min(trials, PrimeTopKeep);
@@ -2975,7 +3042,8 @@ internal static unsafe partial class RankGpu
                 }
                 origFibreScore[i] = sc;
             }
-            return new(p, rank, axis, trials, keep, (uint)seed, x, offsets, terms, rhs, origFibreScore, inputKnownFeasible);
+            return new(p, rank, axis, trials, keep, (uint)seed, x, offsets, terms, rhs, origFibreScore,
+                inputKnownFeasible, cleanGuard, evalBasis);
         }
 
         private static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) PostProcessModeSystemTop(
@@ -3002,6 +3070,110 @@ internal static unsafe partial class RankGpu
                 if (FieldResidual(yExact, p).Any(v => v != 0))
                     throw new InvalidDataException("Field mode exact replay");
                 return (yExact, 0, 0, false);
+            }
+
+            // Four-law (0/0/0/0) manifold-preserving fibre descent when optimizing Protected Clean Archive records:
+            // tests GPU-sorted R-product linear fibre proposals fibre-by-fibre and accepts strict drops (plus at most one
+            // bounded zero-delta plateau fibre move in <=3 tries) that preserve all 216 local activity, 4D span, 16D paired-rank,
+            // and >=8 local 2x2 rank-sum conditions alongside global FullFeasible without stalling the 6 ms CUDA pipeline.
+            if (prep.CleanGuard && absorb)
+            {
+                Evaluate216FastGate(x, p, prep.EvalBasis, out int xDef, out int xSpan);
+                if (xDef == 0 && xSpan == 0)
+                {
+                    bool idBasis = prep.EvalBasis is not { Length: 48 } || IsIdentityFrame48(prep.EvalBasis);
+                    Span<int> inv = stackalloc int[p];
+                    for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+                    bool initClean4 = true;
+                    for (int b = 0; b < 216; b++)
+                        if (BlockNeed4Law(x, p, b, inv) > 0) { initClean4 = false; break; }
+                    if (initClean4 && !idBasis)
+                    {
+                        var xSub = Evaluate216(x, p, prep.EvalBasis);
+                        initClean4 = xSub.PairedDeficientBlocks == 0 && xSub.LocalRankSumDeficientBlocks == 0;
+                    }
+                    if (initClean4)
+                    {
+                        int[] yClean = x.ToArray();
+                        int curTotalErr = 0;
+                        for (int i = 0; i < 16; i++) curTotalErr += origFibreScore[i];
+                        int[] fOrder = Enumerable.Range(0, 16).OrderByDescending(i => origFibreScore[i]).ToArray();
+                        Span<int> savedCol = stackalloc int[rank];
+                        int strictAccepted = 0, plateauAccepted = 0, plateauTries = 0;
+
+                        foreach (int i in fOrder)
+                        {
+                            int kept = topCounts[i];
+                            if (kept <= 0) continue;
+                            int origSc = origFibreScore[i];
+                            int sBase = i * keep;
+                            if (topScores[sBase] > origSc) continue;
+                            if (topScores[sBase] == origSc && (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3))
+                                continue;
+
+                            int dBase = sBase * rank;
+                            for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
+                            var affBlocks = CoordToBlocks216[16 * axis + i];
+                            int strictTriedOnFibre = 0;
+
+                            for (int q = 0; q < kept; q++)
+                            {
+                                int sc = topScores[sBase + q];
+                                bool isPlateau = sc == origSc;
+                                if (sc > origSc) break;
+                                if (isPlateau)
+                                {
+                                    if (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3) break;
+                                }
+                                else if (strictTriedOnFibre >= 6)
+                                {
+                                    break;
+                                }
+
+                                int off = dBase + q * rank;
+                                bool anyDiff = false;
+                                for (int t = 0; t < rank; t++)
+                                {
+                                    byte dv = topDelta[off + t];
+                                    if (dv != 0) anyDiff = true;
+                                    yClean[Width * t + 16 * axis + i] = (savedCol[t] + dv) % p;
+                                }
+                                if (!anyDiff) continue;
+                                if (isPlateau) plateauTries++;
+                                else strictTriedOnFibre++;
+
+                                bool localOk = true;
+                                for (int bi = 0; bi < affBlocks.Length; bi++)
+                                    if (BlockNeed4Law(yClean, p, affBlocks[bi], inv) > 0)
+                                    { localOk = false; break; }
+                                if (localOk && !idBasis)
+                                {
+                                    Evaluate216FastGate(yClean, p, prep.EvalBasis, out int d2, out int s2);
+                                    if (d2 != 0 || s2 != 0) localOk = false;
+                                    else
+                                    {
+                                        var sub2 = Evaluate216(yClean, p, prep.EvalBasis);
+                                        if (sub2.PairedDeficientBlocks != 0 || sub2.LocalRankSumDeficientBlocks != 0)
+                                            localOk = false;
+                                    }
+                                }
+                                if (localOk && HasProducts(yClean) &&
+                                    LegRank(yClean, axis, p) == 16 &&
+                                    AxisMatrixRankSum(yClean, axis, p) >= 64 &&
+                                    FullPairedRanks(yClean, p))
+                                {
+                                    curTotalErr += sc - origSc;
+                                    if (isPlateau) plateauAccepted++;
+                                    else strictAccepted++;
+                                    for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
+                                    break;
+                                }
+                                for (int t = 0; t < rank; t++) yClean[Width * t + 16 * axis + i] = savedCol[t];
+                            }
+                        }
+                        return (yClean, curTotalErr, 0, true);
+                    }
+                }
             }
 
             static bool NonZeroOrig(int[] src, int r, int ax, int fibre)
@@ -3235,7 +3407,8 @@ internal static unsafe partial class RankGpu
             long NextReseeds,
             bool UseAnchor,
             bool PerturbAnchor,
-            bool AnchorKnownFeasible);
+            bool AnchorKnownFeasible,
+            bool CleanGuard);
 
         private sealed record PrimeBatchPlan(
             int Rank,
@@ -3275,17 +3448,26 @@ internal static unsafe partial class RankGpu
                 int axis = (int)((visit + visit / 6) % 3);
                 int[] anchor = lane.Current;
                 bool anchorKnownFeasible = false;
-                bool fresh = false, useAnchor = false, perturb = false;
+                bool fresh = false, useAnchor = false, perturb = false, cleanGuard = false;
                 long nextReseeds = lane.Reseeds;
 
                 if (!burst)
                 {
                     long cycle = visit / 6;
+                    bool cleanAboveCeil = lane.HasActiveProtectedClean && lane.CleanBestErrors > BlockErrorCeiling(r);
                     switch (cycle % 8)
                     {
                         case 2 or 3 when lane.CrossBest.Length == r * Width:
                             anchor = lane.CrossBest;
                             anchorKnownFeasible = true;
+                            break;
+                        case 4 when r <= 41 && cleanAboveCeil:
+                        case 5 when cleanAboveCeil:
+                        case 6 when lane.HasActiveProtectedClean:
+                            bool useCleanAlt = lane.CleanAlt.Length == r * Width && lane.CleanExploreBudget > 0 && (((cycle / 8) & 3) == 3);
+                            anchor = useCleanAlt ? lane.CleanAlt : lane.CleanBest;
+                            anchorKnownFeasible = true;
+                            cleanGuard = true;
                             break;
                         case 4 when lane.RepairBest.Length == r * Width:
                             anchor = lane.RepairBest;
@@ -3311,16 +3493,16 @@ internal static unsafe partial class RankGpu
                             }
                             break;
                     }
-                    fresh = visit - Math.Max(lane.LastGain, lane.LastReseed) >= 48;
+                    fresh = !cleanGuard && visit - Math.Max(lane.LastGain, lane.LastReseed) >= 48;
                     if (fresh)
                     {
                         nextReseeds = lane.Reseeds + 1;
                     }
-                    else if (visit % 6 == 0 && visit - lane.LastReseed >= 12)
+                    else if (visit % 6 == 0 && (cleanGuard || visit - lane.LastReseed >= 12))
                     {
                         useAnchor = true;
                     }
-                    if (!fresh && visit % 6 == 3 && visit - lane.LastReseed >= 12)
+                    if (!fresh && visit % 6 == 3 && (cleanGuard || visit - lane.LastReseed >= 12))
                     {
                         perturb = true;
                     }
@@ -3340,7 +3522,8 @@ internal static unsafe partial class RankGpu
                     nextReseeds,
                     useAnchor,
                     perturb,
-                    anchorKnownFeasible && useAnchor && !perturb);
+                    anchorKnownFeasible && useAnchor && !perturb,
+                    cleanGuard);
             }
 
             return new PrimeBatchPlan(rank, seed, trials, startDispatches, simDispatches, slots);
@@ -3372,38 +3555,48 @@ internal static unsafe partial class RankGpu
                     }
                     if (sl.PerturbAnchor)
                     {
-                        long cycle = sl.Visit / 6;
-                        x = sl.AnchorFactors.ToArray();
-                        var rng = new Random(sl.StepSeed);
-                        if ((cycle & 1) == 0 && sl.BaselineSupport.Length > 0)
+                        if (sl.CleanGuard)
                         {
-                            int[] resA = FieldResidual(x, p);
-                            var activeInh = sl.BaselineSupport.Where(u => resA[u] != 0).ToArray();
-                            if (activeInh.Length > 0)
+                            // Keep 6 ms PrimeBatchStep staging non-blocking; PostProcessModeSystemTop applies bounded
+                            // zero-delta 0/0/0/0-preserving GPU fibre plateau steps directly from CUDA top-k columns.
+                            x = sl.AnchorFactors;
+                            knownFeasible = true;
+                        }
+                        else
+                        {
+                            var rng = new Random(sl.StepSeed);
+                            long cycle = sl.Visit / 6;
+                            x = sl.AnchorFactors.ToArray();
+                            if ((cycle & 1) == 0 && sl.BaselineSupport.Length > 0)
                             {
-                                int cell = activeInh[rng.Next(activeInh.Length)];
-                                int bLeg = (sl.Axis + 1) % 3, cLeg = (sl.Axis + 2) % 3;
-                                int ib = (cell >> (8 - 4 * bLeg)) & 15, ic = (cell >> (8 - 4 * cLeg)) & 15;
-                                int injectCount = 1 + (int)(cycle / 2 % 2);
-                                for (int q = 0; q < injectCount; q++)
+                                int[] resA = FieldResidual(x, p);
+                                var activeInh = sl.BaselineSupport.Where(u => resA[u] != 0).ToArray();
+                                if (activeInh.Length > 0)
                                 {
-                                    int t = rng.Next(r);
-                                    int pb = Width * t + 16 * bLeg + ib, pc = Width * t + 16 * cLeg + ic;
-                                    if (x[pb] == 0) x[pb] = rng.Next(1, p);
-                                    if (x[pc] == 0) x[pc] = rng.Next(1, p);
+                                    int cell = activeInh[rng.Next(activeInh.Length)];
+                                    int bLeg = (sl.Axis + 1) % 3, cLeg = (sl.Axis + 2) % 3;
+                                    int ib = (cell >> (8 - 4 * bLeg)) & 15, ic = (cell >> (8 - 4 * cLeg)) & 15;
+                                    int injectCount = 1 + (int)(cycle / 2 % 2);
+                                    for (int q = 0; q < injectCount; q++)
+                                    {
+                                        int t = rng.Next(r);
+                                        int pb = Width * t + 16 * bLeg + ib, pc = Width * t + 16 * cLeg + ic;
+                                        if (x[pb] == 0) x[pb] = rng.Next(1, p);
+                                        if (x[pc] == 0) x[pc] = rng.Next(1, p);
+                                    }
                                 }
                             }
+                            for (int j = 0; j < 1 + cycle % 3; j++)
+                            {
+                                int i = rng.Next(x.Length);
+                                x[i] = (x[i] + rng.Next(1, p)) % p;
+                            }
+                            if (!HasProducts(x)) x = sl.AnchorFactors;
                         }
-                        for (int j = 0; j < 1 + cycle % 3; j++)
-                        {
-                            int i = rng.Next(x.Length);
-                            x[i] = (x[i] + rng.Next(1, p)) % p;
-                        }
-                        if (!HasProducts(x)) x = sl.AnchorFactors;
                     }
                 }
                 inputs[s] = x;
-                preps[s] = PrepareModeSystem(x, p, sl.Axis, sl.StepSeed, trials, knownFeasible);
+                preps[s] = PrepareModeSystem(x, p, sl.Axis, sl.StepSeed, trials, knownFeasible, sl.CleanGuard, sl.Lane.BasisInv);
             }
 
             if (count == 1) BuildSlot(0);
@@ -3566,7 +3759,8 @@ internal static unsafe partial class RankGpu
                     outputs[s] = (y, null, 0, abs, false, null, 0, null);
                     return;
                 }
-                if (abs == 0 && (ReferenceEquals(y, inputs[s]) || y.AsSpan().SequenceEqual(inputs[s])))
+                bool changedCleanAnchor = sl.PerturbAnchor && sl.CleanGuard && !y.AsSpan().SequenceEqual(sl.AnchorFactors);
+                if (abs == 0 && !changedCleanAnchor && (ReferenceEquals(y, inputs[s]) || y.AsSpan().SequenceEqual(inputs[s])))
                 {
                     outputs[s] = (y, null, err, abs, false, null, null, null);
                     return;

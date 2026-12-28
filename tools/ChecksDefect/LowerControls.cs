@@ -622,6 +622,123 @@ internal static unsafe partial class RankGpu
                 }
             }
 
+            // Regression controls for PR #6 counterexamples (fixtures/checks/nonlinear-controls.json):
+            // 1. Exact distinct-product support cover vs. relaxed cover (R42 F7 tied/SkewS3: relaxed=4 < strict=5; R43 F7 orbit/Skew: relaxed=5 < strict=6).
+            // 2. Single-leg helper axis lock, disjoint S_1 \cap S_2, full original invisible coverage preservation, and exact post-helper witness recomputation
+            //    (including R45 F7 orbit/SkewS3 CleanBest seed 413 where multi-leg helpers previously invalidated reported witness counts).
+            // 3. Elimination remainder weight h_elim(P) > ||R_0||_0 >= d_N(P) with m = 11 linearly independent left-null witnesses on R46 F11 orbit/Split (8 errors).
+            // 4. CleanAlt distance >= 24 revalidation after CleanBest promotion and checkpoint RefreshLaneDualFrameMetrics restore.
+            {
+                using var nlDoc = JsonDocument.Parse(File.ReadAllBytes("fixtures/checks/nonlinear-controls.json"));
+                var ctrlLanes = nlDoc.RootElement.GetProperty("Live").GetProperty("PrimeLanes")
+                    .EnumerateArray()
+                    .Select(j => j.Deserialize<LiveState.PrimeLane>()!)
+                    .ToArray();
+                Require(ctrlLanes.Length == 6, "expected 6 nonlinear counterexample control lanes");
+
+                // (a) R42 F7 tied/SkewS3 ExactBlockBest (relaxed=4, strict=5) and R43 F7 orbit/Skew FeasibleBest (relaxed=5, strict=6):
+                var r42Ctrl = ctrlLanes.Single(l => l.Rank == 42 && l.P == 7 && l.Origin == "tied/SkewS3");
+                int[] r42Res = FieldResidual(r42Ctrl.ExactBlockBest, 7);
+                var r42Cov = LiveState.ComputeNonlinearSupportCover(r42Ctrl.ExactBlockBest, 7, r42Res);
+                Require(r42Cov.InvisibleErrors == 11 && r42Cov.IsExact && r42Cov.RelaxedLowerBound == 4 && r42Cov.TwoLegCoverSize == 5 &&
+                    r42Cov.SelectedCover.Length == 5 && r42Cov.SelectedCover.Select(c => c.Product).Distinct().Count() == 5,
+                    $"R42 F7 tied/SkewS3 distinct-product cover mismatch (relaxed={r42Cov.RelaxedLowerBound}, strict={r42Cov.TwoLegCoverSize})");
+
+                var r43Ctrl = ctrlLanes.Single(l => l.Rank == 43 && l.P == 7 && l.Origin == "orbit/Skew");
+                int[] r43Res = FieldResidual(r43Ctrl.FeasibleBest, 7);
+                var r43Cov = LiveState.ComputeNonlinearSupportCover(r43Ctrl.FeasibleBest, 7, r43Res);
+                Require(r43Cov.InvisibleErrors == 21 && r43Cov.IsExact && r43Cov.RelaxedLowerBound == 5 && r43Cov.TwoLegCoverSize == 6 &&
+                    r43Cov.SelectedCover.Length == 6 && r43Cov.SelectedCover.Select(c => c.Product).Distinct().Count() == 6,
+                    $"R43 F7 orbit/Skew distinct-product cover mismatch (relaxed={r43Cov.RelaxedLowerBound}, strict={r43Cov.TwoLegCoverSize})");
+
+                // (b) R46 F11 orbit/Split FeasibleBest: ||R_0||_0 = 8 (hence d_N <= 8) while h_elim = 11 and rk(W^T) = 11:
+                var r46F11 = ctrlLanes.Single(l => l.Rank == 46 && l.P == 11 && l.Origin == "orbit/Split");
+                int[] r46Res = FieldResidual(r46F11.FeasibleBest, 11);
+                Require(r46Res.Count(v => v != 0) == 8, "R46 F11 orbit/Split expected 8 errors");
+                var r46Mw = LiveState.GetMultiWitnessObstructionBasis(r46F11.FeasibleBest, 11, maxWitnesses: 20, r46Res);
+                Require(r46Mw.NormalWeight == 11 && r46Mw.Witnesses.Length == 11,
+                    $"R46 F11 orbit/Split expected h_elim=11 > ||R_0||_0=8, got {r46Mw.NormalWeight}");
+
+                // (c) Verify zero witness-count discrepancy, single-leg helpers (mixed == 0), disjoint S_1 \cap S_2 (bad == 0),
+                //     and zero uncovered original invisible cells across all 8 counterexample records and seeds 413, 450, 487, 524:
+                foreach (var cl in ctrlLanes)
+                {
+                    foreach (var cand in new[] { cl.FeasibleBest, cl.ExactBlockBest, cl.CleanBest, cl.CleanAlt })
+                    {
+                        if (cand.Length != cl.Rank * Width) continue;
+                        int[] baseRes = FieldResidual(cand, cl.P);
+                        var baseMw = LiveState.GetMultiWitnessObstructionBasis(cand, cl.P, maxWitnesses: 20, baseRes);
+                        var baseCov = LiveState.ComputeNonlinearSupportCover(cand, cl.P, baseRes);
+                        Require(baseCov.SelectedCover.Select(s => s.Product).Distinct().Count() == baseCov.SelectedCover.Length,
+                            "duplicate product in SelectedCover");
+                        foreach (int seed in new[] { 413, 450, 487, 524 })
+                        {
+                            foreach (bool strictMode in new[] { true, false })
+                            {
+                                bool ok = LiveState.TryMultiProductNonlinearRepair(cand, cl.P, cl.BasisInv, [],
+                                    new Random(seed), out int[] outY, out ulong outMask, out int[] outHelpers, out int[] outAxes,
+                                    out int beforeCleared, out int afterCleared, out _, out _, strictSingleLegHelpers: strictMode);
+                                Require(ok, $"TryMultiProductNonlinearRepair failed on {cl.Origin} R{cl.Rank} F{cl.P} seed {seed}");
+                                int[] outRes = FieldResidual(outY, cl.P);
+                                int actualCleared = LiveState.CountAnnihilatedWitnesses(baseMw.Witnesses, outRes, cl.P);
+                                Require(afterCleared == actualCleared,
+                                    $"witness count mismatch (reported={afterCleared}, actual={actualCleared}, strict={strictMode})");
+                                if (strictMode)
+                                {
+                                    Require(afterCleared == beforeCleared,
+                                        $"strict single-leg helper altered witness count ({beforeCleared} -> {afterCleared})");
+                                    UInt128 coveredAfter = UInt128.Zero;
+                                    for (int t = 0; t < cl.Rank; t++)
+                                    {
+                                        int movedLegs = 0, lastMovedLeg = -1;
+                                        for (int a = 0; a < 3; a++)
+                                        {
+                                            int ix = Width * t + 16 * a;
+                                            if (!cand.AsSpan(ix, 16).SequenceEqual(outY.AsSpan(ix, 16)))
+                                            {
+                                                movedLegs++;
+                                                lastMovedLeg = a;
+                                            }
+                                            else if (((outMask >> t) & 1UL) != 0 && baseCov.SlotSupportMasks != null)
+                                            {
+                                                coveredAfter |= baseCov.SlotSupportMasks[3 * t + a];
+                                            }
+                                        }
+                                        if (((outMask >> t) & 1UL) == 0)
+                                        {
+                                            Require(movedLegs <= 1, $"strict helper product {t} moved {movedLegs} > 1 legs");
+                                            if (movedLegs == 1)
+                                            {
+                                                int hi = Array.IndexOf(outHelpers, t);
+                                                Require(hi >= 0 && outAxes[hi] == lastMovedLeg, "helperAxes mismatch with moved helper leg");
+                                            }
+                                        }
+                                        else
+                                        {
+                                            Require(movedLegs == 2 && !outHelpers.Contains(t),
+                                                $"nonlinear product {t} violated 2-leg or disjoint-helper invariant (legs={movedLegs})");
+                                        }
+                                    }
+                                    Require(coveredAfter == baseCov.AllInvisibleMask,
+                                        $"active nonlinear mask left original invisible cells uncovered on R{cl.Rank} F{cl.P} {cl.Origin}");
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // (d) CleanAlt distance < 24 revalidation on restore & CleanBest promotion (R46 F7 orbit/Split dist=9, R45 F11 orbit/Cycle dist=14):
+                foreach (var closeLane in ctrlLanes.Where(l => l.CleanBest.Length == l.Rank * Width && l.CleanAlt.Length == l.Rank * Width))
+                {
+                    int rawDist = 0;
+                    for (int i = 0; i < closeLane.CleanBest.Length; i++)
+                        if (closeLane.CleanBest[i] != closeLane.CleanAlt[i]) rawDist++;
+                    Require(rawDist < 24, "expected < 24 distance counterexample fixture before revalidation");
+                    LiveState.RevalidateCleanAlt(closeLane);
+                    Require(closeLane.CleanAlt.Length == 0, "RevalidateCleanAlt failed to evict < 24 distance CleanAlt");
+                }
+            }
+
             Console.WriteLine("Lower controls passed for ranks 40 through 46");
         }
     }

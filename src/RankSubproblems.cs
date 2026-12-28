@@ -1522,9 +1522,10 @@ internal static unsafe partial class RankGpu
             (int Cell, int Weight)[] Witness,
             int NormalWeight = 0);
 
-        // Multi-witness normal-bundle basis W^T in F_p^{m x 4096} extracted from non-pivot coordinates N = {0..4095} \ P
-        // of RREF(J(x)): satisfies W^T J(x) = 0, W^T (T_4 - P(x)) = (1, ..., 1)^T (mod p), with linearly independent rows
-        // ordered by ascending support weight (weight-1 invisible zero-Jacobian-row witnesses first).
+        // Multi-witness normal-bundle basis W^T in F_p^{m x 4096} extracted from non-pivot coordinates B^c = {0..4095} \ B
+        // of RREF(J(x)^T): satisfies W^T J(x) = 0, W^T (T_4 - P(x)) = (1, ..., 1)^T (mod p), with m <= NormalWeight <= dim coker J(x)
+        // linearly independent rows ordered by ascending support weight. Here NormalWeight = h_elim(P) is the Hamming weight of the
+        // pivot-reduced elimination remainder (satisfying |I_1(P)| <= d_N(P) <= min(||R_0||_0, h_elim(P)), with h_elim(P) = 0 <=> d_N(P) = 0).
         internal sealed record MultiWitnessProfile(
             ulong ContentHash,
             int P,
@@ -1533,8 +1534,10 @@ internal static unsafe partial class RankGpu
             int InvisibleWitnessCount,
             (int Cell, int Weight)[][] Witnesses);
 
-        // Exact two-leg fixed-support set-cover profile for linearly invisible residual coordinates
+        // Exact distinct-product two-leg fixed-support set-cover profile for linearly invisible residual coordinates
         // (cells u = (i, j, k) with R_u != 0 where every product vanishes on at least two of (i, j, k), forcing e_u^T J(x) = 0).
+        // Enforces at most one fixed axis per distinct product (Proposition 1(3)); when the node budget expires before closing
+        // the optimality gap, IsExact is false, LowerBound <= UpperBound bracket kappa_2(P), and TwoLegCoverSize equals LowerBound.
         internal readonly record struct NonlinearCoverProfile(
             int InvisibleErrors,
             int ColdErrors,
@@ -1542,7 +1545,13 @@ internal static unsafe partial class RankGpu
             int TwoLegCoverSize,
             int MaxSingleLegTouch,
             (int Product, int FixedAxis)[] SelectedCover,
-            int[] ColdCells);
+            int[] ColdCells,
+            bool IsExact = true,
+            int LowerBound = 0,
+            int UpperBound = 0,
+            int RelaxedLowerBound = 0,
+            UInt128 AllInvisibleMask = default,
+            UInt128[]? SlotSupportMasks = null);
 
         // Bitmask O(216) check of Proposition 4: counts <2, 2, 2> blocks b where |A_b^{(3)}(P)| + |A_b^{(2)}(P)| < 7,
         // proving no single-leg-per-product pass (even editing all R products simultaneously) can reach 7 active products on b.
@@ -1646,129 +1655,307 @@ internal static unsafe partial class RankGpu
             }
 
             if (bitCount == 0)
-                return new(invisible, cold, targetInv, 0, maxTouch, [], [.. coldCells]);
-
-            // Deduplicate and prune strictly dominated fixed-leg support sets while retaining representative (Product, FixedAxis).
-            var unique = new List<(UInt128 Mask, int Slot, int Pop)>(sets.Length);
-            for (int s = 0; s < sets.Length; s++)
-            {
-                UInt128 m = sets[s];
-                if (m == UInt128.Zero) continue;
-                bool dup = false;
-                for (int i = 0; i < unique.Count; i++)
-                {
-                    if (unique[i].Mask == m) { dup = true; break; }
-                }
-                if (!dup) unique.Add((m, s, (int)UInt128.PopCount(m)));
-            }
-
-            var maximal = new List<(UInt128 Mask, int Slot, int Pop)>(unique.Count);
-            for (int i = 0; i < unique.Count; i++)
-            {
-                UInt128 mi = unique[i].Mask;
-                bool dominated = false;
-                for (int j = 0; j < unique.Count; j++)
-                {
-                    if (i != j && (mi & unique[j].Mask) == mi)
-                    {
-                        dominated = true;
-                        break;
-                    }
-                }
-                if (!dominated) maximal.Add(unique[i]);
-            }
-            maximal.Sort((a, b) => b.Pop.CompareTo(a.Pop));
+                return new(invisible, cold, targetInv, 0, maxTouch, [], [.. coldCells],
+                    IsExact: true, LowerBound: 0, UpperBound: 0, RelaxedLowerBound: 0,
+                    AllInvisibleMask: UInt128.Zero, SlotSupportMasks: sets);
 
             UInt128 allBits = bitCount == 128 ? UInt128.MaxValue : (UInt128.One << bitCount) - 1;
 
-            // Fast greedy cover supplies a tight initial upper bound and witness fallback.
-            var greedySlots = new List<int>(8);
+            // Step 1: Prune dominated axes ONLY within the SAME product t (same ownership bit 1UL << t),
+            // keeping all distinct product owners so cross-product ownership constraints are never relaxed.
+            var candidates = new List<(UInt128 Mask, int Slot, int Prod, int Axis, int Pop)>(sets.Length);
+            for (int t = 0; t < n; t++)
+            {
+                for (int a = 0; a < 3; a++)
+                {
+                    UInt128 ma = sets[3 * t + a];
+                    if (ma == UInt128.Zero) continue;
+                    bool sameProdDominated = false;
+                    for (int b = 0; b < 3; b++)
+                    {
+                        if (b == a) continue;
+                        UInt128 mb = sets[3 * t + b];
+                        if ((ma & mb) == ma && (mb != ma || b < a))
+                        {
+                            sameProdDominated = true;
+                            break;
+                        }
+                    }
+                    if (!sameProdDominated)
+                        candidates.Add((ma, 3 * t + a, t, a, (int)UInt128.PopCount(ma)));
+                }
+            }
+            candidates.Sort((a, b) =>
+            {
+                int cmp = b.Pop.CompareTo(a.Pop);
+                return cmp != 0 ? cmp : a.Slot.CompareTo(b.Slot);
+            });
+
+            // Step 2: Compute a valid distinct-product greedy upper bound first.
+            var greedyPick = new List<int>(8);
+            ulong greedyUsed = 0;
             UInt128 remGreedy = allBits;
             while (remGreedy != UInt128.Zero)
             {
                 int bestIdx = -1, bestGain = 0;
-                for (int i = 0; i < maximal.Count; i++)
+                for (int i = 0; i < candidates.Count; i++)
                 {
-                    int g = (int)UInt128.PopCount(maximal[i].Mask & remGreedy);
+                    if ((greedyUsed & (1UL << candidates[i].Prod)) != 0) continue;
+                    int g = (int)UInt128.PopCount(candidates[i].Mask & remGreedy);
                     if (g > bestGain) { bestGain = g; bestIdx = i; }
                 }
                 if (bestIdx < 0) break;
-                greedySlots.Add(maximal[bestIdx].Slot);
-                remGreedy &= ~maximal[bestIdx].Mask;
+                greedyPick.Add(candidates[bestIdx].Slot);
+                greedyUsed |= 1UL << candidates[bestIdx].Prod;
+                remGreedy &= ~candidates[bestIdx].Mask;
             }
+            bool greedyCoveredAll = remGreedy == UInt128.Zero;
 
-            var byBit = new int[bitCount][];
-            for (int b = 0; b < bitCount; b++)
+            // Step 3: Compute the fast relaxed set-cover lower bound (ignoring product-uniqueness) and test
+            // whether the relaxed cover admits a direct distinct-product owner assignment via bipartite matching.
+            int maxPopGlobal = candidates.Count > 0 ? candidates[0].Pop : 1;
+            int relaxedLb = (bitCount + maxPopGlobal - 1) / maxPopGlobal;
+            bool relaxedExact = true;
+            UInt128[]? relaxedSolutionMasks = null;
             {
-                UInt128 bit = UInt128.One << b;
-                var list = new List<int>(8);
-                for (int i = 0; i < maximal.Count; i++)
-                    if ((maximal[i].Mask & bit) != UInt128.Zero)
-                        list.Add(i);
-                byBit[b] = [.. list];
-            }
-
-            int bestLen = greedySlots.Count;
-            int[] bestPick = [.. greedySlots];
-            int[] curPick = new int[Math.Max(1, bestLen)];
-            int maxPopGlobal = maximal.Count > 0 ? maximal[0].Pop : 1;
-            int nodesVisited = 0;
-            const int maxNodes = 16384;
-            var minDepthSeen = new Dictionary<UInt128, int>(512);
-
-            void SearchCover(UInt128 rem, int depth)
-            {
-                if (rem == UInt128.Zero)
+                var relMaximal = new List<(UInt128 Mask, int Pop)>(candidates.Count);
+                for (int i = 0; i < candidates.Count; i++)
                 {
-                    if (depth < bestLen)
+                    UInt128 mi = candidates[i].Mask;
+                    bool dom = false;
+                    for (int j = 0; j < candidates.Count; j++)
                     {
-                        bestLen = depth;
-                        bestPick = curPick[..depth].ToArray();
+                        if (i == j) continue;
+                        UInt128 mj = candidates[j].Mask;
+                        if ((mi & mj) == mi && (mj != mi || j < i)) { dom = true; break; }
                     }
-                    return;
+                    if (!dom) relMaximal.Add((mi, candidates[i].Pop));
                 }
-                if (depth + 1 >= bestLen || nodesVisited >= maxNodes) return;
-                int remPop = (int)UInt128.PopCount(rem);
-                int lb = (remPop + maxPopGlobal - 1) / maxPopGlobal;
-                if (depth + lb >= bestLen) return;
-                if (minDepthSeen.TryGetValue(rem, out int prevDepth) && prevDepth <= depth) return;
-                if (minDepthSeen.Count < 8192) minDepthSeen[rem] = depth;
-                nodesVisited++;
-
-                // Branch on the uncovered coordinate with the fewest covering options.
-                int pivotBit = (int)UInt128.TrailingZeroCount(rem);
-                int pivotDeg = byBit[pivotBit].Length;
-                if (pivotDeg > 1)
+                relMaximal.Sort((a, b) => b.Pop.CompareTo(a.Pop));
+                var relByBit = new int[bitCount][];
+                for (int b = 0; b < bitCount; b++)
                 {
-                    for (UInt128 z = rem & (rem - 1); z != UInt128.Zero; z &= z - 1)
+                    UInt128 bit = UInt128.One << b;
+                    var list = new List<int>(8);
+                    for (int i = 0; i < relMaximal.Count; i++)
+                        if ((relMaximal[i].Mask & bit) != UInt128.Zero) list.Add(i);
+                    relByBit[b] = [.. list];
+                }
+                int relCap = greedyCoveredAll ? greedyPick.Count : n;
+                var relSeen = new HashSet<(UInt128, int)>(1024);
+                var relChosen = new UInt128[Math.Max(1, relCap + 1)];
+                int relNodes = 0;
+                const int maxRelNodes = 16384;
+                bool relBudgetHit = false;
+
+                bool FindRelaxed(UInt128 rem, int left, int depth)
+                {
+                    if (rem == UInt128.Zero) return true;
+                    if (left <= 0 || (int)UInt128.PopCount(rem) > left * maxPopGlobal) return false;
+                    if (relNodes >= maxRelNodes) { relBudgetHit = true; return false; }
+                    if (!relSeen.Add((rem, left))) return false;
+                    relNodes++;
+
+                    int pivBit = (int)UInt128.TrailingZeroCount(rem);
+                    int pivDeg = relByBit[pivBit].Length;
+                    if (pivDeg > 1)
                     {
-                        int b = (int)UInt128.TrailingZeroCount(z);
-                        int deg = byBit[b].Length;
-                        if (deg < pivotDeg)
+                        for (UInt128 z = rem & (rem - 1); z != UInt128.Zero; z &= z - 1)
                         {
-                            pivotBit = b;
-                            pivotDeg = deg;
-                            if (pivotDeg <= 1) break;
+                            int b = (int)UInt128.TrailingZeroCount(z);
+                            int d = relByBit[b].Length;
+                            if (d < pivDeg) { pivBit = b; pivDeg = d; if (pivDeg <= 1) break; }
                         }
                     }
+                    if (pivDeg == 0) return false;
+                    foreach (int idx in relByBit[pivBit])
+                    {
+                        relChosen[depth] = relMaximal[idx].Mask;
+                        if (FindRelaxed(rem & ~relMaximal[idx].Mask, left - 1, depth + 1)) return true;
+                    }
+                    return false;
                 }
 
-                var opts = byBit[pivotBit];
-                for (int k = 0; k < opts.Length; k++)
+                for (int k = relaxedLb; k <= relCap; k++)
                 {
-                    int optIdx = opts[k];
-                    curPick[depth] = maximal[optIdx].Slot;
-                    SearchCover(rem & ~maximal[optIdx].Mask, depth + 1);
-                    if (depth + 1 >= bestLen) break;
+                    relSeen.Clear();
+                    relBudgetHit = false;
+                    if (FindRelaxed(allBits, k, 0))
+                    {
+                        relaxedLb = k;
+                        relaxedSolutionMasks = relChosen[..k].ToArray();
+                        break;
+                    }
+                    if (relBudgetHit)
+                    {
+                        relaxedExact = false;
+                        break;
+                    }
+                    relaxedLb = k + 1;
                 }
             }
 
-            SearchCover(allBits, 0);
+            int lowerBound = Math.Max(1, relaxedLb);
+            int upperBound = greedyCoveredAll ? greedyPick.Count : n + 1;
+            int[] bestPick = greedyCoveredAll ? [.. greedyPick] : [];
+
+            // Fast Hall-matching lift: check if the relaxed optimum masks already admit pairwise-distinct product owners.
+            if (relaxedExact && relaxedSolutionMasks is { Length: > 0 } relMasks && relMasks.Length < upperBound)
+            {
+                int rk = relMasks.Length;
+                var ownersPerMask = new int[rk][];
+                bool allHaveOwners = true;
+                for (int q = 0; q < rk; q++)
+                {
+                    UInt128 targetM = relMasks[q];
+                    var oList = new List<int>(4);
+                    for (int i = 0; i < candidates.Count; i++)
+                        if ((candidates[i].Mask & targetM) == targetM)
+                            oList.Add(i);
+                    if (oList.Count == 0) { allHaveOwners = false; break; }
+                    ownersPerMask[q] = [.. oList];
+                }
+                if (allHaveOwners)
+                {
+                    int[] orderQ = Enumerable.Range(0, rk).OrderBy(q => ownersPerMask[q].Length).ToArray();
+                    int[] assignedSlot = new int[rk];
+                    bool MatchOwners(int pos, ulong used)
+                    {
+                        if (pos == rk) return true;
+                        int q = orderQ[pos];
+                        foreach (int candIdx in ownersPerMask[q])
+                        {
+                            ulong pBit = 1UL << candidates[candIdx].Prod;
+                            if ((used & pBit) != 0) continue;
+                            assignedSlot[q] = candidates[candIdx].Slot;
+                            if (MatchOwners(pos + 1, used | pBit)) return true;
+                        }
+                        return false;
+                    }
+                    if (MatchOwners(0, 0))
+                    {
+                        bestPick = assignedSlot;
+                        upperBound = rk;
+                        lowerBound = rk;
+                    }
+                }
+            }
+
+            // Step 4: Iterative-deepening exact distinct-product search with (rem, usedProductsMask, left) memoization
+            // and explicit budget-exhaustion tracking so an unfinished search never overstates LowerBound.
+            bool isExact = lowerBound == upperBound;
+            if (!isExact && lowerBound < upperBound)
+            {
+                var byBit = new int[bitCount][];
+                for (int b = 0; b < bitCount; b++)
+                {
+                    UInt128 bit = UInt128.One << b;
+                    var list = new List<int>(8);
+                    for (int i = 0; i < candidates.Count; i++)
+                        if ((candidates[i].Mask & bit) != UInt128.Zero)
+                            list.Add(i);
+                    byBit[b] = [.. list];
+                }
+
+                const int maxNodes = 65536;
+                int totalNodes = 0;
+                var seenStates = new HashSet<(UInt128 Rem, ulong Used, int Left)>(4096);
+                int[] curPick = new int[Math.Min(n, upperBound)];
+
+                for (int target = lowerBound; target < upperBound && target <= n; target++)
+                {
+                    seenStates.Clear();
+                    bool budgetHit = false;
+
+                    bool SearchDistinct(UInt128 rem, ulong used, int left, int depth)
+                    {
+                        if (rem == UInt128.Zero) return true;
+                        if (left <= 0) return false;
+
+                        int maxAvailPop = 0;
+                        for (int i = 0; i < candidates.Count; i++)
+                        {
+                            if ((used & (1UL << candidates[i].Prod)) == 0)
+                            {
+                                maxAvailPop = candidates[i].Pop; // candidates is sorted by descending Pop!
+                                break;
+                            }
+                        }
+                        if (maxAvailPop == 0 || (int)UInt128.PopCount(rem) > left * maxAvailPop)
+                            return false;
+
+                        if (totalNodes >= maxNodes)
+                        {
+                            budgetHit = true;
+                            return false;
+                        }
+                        if (!seenStates.Add((rem, used, left)))
+                            return false;
+                        totalNodes++;
+
+                        // Choose the uncovered bit with the fewest currently unused covering options.
+                        int pivotBit = -1, pivotDeg = int.MaxValue;
+                        for (UInt128 z = rem; z != UInt128.Zero; z &= z - 1)
+                        {
+                            int b = (int)UInt128.TrailingZeroCount(z);
+                            var bOpts = byBit[b];
+                            int deg = 0;
+                            for (int i = 0; i < bOpts.Length; i++)
+                                if ((used & (1UL << candidates[bOpts[i]].Prod)) == 0) deg++;
+                            if (deg < pivotDeg)
+                            {
+                                pivotBit = b;
+                                pivotDeg = deg;
+                                if (pivotDeg <= 1) break;
+                            }
+                        }
+                        if (pivotDeg == 0 || pivotBit < 0) return false;
+
+                        var opts = byBit[pivotBit];
+                        var triedTransitions = opts.Length > 3 ? new HashSet<(UInt128, ulong)>(opts.Length) : null;
+                        for (int k = 0; k < opts.Length; k++)
+                        {
+                            int idx = opts[k];
+                            ulong prodBit = 1UL << candidates[idx].Prod;
+                            if ((used & prodBit) != 0) continue;
+                            UInt128 nextRem = rem & ~candidates[idx].Mask;
+                            if (triedTransitions != null && !triedTransitions.Add((nextRem, prodBit)))
+                                continue;
+                            curPick[depth] = candidates[idx].Slot;
+                            if (SearchDistinct(nextRem, used | prodBit, left - 1, depth + 1))
+                                return true;
+                            if (budgetHit) return false;
+                        }
+                        return false;
+                    }
+
+                    if (SearchDistinct(allBits, 0, target, 0))
+                    {
+                        bestPick = curPick[..target].ToArray();
+                        upperBound = target;
+                        lowerBound = target;
+                        isExact = true;
+                        break;
+                    }
+                    if (budgetHit)
+                    {
+                        isExact = false;
+                        break;
+                    }
+                    lowerBound = target + 1;
+                }
+                if (lowerBound == upperBound)
+                    isExact = true;
+            }
+
             var selected = new (int Product, int FixedAxis)[bestPick.Length];
             for (int i = 0; i < bestPick.Length; i++)
                 selected[i] = (bestPick[i] / 3, bestPick[i] % 3);
 
-            return new(invisible, cold, targetInv, bestLen, maxTouch, selected, [.. coldCells]);
+            return new(invisible, cold, targetInv, lowerBound, maxTouch, selected, [.. coldCells],
+                IsExact: isExact, LowerBound: lowerBound, UpperBound: upperBound,
+                RelaxedLowerBound: Math.Min(relaxedLb, lowerBound),
+                AllInvisibleMask: allBits, SlotSupportMasks: sets);
         }
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<int[], JacobianWitnessProfile> ArrayWitnessCache = new();

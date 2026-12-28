@@ -37,11 +37,13 @@ $$
 
 **Proposition 1 (Zero-Jacobian-row obstructions, cold three-leg coordinates, and exact two-leg set-cover lower bound).** Over every field $\mathbb{F}$:
 
-1. **Exact characterization of zero Jacobian rows:** Row $u$ of $J(P)$ vanishes identically $(e_u^{\mathsf{T}} J(P) = 0)$ if and only if $\max_{1 \le r \le R} \nu_r(u) \le 1$. Consequently, every $u \in \mathcal{I}_ 1(P)$ supplies a 1-sparse left-null obstruction witness $w_u = (R_0)_ u^{-1} e_u$ satisfying $w_u^{\mathsf{T}} J(P) = 0$ and $w_u^{\mathsf{T}} R_0 = 1$, and the secant normal-bundle quotient weight $d_N(P) = \min_{v \in \mathrm{im}\, J(P)} \|R_0 - v\|_ 0$ satisfies
+1. **Exact characterization of zero Jacobian rows:** Row $u$ of $J(P)$ vanishes identically $(e_u^{\mathsf{T}} J(P) = 0)$ if and only if $\max_{1 \le r \le R} \nu_r(u) \le 1$. Consequently, every $u \in \mathcal{I}_ 1(P)$ supplies a 1-sparse left-null obstruction witness $w_u = (R_0)_ u^{-1} e_u$ satisfying $w_u^{\mathsf{T}} J(P) = 0$ and $w_u^{\mathsf{T}} R_0 = 1$. Fix any row-pivot basis $B \subseteq \{0, \dots, 4095\}$ of $J(P)$ $(|B| = \mathrm{rk}\, J(P))$ and let $r_{\mathrm{elim}}(P) = R_0 - v_B$ (where $v_B \in \mathrm{im}\, J(P)$ agrees with $R_0$ on $B$) have Hamming weight $h_{\mathrm{elim}}(P) = \|r_{\mathrm{elim}}(P)\|_ 0$ on $B^c$. Then the minimum residual coset weight $d_N(P) = \min_{v \in \mathrm{im}\, J(P)} \|R_0 - v\|_ 0$ satisfies
 
 $$
-d_N(P) \;\ge\; |\mathcal{I}_ 1(P)|.
+|\mathcal{I}_ 1(P)| \;\le\; d_N(P) \;\le\; \min\bigl(\|R_0\|_ 0,\, h_{\mathrm{elim}}(P)\bigr),
 $$
+
+   with $d_N(P) = 0 \iff h_{\mathrm{elim}}(P) = 0 \iff R_0 \in \mathrm{im}\, J(P)$.
 
 2. **Three-leg requirement on cold residual coordinates:** If $\mathcal{I}_ 0(P) \ne \varnothing$, then for **every** simultaneous perturbation $\Delta$ that modifies at most two legs on each product $r \in \{1, \dots, R\}$, $(T_4 - P(\theta + \Delta))_ u = (R_0)_ u \ne 0$ for all $u \in \mathcal{I}_ 0(P)$. In particular, no simultaneous two-leg-per-product update of any width $|S_2| \le R$ can solve $P(\theta + \Delta) = T_4$ without modifying all three legs simultaneously on at least one product.
 3. **Exact two-leg fixed-support set-cover lower bound:** Suppose $\mathcal{I}_ 0(P) = \varnothing$, and suppose a simultaneous update $\Delta$ modifies two legs on a product subset $S_2 \subseteq \{1, \dots, R\}$ (leaving leg $f_r \in \{0, 1, 2\}$ fixed on each $r \in S_2$) and modifies at most one leg on every remaining product $r \notin S_2$. If $P(\theta + \Delta) = T_4$ (or more generally if $(T_4 - P(\theta + \Delta))_ u = 0$ for all $u \in \mathcal{I}_ 1(P)$), then
@@ -78,12 +80,12 @@ $$
 W^{\mathsf{T}} J(P) = 0, \qquad W^{\mathsf{T}} R_0 = \mathbf{1}_ m = (1, \dots, 1)^{\mathsf{T}} \in \mathbb{F}^m.
 $$
 
-(Gaussian elimination of $J(P)^{\mathsf{T}}$ augmented by $R_0$ yields up to $m \le d_N(P) \le \dim \mathrm{coker}\, J(P)$ linearly independent witnesses with disjoint non-pivot residual coordinates; see `GetMultiWitnessObstructionBasis` in [`src/RankSubproblems.cs`](../../src/RankSubproblems.cs).)
+(Gaussian elimination of $J(P)^{\mathsf{T}}$ on a pivot set $B$ of size $\mathrm{rk}\, J(P)$, augmented by $R_0$, yields $h_{\mathrm{elim}}(P)$ normalized left-null witnesses supported on $\{u_q\} \cup B$ with pairwise-disjoint non-pivot coordinates $u_q \in \mathrm{supp}(r_{\mathrm{elim}}(P)) \subseteq B^c$, so any subset of size $m$ satisfies $m \le h_{\mathrm{elim}}(P) \le 4096 - \mathrm{rk}\, J(P) = \dim_{\mathbb{F}} \mathrm{coker}\, J(P)$ and $\mathrm{rk}(W^{\mathsf{T}}) = m$; note that because these witnesses share pivot coordinates in $B$, $h_{\mathrm{elim}}(P)$ and $m$ can strictly exceed $\|R_0\|_ 0 \ge d_N(P)$, as witnessed by the rank-46 $\mathbb{F}_ {11}$ `orbit/Split` leader with $\|R_0\|_ 0 = 8$, $d_N(P) \le 8$, and $m = h_{\mathrm{elim}}(P) = 11$ independent witnesses in `GetMultiWitnessObstructionBasis` in [`src/RankSubproblems.cs`](../../src/RankSubproblems.cs).)
 
 **Theorem 1 (Exact bilinearity of secant normal-bundle projection and helper invariance).** Over every field $\mathbb{F}$, partition $\{1, \dots, R\} = S_2 \sqcup S_1 \sqcup S_0$, and consider any simultaneous update $\Delta$ such that:
 
 - On each **nonlinear product** $t \in S_2$, two legs $a_t = (c_t + 1) \bmod 3$ and $b_t = (c_t + 2) \bmod 3$ vary by $(\Delta L_t^{(a_t)}, \Delta L_t^{(b_t)}) \in \mathbb{F}^{16} \times \mathbb{F}^{16}$ while the third leg $c_t \in \{0, 1, 2\}$ remains fixed $(\Delta L_t^{(c_t)} = 0)$.
-- On each **linear helper product** $h \in S_1$, at most one leg $e_h \in \{0, 1, 2\}$ varies by an arbitrary vector $\Delta L_h^{(e_h)} \in \mathbb{F}^{16}$ while its other two legs remain fixed.
+- On each **linear helper product** $h \in S_1$ (with $S_1 \cap S_2 = \varnothing$), **at most one fixed leg** $e_h \in \{0, 1, 2\}$ varies across the entire helper stage by an arbitrary vector $\Delta L_h^{(e_h)} \in \mathbb{F}^{16}$ while its other two legs remain fixed (modifying two different legs of the same helper $h$ across successive coordinate steps introduces a quadratic cross term on $h$ and transfers $h$ into $S_2$).
 - Each remaining product $r \in S_0$ is unchanged $(\Delta_r = 0)$.
 
 Then:
