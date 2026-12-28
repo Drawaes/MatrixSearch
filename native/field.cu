@@ -1,7 +1,8 @@
 #include "export.h"
-// Independent restarts of finite-field linear mode subproblems. A block
-// owns one RHS. Persistent thread-local device and pinned host buffers
-// avoid per-call WDDM cudaMalloc/cudaFree stalls and batch multiple systems.
+// Independent restarts of finite-field linear mode subproblems. One warp owns one
+// restart fibre and synchronizes inside the warp only. Persistent thread-local device
+// and pinned host buffers avoid per-call WDDM cudaMalloc/cudaFree stalls and batch
+// multiple systems.
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <cstring>
@@ -14,17 +15,22 @@ __device__ unsigned draw(unsigned &x){
     return x;
 }
 
+// Shared scratch per warp: pivot bookkeeping, the residual, the point, the minor and
+// the residue table reduce[x] = x mod P for 0 <= x < P*P+P. The minor keeps one padded
+// byte row per sampled equation.
+constexpr int MinorWidth=47, MinorStride=52, MinorBytes=MinorWidth*MinorStride;
+template<int P> __host__ __device__ constexpr int WarpBytes(int rows,int cols){
+    return (480+P*P+P+rows+cols+MinorBytes+15)&~15;
+}
+
 // Odd restarts solve a randomized minor before voting. All 16 fibres
 // share its row order and active columns. Wider orbit systems cycle through
 // blocks of 47 variables. Dependent columns stay at zero. A minor can be
 // inconsistent, so always score the resulting point on ALL equations.
 template<int P>
-__device__ void minorSolve(const int *offset,const int *terms,byte *error,byte *point,
-                           int rows,int cols,unsigned seed){
-    constexpr int width=47;
-    __shared__ byte a[width][width+1];
-    __shared__ int row[width], pivot[width], source, inverse;
-    int lane=threadIdx.x, n=min(rows,width), k=min(cols,width);
+__device__ void minorSolve(const int *offset,const int *terms,byte *error,byte *point,byte *a,
+                           int *row,int *pivot,const int *inv,const byte *reduce,int rows,int cols,unsigned seed){
+    int lane=threadIdx.x&31, n=min(rows,MinorWidth), k=min(cols,MinorWidth);
     int start=draw(seed)%cols;
     if(!lane){
         // Floyd sampling without replacement, including for non-power-of-two sizes.
@@ -34,90 +40,103 @@ __device__ void minorSolve(const int *offset,const int *terms,byte *error,byte *
             row[i]=pick;
         }
     }
-    __syncthreads();
-    if(lane<n)a[lane][k]=error[row[lane]];
-    for(int pos=lane;pos<n*k;pos+=blockDim.x){
-        int i=pos/k, j=pos%k, col=(start+j)%cols;
-        int lo=offset[col], hi=offset[col+1];
-        while(lo<hi){
-            int mid=(lo+hi)/2;
-            if((terms[mid]>>8)<row[i])lo=mid+1;else hi=mid;
+    __syncwarp();
+    for(int i=lane;i<n;i+=32)a[i*MinorStride+k]=error[row[i]];
+    // One lane gathers a column of the minor from its CSC entries.
+    for(int j=lane;j<k;j+=32){
+        int col=(start+j)%cols, base=offset[col], end=offset[col+1];
+        for(int i=0;i<n;i++){
+            int target=row[i], lo=base, hi=end;
+            while(lo<hi){
+                int mid=(lo+hi)/2;
+                if((terms[mid]>>8)<target)lo=mid+1;else hi=mid;
+            }
+            a[i*MinorStride+j]=lo<end && (terms[lo]>>8)==target?(terms[lo]>>4)&15:0;
         }
-        a[i][j]=lo<offset[col+1] && (terms[lo]>>8)==row[i]?(terms[lo]>>4)&15:0;
     }
-    __syncthreads();
+    __syncwarp();
     int r=0;
     for(int j=0;j<k && r<n;j++){
-        if(!lane){
-            int h=r;
-            while(h<n && !a[h][j])h++;
-            source=h;
-            if(h<n){
-                pivot[r]=j;
-                int inv=1;
-                while(inv*a[h][j]%P!=1)inv++;
-                inverse=inv;
+        // The first row at or below r with a nonzero entry in column j is the pivot.
+        int low=__ballot_sync(0xffffffffu,lane>=r && lane<n && a[lane*MinorStride+j]),
+            high=n>32?__ballot_sync(0xffffffffu,lane+32>=r && lane+32<n && a[(lane+32)*MinorStride+j]):0;
+        int h=low?__ffs(low)-1:high?__ffs(high)+31:n;
+        // Scale the pivot row by the inverse of its pivot entry.
+        int scale=h<n?inv[a[h*MinorStride+j]]:0;
+        if(h<n)for(int c=j+lane;c<=k;c+=32){
+            int v=a[h*MinorStride+c];
+            a[h*MinorStride+c]=a[r*MinorStride+c];
+            a[r*MinorStride+c]=reduce[v*scale];
+        }
+        __syncwarp();
+        if(h<n){
+            if(!lane)pivot[r]=j;
+            for(int i=lane;i<n;i+=32){
+                byte *ai=a+i*MinorStride, *ar=a+r*MinorStride;
+                int entry=ai[j];
+                // A zero entry leaves the row unchanged.
+                if(i!=r && entry){
+                    int mult=P-entry;
+                    for(int c=j;c<=k;c++)ai[c]=reduce[ai[c]+mult*ar[c]];
+                }
             }
         }
-        __syncthreads();
-        int h=source;
-        if(h<n && lane>=j && lane<=k){
-            int v=a[h][lane];
-            a[h][lane]=a[r][lane];
-            a[r][lane]=v*inverse%P;
-        }
-        __syncthreads();
-        if(h>=n)continue;
-        if(lane<n && lane!=r){
-            int mult=P-a[lane][j];
-            for(int c=j;c<=k;c++)a[lane][c]=(a[lane][c]+mult*a[r][c])%P;
-        }
-        __syncthreads();
-        r++;
+        __syncwarp();
+        if(h<n)r++;
     }
-    if(lane<r)point[(start+pivot[lane])%cols]=a[lane][k];
-    __syncthreads();
+    for(int i=lane;i<r;i+=32)point[(start+pivot[i])%cols]=a[i*MinorStride+k];
+    __syncwarp();
     // CSC columns can overlap. Complete one before starting the next.
     for(int i=0;i<r;i++){
         int col=(start+pivot[i])%cols, step=point[col];
-        if(step)for(int t=offset[col]+lane;t<offset[col+1];t+=blockDim.x){
+        if(step)for(int t=offset[col]+lane;t<offset[col+1];t+=32){
             int h=terms[t];
-            error[h>>8]=(error[h>>8]+P*P-step*((h>>4)&15))%P;
+            error[h>>8]=reduce[error[h>>8]+P*P-step*((h>>4)&15)];
         }
-        __syncthreads();
+        __syncwarp();
     }
 }
 
 template<int P>
-__global__ void votes(const int *offset,const int *terms,const byte *rhs,
+__global__ void __launch_bounds__(64) votes(int count,const int *offset,const int *terms,const byte *rhs,
                       int rows,int cols,int sides,int passes,unsigned seed,
                       byte *delta,int *scores,int first){
-    const int id=first+blockIdx.x, lane=threadIdx.x;
+    const int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+    const int id=first+blockIdx.x*(blockDim.x>>5)+warp;
+    if(id-first>=count)return;
+    extern __shared__ __align__(16) unsigned char shared[];
+    unsigned char *scratch=shared+warp*WarpBytes<P>(rows,cols);
+    int *row=(int*)scratch, *pivot=row+MinorWidth, *hist=pivot+MinorWidth, *inv=hist+P;
+    byte *error=scratch+480, *point=error+rows, *a=point+cols, *reduce=a+MinorBytes;
     unsigned rng=seed ^ (0x9e3779b9u*(1+id));
     draw(rng);
     // Restarts range from complete sweeps to sparse edits. Each restart
     // shares its order and frozen fraction across the 16 untied fibres.
     unsigned order=seed ^ (0x85ebca6bu*(1+id/sides));
     int start=draw(order)%cols, reverse=draw(order)&1, freeze=(id/sides)%8;
-    __shared__ byte error[4096], point[384];
-    __shared__ int hist[P], best, sum;
-    if(!lane)sum=0;
-    for(int j=lane;j<rows;j+=blockDim.x)error[j]=rhs[(id%sides)*rows+j];
-    for(int j=lane;j<cols;j+=blockDim.x)point[j]=0;
-    __syncthreads();
+    for(int j=lane;j<rows;j+=32)error[j]=rhs[(id%sides)*rows+j];
+    for(int j=lane;j<cols;j+=32)point[j]=0;
+    if(lane<P)hist[lane]=0;
+    for(int x=lane;x<P*P+P;x+=32)reduce[x]=x%P;
+    for(int x=1+lane;x<P;x+=32){
+        int inverse=1;
+        while(inverse*x%P!=1)inverse++;
+        inv[x]=inverse;
+    }
+    __syncwarp();
     bool solve=(id/sides)&1;
-    if(solve)minorSolve<P>(offset,terms,error,point,rows,cols,order);
+    if(solve)minorSolve<P>(offset,terms,error,point,a,row,pivot,inv,reduce,rows,cols,order);
     // Generate coordinated edits on device for tied or mixed-mode
     // windows. Keep an unperturbed control and score the full tensor.
     if(sides==1 && cols>=192 && id%8==4){
         for(int t=0;t<4;t++){
             int j=(start+t*16)%cols, step=1+draw(order)%(P-1);
             if(!lane)point[j]=(point[j]+step)%P;
-            for(int i=offset[j]+lane;i<offset[j+1];i+=blockDim.x){
+            for(int i=offset[j]+lane;i<offset[j+1];i+=32){
                 int h=terms[i];
-                error[h>>8]=(error[h>>8]+P*P-step*((h>>4)&15))%P;
+                error[h>>8]=reduce[error[h>>8]+P*P-step*((h>>4)&15)];
             }
-            __syncthreads();
+            __syncwarp();
         }
     }
     for(int pass=0;pass<passes;pass++){
@@ -125,41 +144,40 @@ __global__ void votes(const int *offset,const int *terms,const byte *rhs,
             int j=(start+(reverse?cols-k:k))%cols;
             if(int(draw(order)&7)<freeze)continue;
             int from=offset[j], to=offset[j+1];
+            bool perturb=!solve && !pass && !k && (id/sides)%3==2;
+            // Without terms every vote is zero and the point stays unchanged.
+            if(from==to && !perturb)continue;
+            // Each step leaves a zeroed histogram for the next column.
+            for(int i=from+lane;i<to;i+=32){
+                int h=terms[i];
+                atomicAdd(hist+reduce[error[h>>8]*(h&15)],1);
+            }
+            __syncwarp();
+            // The packed count elects the lowest residue among the most frequent ones.
+            int packed=__reduce_max_sync(0xffffffffu,lane<P?hist[lane]*32+(31-lane):0);
+            int step=31-packed%32;
             if(lane<P)hist[lane]=0;
-            __syncthreads();
-            for(int i=from+lane;i<to;i+=blockDim.x){
+            // A fraction of first passes perturb one coordinate to
+            // cross a plateau. Later passes only take strict gains.
+            if(perturb&&!lane)step=1+draw(rng)%(P-1);
+            step=__shfl_sync(0xffffffffu,step,0);
+            if(!lane)point[j]=(point[j]+step)%P;
+            if(step)for(int i=from+lane;i<to;i+=32){
                 int h=terms[i];
-                atomicAdd(hist+error[h>>8]*(h&15)%P,1);
+                error[h>>8]=reduce[error[h>>8]+P*P-step*((h>>4)&15)];
             }
-            __syncthreads();
-            if(!lane){
-                int winner=0;
-                // A fraction of first passes perturb one coordinate to
-                // cross a plateau. Later passes only take strict gains.
-                if(!solve && !pass && !k && (id/sides)%3==2)winner=1+draw(rng)%(P-1);
-                else for(int v=1;v<P;v++)if(hist[v]>hist[winner])winner=v;
-                point[j]=(point[j]+winner)%P;
-                best=winner;
-            }
-            __syncthreads();
-            int step=best;
-            if(step)for(int i=from+lane;i<to;i+=blockDim.x){
-                int h=terms[i];
-                error[h>>8]=(error[h>>8]+P*P-step*((h>>4)&15))%P;
-            }
-            __syncthreads();
+            __syncwarp();
         }
         reverse^=1;
     }
-    for(int j=lane;j<cols;j+=blockDim.x)delta[id*cols+j]=point[j];
-    int count=0;
-    for(int j=lane;j<rows;j+=blockDim.x)count+=error[j]!=0;
-    atomicAdd(&sum,count);
-    __syncthreads();
-    if(!lane)scores[id]=sum;
+    for(int j=lane;j<cols;j+=32)delta[id*cols+j]=point[j];
+    int failed=0;
+    for(int j=lane;j<rows;j+=32)failed+=error[j]!=0;
+    failed=__reduce_add_sync(0xffffffffu,failed);
+    if(!lane)scores[id]=failed;
 }
 
-#define TRY(x) do {auto rc=(x); if(rc!=cudaSuccess)return int(rc);} while(0)
+#define TRY(x) do{auto rc=(x); if(rc!=cudaSuccess)return int(rc);}while(0)
 
 // Grow-only thread-local buffers. Avoid calling CUDA teardown APIs during
 // Windows DLL_PROCESS_DETACH when the driver may already be unloading.
@@ -270,7 +288,9 @@ extern "C" EXPORT int field_modes_batch(
         int blocks = trials * sides;
         for(int i=0;i<blocks;i+=32768){
             int n=blocks-i<32768?blocks-i:32768;
-            #define RUN(P) case P: votes<P><<<n,128>>>(off,nz,b,rows,cols,sides,passes,seed,x,result,i);break
+            // Two fibres per block. An odd chunk keeps one warp per block so none idles.
+            int warps=(n&1)?1:2;
+            #define RUN(P) case P: votes<P><<<(n+warps-1)/warps,32*warps,size_t(warps)*WarpBytes<P>(rows,cols)>>>(n,off,nz,b,rows,cols,sides,passes,seed,x,result,i);break
             switch(prime){RUN(7);RUN(11);RUN(13);}
             #undef RUN
             TRY(cudaGetLastError());
