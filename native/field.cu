@@ -19,8 +19,11 @@ __device__ unsigned draw(unsigned &x){
 // the residue table reduce[x] = x mod P for 0 <= x < P*P+P. The minor keeps one padded
 // byte row per sampled equation.
 constexpr int MinorWidth=47, MinorStride=52, MinorBytes=MinorWidth*MinorStride;
+template<int P> __host__ __device__ constexpr int HeaderBytes(){
+    return (int(sizeof(int))*(2*MinorWidth+2*P)+15)&~15;
+}
 template<int P> __host__ __device__ constexpr int WarpBytes(int rows,int cols){
-    return (480+P*P+P+rows+cols+MinorBytes+15)&~15;
+    return (HeaderBytes<P>()+P*P+P+rows+cols+MinorBytes+15)&~15;
 }
 
 // Odd restarts solve a randomized minor before voting. All 16 fibres
@@ -107,7 +110,7 @@ __global__ void __launch_bounds__(64) votes(int count,const int *offset,const in
     extern __shared__ __align__(16) unsigned char shared[];
     unsigned char *scratch=shared+warp*WarpBytes<P>(rows,cols);
     int *row=(int*)scratch, *pivot=row+MinorWidth, *hist=pivot+MinorWidth, *inv=hist+P;
-    byte *error=scratch+480, *point=error+rows, *a=point+cols, *reduce=a+MinorBytes;
+    byte *error=scratch+HeaderBytes<P>(), *point=error+rows, *a=point+cols, *reduce=a+MinorBytes;
     unsigned rng=seed ^ (0x9e3779b9u*(1+id));
     draw(rng);
     // Restarts range from complete sweeps to sparse edits. Each restart
@@ -177,6 +180,124 @@ __global__ void __launch_bounds__(64) votes(int count,const int *offset,const in
     if(!lane)scores[id]=failed;
 }
 
+struct alignas(16) SideMeta {
+    int side;
+    int sides;
+    int rows;
+    int cols;
+    int trials;
+    int keep;
+    int rawScoreOff;
+    int topScoreOff;
+    size_t rawDeltaOff;
+    size_t topDeltaOff;
+};
+
+// Select up to `keep` byte-distinct delta proposals per (system, side) in ascending
+// (score, trial) order so host callers download only distinct low-error finalists.
+__global__ void __launch_bounds__(256) compact_top_distinct_batch(
+        const SideMeta *meta,const int *rawScores,const byte *rawDelta,
+        int *topScores,byte *topDelta,int *topCounts){
+    const SideMeta m = meta[blockIdx.x];
+    const int tid = threadIdx.x;
+    const int side = m.side, sides = m.sides, rows = m.rows, cols = m.cols;
+    const int trials = m.trials, keep = m.keep;
+    const int *scores = rawScores + m.rawScoreOff;
+    const byte *deltas = rawDelta + m.rawDeltaOff;
+
+    __shared__ int hist[4097];
+    __shared__ uint64_t keptHash[256];
+    __shared__ int keptTr[256];
+    __shared__ int keptScore[256];
+    __shared__ int batchTr[256];
+    __shared__ uint64_t batchHash[256];
+    __shared__ int totalKept;
+
+    for(int r=tid;r<=rows;r+=256)hist[r]=0;
+    if(tid==0)totalKept=0;
+    __syncthreads();
+    for(int tr=tid;tr<trials;tr+=256)
+        atomicAdd(&hist[scores[tr*sides+side]],1);
+    __syncthreads();
+
+    for(int sc=0;sc<=rows && totalKept<keep;sc++){
+        int bucketTotal=hist[sc];
+        if(bucketTotal==0)continue;
+        int seen=0;
+        for(int base=0;base<trials && seen<bucketTotal && totalKept<keep;base+=256){
+            int tr=base+tid;
+            bool rawMatch=tr<trials && scores[tr*sides+side]==sc;
+            int inChunk=__syncthreads_count(rawMatch);
+            if(inChunk==0)continue;
+            seen+=inChunk;
+            bool match=rawMatch;
+            uint64_t h=14695981039346656037ULL;
+            const byte *myDelta=nullptr;
+            if(match){
+                myDelta=deltas+size_t(tr*sides+side)*size_t(cols);
+                for(int c=0;c<cols;c++){
+                    h^=uint64_t(myDelta[c]);
+                    h*=1099511628211ULL;
+                }
+                int curKept=totalKept;
+                for(int q=0;q<curKept;q++){
+                    if(keptHash[q]==h){
+                        const byte *other=deltas+size_t(keptTr[q]*sides+side)*size_t(cols);
+                        bool eq=true;
+                        for(int c=0;c<cols;c++)if(myDelta[c]!=other[c]){eq=false;break;}
+                        if(eq){match=false;break;}
+                    }
+                }
+            }
+            batchTr[tid]=match?tr:-1;
+            batchHash[tid]=h;
+            int survive=__syncthreads_count(match);
+            if(survive==0)continue;
+            if(match && survive>1){
+                for(int prev=0;prev<tid;prev++){
+                    int ptr=batchTr[prev];
+                    if(ptr>=0 && batchHash[prev]==h){
+                        const byte *other=deltas+size_t(ptr*sides+side)*size_t(cols);
+                        bool eq=true;
+                        for(int c=0;c<cols;c++)if(myDelta[c]!=other[c]){eq=false;break;}
+                        if(eq){match=false;break;}
+                    }
+                }
+            }
+            __syncthreads();
+            if(!match)batchTr[tid]=-1;
+            __syncthreads();
+            if(tid==0){
+                int k=totalKept;
+                for(int t=0;t<256 && k<keep;t++){
+                    int ptr=batchTr[t];
+                    if(ptr>=0){
+                        keptTr[k]=ptr;
+                        keptScore[k]=sc;
+                        keptHash[k]=batchHash[t];
+                        k++;
+                    }
+                }
+                totalKept=k;
+            }
+            __syncthreads();
+        }
+    }
+
+    int kept=totalKept;
+    if(tid==0)topCounts[blockIdx.x]=kept;
+    int *dstScores=topScores+m.topScoreOff;
+    for(int q=tid;q<keep;q+=256)
+        dstScores[q]=q<kept?keptScore[q]:rows+1;
+    byte *dstDelta=topDelta+m.topDeltaOff;
+    int copyBytes=kept*cols;
+    for(int idx=tid;idx<copyBytes;idx+=256){
+        int q=idx/cols, c=idx%cols;
+        int srcId=keptTr[q]*sides+side;
+        dstDelta[idx]=deltas[size_t(srcId)*size_t(cols)+size_t(c)];
+    }
+}
+
 #define TRY(x) do{auto rc=(x); if(rc!=cudaSuccess)return int(rc);}while(0)
 
 // Grow-only thread-local buffers. Avoid calling CUDA teardown APIs during
@@ -210,6 +331,91 @@ struct PersistentWorkspace {
 };
 
 thread_local PersistentWorkspace tlsWorkspace;
+
+int validate_batch(
+        int count,const int *primes,const int *rowsArr,const int *colsArr,
+        const int *sidesArr,const int *trialsArr,const int *passesArr,const int *keepArr,
+        const unsigned *seeds,const int *allOffsets,const int *allTerms,const byte *allRhs,
+        size_t &totalOffInts,size_t &totalTermInts,size_t &totalRhsBytes,
+        size_t &totalScoreInts,size_t &totalDeltaBytes,
+        size_t &totalSides,size_t &topScoreInts,size_t &topDeltaBytes){
+    if(count<1 || count>64 || !primes || !rowsArr || !colsArr || !sidesArr ||
+       !trialsArr || !passesArr || !seeds || !allOffsets || !allTerms || !allRhs)return -1;
+    totalOffInts=0; totalTermInts=0; totalRhsBytes=0;
+    totalScoreInts=0; totalDeltaBytes=0;
+    totalSides=0; topScoreInts=0; topDeltaBytes=0;
+    for(int s=0;s<count;s++){
+        int prime=primes[s], rows=rowsArr[s], cols=colsArr[s], sides=sidesArr[s];
+        int trials=trialsArr[s], passes=passesArr[s];
+        if(rows<1 || rows>4096 || cols<1 || cols>384 || sides<1 || sides>16 ||
+           trials<1 || trials>131072 || passes<1 || passes>16 ||
+           (prime!=7 && prime!=11 && prime!=13))return -1;
+        if(keepArr && (keepArr[s]<1 || keepArr[s]>256))return -1;
+        const int *offset=allOffsets+totalOffInts;
+        const int *terms=allTerms+totalTermInts;
+        const byte *rhs=allRhs+totalRhsBytes;
+        if(offset[0]!=0)return -1;
+        for(int i=0;i<cols;i++){
+            if(offset[i+1]<offset[i] || offset[i+1]-offset[i]>rows)return -1;
+            int last=-1;
+            for(int k=offset[i];k<offset[i+1];k++){
+                int h=terms[k], lo=h&15, hi=(h>>4)&15;
+                if((h>>8)<=last || (h>>8)>=rows || lo>=prime || hi>=prime || lo*hi%prime!=1)return -1;
+                last=h>>8;
+            }
+        }
+        size_t rhsLen = size_t(rows)*size_t(sides);
+        for(size_t i=0;i<rhsLen;i++)if(rhs[i]>=prime)return -1;
+        totalOffInts += size_t(cols)+1;
+        totalTermInts += size_t(offset[cols]);
+        totalRhsBytes += rhsLen;
+        size_t blocks = size_t(trials)*size_t(sides);
+        totalScoreInts += blocks;
+        totalDeltaBytes += blocks*size_t(cols);
+        totalSides += size_t(sides);
+        if(keepArr){
+            size_t kSlots = size_t(sides)*size_t(keepArr[s]);
+            topScoreInts += kSlots;
+            topDeltaBytes += kSlots*size_t(cols);
+        }
+    }
+    return 0;
+}
+
+int launch_votes_batch(
+        int count,const int *primes,const int *rowsArr,const int *colsArr,
+        const int *sidesArr,const int *trialsArr,const int *passesArr,const unsigned *seeds,
+        const int *allOffsets,const int *d_offBase,const int *d_termBase,const byte *d_rhsBase,
+        int *d_scoreBase,byte *d_deltaBase){
+    size_t offCur=0, termCur=0, rhsCur=0, scoreCur=0, deltaCur=0;
+    for(int s=0;s<count;s++){
+        int prime=primes[s], rows=rowsArr[s], cols=colsArr[s], sides=sidesArr[s];
+        int trials=trialsArr[s], passes=passesArr[s];
+        unsigned seed=seeds[s];
+        const int *off = d_offBase + offCur;
+        const int *nz = d_termBase + termCur;
+        const byte *b = d_rhsBase + rhsCur;
+        int *result = d_scoreBase + scoreCur;
+        byte *x = d_deltaBase + deltaCur;
+        int nnz = allOffsets[offCur + cols];
+        int blocks = trials * sides;
+        for(int i=0;i<blocks;i+=32768){
+            int n=blocks-i<32768?blocks-i:32768;
+            // Keep two warps per block whenever n > 1; votes exits any trailing warp cleanly.
+            int warps=n>1?2:1;
+            #define RUN(P) case P: votes<P><<<(n+warps-1)/warps,32*warps,size_t(warps)*WarpBytes<P>(rows,cols)>>>(n,off,nz,b,rows,cols,sides,passes,seed,x,result,i);break
+            switch(prime){RUN(7);RUN(11);RUN(13);}
+            #undef RUN
+            TRY(cudaGetLastError());
+        }
+        offCur += size_t(cols)+1;
+        termCur += size_t(nnz);
+        rhsCur += size_t(rows)*size_t(sides);
+        scoreCur += size_t(blocks);
+        deltaCur += size_t(blocks)*size_t(cols);
+    }
+    return 0;
+}
 }
 
 extern "C" EXPORT int field_modes_batch(
@@ -217,37 +423,13 @@ extern "C" EXPORT int field_modes_batch(
         const int *sidesArr,const int *trialsArr,const int *passesArr,const unsigned *seeds,
         const int *allOffsets,const int *allTerms,const byte *allRhs,
         byte *allDelta,int *allScores,float *ms){
-    if(count<1 || count>64 || !primes || !rowsArr || !colsArr || !sidesArr ||
-       !trialsArr || !passesArr || !seeds || !allOffsets || !allTerms ||
-       !allRhs || !allDelta || !allScores)return -1;
-
-    size_t totalOffInts=0, totalTermInts=0, totalRhsBytes=0;
-    size_t totalScoreInts=0, totalDeltaBytes=0;
-    for(int s=0;s<count;s++){
-        int prime=primes[s], rows=rowsArr[s], cols=colsArr[s], sides=sidesArr[s];
-        int trials=trialsArr[s], passes=passesArr[s];
-        if(rows<1 || rows>4096 || cols<1 || cols>384 || sides<1 || sides>16 ||
-           trials<1 || trials>131072 || passes<1 || passes>16 ||
-           (prime!=7 && prime!=11 && prime!=13))return -1;
-        const int *offset=allOffsets+totalOffInts;
-        const int *terms=allTerms+totalTermInts;
-        if(offset[0]!=0)return -1;
-        for(int i=0;i<cols;i++){
-            if(offset[i+1]<offset[i] || offset[i+1]-offset[i]>rows)return -1;
-            int last=-1;
-            for(int k=offset[i];k<offset[i+1];k++){
-                int h=terms[k];
-                if((h>>8)<=last || (h>>8)>=rows || (h&15)*((h>>4)&15)%prime!=1)return -1;
-                last=h>>8;
-            }
-        }
-        totalOffInts += size_t(cols)+1;
-        totalTermInts += size_t(offset[cols]);
-        totalRhsBytes += size_t(rows)*size_t(sides);
-        size_t blocks = size_t(trials)*size_t(sides);
-        totalScoreInts += blocks;
-        totalDeltaBytes += blocks*size_t(cols);
-    }
+    if(!allDelta || !allScores)return -1;
+    size_t totalOffInts, totalTermInts, totalRhsBytes, totalScoreInts, totalDeltaBytes;
+    size_t totalSides, topScoreInts, topDeltaBytes;
+    if(validate_batch(count,primes,rowsArr,colsArr,sidesArr,trialsArr,passesArr,nullptr,
+            seeds,allOffsets,allTerms,allRhs,totalOffInts,totalTermInts,totalRhsBytes,
+            totalScoreInts,totalDeltaBytes,totalSides,topScoreInts,topDeltaBytes)!=0)
+        return -1;
 
     size_t offBytes = totalOffInts*sizeof(int);
     size_t termBytes = totalTermInts*sizeof(int);
@@ -274,33 +456,9 @@ extern "C" EXPORT int field_modes_batch(
     auto d_scoreBase = reinterpret_cast<int*>(tlsWorkspace.d_mem + alignedUpload);
     auto d_deltaBase = tlsWorkspace.d_mem + alignedUpload + scoreBytes;
 
-    size_t offCur=0, termCur=0, rhsCur=0, scoreCur=0, deltaCur=0;
-    for(int s=0;s<count;s++){
-        int prime=primes[s], rows=rowsArr[s], cols=colsArr[s], sides=sidesArr[s];
-        int trials=trialsArr[s], passes=passesArr[s];
-        unsigned seed=seeds[s];
-        const int *off = d_offBase + offCur;
-        const int *nz = d_termBase + termCur;
-        const byte *b = d_rhsBase + rhsCur;
-        int *result = d_scoreBase + scoreCur;
-        byte *x = d_deltaBase + deltaCur;
-        int nnz = allOffsets[offCur + cols];
-        int blocks = trials * sides;
-        for(int i=0;i<blocks;i+=32768){
-            int n=blocks-i<32768?blocks-i:32768;
-            // Two fibres per block. An odd chunk keeps one warp per block so none idles.
-            int warps=(n&1)?1:2;
-            #define RUN(P) case P: votes<P><<<(n+warps-1)/warps,32*warps,size_t(warps)*WarpBytes<P>(rows,cols)>>>(n,off,nz,b,rows,cols,sides,passes,seed,x,result,i);break
-            switch(prime){RUN(7);RUN(11);RUN(13);}
-            #undef RUN
-            TRY(cudaGetLastError());
-        }
-        offCur += size_t(cols)+1;
-        termCur += size_t(nnz);
-        rhsCur += size_t(rows)*size_t(sides);
-        scoreCur += size_t(blocks);
-        deltaCur += size_t(blocks)*size_t(cols);
-    }
+    rc = launch_votes_batch(count,primes,rowsArr,colsArr,sidesArr,trialsArr,passesArr,seeds,
+        allOffsets,d_offBase,d_termBase,d_rhsBase,d_scoreBase,d_deltaBase);
+    if(rc!=0)return rc;
 
     if(ms){
         TRY(cudaEventRecord(tlsWorkspace.stop));
@@ -310,6 +468,100 @@ extern "C" EXPORT int field_modes_batch(
     TRY(cudaMemcpy(tlsWorkspace.h_pin, tlsWorkspace.d_mem + alignedUpload, downloadBytes, cudaMemcpyDeviceToHost));
     std::memcpy(allScores, tlsWorkspace.h_pin, scoreBytes);
     std::memcpy(allDelta, tlsWorkspace.h_pin + scoreBytes, totalDeltaBytes);
+    return 0;
+}
+
+extern "C" EXPORT int field_modes_top(
+        int count,const int *primes,const int *rowsArr,const int *colsArr,
+        const int *sidesArr,const int *trialsArr,const int *passesArr,
+        const int *keepArr,const unsigned *seeds,
+        const int *allOffsets,const int *allTerms,const byte *allRhs,
+        byte *outDelta,int *outScores,int *outCounts,float *ms){
+    if(!keepArr || !outDelta || !outScores || !outCounts)return -1;
+    size_t totalOffInts, totalTermInts, totalRhsBytes, totalScoreInts, totalDeltaBytes;
+    size_t totalSides, topScoreInts, topDeltaBytes;
+    if(validate_batch(count,primes,rowsArr,colsArr,sidesArr,trialsArr,passesArr,keepArr,
+            seeds,allOffsets,allTerms,allRhs,totalOffInts,totalTermInts,totalRhsBytes,
+            totalScoreInts,totalDeltaBytes,totalSides,topScoreInts,topDeltaBytes)!=0)
+        return -1;
+
+    size_t metaBytes = totalSides*sizeof(SideMeta);
+    size_t offBytes = totalOffInts*sizeof(int);
+    size_t termBytes = totalTermInts*sizeof(int);
+    size_t uploadBytes = metaBytes + offBytes + termBytes + totalRhsBytes;
+    size_t alignedUpload = (uploadBytes + 15ULL) & ~15ULL;
+
+    size_t rawScoreBytes = totalScoreInts*sizeof(int);
+    size_t rawEnd = (alignedUpload + rawScoreBytes + totalDeltaBytes + 15ULL) & ~15ULL;
+
+    size_t topCountBytes = totalSides*sizeof(int);
+    size_t topScoreBytes = topScoreInts*sizeof(int);
+    size_t downloadBytes = topCountBytes + topScoreBytes + topDeltaBytes;
+    size_t totalDevBytes = rawEnd + downloadBytes;
+    size_t stageBytes = uploadBytes > downloadBytes ? uploadBytes : downloadBytes;
+
+    int rc = tlsWorkspace.ensure(totalDevBytes, stageBytes, ms!=nullptr);
+    if(rc!=0)return rc;
+
+    auto *h_meta = reinterpret_cast<SideMeta*>(tlsWorkspace.h_pin);
+    size_t rawScoreCur=0, rawDeltaCur=0, topScoreCur=0, topDeltaCur=0, sideIdx=0;
+    for(int s=0;s<count;s++){
+        int rows=rowsArr[s], cols=colsArr[s], sides=sidesArr[s], trials=trialsArr[s], keep=keepArr[s];
+        for(int side=0;side<sides;side++){
+            SideMeta &m = h_meta[sideIdx++];
+            m.side = side;
+            m.sides = sides;
+            m.rows = rows;
+            m.cols = cols;
+            m.trials = trials;
+            m.keep = keep;
+            m.rawScoreOff = int(rawScoreCur);
+            m.topScoreOff = int(topScoreCur);
+            m.rawDeltaOff = rawDeltaCur;
+            m.topDeltaOff = topDeltaCur;
+            topScoreCur += size_t(keep);
+            topDeltaCur += size_t(keep)*size_t(cols);
+        }
+        size_t blocks = size_t(trials)*size_t(sides);
+        rawScoreCur += blocks;
+        rawDeltaCur += blocks*size_t(cols);
+    }
+
+    std::memcpy(tlsWorkspace.h_pin + metaBytes, allOffsets, offBytes);
+    if(termBytes)std::memcpy(tlsWorkspace.h_pin + metaBytes + offBytes, allTerms, termBytes);
+    std::memcpy(tlsWorkspace.h_pin + metaBytes + offBytes + termBytes, allRhs, totalRhsBytes);
+    TRY(cudaMemcpy(tlsWorkspace.d_mem, tlsWorkspace.h_pin, uploadBytes, cudaMemcpyHostToDevice));
+
+    if(ms)TRY(cudaEventRecord(tlsWorkspace.start));
+
+    auto d_meta = reinterpret_cast<const SideMeta*>(tlsWorkspace.d_mem);
+    auto d_offBase = reinterpret_cast<const int*>(tlsWorkspace.d_mem + metaBytes);
+    auto d_termBase = reinterpret_cast<const int*>(tlsWorkspace.d_mem + metaBytes + offBytes);
+    auto d_rhsBase = tlsWorkspace.d_mem + metaBytes + offBytes + termBytes;
+    auto d_rawScores = reinterpret_cast<int*>(tlsWorkspace.d_mem + alignedUpload);
+    auto d_rawDelta = tlsWorkspace.d_mem + alignedUpload + rawScoreBytes;
+
+    auto d_topCounts = reinterpret_cast<int*>(tlsWorkspace.d_mem + rawEnd);
+    auto d_topScores = reinterpret_cast<int*>(tlsWorkspace.d_mem + rawEnd + topCountBytes);
+    auto d_topDelta = tlsWorkspace.d_mem + rawEnd + topCountBytes + topScoreBytes;
+
+    rc = launch_votes_batch(count,primes,rowsArr,colsArr,sidesArr,trialsArr,passesArr,seeds,
+        allOffsets,d_offBase,d_termBase,d_rhsBase,d_rawScores,d_rawDelta);
+    if(rc!=0)return rc;
+
+    compact_top_distinct_batch<<<unsigned(totalSides),256>>>(
+        d_meta,d_rawScores,d_rawDelta,d_topScores,d_topDelta,d_topCounts);
+    TRY(cudaGetLastError());
+
+    if(ms){
+        TRY(cudaEventRecord(tlsWorkspace.stop));
+        TRY(cudaEventSynchronize(tlsWorkspace.stop));
+        TRY(cudaEventElapsedTime(ms, tlsWorkspace.start, tlsWorkspace.stop));
+    }
+    TRY(cudaMemcpy(tlsWorkspace.h_pin, tlsWorkspace.d_mem + rawEnd, downloadBytes, cudaMemcpyDeviceToHost));
+    std::memcpy(outCounts, tlsWorkspace.h_pin, topCountBytes);
+    std::memcpy(outScores, tlsWorkspace.h_pin + topCountBytes, topScoreBytes);
+    std::memcpy(outDelta, tlsWorkspace.h_pin + topCountBytes + topScoreBytes, topDeltaBytes);
     return 0;
 }
 
