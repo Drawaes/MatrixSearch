@@ -234,14 +234,15 @@ static int RankSmallMod(int[] src, int rows, int cols, int p)
 
 int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
 
-(int SpanDefCount, int PairedDefCount, int PairedOnlyCount, int SpanOnlyCount, int ExactBlocks, int MinSpan, int MinPaired, int PartitionFloor, int StructuralFloor)
+(int SpanDefCount, int PairedDefCount, int RankSumDefCount, int PairedOnlyCount, int SpanOnlyCount, int ExactBlocks, int MinSpan, int MinPaired, int MinRankSum, int PartitionFloor, int StructuralFloor)
     AuditLocalConcisenessAndPairedRank(ReadOnlySpan<int> flat, int p)
 {
     int n = flat.Length / 48;
-    int spanDef = 0, pairedDef = 0, pairedOnly = 0, spanOnly = 0, exact = 0;
-    int minSpan = 4, minPaired = n + 1;
+    int spanDef = 0, pairedDef = 0, rankSumDef = 0, pairedOnly = 0, spanOnly = 0, exact = 0;
+    int minSpan = 4, minPaired = n + 1, minRankSum = 2 * n + 1;
     int[] blockMinSpan = new int[216];
     int[] blockMinPaired = new int[216];
+    int[] blockMinRankSum = new int[216];
     int[] blockInexactFlag = new int[216];
     int[] blockErrs = new int[216];
     int[] actProds = new int[n];
@@ -266,15 +267,19 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
             if (ok) actProds[ac++] = t;
         }
 
-        int bMinS = 4, bMinP = ac;
+        int bMinS = 4, bMinP = ac, bMinSig = 2 * ac;
         for (int leg = 0; leg < 3; leg++)
         {
             var ca = bc[leg];
+            int sig = 0;
             for (int idx = 0; idx < ac; idx++)
             {
                 int off = 48 * actProds[idx] + 16 * leg;
                 for (int r = 0; r < 4; r++) legMat[r * ac + idx] = Mod(flat[off + ca[r]], p);
+                int det2 = (legMat[idx] * legMat[3 * ac + idx] - legMat[ac + idx] * legMat[2 * ac + idx]) % p;
+                sig += det2 == 0 ? 1 : 2;
             }
+            if (sig < bMinSig) bMinSig = sig;
             int sr = RankSmallMod(legMat, 4, ac, p);
             if (sr < bMinS) bMinS = sr;
 
@@ -294,12 +299,15 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
         }
         blockMinSpan[b] = bMinS;
         blockMinPaired[b] = Math.Min(7, bMinP);
+        blockMinRankSum[b] = Math.Min(8, bMinSig);
         if (bMinS < 4) spanDef++;
         if (bMinP < 7) pairedDef++;
+        if (bMinSig < 8) rankSumDef++;
         if (bMinS == 4 && bMinP < 7) pairedOnly++;
         if (bMinS < 4 && bMinP >= 7) spanOnly++;
         if (bMinS < minSpan) minSpan = bMinS;
         if (bMinP < minPaired) minPaired = bMinP;
+        if (bMinSig < minRankSum) minRankSum = bMinSig;
 
         int bErr = 0;
         foreach (int u0 in bc[0])
@@ -318,7 +326,7 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
         blockErrs[b] = bErr;
         if (bErr == 0) exact++;
         else blockInexactFlag[b] = 1;
-        int structLb = Math.Max(2 * (4 - bMinS), 7 - Math.Min(7, bMinP));
+        int structLb = Math.Max(2 * (4 - bMinS), Math.Max(7 - Math.Min(7, bMinP), 8 - Math.Min(8, bMinSig)));
         int singleLb = Math.Max(blockInexactFlag[b], structLb);
         Check(bErr >= singleLb, $"Strengthened single-block floor violated on block {b}");
     }
@@ -334,7 +342,7 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                         foreach (int kk in disjointPairSplits[pk])
                         {
                             int b = 36 * ii + 6 * jj + kk;
-                            int st = Math.Max(2 * (4 - blockMinSpan[b]), 7 - blockMinPaired[b]);
+                            int st = Math.Max(2 * (4 - blockMinSpan[b]), Math.Max(7 - blockMinPaired[b], 8 - blockMinRankSum[b]));
                             sumStruct += st;
                             sumLb += Math.Max(blockInexactFlag[b], st);
                             sumActual += blockErrs[b];
@@ -343,7 +351,7 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                 if (sumLb > bestPartFloor) bestPartFloor = sumLb;
                 if (sumStruct > bestStructFloor) bestStructFloor = sumStruct;
             }
-    return (spanDef, pairedDef, pairedOnly, spanOnly, exact, minSpan, minPaired, bestPartFloor, bestStructFloor);
+    return (spanDef, pairedDef, rankSumDef, pairedOnly, spanOnly, exact, minSpan, minPaired, minRankSum, bestPartFloor, bestStructFloor);
 }
 
 // 1. Verify known exact rational rank-48 control passes all 216 <2, 2, 2> restrictions over Q, F_7, F_11, F_13.
@@ -384,11 +392,11 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
         var pAudit = AuditMod(mod48, p);
         var pStrong = AuditLocalConcisenessAndPairedRank(mod48, p);
         Check(pAudit.DeficientCount == 0 && pAudit.MinActive >= 7 &&
-            pStrong.SpanDefCount == 0 && pStrong.PairedDefCount == 0 &&
-            pStrong.ExactBlocks == 216 && pStrong.MinSpan == 4 && pStrong.MinPaired == 7,
-            $"rank48 F_{p} 216-block conciseness & paired-rank control");
+            pStrong.SpanDefCount == 0 && pStrong.PairedDefCount == 0 && pStrong.RankSumDefCount == 0 &&
+            pStrong.ExactBlocks == 216 && pStrong.MinSpan == 4 && pStrong.MinPaired == 7 && pStrong.MinRankSum >= 8,
+            $"rank48 F_{p} 216-block conciseness, paired-rank & rank-sum control");
     }
-    Console.WriteLine($"Rank-48 control verified across all 4,096 rational entries and 216 <2,2,2> subproblems (minActive={qAudit.MinActive}, minSpan=4, minPaired=7, exact=216/216 over Q, F7, F11, F13).");
+    Console.WriteLine($"Rank-48 control verified across all 4,096 rational entries and 216 <2,2,2> subproblems (minActive={qAudit.MinActive}, minSpan=4, minPaired=7, minLocalRankSum>=8, exact=216/216 over Q, F7, F11, F13).");
 }
 
 // 1b. Verify strict hierarchy witness (Theorem 2(1): |A_b| = 8 >= 7 and s_{b,0}=s_{b,1}=s_{b,2}=4, yet rho_{b,0} = 5 < 7)
@@ -486,7 +494,50 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                 }
         Check(errB0 == 2 * (4 - d), $"Theorem 1(2) double-I_4 sharpness failed at d={d}");
     }
-    Console.WriteLine("Verified Theorem 1(2) double-I_4 sharpness (d=0..4) and Theorem 2(1) bidirectional complementary separation ((spans=4, paired=5<7) and (spans=3<4, paired=7)).");
+
+    // Theorem 3(1) universal 7-term separation witness over every field F (including char F = 2):
+    // |A_{b_0}| = 7 >= 7, s = (4,4,4), rho = (7,7,7), yet sigma_{b_0, 0} = 7 < 8 (sigma = (7,9,9)).
+    int[] rankSumWitness = new int[7 * 48];
+    for (int r = 0; r < 4; r++)
+    {
+        rankSumWitness[48 * r + b0[0][r]] = 1;
+        rankSumWitness[48 * r + 16 + b0[1][r]] = 1;
+        rankSumWitness[48 * r + 32 + b0[2][r]] = 1;
+    }
+    rankSumWitness[48 * 4 + b0[0][0]] = 1;
+    rankSumWitness[48 * 4 + 16 + b0[1][0]] = 1; rankSumWitness[48 * 4 + 16 + b0[1][3]] = 1;
+    rankSumWitness[48 * 4 + 32 + b0[2][1]] = 1;
+    rankSumWitness[48 * 5 + b0[0][1]] = 1;
+    rankSumWitness[48 * 5 + 16 + b0[1][2]] = 1;
+    rankSumWitness[48 * 5 + 32 + b0[2][0]] = 1; rankSumWitness[48 * 5 + 32 + b0[2][3]] = 1;
+    rankSumWitness[48 * 6 + b0[0][2]] = 1;
+    rankSumWitness[48 * 6 + 16 + b0[1][1]] = 1; rankSumWitness[48 * 6 + 16 + b0[1][2]] = 1;
+    rankSumWitness[48 * 6 + 32 + b0[2][1]] = 1; rankSumWitness[48 * 6 + 32 + b0[2][2]] = 1;
+
+    foreach (int p in new[] { 2, 3, 5, 7, 11, 13 })
+    {
+        int[] sigs = new int[3];
+        for (int leg = 0; leg < 3; leg++)
+        {
+            int[] lMat = new int[4 * 7];
+            int[] pMat = new int[16 * 7];
+            int bAx = (leg + 1) % 3, cAx = (leg + 2) % 3;
+            for (int t = 0; t < 7; t++)
+            {
+                for (int r = 0; r < 4; r++)
+                    lMat[r * 7 + t] = rankSumWitness[48 * t + 16 * leg + b0[leg][r]];
+                int det2 = (lMat[t] * lMat[21 + t] - lMat[7 + t] * lMat[14 + t]) % p;
+                sigs[leg] += det2 == 0 ? 1 : 2;
+                for (int j = 0; j < 4; j++)
+                    for (int k = 0; k < 4; k++)
+                        pMat[(4 * j + k) * 7 + t] = rankSumWitness[48 * t + 16 * bAx + b0[bAx][j]] * rankSumWitness[48 * t + 16 * cAx + b0[cAx][k]];
+            }
+            Check(RankSmallMod(lMat, 4, 7, p) == 4 && RankSmallMod(pMat, 16, 7, p) == 7,
+                $"Theorem 3(1) witness failed span=4 or paired=7 mod {p}");
+        }
+        Check(sigs[0] == 7 && sigs[1] == 9 && sigs[2] == 9, $"Theorem 3(1) witness local rank sums mismatch mod {p}");
+    }
+    Console.WriteLine("Verified Theorem 1(2) double-I_4 sharpness (d=0..4), Theorem 2(1) bidirectional complementary separation, and Theorem 3(1) universal local 2x2 rank-sum separation (s=(4,4,4), rho=(7,7,7), sigma=(7,9,9)).");
 }
 
 // 2. Verify all four 47-product 61-monomial partial identities fail Winograd's <2, 2, 2> bound
@@ -635,10 +686,11 @@ if (args is ["--checkpoint", var cpPath])
 
     using var doc = JsonDocument.Parse(File.ReadAllBytes(cpPath));
     var lanes = doc.RootElement.GetProperty("Live").GetProperty("PrimeLanes");
-    int totalFeas = 0, feasPassedAll216Act = 0, distinctRecords = 0, distinctDualAct0 = 0, distinctDualSpan0 = 0, distinctDualPaired0 = 0;
+    int totalFeas = 0, feasPassedAll216Act = 0, distinctRecords = 0, distinctDualAct0 = 0, distinctDualSpan0 = 0, distinctDualPaired0 = 0, distinctDualRankSum0 = 0;
+    int lowerDistinct = 0, lowerDualAct0 = 0, lowerDualSpan0 = 0, lowerDualPaired0 = 0, lowerDualRankSum0 = 0;
     var seenHashes = new HashSet<string>(StringComparer.Ordinal);
     var records = new List<(int Rank, int P, string Origin, string Slot, int Errors, int TargetHoles, int OffTarget,
-        int DualActDef, int DualSpanDef, int DualPairedDef, int WorkExact, int WorkFloor, int StructFloor, int[] CfRanks)>();
+        int DualActDef, int DualSpanDef, int DualPairedDef, int DualRankSumDef, int WorkExact, int WorkFloor, int StructFloor, int[] CfRanks)>();
 
     foreach (var l in lanes.EnumerateArray())
     {
@@ -692,32 +744,47 @@ if (args is ["--checkpoint", var cpPath])
             int dualAct = Math.Max(actWork.DeficientCount, actOrig.DeficientCount);
             int dualSpan = Math.Max(strWork.SpanDefCount, strOrig.SpanDefCount);
             int dualPaired = Math.Max(strWork.PairedDefCount, strOrig.PairedDefCount);
+            int dualRankSum = Math.Max(strWork.RankSumDefCount, strOrig.RankSumDefCount);
+            bool isLower = rank <= 46;
+            if (isLower) lowerDistinct++;
             if (dualAct == 0)
             {
                 distinctDualAct0++;
+                if (isLower) lowerDualAct0++;
                 if (dualSpan == 0)
                 {
                     distinctDualSpan0++;
-                    if (dualPaired == 0) distinctDualPaired0++;
+                    if (isLower) lowerDualSpan0++;
+                    if (dualPaired == 0)
+                    {
+                        distinctDualPaired0++;
+                        if (isLower) lowerDualPaired0++;
+                        if (dualRankSum == 0)
+                        {
+                            distinctDualRankSum0++;
+                            if (isLower) lowerDualRankSum0++;
+                        }
+                    }
                 }
             }
             records.Add((rank, p, origin, slotName, tenWork.Errors, tenWork.TargetHoles, tenWork.OffTargetErrors,
-                dualAct, dualSpan, dualPaired, strWork.ExactBlocks, strWork.PartitionFloor, strWork.StructuralFloor, tenWork.CfRanks));
+                dualAct, dualSpan, dualPaired, dualRankSum, strWork.ExactBlocks, strWork.PartitionFloor, strWork.StructuralFloor, tenWork.CfRanks));
         }
     }
 
-    Console.WriteLine($"Checkpoint '{cpPath}': {distinctRecords} distinct retained records ({feasPassedAll216Act}/{totalFeas} FeasibleBest working-frame act=0; " +
-        $"dual-frame act=0: {distinctDualAct0}, act=0 & span=0: {distinctDualSpan0}, act=0 & span=0 & paired=0: {distinctDualPaired0}).");
+    Console.WriteLine($"Checkpoint '{cpPath}': {distinctRecords} distinct retained records (R40-46: {lowerDistinct}; " +
+        $"R40-46 dual-frame act=0: {lowerDualAct0}, +span=0: {lowerDualSpan0}, +paired=0: {lowerDualPaired0}, +rankSum=0: {lowerDualRankSum0}; " +
+        $"all-ranks act=0: {distinctDualAct0}, +span=0: {distinctDualSpan0}, +paired=0: {distinctDualPaired0}, +rankSum=0: {distinctDualRankSum0}).");
     foreach (int rk in records.Select(r => r.Rank).Distinct().OrderByDescending(r => r))
     {
         var atRk = records.Where(r => r.Rank == rk).ToArray();
         var minErrRec = atRk.OrderBy(r => r.Errors).ThenBy(r => r.DualActDef).ThenBy(r => r.DualSpanDef).First();
         var maxExactRec = atRk.OrderByDescending(r => r.WorkExact).ThenBy(r => r.DualActDef).ThenBy(r => r.Errors).First();
-        var bestBlockRec = atRk.OrderBy(r => r.DualActDef).ThenBy(r => r.DualSpanDef).ThenBy(r => r.DualPairedDef).ThenBy(r => r.Errors).First();
+        var bestBlockRec = atRk.OrderBy(r => r.DualActDef).ThenBy(r => r.DualSpanDef).ThenBy(r => r.DualPairedDef).ThenBy(r => r.DualRankSumDef).ThenBy(r => r.Errors).First();
         Console.WriteLine($"  R{rk} lowestErr: {minErrRec.Errors} ({minErrRec.TargetHoles} holes + {minErrRec.OffTarget} off, F_{minErrRec.P} {minErrRec.Origin} {minErrRec.Slot}, " +
-            $"cf=({string.Join(',', minErrRec.CfRanks)}), exact={minErrRec.WorkExact}/216, dualActDef={minErrRec.DualActDef}, dualSpanDef={minErrRec.DualSpanDef}, dualPairedDef={minErrRec.DualPairedDef}, floor={minErrRec.WorkFloor})");
+            $"cf=({string.Join(',', minErrRec.CfRanks)}), exact={minErrRec.WorkExact}/216, dualActDef={minErrRec.DualActDef}, dualSpanDef={minErrRec.DualSpanDef}, dualPairedDef={minErrRec.DualPairedDef}, dualRankSumDef={minErrRec.DualRankSumDef}, floor={minErrRec.WorkFloor})");
         Console.WriteLine($"  R{rk} archiveExtrema: maxExact={maxExactRec.WorkExact}/216 (F_{maxExactRec.P} {maxExactRec.Origin} {maxExactRec.Slot}, err={maxExactRec.Errors}); " +
-            $"bestDualBlock=(actDef={bestBlockRec.DualActDef}, spanDef={bestBlockRec.DualSpanDef}, pairedDef={bestBlockRec.DualPairedDef}, exact={bestBlockRec.WorkExact}/216, " +
+            $"bestDualBlock=(actDef={bestBlockRec.DualActDef}, spanDef={bestBlockRec.DualSpanDef}, pairedDef={bestBlockRec.DualPairedDef}, rankSumDef={bestBlockRec.DualRankSumDef}, exact={bestBlockRec.WorkExact}/216, " +
             $"err={bestBlockRec.Errors} [{bestBlockRec.TargetHoles} holes + {bestBlockRec.OffTarget} off], cf=({string.Join(',', bestBlockRec.CfRanks)}), floor={bestBlockRec.WorkFloor}/{bestBlockRec.StructFloor}, F_{bestBlockRec.P} {bestBlockRec.Origin} {bestBlockRec.Slot})");
     }
 }

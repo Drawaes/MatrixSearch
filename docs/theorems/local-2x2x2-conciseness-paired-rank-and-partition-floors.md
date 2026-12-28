@@ -1,8 +1,8 @@
-# Local $\langle 2, 2, 2 \rangle$ factor conciseness, paired-column Winograd rank, single-pass editable-leg cuts, and 27-partition residual floors
+# Local $\langle 2, 2, 2 \rangle$ factor conciseness, paired-column Winograd rank, $2 \times 2$ cross-flattening rank sums, single-pass cuts, and Jacobian escape
 
-This document states and proves **complementary local necessary conditions, strengthened single-block and 27-partition disjoint-subtensor residual error floors, monotone co-loop matroid replacement covers, and editable-leg/lock-aware single-pass reachability cuts** across the $216$ coordinate-pair restrictions $T_4 \twoheadrightarrow \langle 2, 2, 2 \rangle$, valid over **every field** $\mathbb{F}$.
+This document states and proves **four complementary local necessary conditions, strengthened single-block and 27-partition disjoint-subtensor residual error floors, monotone replacement covers, editable-leg/lock-aware single-pass reachability cuts, and full-Jacobian coupled two-leg escape conditions** across the $216$ coordinate-pair restrictions $T_4 \twoheadrightarrow \langle 2, 2, 2 \rangle$, valid over **every field** $\mathbb{F}$.
 
-These results strengthen the scalar active-product cardinality bound $|A_b(P)| \ge 7$ in [`subtensor-2x2x2-deficits-and-frozen-core-obstruction.md`](subtensor-2x2x2-deficits-and-frozen-core-obstruction.md) in two mutually independent directions and explain why all $20$ activity-passing (`0 / 216` active-deficit) lower-rank candidates from the four-hour `--skip-47` campaign remained algebraically obstructed from computing $T_4$.
+These results strengthen the scalar active-product cardinality bound $|A_b(P)| \ge 7$ in [`subtensor-2x2x2-deficits-and-frozen-core-obstruction.md`](subtensor-2x2x2-deficits-and-frozen-core-obstruction.md) in three additional mutually independent directions ($s_{b,a} = 4$, $\rho_{b,a} \ge 7$, and $\sigma_{b,a} \ge 8$) and characterize why single-leg linear passes stall on span- and paired-rank-qualified finite-field candidates.
 
 For Winograd's external rank-7 theorem on $2 \times 2$ matrix multiplication ($R_{\mathbb{F}}(\langle 2, 2, 2 \rangle) = 7$ over every field $\mathbb{F}$), see [`docs/known-bounds-and-foundations.md`](../known-bounds-and-foundations.md#4-rectangular-bounds-two-by-two-subproblems-koszul-flattenings-and-shifted-chain-extraction).
 
@@ -133,12 +133,59 @@ $$
 $$
 
    and the sum of $\mathrm{span}\{u_{b,r}^{(b')} \otimes u_{b,r}^{(c')} : r \in F_{b,a}\}$ with the editable paired subspaces $\{e_h \otimes u_{b, t_k}^{(c')} : h \in f_{b,k}\}$ $(t_k \in E_{b,b'})$ and $\{u_{b, t_k}^{(b')} \otimes e_h : h \in f_{b,k}\}$ $(t_k \in E_{b,c'})$ has dimension at least $7$.
+4. **One-pass local $2 \times 2$ matrix-rank-sum reachability:** $\sum_{r \in A_b^{\max} \setminus E_{b,a}} \mathrm{rk}_ {2 \times 2}(L_{b,r}^{(a)}) + 2|E_{b,a}| \ge 8$ (by Theorem 3(1) below).
 
-*Proof.* Any product $t_k \in S$ with $u_{b, t_k}^{(e'_ k)} = 0$ or $u_{b, t_k}^{(e''_ k)} = 0$ has $\Pi_b(P'_ {t_k}) = 0$ for every assignment to leg $e_k$, so every post-pass active product belongs to $A_b^{\max}$, giving (1) by Proposition 1(1). On mode $a$, post-pass vectors outside $E_{b,a}$ equal $u_{b,r}^{(a)}$ while each $t_k \in E_{b,a}$ adds at most one vector inside $u_{b, t_k}^{(a)} + \mathrm{span}\{e_h : h \in f_{b,k}\}$, giving (2) by Theorem 1(1). On the paired space $\mathbb{F}^4 \otimes \mathbb{F}^4 \cong \mathbb{F}^{16}$ of mode $a$, every $r \in F_{b,a}$ retains its fixed outer product $u_{b,r}^{(b')} \otimes u_{b,r}^{(c')}$ (including $r \in E_{b,a}$, whose edited leg $a$ does not enter $u_{b,r}^{(b')} \otimes u_{b,r}^{(c')}$), while each $t_k \in E_{b,b'} \cup E_{b,c'}$ contributes one vector inside its respective 1-leg-varied subspace, giving (3) by Theorem 2(1). (Corollary 2.1 constrains a single fixed-axis pass; subsequent passes that rotate $e_k$ may unlock additional legs, motivating `CanCloseAll216InOnePass` and `SelectBlockAwareJointAxes` in [`RankSubproblems.cs`](../../src/RankSubproblems.cs).) $\square$
+*Proof.* Any product $t_k \in S$ with $u_{b, t_k}^{(e'_ k)} = 0$ or $u_{b, t_k}^{(e''_ k)} = 0$ has $\Pi_b(P'_ {t_k}) = 0$ for every assignment to leg $e_k$, so every post-pass active product belongs to $A_b^{\max}$, giving (1) by Proposition 1(1). On mode $a$, post-pass vectors outside $E_{b,a}$ equal $u_{b,r}^{(a)}$ while each $t_k \in E_{b,a}$ adds at most one vector inside $u_{b, t_k}^{(a)} + \mathrm{span}\{e_h : h \in f_{b,k}\}$ (of $2 \times 2$ matrix rank at most $2$), giving (2) by Theorem 1(1) and (4) by Theorem 3(1). On the paired space $\mathbb{F}^4 \otimes \mathbb{F}^4 \cong \mathbb{F}^{16}$ of mode $a$, every $r \in F_{b,a}$ retains its fixed outer product $u_{b,r}^{(b')} \otimes u_{b,r}^{(c')}$ (including $r \in E_{b,a}$, whose edited leg $a$ does not enter $u_{b,r}^{(b')} \otimes u_{b,r}^{(c')}$), while each $t_k \in E_{b,b'} \cup E_{b,c'}$ contributes one vector inside its respective 1-leg-varied subspace, giving (3) by Theorem 2(1). (Corollary 2.1 constrains a single fixed-axis pass; subsequent passes that rotate $e_k$ may unlock additional legs, motivating `CanCloseAll216InOnePass` and `SelectBlockAwareJointAxes` in [`RankSubproblems.cs`](../../src/RankSubproblems.cs).) $\square$
 
 ---
 
-## 3. Empirical audit on `rank48.json` and the four-hour lower-rank leaders
+## 3. Restricted $8 \times 8$ cross-flattening local $2 \times 2$ matrix-rank-sum floor and full-Jacobian coupled two-leg escape
+
+Reshaping each restricted vector $u_{b,r}^{(a)} \in \mathbb{F}^4$ back into its $2 \times 2$ submatrix $L_{b,r}^{(a)} \in \mathbb{F}^{2 \times 2}$ on block $b = (I_b, J_b, K_b)$, define the **local $2 \times 2$ active matrix-rank sum** on mode $a \in \{0, 1, 2\}$:
+
+$$
+\sigma_{b,a}(P) = \sum_{r \in A_b(P)} \mathrm{rk}_ {2 \times 2}\bigl(L_{b,r}^{(a)}\bigr) \in \{0, \dots, 2|A_b(P)|\},
+$$
+
+and partition $A_b(P) = A_b^{(1,a)}(P) \sqcup A_b^{(2,a)}(P)$ according to whether $\mathrm{rk}_ {2 \times 2}(L_{b,r}^{(a)}) = 1$ $(\det L_{b,r}^{(a)} = 0)$ or $2$ $(\det L_{b,r}^{(a)} \ne 0)$.
+
+**Theorem 3 (Local $2 \times 2$ cross-flattening matrix-rank-sum floor, independence, and strengthened residual bound).** Over every field $\mathbb{F}$:
+
+1. **Local $8 \times 8$ cross-flattening bound and independence from $|A_b| \ge 7$, $s_{b,a} = 4$, and $\rho_{b,a} \ge 7$:** If $P = T_4$, then $\sigma_{b,a}(P^{(H)}) \ge 8$ for every block $b \in \{1, \dots, 216\}$, every mode $a \in \{0, 1, 2\}$, and every gauge triple $H \in \mathrm{GL}_ 4(\mathbb{F})^{\times 3}$ (in particular, every active set $A_b$ of minimum size $7$ must contain at least one $2 \times 2$ slice of rank $2$ on each of the three modes). Moreover, $\sigma_{b,a}(P) \ge 8$ is **independent** of $|A_b(P)| \ge 7$, $\min_a s_{b,a}(P) = 4$, and $\min_a \rho_{b,a}(P) \ge 7$ over every field $\mathbb{F}$.
+2. **Four-term single-block residual floor and monotone replacement cover:** On every block $b \in \{1, \dots, 216\}$, $h_b = \|\Pi_b(T_4 - P)\|_ 0 \ge 8 - \min_{a \in \{0, 1, 2\}} \sigma_{b,a}(P)$, sharpening Theorem 2(2) to
+
+$$
+\|\Pi_b(T_4 - P)\|_ 0 \;\ge\; \max\!\Bigl(\mathbf{1}_ {\Pi_b(P) \ne T_2},\; 2\bigl(4 - \min_a s_{b,a}(P)\bigr),\; 7 - \min_a \rho_{b,a}(P),\; 8 - \min_a \sigma_{b,a}(P)\Bigr),
+$$
+
+   and any product window $S \subseteq \{1, \dots, R\}$ whose modification (holding $S^c$ fixed) produces $T_4$ satisfies $2|S \setminus A_b(P^{(H)})| + |S \cap A_b^{(1,a)}(P^{(H)})| \ge 8 - \sigma_{b,a}(P^{(H)})$, hence $|S \setminus A_b^{(2,a)}(P^{(H)})| \ge \bigl\lceil \bigl(8 - \sigma_{b,a}(P^{(H)})\bigr) / 2 \bigr\rceil$.
+
+*Proof.* (1) By cyclic symmetry take $a = 0$ on $b = (I_b, J_b, K_b)$. The restricted cross-flattening $\Psi_{b, 0} : \mathbb{F}^{2 \times 2} \otimes \mathbb{F}^4 \otimes \mathbb{F}^4 \to \mathbb{F}^{(2 \cdot 4) \times (2 \cdot 4)} = \mathbb{F}^{8 \times 8}$ indexing rows by $(i_0, (i_1, j_1)) \in I_b \times (J_b \times K_b)$ and columns by $(j_0, (j_2, i_2)) \in J_b \times (I_b \times K_b)$ sends $\Pi_b(T_4) = T_2$ to the $8 \times 8$ identity matrix $I_8$ of rank $8$, vanishes on every $r \notin A_b(P)$, and sends each $r \in A_b(P)$ (where $u_{b,r}^{(1)} \ne 0$ and $u_{b,r}^{(2)} \ne 0$) to the Kronecker product $L_{b,r}^{(0)} \otimes_{\mathrm{Kron}} \bigl(u_{b,r}^{(1)} (\tilde{u}_ {b,r}^{(2)})^{\mathsf{T}}\bigr)$ of exact $8 \times 8$ matrix rank $\mathrm{rk}_ {2 \times 2}(L_{b,r}^{(0)}) \cdot 1 = \mathrm{rk}_ {2 \times 2}(L_{b,r}^{(0)})$. Rank subadditivity gives $8 = \mathrm{rk}(I_8) \le \sigma_{b,0}(P^{(H)})$. Independence over every field $\mathbb{F}$ (including $\mathrm{char}\,\mathbb{F} = 2$) is witnessed by the $7$ products on $b_0$ with $\{e_0, e_1, e_2, e_3\} = \{E_{00}, E_{01}, E_{10}, E_{11}\}$:
+
+$$
+e_r \otimes e_r \otimes e_r \;\;(0 \le r \le 3), \qquad e_0 \otimes (e_0 + e_3) \otimes e_1, \qquad e_1 \otimes e_2 \otimes (e_0 + e_3), \qquad e_2 \otimes (e_1 + e_2) \otimes (e_1 + e_2),
+$$
+
+which satisfy $|A_{b_0}| = 7$, $s_{b_0} = (4, 4, 4)$, and $\rho_{b_0} = (7, 7, 7)$ over every field $\mathbb{F}$, while every mode-0 factor is a single matrix unit of rank $1$, giving $\sigma_{b_0, 0} = 7 < 8$ (verified in [`Subproblems216.cs`](../../tools/Rank47/Corrections/Subproblems216.cs)).
+
+(2) Each of the $h_b$ nonzero coordinate tensors in $\Pi_b(T_4 - P)$ has $2 \times 2$ matrix rank $1$ on mode $a$, so $8 = \mathrm{rk}(I_8) \le \mathrm{rk}(\Psi_{b,a}(\Pi_b(P))) + h_b \le \sigma_{b,a}(P) + h_b$. Under a modification on $S$, untouched products in $A_b^{(1,a)} \setminus S$ and $A_b^{(2,a)} \setminus S$ contribute at most $1$ and $2$ respectively while each $r \in S$ contributes at most $2$, so $8 \le |A_b^{(1,a)} \setminus S| + 2|A_b^{(2,a)} \setminus S| + 2|S| = \sigma_{b,a}(P) + |S \cap A_b^{(1,a)}| + 2|S \setminus A_b| \le \sigma_{b,a}(P) + 2|S \setminus A_b^{(2,a)}|$. $\square$
+
+**Proposition 2 (Full-Jacobian first-order single-leg obstruction witness and coupled two-leg quadratic escape).** Let $P = \sum_{r=1}^{R} L_r^{(0)} \otimes L_r^{(1)} \otimes L_r^{(2)}$ over $\mathbb{F}_ p$ have residual $R_0 = T_4 - P \in \mathbb{F}_ p^{4096}$ and full $4096 \times 48R$ differential $J(P)$.
+
+1. **Global single-leg-per-product obstruction:** Every update modifying at most one leg $e_r \in \{0, 1, 2\}$ on each product $r \in \{1, \dots, R\}$ (even with full window width $|S| = R$ and no coordinate locks) satisfies $P(\theta + \Delta) - P(\theta) = J(P)\,\Delta \in \mathrm{im}\, J(P)$. Consequently, if there exists $w \in \mathbb{F}_ p^{4096}$ satisfying $w^{\mathsf{T}} J(P) = 0$ and $w^{\mathsf{T}} R_0 = 1 \pmod p$ (equivalently $\mathrm{rk}\,[J(P) \mid R_0] = \mathrm{rk}\, J(P) + 1$), no single-leg-per-product pass can solve $P(\theta + \Delta) = T_4$.
+2. **Exact witness annihilation by one coupled two-leg step:** Perturbing two legs $a$ and $b = (a+1)\bmod 3$ simultaneously on a single product $r$ by $\Delta L_r^{(a)} = \alpha E_{c_a}$ and $\Delta L_r^{(b)} = \beta E_{c_b}$ (with $c = (a+2)\bmod 3$ fixed) yields
+
+$$
+w^{\mathsf{T}}\bigl(T_4 - P(\theta + \Delta)\bigr) \;\equiv\; 1 - \alpha \beta\, Q_{w; r, (a,b)}(c_a, c_b) \pmod p, \qquad Q_{w; r, (a,b)}(c_a, c_b) = w^{\mathsf{T}}\bigl(E_{c_a}^{(a)} \otimes E_{c_b}^{(b)} \otimes L_r^{(c)}\bigr).
+$$
+
+   In particular, for every $(r, a, b, c_a, c_b)$ with $Q_{w; r, (a,b)}(c_a, c_b) \not\equiv 0 \pmod p$, choosing $\alpha \beta \equiv Q_{w; r, (a,b)}(c_a, c_b)^{-1} \pmod p$ annihilates the obstruction along $w$ (`GetJacobianObstructionWitness` and `TryApplyWitnessCoupledEscape` in [`RankSubproblems.cs`](../../src/RankSubproblems.cs) and [`RankBlockRecruit.cs`](../../src/RankBlockRecruit.cs)).
+
+*Proof.* Trilinearity of each summand $L_r^{(0)} \otimes L_r^{(1)} \otimes L_r^{(2)}$ implies that all second- and third-order terms vanish whenever at most one factor of each summand moves, giving (1). When $\Delta$ is supported on $(r, a, c_a)$ and $(r, b, c_b)$ with leg $c$ fixed, the third-order term vanishes and $P(\theta + \Delta) - P(\theta) = J(P)\,\Delta + \alpha\beta\,(E_{c_a}^{(a)} \otimes E_{c_b}^{(b)} \otimes L_r^{(c)})$; left-multiplying $T_4 - P(\theta + \Delta) = R_0 - (P(\theta + \Delta) - P(\theta))$ by $w^{\mathsf{T}}$ and using $w^{\mathsf{T}} J(P) = 0$, $w^{\mathsf{T}} R_0 = 1$ gives (2). $\square$
+
+---
+
+## 4. Empirical audit on `rank48.json` and the four-hour lower-rank leaders
 
 Exact evaluation across all $216$ $\langle 2, 2, 2 \rangle$ restrictions confirms that [`fixtures/rank48.json`](../../fixtures/rank48.json) passes every local condition over $\mathbb{Q}$, $\mathbb{F}_ 7$, $\mathbb{F}_ {11}$, and $\mathbb{F}_ {13}$ (`0` activity-deficient, `0` span-deficient, `0` paired-deficient, `216 / 216` exact blocks, attaining $\min_{b,a} \rho_{b,a} = 7$ with equality), whereas every `0 / 216` activity-passing leader from the four-hour lower-rank campaign exhibits **both** complementary defect types (`Paired-only` blocks with $\min_a s_{b,a} = 4$ and $\min_a \rho_{b,a} < 7$, alongside `Span-only` blocks with $\min_a s_{b,a} < 4$ and $\min_a \rho_{b,a} \ge 7$) in its working basis:
 

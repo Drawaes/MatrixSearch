@@ -317,6 +317,7 @@ internal static unsafe partial class RankGpu
                         BlockBestSpanDeficient = 0,
                         BlockBestSpanDeficit = 0,
                         BlockBestPairedDeficient = 0,
+                        BlockBestLocalRankSumDeficient = 0,
                         BlockBestExactBlocks = 210,
                         BlockBestErrors = 4,
                         ExactBlockBest = baseFeas,
@@ -324,7 +325,9 @@ internal static unsafe partial class RankGpu
                         ExactBlockBestDeficient = 0,
                         ExactBlockBestSpanDeficient = 0,
                         ExactBlockBestPairedDeficient = 0,
+                        ExactBlockBestLocalRankSumDeficient = 0,
                         ExactBlockBestErrors = 4,
+                        FeasibleLocalRankSumDeficient = 0,
                     };
                     // Populate 8 strong non-dominated frontier points with TargetHoles = 40 + i so a <=52-error candidate
                     // with <40 target holes enters as a 9th non-dominated point yet has worst eviction penalty and is evicted.
@@ -340,7 +343,8 @@ internal static unsafe partial class RankGpu
                             TargetHoles: 40 + i,
                             SpanDeficientBlocks: i,
                             ExactBlocks: 210 - i,
-                            PairedDeficientBlocks: 0));
+                            PairedDeficientBlocks: 0,
+                            LocalRankSumDeficientBlocks: 0));
                     }
                     var evictCand = cands.Where(c => c.Err is > 15 and <= 52).OrderByDescending(c => c.Err).FirstOrDefault();
                     if (evictCand.X == null) evictCand = (trio[0].X, trio[0].Err, LiveState.Evaluate216(trio[0].X, 7));
@@ -369,10 +373,78 @@ internal static unsafe partial class RankGpu
                         r42Lane.ComputeMaxUsefulRepairBound(76, 50, in dummySub, 10) == 48,
                         "rank-scaled ComputeMaxUsefulRepairBound suppressed open lower-rank Pareto bound above 72 errors");
                     for (int i = 0; i < 8; i++)
-                        r42Lane.ParetoFrontier.Add(new(new int[42 * Width], 10 + i, 64, 1, 0, 0, 0, 0, 216, 0));
+                        r42Lane.ParetoFrontier.Add(new(new int[42 * Width], 10 + i, 64, 1, 0, 0, 0, 0, 216, 0, 0));
                     // With full dominating frontier, rank-scaled RepairErrorCeiling(42)=70 still preserves MinRepairBound=15 above 40 errors.
                     Require(r42Lane.ComputeMaxUsefulRepairBound(62, 50, in dummySub, 10) == 15,
                         "rank-scaled ComputeMaxUsefulRepairBound suppressed lower-rank repair bound above 40 errors");
+
+                    // Verify symmetric ParetoDominates insertion-order invariance on unordered pairs (including Astra's R45 F7 Split
+                    // pair (87 errors, 60 paired defects) vs (90 errors, 54 paired defects) and complete score-tuple ties).
+                    int[] altFeas = baseFeas.ToArray();
+                    altFeas[0] = (altFeas[0] + 1) % 7;
+                    var pairA = new LiveState.PrimeLane.ParetoPoint(baseFeas, 87, 46, 16, 0, 0, 23, 29, 1, 60, 40);
+                    var pairB = new LiveState.PrimeLane.ParetoPoint(altFeas, 90, 46, 16, 0, 0, 23, 29, 1, 54, 40);
+                    var tieB = new LiveState.PrimeLane.ParetoPoint(altFeas, 87, 46, 16, 0, 0, 23, 29, 1, 60, 40);
+                    foreach (var (u, v) in new[] { (pairA, pairB), (pairA, tieB) })
+                    {
+                        var o1 = new LiveState.PrimeLane();
+                        var o2 = new LiveState.PrimeLane();
+                        LiveState.ParetoDominates(in u, in v);
+                        // Drive via reflection-free production UpdateFeasibleChampions-backed ParetoFrontier rules:
+                        if (!o1.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in u))) o1.ParetoFrontier.Add(u);
+                        if (!o1.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in v)))
+                        {
+                            o1.ParetoFrontier.RemoveAll(p => LiveState.ParetoDominates(in v, in p));
+                            o1.ParetoFrontier.Add(v);
+                        }
+                        if (!o2.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in v))) o2.ParetoFrontier.Add(v);
+                        if (!o2.ParetoFrontier.Any(p => LiveState.ParetoDominates(in p, in u)))
+                        {
+                            o2.ParetoFrontier.RemoveAll(p => LiveState.ParetoDominates(in u, in p));
+                            o2.ParetoFrontier.Add(u);
+                        }
+                        Require(o1.ParetoFrontier.ToHashSet().SetEquals(o2.ParetoFrontier),
+                            "ParetoDominates failed unordered pair symmetry");
+                    }
+                    Require(oCountBoth(pairA, pairB) == 2, "expected both non-dominated points (87,60) and (90,54) to survive");
+                    static int oCountBoth(LiveState.PrimeLane.ParetoPoint a, LiveState.PrimeLane.ParetoPoint b) =>
+                        (!LiveState.ParetoDominates(in a, in b) && !LiveState.ParetoDominates(in b, in a)) ? 2 : 1;
+
+                    // Verify full-Jacobian left-null witness w^T J = 0, w^T (T_4 - P) = 1 and coupled 2-leg escape annihilation.
+                    int[] r46Res = FieldResidual(r46Drop!, 7);
+                    var wit0 = LiveState.GetJacobianObstructionWitness(r46Drop!, 7, r46Res);
+                    if (wit0.Obstructed)
+                    {
+                        int dotR = 0;
+                        foreach (var (cell, w) in wit0.Witness)
+                            dotR = (dotR + w * Mod(r46Res[cell], 7)) % 7;
+                        Require(dotR == 1, "Jacobian witness failed w^T (T_4 - P) == 1");
+                        for (int t = 0; t < 46; t++)
+                            for (int a = 0; a < 3; a++)
+                            {
+                                int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+                                int shA = 8 - 4 * a, shB = 8 - 4 * bAx, shC = 8 - 4 * cAx;
+                                for (int i = 0; i < 16; i++)
+                                {
+                                    int dotCol = 0;
+                                    foreach (var (cell, w) in wit0.Witness)
+                                    {
+                                        if (((cell >> shA) & 15) != i) continue;
+                                        int j = (cell >> shB) & 15, k = (cell >> shC) & 15;
+                                        dotCol += w * Mod(r46Drop![Width * t + 16 * bAx + j], 7) * Mod(r46Drop![Width * t + 16 * cAx + k], 7);
+                                    }
+                                    Require(Mod(dotCol, 7) == 0, "Jacobian witness failed w^T J == 0");
+                                }
+                            }
+                        if (LiveState.TryApplyWitnessCoupledEscape(r46Drop!, 7, null, [], new Random(4609), out int[] escX, out _))
+                        {
+                            int[] escRes = FieldResidual(escX, 7);
+                            int dotAfter = 0;
+                            foreach (var (cell, w) in wit0.Witness)
+                                dotAfter = (dotAfter + w * Mod(escRes[cell], 7)) % 7;
+                            Require(dotAfter == 0, "coupled 2-leg Jacobian escape failed to annihilate w^T (T_4 - P') == 0");
+                        }
+                    }
                 }
             }
 
@@ -398,8 +470,14 @@ internal static unsafe partial class RankGpu
             }
             Require(excluded.Visits + excluded.JointVisits + excluded.SatRequests == 0 &&
                 state.Defect.Joint47 == 0 && state.Defect.JointSolves > 0, "inactive rank 47");
+            var stagLane = lanes.First(l => l.Rank == 44 && l.P == 7 && l.FeasibleBest.Length == 44 * Width);
+            stagLane.StagnantJointStreak = 15;
+            stagLane.RecruitParentCursor = 3;
             using var saved = state.Freeze();
             saved.UpgradeScheduler();
+            var restoredStag = saved.PrimeLanes.First(l => l.Rank == 44 && l.P == 7 && l.Origin == stagLane.Origin);
+            Require(restoredStag.StagnantJointStreak == 15 && restoredStag.RecruitParentCursor == 3,
+                "checkpoint UpgradeScheduler reset StagnantJointStreak or RecruitParentCursor");
             Require(saved.Skip47 && !saved.Allocation.Promoted && saved.NextSlot(null) == 1 &&
                 saved.Defect.LowerRankRotation, "lower checkpoint restore");
             Console.WriteLine("Lower controls passed for ranks 40 through 46");
