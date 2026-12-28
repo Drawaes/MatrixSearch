@@ -235,7 +235,7 @@ internal static unsafe partial class RankGpu
     internal static void Run(string[] args)
     {
         bool blind = args[0] == "rank-gpu-blind";
-        bool useLive=false;
+        bool useLive=false, skip47=false;
         bool portfolio = !blind;
         string directory = blind ? "results/rank-blind" : "results/rank-gpu";
         string? sourcePath = blind ? null : DefaultSource;
@@ -256,6 +256,7 @@ internal static unsafe partial class RankGpu
             if (option == "--resume") { resume = true; continue; }
             if (option == "--core" && !blind) { useCore=true; continue; }
             if (option == "--live" && !blind) { useLive=true; continue; }
+            if (option == "--skip-47" && !blind) { skip47=true; continue; }
             if (++index >= args.Length) throw new ArgumentException($"Missing value for {option}");
             string value = args[index];
             if (option == "--symmetry-seconds" && !blind)
@@ -339,6 +340,9 @@ internal static unsafe partial class RankGpu
         }
         Options settings = checkpoint.Options;
         LiveState? live=checkpoint.Live??(useLive?new LiveState():null);
+        if (skip47 && live == null) throw new ArgumentException("--skip-47 requires a live campaign");
+        if (skip47) live!.Allocation.Exclude47();
+        skip47=live?.Allocation.Skip47==true;
         if(live!=null && (useCore||symmetrySeconds>0||!settings.Portfolio||!settings.Explore||blind))
             throw new ArgumentException("--live requires an exploratory portfolio without --core or a symmetry trial");
         Budget budget = checkpoint.Schedule ?? new();
@@ -444,7 +448,7 @@ internal static unsafe partial class RankGpu
             foreach(int slot in order)
             {
                 int r=settings.Ranks[slot];
-                if(r>=(verifiedRank??48))continue;
+                if(r>=(verifiedRank??48) || (skip47 && r==47))continue;
                 population[slot]=records.Recover(r,population[slot],history[slot]);
                 records.CaptureRank(r,completed,population[slot],history[slot]);
             }
@@ -489,7 +493,7 @@ internal static unsafe partial class RankGpu
                 }) : null,
                 allocation = order.Select(slot => new { rank = settings.Ranks[slot], history = Summary(history[slot]), populationSize = population[slot].Length }),
                 blindBenchmark = blind ? (verifiedControl ? "passed" : phase == "running" ? "running" : "unsolved") : null,
-                verifiedRank, verifiedControl, scheduledRanks,
+                verifiedRank, verifiedControl, scheduledRanks = skip47 ? scheduledRanks.Where(r => r < 47).ToArray() : scheduledRanks,
                 focusRank = settings.Portfolio && verifiedRank > OrdinaryFloor ? verifiedRank - 1 : null,
                 indexedStarts = archive?.Mark.Rows,
                 recoveredPreviousCheckpoint=fallback, records=records?.Summary(),
@@ -544,7 +548,7 @@ internal static unsafe partial class RankGpu
                         records?.CaptureRank(rank, completed, population[slot], history[slot]);
                     }
                     archive?.Commit();
-                    budget.Record(slot, verifiedRank == 47 ? [0,100,0,0,0,0] : [60,40,0,0,0,0], result.DeviceMs);
+                    budget.Record(slot, skip47 || verifiedRank == 47 ? [0,100,0,0,0,0] : [60,40,0,0,0,0], result.DeviceMs);
                     if (result.Proof is {} proof)
                     {
                         int solvedRank = proof.Length / Width;
@@ -819,7 +823,7 @@ internal static unsafe partial class RankGpu
                 }
                 live.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
             }
-            audits.Tick(history, settings.Ranks, verifiedRank ?? 48, true);
+            audits.Tick(history, settings.Ranks, verifiedRank ?? (skip47 ? 47 : 48), true);
             trial?.End(directory);
             string phase = Finished() ? "verified" : cancelled || File.Exists(stop) ? "stopped" : "completed";
             writer.Save(Snapshot(), final: true);

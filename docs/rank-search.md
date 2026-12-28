@@ -40,6 +40,14 @@ The import runs once on a new live search or on the first resume of an older liv
 
 The [live scheduler](../src/RankLiveScheduler.cs) gives the next batch to the engine with the largest deficit in elapsed batch milliseconds. The [allocation policy](../src/LiveAllocation.cs) integrates each target while it applies. A change of target affects future work. The two population slots normally aim for a 60/40 split. Walk, independent field and signed orbit batches choose their own starting ranks within those slots. Read the per-lane counters for the ranks actually searched.
 
+For a lower-rank campaign, run `bin/MatrixSearch rank-gpu --live --skip-47 --minutes 240 --output results/lower`. Add `--resume` for an existing stopped campaign. The checkpoint retains this restriction on subsequent resumes. Historical rank-47 records stay in the file. The setting leaves the verified rank unchanged.
+
+In this mode the rank-46 slot drives the worker. Walks, binary rank-47 repairs, partial rank-47 targets and rank-47 background work are disabled. Field refinement, joint repair and extra CP-SAT requests each rotate through 22 selections independently. Ranks 40, 42, 44, 45 and 46 receive four turns each. Ranks 41 and 43 receive one each. If a requested rank lacks an eligible parent, another lower rank can use the turn. Compare changes in `Visits`, `JointVisits` and `SatRequests` on the individual prime lanes.
+
+Seed imports and live orbit transfers admit up to $20+2(47-R)$ errors. Joint and SAT parent selection uses the larger of 44 errors and the best feasible error count at that rank plus 12. A candidate passing all block checks with at most 72 errors also qualifies. Working above the usual cutoff permits exploratory repairs. All exact hits still require full coefficient replay and rational verification.
+
+The lower-rank baseline assigns 42% to field refinement, 26% to signed and tied symmetry batches, 22% to defect repair, 5% to scaled lifting and 5% to numerical engines combined. The adaptive floors for field refinement and symmetry batches are 24% and 16%. The following table describes the default unrestricted campaign.
+
 | Engine | Initial share | Minimum share | Work per batch |
 | --- | ---: | ---: | --- |
 | Walk | 15% | 9% | 16,384 lanes, 4–64 segments of 1,024 steps |

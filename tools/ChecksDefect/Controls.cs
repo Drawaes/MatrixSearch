@@ -239,6 +239,7 @@ internal static unsafe partial class RankGpu
             if (args is ["--resume-field", var state]) { ResumeField(state); return; }
             if (args is ["--loops"]) { LoopControls(); return; }
             if (args is ["--independent"]) { IndependentControls(); return; }
+            if (args is ["--lower"]) { LowerControls(); return; }
             if (args is ["--prime"]) { PrimeControls(); return; }
             FieldControls();
             if (args is ["--field"]) return;

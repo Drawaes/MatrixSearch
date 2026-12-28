@@ -2207,6 +2207,7 @@ internal static unsafe partial class RankGpu
             InitializeIndependent();
             foreach (var lane in PrimeLanes)
             {
+                if (Skip47 && lane.Rank == 47) continue;
                 EnsureBaselineSupport(lane);
                 if (lane.CrossBest.Length == lane.Rank * Width && lane.CrossBestTargetHoles >= 64)
                     lane.CrossBestTargetHoles = CountTargetHoles(FieldResidual(lane.CrossBest, lane.P));
@@ -2216,7 +2217,7 @@ internal static unsafe partial class RankGpu
                 if (lane.Best.Length == lane.Rank * Width && FullFeasible(lane.Best, lane.P))
                     UpdateFeasibleChampions(lane, lane.Best, lane.Errors, out _);
             }
-            if (PrimeLanes.Any(l => l.Origin == "allgpu")) return;
+            if (PrimeLanes.Any(l => l.Origin == "allgpu" && l.Rank == (Skip47 ? 46 : 47))) return;
             foreach (int p in new[] { 7, 11, 13 })
                 foreach (string name in new[] { "allgpu", "sparse", "groups/D4", "groups/S3xC2", "groups/A4" })
                 {
@@ -2226,7 +2227,7 @@ internal static unsafe partial class RankGpu
                     int[] x = row.GetProperty("factors").Deserialize<int[]>()!;
                     if (row.GetProperty("prime").GetInt32() != p || x.Length != 47 * Width)
                         throw new InvalidDataException("Incompatible prime controls");
-                    AddPrime(p, name, x, row.GetProperty("errors").GetInt32());
+                    if (!Skip47) AddPrime(p, name, x, row.GetProperty("errors").GetInt32());
                     var y = x[..(46 * Width)];
                     AddPrime(p, name, y, FieldResidual(y, p).Count(v => v != 0));
                 }
@@ -2601,7 +2602,8 @@ internal static unsafe partial class RankGpu
 
         private PrimeBatchPlan PlanPrimeJobsReadOnly(int rank, int seed, int batchCount, int trials)
         {
-            int count = Math.Clamp(batchCount, 1, Math.Max(1, PrimeLanes.Count));
+            int available = Skip47 ? PrimeLanes.Count(l => l.Rank >= 40 && l.Rank <= Math.Min(rank,46)) : PrimeLanes.Count;
+            int count = Math.Clamp(batchCount, 1, Math.Max(1, available));
             HashSet<PrimeLane>? picked = count > 1 ? new(count) : null;
             var slots = new PrimeSlotPlan[count];
             long startDispatches = PrimeDispatches;

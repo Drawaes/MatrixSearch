@@ -501,6 +501,7 @@ internal static unsafe partial class RankGpu
         }
 
         private readonly Task<PreparedJointBatch>?[] stagedJoint = new Task<PreparedJointBatch>?[2];
+        internal bool LowerRankRotation { get; set; }
 
         internal bool JointPreparing(int slot) =>
             (uint)slot < 2 && stagedJoint[slot] is { IsCompleted: false };
@@ -527,7 +528,7 @@ internal static unsafe partial class RankGpu
 
             long simTried = JointTried + slotBias * 4;
             long sim47 = Joint47;
-            long simPrime = JointPrimeSelected + slotBias;
+            long simPrime = JointPrimeSelected + (LowerRankRotation ? 0 : slotBias);
             long simPoolTurn = JointPoolTurn + slotBias;
 
             for (int s = 0; s < count; s++)
@@ -544,7 +545,7 @@ internal static unsafe partial class RankGpu
                 // Reallocate live Rank-47 joint share when feasibleLanes are present:
                 // Targets 6.25% (1/16, down from 50%), PrimeLanes 68.75% (11/16), Pool 25% (4/16);
                 // below R47: PrimeLanes 75%, Pool 25%. Retain 50% Targets when feasibleLanes == null.
-                bool pickTarget = rank == 47 && Targets.Length > 0 &&
+                bool pickTarget = !LowerRankRotation && rank == 47 && Targets.Length > 0 &&
                     (feasibleLanes == null ? (srcMod & 1) == 0 : src16 == 0);
                 bool pickPrime = feasibleLanes != null && !pickTarget &&
                     (rank == 47 ? src16 <= 11 : srcMod != 3);
@@ -581,7 +582,11 @@ internal static unsafe partial class RankGpu
                             l.IsPriorityFrontier ? 0 : 1,
                             l.P == 13 ? 1 : 0,
                             l.FeasibleErrors + l.FeasibleCrossFloor));
-                    primeLane = reserveTopFrontier ? (SelectLane(true) ?? SelectLane(false)) : SelectLane(false);
+                    if (LowerRankRotation)
+                    {
+                        primeLane = LiveState.LowerRepairLane(feasibleLanes!, simPrime, pickedLanes, sat: false);
+                    }
+                    else primeLane = reserveTopFrontier ? (SelectLane(true) ?? SelectLane(false)) : SelectLane(false);
                     if (primeLane != null)
                     {
                         sourceKind = 1;
@@ -594,8 +599,10 @@ internal static unsafe partial class RankGpu
                         widthIdx = (int)(((jv / 6) + jv) & 3);
                         perturb = (((jv / 12) + jv) & 1) == 1;
                         useQuotient = true;
-                        blockRecruit = primeLane.FeasibleDeficientBlocks > 0 && ((primeTurn + jv) % 3) == 1;
-                        exploratory = !blockRecruit && ((primeTurn + (jv >> 2) + (jv >> 4)) & 3) == 3;
+                        blockRecruit = primeLane.FeasibleDeficientBlocks > 0 &&
+                            (LowerRankRotation ? jv : primeTurn + jv) % 3 == 1;
+                        exploratory = !blockRecruit && ((LowerRankRotation && parent.Errors > 44) ||
+                            ((primeTurn + (jv >> 2) + (jv >> 4)) & 3) == 3);
                         cutTurn = jv;
                     }
                     else

@@ -34,6 +34,7 @@ internal static unsafe partial class RankGpu
         public long LabRecords {get;set;}
         public long AlternateRecords {get;set;}
         public LiveAllocation Allocation {get;set;}=new();
+        internal bool Skip47 => Allocation.Skip47;
         private static readonly int[] Caps=[..NormLimits,4096];
         public int? ScheduleRound {get;set;}
         public double[] Device {get;set;}=new double[18];
@@ -55,7 +56,7 @@ internal static unsafe partial class RankGpu
 
         private double Spent(int i)=>Device[2*i]+Device[2*i+1];
         private object ScheduleSummary()=>new{
-            ScheduleRound,LabRecords,AlternateRecords,
+            ScheduleRound,Skip47,LabRecords,AlternateRecords,
             Sat46,SatLower,SatRoutes,LoopSatAttempts,ExtraRequests,PartialRequests,PrimeDispatches,SignedDispatches,
             partialTargets=Defect.Targets.Select(t=>new{t.Id,t.P,t.Visits,t.Solves,t.Leader.Errors}),
             Defect.JointTried,Defect.Joint47,Defect.JointPrimeSelected,Defect.JointPoolSelected,Defect.JointEscapes,Defect.JointScreened,Defect.JointExactWindows,Defect.JointExactViable,Defect.JointExactExchanged,Defect.JointExactFallback,Defect.JointExploratoryWindows,Defect.JointBlockRecruitTried,Defect.JointBlockRecruitAccepted,Defect.JointBlockRecruitGains,Defect.JointSolves,Defect.JointGains,Defect.JointStructGains,Defect.JointMs,
@@ -84,10 +85,16 @@ internal static unsafe partial class RankGpu
                 Device=[..Device,..new double[18-2*n]];
                 Batches=[..Batches,..new long[18-2*n]];
                 Wall=[..Wall,..new double[9-n]];
-                if(n<7)Allocation=new();
+                if(n<7){
+                    bool skip=Skip47;
+                    Allocation=new();
+                    if(skip)Allocation.Exclude47();
+                }
             }
+            Defect.LowerRankRotation=Skip47;
             InitializePrimes();
             InitializeLoops();
+            if(Skip47)return;
             Defect.ImportPartial();
             for(int i=0;i<Alternate.Length;i++)
                 if(Alternate[i] is {} c && LabProfile(c,NormRatio(c.Factors)))Alternate[i]=null;
@@ -98,9 +105,11 @@ internal static unsafe partial class RankGpu
                 Border=[..Border,null,null,null,null];
                 BorderTrials=[..BorderTrials,0,0,0,0];
             }
-            Walk.InitializeGraph();
-            Walk.Graph.Open(directory);
-            Walk.Graph.Import(directory);
+            if(!Skip47){
+                Walk.InitializeGraph();
+                Walk.Graph.Open(directory);
+                Walk.Graph.Import(directory);
+            }
             UpgradeScheduler();
             if(!CoupledBaseline || !ClusterBaseline || !PencilBaseline){
                 PencilBaseline=true;
@@ -124,9 +133,9 @@ internal static unsafe partial class RankGpu
             if(Leaders.Length!=Caps.Length*2){
                 var saved=Leaders.OfType<Candidate>().ToArray();
                 Leaders=new Candidate?[2*Caps.Length];
-                for(int i=0;i<2;i++)Remember(i,saved.Where(c=>c.Rank==47-i));
+                for(int i=Skip47?1:0;i<2;i++)Remember(i,saved.Where(c=>c.Rank==47-i));
             }
-            for(int slot=0;slot<2;slot++)Remember(slot,population[slot]);
+            for(int slot=Skip47?1:0;slot<2;slot++)Remember(slot,population[slot]);
         }
 
         // Each tr(A B C) is unchanged by the three linked changes of
@@ -208,7 +217,7 @@ internal static unsafe partial class RankGpu
             unchecked(campaignSeed+(int)(signedStageSeq++)*1640531527+0x517cc1b7)&int.MaxValue;
 
         private void PrefetchFieldEngines(int campaignSeed,int? verified){
-            for(int s=verified==47?1:0;s<2;s++)
+            for(int s=Skip47 || verified==47?1:0;s<2;s++)
                 if(stagedPrime[s]==null)
                     StagePrimeBatch(s,47-s,NextPrimeStageSeed(campaignSeed,s),16,2048);
             if(stagedSigned==null)
@@ -217,11 +226,11 @@ internal static unsafe partial class RankGpu
 
         private void PrefetchDefect(int campaignSeed,int? verified){
             for(int offset=0;offset<2;offset++)
-            for(int i=verified==47?1:0;i<2;i++){
+            for(int i=Skip47 || verified==47?1:0;i<2;i++){
                 long next=Projections[i]+offset;
                 Defect.StageBatch(2*i+(int)(next&1),Prime(next),47-i,ProposalSeed(campaignSeed,i,next),8192);
             }
-            for(int s=verified==47?1:0;s<2;s++){
+            for(int s=Skip47 || verified==47?1:0;s<2;s++){
                 long b=Batches[2+s];
                 if((b&7) is 0 or >=2){
                     long target=(b&7)==0?b:((b>>3)+1)<<3;
@@ -232,7 +241,7 @@ internal static unsafe partial class RankGpu
         }
 
         public int NextSlot(int? solved){
-            if(solved==47)return 1;
+            if(Skip47 || solved==47)return 1;
             int i=2*Engine(solved);
             return Device[i]*2<=Device[i+1]*3?0:1;
         }
@@ -246,6 +255,7 @@ internal static unsafe partial class RankGpu
 
         public (int[]? Proof,double DeviceMs) Round(int slot,int round,Options settings,Progress h,
             Candidate[] population,List<Candidate> fresh,int? verified){
+            if(Skip47 && slot!=1)throw new InvalidOperationException("Rank 47 is disabled");
             int rank=47-slot;
             int seed=unchecked(settings.Seed+round*1640531527)&int.MaxValue;
             int engine=Engine(verified);
@@ -266,7 +276,7 @@ internal static unsafe partial class RankGpu
             int index=2*engine+slot;
             Visits[slot]++;
             double circuitMs=0;
-            if(verified==null && (engine==0 || (round&63)==0)){
+            if(!Skip47 && verified==null && (engine==0 || (round&63)==0)){
                 var wide=Walk.Graph.WideTick(round,false,Walk.Pending);
                 var beam=Walk.Graph.BeamTick(round,false,Walk.Pending);
                 wide.Wall+=beam.Wall;
@@ -296,7 +306,7 @@ internal static unsafe partial class RankGpu
             long lifts=Lifts;
             Candidate[] parents=engine is 2 or 4 or 5 || refine[slot]==null || recovery[slot]==null || explore[slot]==null?
                 Parents(slot,population):[];
-            Launch(slot,seed,parents,verified==47 || slot==0,verified==47);
+            Launch(slot,seed,parents,Skip47 || verified==47 || slot==0,Skip47 || verified==47);
             var watch=Stopwatch.StartNew();
             double ms;
             switch(engine){

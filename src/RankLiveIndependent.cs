@@ -4,6 +4,13 @@ internal static unsafe partial class RankGpu
 {
     private sealed partial class LiveState
     {
+        // Independent dispatch counters use the same rank weights. Interleave the
+        // two probe ranks so a six-job joint batch never needs a duplicate lane.
+        private static readonly int[] LowerCycle =
+            [46,45,44,42,40,43,46,45,44,42,40,46,45,44,42,40,41,46,45,44,42,40];
+        internal static int LowerRank(long turn) => LowerCycle[(int)(turn % LowerCycle.Length)];
+        private int OrbitLimit(int rank) => Skip47 ? 20 + 2 * (47 - rank) : 20;
+
         public long PrimeDispatches { get; set; }
         public long SignedDispatches { get; set; }
         public List<PrimeLane> SignedLanes { get; set; } = [];
@@ -61,7 +68,7 @@ internal static unsafe partial class RankGpu
             using var controls = JsonDocument.Parse(file);
             foreach (int p in new[] { 7, 11, 13 })
             {
-                foreach (int rank in new[] { 44, 45, 46, 47 })
+                foreach (int rank in Skip47 ? new[] { 40, 41, 42, 43, 44, 45, 46 } : new[] { 44, 45, 46, 47 })
                 {
                     if (PrimeLanes.Any(l => l.P == p && l.Rank == rank && l.Origin == "trace")) continue;
                     var x = TraceStart(rank, p, new Random(47 * p + rank), true);
@@ -96,7 +103,8 @@ internal static unsafe partial class RankGpu
             using var file = File.OpenRead("fixtures/orbits/lower.json");
             using var controls = JsonDocument.Parse(file);
             foreach (var row in controls.RootElement.EnumerateArray()
-                .Where(r => r.GetProperty("Rank").GetInt32() <= 46 && r.GetProperty("Errors").GetInt32() <= 20)
+                .Where(r => r.GetProperty("Rank").GetInt32() <= 46 &&
+                    r.GetProperty("Errors").GetInt32() <= OrbitLimit(r.GetProperty("Rank").GetInt32()))
                 .OrderBy(r => r.GetProperty("Errors").GetInt32()))
             {
                 int p = row.GetProperty("P").GetInt32();
@@ -118,6 +126,20 @@ internal static unsafe partial class RankGpu
 
         private PrimeLane ChoosePrimeAt(int rank, HashSet<PrimeLane>? exclude, ref long simDispatches)
         {
+            if (Skip47)
+            {
+                long request = simDispatches++;
+                int requested = LowerRank(request);
+                bool focus = (request / LowerCycle.Length) % 3 == 1;
+                // Rank first, then the lane. A large population or a backlog of
+                // old visits at a different rank must not take the reserved turn.
+                return PrimeLanes.Where(l => l.Rank is >= 40 and <= 46 && l.Rank <= rank &&
+                        (exclude == null || !exclude.Contains(l)))
+                    .MinBy(l => (l.Rank == requested ? 0 : 1, l.PendingBurst > 0 ? 0 : 1,
+                        l.Visits == 0 ? 0 : 1, focus && l.FeasibleErrors > 36 + 8 * (47 - l.Rank) ? 1 : 0,
+                        l.Visits / l.FrontierWeight, l.FeasibleErrors, l.Visits))
+                    ?? throw new InvalidOperationException("No distinct lower-rank field lane");
+            }
             var urgent = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
                 l.PendingBurst > 0 && l.Rank <= rank && (rank - l.Rank) % 2 == 0)
                 .OrderBy(l => l.Errors).ThenBy(l => l.Visits).FirstOrDefault();
