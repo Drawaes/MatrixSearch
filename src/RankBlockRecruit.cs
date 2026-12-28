@@ -312,19 +312,64 @@ internal static unsafe partial class RankGpu
             return terms;
         }
 
-        // Restore FullFeasible (>=64 matrix-rank sums, (16,16,16) spans) without zeroing the recruited 2x2x2 block.
-        private static void RestoreRankSumsOutsideBlock(int[] y, int p, int blockId, ulong protectedProducts, Random rng)
+        // Restore FullFeasible (>=64 matrix-rank sums, (16,16,16) spans) without zeroing the recruited 2x2x2 block(s)
+        // or disturbing any protected exact <2, 2, 2> block coordinates.
+        private static void RestoreRankSumsOutsideBlock(int[] y, int p, int blockId, ulong protectedProducts, Random rng) =>
+            RestoreRankSumsOutsideBlocks(y, p, [blockId], [], protectedProducts, rng);
+
+        private static void RestoreRankSumsOutsideBlocks(int[] y, int p, ReadOnlySpan<int> targetBlocks,
+            ReadOnlySpan<int> protectedExactBlocks, ulong protectedProducts, Random rng)
         {
             int n = y.Length / Width;
-            var coords = BlockCoords216[blockId];
-            Span<bool> inBlock = stackalloc bool[16];
+            Span<bool> inTarget = stackalloc bool[16];
+            Span<bool> inExact = stackalloc bool[16];
+            Span<bool> hasCol = stackalloc bool[16];
             for (int a = 0; a < 3; a++)
             {
+                inTarget.Clear();
+                inExact.Clear();
+                for (int ti = 0; ti < targetBlocks.Length; ti++)
+                {
+                    int tb = targetBlocks[ti];
+                    if ((uint)tb >= 216) continue;
+                    var ca = BlockCoords216[tb][a];
+                    for (int h = 0; h < 4; h++) inTarget[ca[h]] = true;
+                }
+                for (int ei = 0; ei < protectedExactBlocks.Length; ei++)
+                {
+                    int eb = protectedExactBlocks[ei];
+                    if ((uint)eb >= 216) continue;
+                    var ca = BlockCoords216[eb][a];
+                    for (int h = 0; h < 4; h++) inExact[ca[h]] = true;
+                }
+
+                // First ensure global 16D leg span = 16 using unlocked coordinates outside protected exact blocks.
+                hasCol.Clear();
+                int legRk = LegColumnPivots(y, a, p, hasCol);
+                if (legRk < 16)
+                {
+                    for (int col = 0; col < 16; col++)
+                    {
+                        if (hasCol[col] || inExact[col]) continue;
+                        for (int t = n - 1; t >= 0; t--)
+                        {
+                            if (inTarget[col] && ((protectedProducts >> t) & 1UL) != 0) continue;
+                            int pos = Width * t + 16 * a + col;
+                            int oldV = y[pos];
+                            y[pos] = (oldV + 1) % p;
+                            if (y[pos] == 0) y[pos] = 1;
+                            if (LegRank(y, a, p) > legRk)
+                            {
+                                legRk++;
+                                break;
+                            }
+                            y[pos] = oldV;
+                        }
+                    }
+                }
+
                 int sum = AxisMatrixRankSum(y, a, p);
                 if (sum >= 64) continue;
-                var ca = coords[a];
-                inBlock.Clear();
-                for (int h = 0; h < 4; h++) inBlock[ca[h]] = true;
 
                 int[] order = Enumerable.Range(0, n).ToArray();
                 rng.Shuffle(order);
@@ -334,10 +379,11 @@ internal static unsafe partial class RankGpu
                     int off = Width * t + 16 * a;
                     int rkBefore = MatrixRank4x4(y.AsSpan(off, 16), p);
                     if (rkBefore >= 2) continue;
-                    // Pick an off-block coordinate that increases 4x4 matrix rank.
+                    // Pick an off-exact (and off-target for protectedProducts) coordinate that increases 4x4 matrix rank.
                     for (int c = 0; c < 16; c++)
                     {
-                        if (inBlock[c] && ((protectedProducts >> t) & 1UL) != 0) continue;
+                        if (inExact[c]) continue;
+                        if (inTarget[c] && ((protectedProducts >> t) & 1UL) != 0) continue;
                         if (y[off + c] != 0) continue;
                         int val = rng.Next(1, p);
                         y[off + c] = val;
@@ -696,15 +742,21 @@ internal static unsafe partial class RankGpu
             if (primaryBlock < 0) primaryBlock = 0;
             var (pm0, pm1, pm2) = BlockMaskTriples216[primaryBlock];
 
-            // Partition all 216 blocks into exact blocks and defective blocks, finding defective neighbors sharing >=1 leg submatrix.
+            // Partition all 216 blocks into exact blocks and defective blocks, finding defective neighbors sharing >=1 leg submatrix
+            // (or coordinate overlap / fallback defective blocks when >= 2 defective blocks exist).
             var exactList = new List<int>(64);
-            var defectiveNeighbors = new List<(int BlockId, int SharedLegs, int DeficitScore)>(32);
+            var defectiveNeighbors = new List<(int BlockId, int SharedSubmatrices, int SharedCoords, int DeficitScore)>(64);
             var activeMasks216 = new ulong[216];
+            Span<int> invLocal = stackalloc int[p];
+            for (int v = 1; v < p; v++) invLocal[v] = Reciprocal(v, p);
+            Span<int> actBuf = stackalloc int[64];
+            Span<int> pairBuf = stackalloc int[16 * 64];
 
             for (int b = 0; b < 216; b++)
             {
                 var bc = BlockCoords216[b];
                 ulong act = 0;
+                int ac = 0;
                 for (int t = 0; t < n; t++)
                 {
                     bool ok = true;
@@ -715,7 +767,7 @@ internal static unsafe partial class RankGpu
                             baseX[off + bc[a][2]] == 0 && baseX[off + bc[a][3]] == 0)
                         { ok = false; break; }
                     }
-                    if (ok) act |= 1UL << t;
+                    if (ok) { act |= 1UL << t; actBuf[ac++] = t; }
                 }
                 activeMasks216[b] = act;
 
@@ -730,45 +782,121 @@ internal static unsafe partial class RankGpu
                     continue;
                 }
                 if (b == primaryBlock) continue;
-                int cnt = BitOperations.PopCount(act);
+                int cnt = ac;
                 bool spanOk = cnt >= 7 && BlockHasFullLocalSpan(baseX, p, b);
-                if (cnt < 7 || !spanOk)
+                bool pairedOk = cnt >= 7;
+                if (pairedOk)
+                {
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+                        var cb = bc[bAx];
+                        var cc = bc[cAx];
+                        for (int idx = 0; idx < ac; idx++)
+                        {
+                            int offB = Width * actBuf[idx] + 16 * bAx;
+                            int offC = Width * actBuf[idx] + 16 * cAx;
+                            for (int j = 0; j < 4; j++)
+                            {
+                                int bv = Mod(baseX[offB + cb[j]], p);
+                                int rBase = (4 * j) * ac + idx;
+                                pairBuf[rBase] = bv * Mod(baseX[offC + cc[0]], p) % p;
+                                pairBuf[rBase + ac] = bv * Mod(baseX[offC + cc[1]], p) % p;
+                                pairBuf[rBase + 2 * ac] = bv * Mod(baseX[offC + cc[2]], p) % p;
+                                pairBuf[rBase + 3 * ac] = bv * Mod(baseX[offC + cc[3]], p) % p;
+                            }
+                        }
+                        if (PairedRankCap7WithCoLoops(pairBuf.Slice(0, 16 * ac), ac, p, invLocal, actBuf.Slice(0, ac), out _) < 7)
+                        {
+                            pairedOk = false;
+                            break;
+                        }
+                    }
+                }
+                if (cnt < 7 || !spanOk || !pairedOk)
                 {
                     var (bm0, bm1, bm2) = BlockMaskTriples216[b];
-                    int shared = (bm0 == pm0 ? 1 : 0) + (bm1 == pm1 ? 1 : 0) + (bm2 == pm2 ? 1 : 0);
-                    if (shared > 0)
-                        defectiveNeighbors.Add((b, shared, 16 * Math.Max(0, 7 - cnt) + (spanOk ? 0 : 4)));
+                    int sharedSub = (bm0 == pm0 ? 1 : 0) + (bm1 == pm1 ? 1 : 0) + (bm2 == pm2 ? 1 : 0);
+                    int sharedCoord = BitOperations.PopCount((uint)(SubmatrixMasks36[bm0] & SubmatrixMasks36[pm0])) +
+                        BitOperations.PopCount((uint)(SubmatrixMasks36[bm1] & SubmatrixMasks36[pm1])) +
+                        BitOperations.PopCount((uint)(SubmatrixMasks36[bm2] & SubmatrixMasks36[pm2]));
+                    int defScore = 16 * Math.Max(0, 7 - cnt) + (spanOk ? 0 : 6) + (pairedOk ? 0 : 3);
+                    defectiveNeighbors.Add((b, sharedSub, sharedCoord, defScore));
                 }
             }
 
-            var chosenTargets = new List<int>(3) { primaryBlock };
-            foreach (var nb in defectiveNeighbors
-                .OrderByDescending(x => x.SharedLegs)
-                .ThenByDescending(x => x.DeficitScore + rng.Next(5))
-                .Take(2))
+            // Genuinely multi-block mode requires at least 2 defective blocks; single-defective-block candidates route to single-block recruitment.
+            if (defectiveNeighbors.Count == 0)
             {
-                chosenTargets.Add(nb.BlockId);
+                workX = sourceX;
+                targetBlocks = [];
+                protectedExactBlocks = [];
+                unappliedFrame = false;
+                recruitedMask = 0;
+                windowIds = [];
+                return false;
             }
 
-            // Pick up to 4 coordinate-disjoint exact blocks to lock on untouched team coordinates so exact blocks stay exact.
-            var targetCoordMask = new ushort[3];
-            foreach (int tb in chosenTargets)
-            {
-                var (tm0, tm1, tm2) = BlockMaskTriples216[tb];
-                targetCoordMask[0] |= SubmatrixMasks36[tm0];
-                targetCoordMask[1] |= SubmatrixMasks36[tm1];
-                targetCoordMask[2] |= SubmatrixMasks36[tm2];
-            }
+            var orderedNeighbors = defectiveNeighbors
+                .OrderByDescending(x => x.SharedSubmatrices)
+                .ThenByDescending(x => x.SharedCoords)
+                .ThenByDescending(x => x.DeficitScore + rng.Next(5))
+                .ToList();
+
             var keptExact = new List<int>(8);
-            foreach (int eb in exactList)
+            void CollectDisjointExact(List<int> targets)
             {
-                var (em0, em1, em2) = BlockMaskTriples216[eb];
-                if ((SubmatrixMasks36[em0] & targetCoordMask[0]) == 0 &&
-                    (SubmatrixMasks36[em1] & targetCoordMask[1]) == 0 &&
-                    (SubmatrixMasks36[em2] & targetCoordMask[2]) == 0)
+                keptExact.Clear();
+                ushort m0 = 0, m1 = 0, m2 = 0;
+                foreach (int tb in targets)
                 {
-                    keptExact.Add(eb);
-                    if (keptExact.Count >= 4) break;
+                    var (tm0, tm1, tm2) = BlockMaskTriples216[tb];
+                    m0 |= SubmatrixMasks36[tm0];
+                    m1 |= SubmatrixMasks36[tm1];
+                    m2 |= SubmatrixMasks36[tm2];
+                }
+                foreach (int eb in exactList)
+                {
+                    var (em0, em1, em2) = BlockMaskTriples216[eb];
+                    if ((SubmatrixMasks36[em0] & m0) == 0 &&
+                        (SubmatrixMasks36[em1] & m1) == 0 &&
+                        (SubmatrixMasks36[em2] & m2) == 0)
+                    {
+                        keptExact.Add(eb);
+                        if (keptExact.Count >= 4) break;
+                    }
+                }
+            }
+
+            // Pick 2 to 3 intersecting defective targets; when the parent already has exact <2,2,2> blocks,
+            // avoid adding a 3rd target (or conflicting 2nd target) whose submatrix union leaves zero disjoint exact blocks.
+            var chosenTargets = new List<int>(3) { primaryBlock };
+            foreach (var nb in orderedNeighbors.Take(2))
+                chosenTargets.Add(nb.BlockId);
+            CollectDisjointExact(chosenTargets);
+            if (exactList.Count > 0 && keptExact.Count == 0)
+            {
+                if (chosenTargets.Count == 3)
+                {
+                    chosenTargets.RemoveAt(2);
+                    CollectDisjointExact(chosenTargets);
+                }
+                if (keptExact.Count == 0)
+                {
+                    foreach (var nb in orderedNeighbors)
+                    {
+                        chosenTargets.Clear();
+                        chosenTargets.Add(primaryBlock);
+                        chosenTargets.Add(nb.BlockId);
+                        CollectDisjointExact(chosenTargets);
+                        if (keptExact.Count > 0) break;
+                    }
+                    if (keptExact.Count == 0)
+                    {
+                        chosenTargets.Clear();
+                        chosenTargets.Add(primaryBlock);
+                        chosenTargets.Add(orderedNeighbors[0].BlockId);
+                    }
                 }
             }
 
@@ -880,7 +1008,101 @@ internal static unsafe partial class RankGpu
                 teamMask |= curAct;
             }
 
-            RestoreRankSumsOutsideBlock(y, p, primaryBlock, teamMask, rng);
+            // Re-verify all chosenTargets simultaneously: if modifying a shared submatrix on a later target
+            // collapsed an earlier target's 4D leg span, restore the missing basis vector on a product not needed
+            // as a sole pivot on the other target blocks (never touching keptExact coordinates, which are disjoint).
+            int[] targetArr = [.. chosenTargets];
+            int[] keptArr = [.. keptExact];
+            Span<int> tbActProds = stackalloc int[64];
+            Span<int> legMat = stackalloc int[4 * 64];
+            Span<int> oProds = stackalloc int[64];
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool allTargetsFull = true;
+                foreach (int tb in targetArr)
+                {
+                    if (BlockHasFullLocalSpan(y, p, tb)) continue;
+                    allTargetsFull = false;
+                    var coords = BlockCoords216[tb];
+                    ulong curAct = 0;
+                    int tbAc = 0;
+                    for (int t = 0; t < n; t++)
+                    {
+                        bool ok = true;
+                        for (int a = 0; a < 3; a++)
+                        {
+                            int off = Width * t + 16 * a;
+                            if (y[off + coords[a][0]] == 0 && y[off + coords[a][1]] == 0 &&
+                                y[off + coords[a][2]] == 0 && y[off + coords[a][3]] == 0)
+                            { ok = false; break; }
+                        }
+                        if (ok) { curAct |= 1UL << t; tbActProds[tbAc++] = t; }
+                    }
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int mCnt = MissingLocalBasisCoords(y, p, tb, a, curAct, missCoords);
+                        if (mCnt == 0) continue;
+                        ulong coLoopsUnion = 0;
+                        foreach (int otherTb in targetArr)
+                        {
+                            var oca = BlockCoords216[otherTb][a];
+                            int oAc = 0;
+                            for (int t = 0; t < n; t++)
+                            {
+                                bool ok = true;
+                                for (int oa = 0; oa < 3; oa++)
+                                {
+                                    int off = Width * t + 16 * oa;
+                                    var ocb = BlockCoords216[otherTb][oa];
+                                    if (y[off + ocb[0]] == 0 && y[off + ocb[1]] == 0 &&
+                                        y[off + ocb[2]] == 0 && y[off + ocb[3]] == 0)
+                                    { ok = false; break; }
+                                }
+                                if (ok) oProds[oAc++] = t;
+                            }
+                            if (oAc == 0) continue;
+                            for (int idx = 0; idx < oAc; idx++)
+                            {
+                                int off = Width * oProds[idx] + 16 * a;
+                                legMat[idx] = Mod(y[off + oca[0]], p);
+                                legMat[oAc + idx] = Mod(y[off + oca[1]], p);
+                                legMat[2 * oAc + idx] = Mod(y[off + oca[2]], p);
+                                legMat[3 * oAc + idx] = Mod(y[off + oca[3]], p);
+                            }
+                            Rank4WithCoLoops(legMat.Slice(0, 4 * oAc), oAc, p, invLocal, oProds.Slice(0, oAc), out ulong cl);
+                            coLoopsUnion |= cl;
+                        }
+                        for (int mi = 0; mi < mCnt; mi++)
+                        {
+                            int cMiss = missCoords[mi];
+                            ulong safeAct = curAct & ~coLoopsUnion;
+                            ulong safeOut = (~curAct & ((1UL << n) - 1)) & ~coLoopsUnion;
+                            ulong pool = safeAct != 0 ? safeAct : safeOut != 0 ? safeOut : (~coLoopsUnion & ((1UL << n) - 1));
+                            if (pool == 0) break;
+                            int chosen = BitOperations.TrailingZeroCount(pool);
+                            y[Width * chosen + 16 * a + cMiss] = (y[Width * chosen + 16 * a + cMiss] + 1) % p;
+                            if (y[Width * chosen + 16 * a + cMiss] == 0) y[Width * chosen + 16 * a + cMiss] = 1;
+                            for (int oa = 0; oa < 3; oa++)
+                            {
+                                if (oa == a) continue;
+                                int off = Width * chosen + 16 * oa;
+                                if (y[off + coords[oa][0]] == 0 && y[off + coords[oa][1]] == 0 &&
+                                    y[off + coords[oa][2]] == 0 && y[off + coords[oa][3]] == 0)
+                                    y[off + coords[oa][0]] = 1;
+                            }
+                            curAct |= 1UL << chosen;
+                            teamMask |= 1UL << chosen;
+                            coLoopsUnion |= 1UL << chosen;
+                        }
+                    }
+                }
+                if (allTargetsFull) break;
+            }
+
+            RestoreRankSumsOutsideBlocks(y, p, targetArr, keptArr, teamMask, rng);
+            if (keptArr.Length > 0 && !BlocksAreExact(y, p, keptArr))
+                keptArr = keptArr.Where(eb => BlocksAreExact(y, p, [eb])).ToArray();
+
             int[] spillRes = FieldResidual(y, p);
             int winWidth = Math.Min(24, n);
             int[] quotWin = SelectQuotientWindow(y, spillRes, p, winWidth, rng, out _);
@@ -903,8 +1125,8 @@ internal static unsafe partial class RankGpu
             for (int t = 0; t < n && winSet.Count < winWidth; t++) winSet.Add(t);
 
             workX = y;
-            targetBlocks = [.. chosenTargets];
-            protectedExactBlocks = [.. keptExact];
+            targetBlocks = targetArr;
+            protectedExactBlocks = keptArr;
             recruitedMask = teamMask;
             windowIds = [.. winSet];
             return true;

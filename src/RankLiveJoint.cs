@@ -419,8 +419,12 @@ internal static unsafe partial class RankGpu
         public long JointBlockRecruitTried { get; set; }
         public long JointBlockRecruitAccepted { get; set; }
         public long JointBlockRecruitGains { get; set; }
+        public long JointBlockRecruitPassGains { get; set; }
+        public long JointBlockRecruitErrorGains { get; set; }
         public long JointMultiBlockRecruitTried { get; set; }
         public long JointMultiBlockRecruitGains { get; set; }
+        public long JointMultiBlockConfirmedGains { get; set; }
+        public long JointOnePassBlocked { get; set; }
         public long JointSolves { get; set; }
         public long JointGains { get; set; }
         public long JointStructGains { get; set; }
@@ -500,6 +504,9 @@ internal static unsafe partial class RankGpu
             internal required bool[] BlockRecruitMode;
             internal required bool[] MultiBlockRecruitMode;
             internal required bool[] BlockRecruitUnapplied;
+            internal required bool[] OnePassBlocked;
+            internal required int[][]? MultiBlockTargets;
+            internal required int[][]? MultiBlockProtected;
             internal required int[] LiveMap;
             internal required JointPrepared[] Pass0Preps;
         }
@@ -677,6 +684,9 @@ internal static unsafe partial class RankGpu
             bool[] blockRecruitMode = new bool[m];
             bool[] multiBlockRecruitMode = new bool[m];
             bool[] blockRecruitUnapplied = new bool[m];
+            bool[] onePassBlocked = new bool[m];
+            int[][] multiBlockTargets = new int[m][];
+            int[][] multiBlockProtected = new int[m][];
 
             static ulong ToMask(ReadOnlySpan<int> ids)
             {
@@ -751,29 +761,50 @@ internal static unsafe partial class RankGpu
                                 out bool mUnapplied, out ulong mMask, out int[] mWinIds))
                         {
                             if (!LiveState.FullFeasible(mRecX, p))
+                            {
                                 (mRecX, _, _) = LiveState.AbsorbAndRefill(mRecX, p);
-                            if (mTargets.Length > 0 && LiveState.ActiveProductsOnBlock(mRecX, mTargets[0]) >= 7)
+                                if (mProtectedExact.Length > 0 && !LiveState.BlocksAreExact(mRecX, p, mProtectedExact))
+                                    mProtectedExact = mProtectedExact.Where(eb => LiveState.BlocksAreExact(mRecX, p, [eb])).ToArray();
+                            }
+                            if (mTargets.Length >= 2 && mTargets.All(tb => LiveState.ActiveProductsOnBlock(mRecX, tb) >= 7))
                             {
                                 blockRecruitMode[k] = true;
                                 multiBlockRecruitMode[k] = true;
                                 blockRecruitUnapplied[k] = mUnapplied;
+                                multiBlockTargets[k] = mTargets;
+                                multiBlockProtected[k] = mProtectedExact;
                                 int[] recStarts = mWinIds.Select(t => t * Width).ToArray();
-                                var recAxes = mWinIds.Select((_, idx) => (idx + rng.Next(3)) % 3).ToArray();
-                                var lockedTargetMap = LiveState.BuildLockedMultiBlockMask48(mTargets);
-                                var lockedExactMap = mProtectedExact.Length > 0
-                                    ? LiveState.BuildLockedMultiBlockMask48(mProtectedExact)
-                                    : null;
+                                var lockedTeamMap = mProtectedExact.Length > 0
+                                    ? LiveState.BuildLockedMultiBlockMask48([.. mTargets, .. mProtectedExact])
+                                    : LiveState.BuildLockedMultiBlockMask48(mTargets);
                                 var recBlocks = new int[]?[mWinIds.Length][];
-                                for (int w = 0; w < mWinIds.Length; w++)
+                                if (mProtectedExact.Length > 0)
                                 {
-                                    if (((mMask >> mWinIds[w]) & 1UL) != 0)
-                                        recBlocks[w] = lockedTargetMap;
-                                    else if (lockedExactMap != null && w >= mWinIds.Length - 4)
-                                        recBlocks[w] = lockedExactMap;
+                                    var lockedExactMap = LiveState.BuildLockedMultiBlockMask48(mProtectedExact);
+                                    for (int w = 0; w < mWinIds.Length; w++)
+                                        recBlocks[w] = ((mMask >> mWinIds[w]) & 1UL) != 0 ? lockedTeamMap : lockedExactMap;
                                 }
-                                int primaryBlock = mTargets[0];
+                                else
+                                {
+                                    for (int w = 0; w < mWinIds.Length; w++)
+                                        if (((mMask >> mWinIds[w]) & 1UL) != 0)
+                                            recBlocks[w] = lockedTeamMap;
+                                }
+                                var recAxes = LiveState.SelectBlockAwareJointAxes(mRecX, p, mWinIds, recBlocks, rng);
+                                bool[] targetHadFullSpan = mTargets.Select(tb => LiveState.BlockHasFullLocalSpan(mRecX, p, tb)).ToArray();
+                                int[] keptProtected = mProtectedExact;
+                                int[] targetSet = mTargets;
                                 Func<int[], bool> mAccept = cand =>
-                                    LiveState.ActiveProductsOnBlock(cand, primaryBlock) >= 7 && LiveState.FullFeasible(cand, p);
+                                {
+                                    for (int ti = 0; ti < targetSet.Length; ti++)
+                                    {
+                                        if (LiveState.ActiveProductsOnBlock(cand, targetSet[ti]) < 7) return false;
+                                        if (targetHadFullSpan[ti] && !LiveState.BlockHasFullLocalSpan(cand, p, targetSet[ti])) return false;
+                                    }
+                                    if (keptProtected.Length > 0 && !LiveState.BlocksAreExact(cand, p, keptProtected))
+                                        return false;
+                                    return LiveState.FullFeasible(cand, p);
+                                };
                                 activeStates[k] = (k, p, parentRank, parent, primeLane, mRecX, recStarts, recAxes, recBlocks, mAccept, rng, -1, null, null, 4097);
                                 alive[k] = true;
                                 return;
@@ -791,15 +822,18 @@ internal static unsafe partial class RankGpu
                                 blockRecruitMode[k] = true;
                                 blockRecruitUnapplied[k] = unappliedFrame;
                                 int[] recStarts = recWinIds.Select(t => t * Width).ToArray();
-                                var recAxes = recWinIds.Select((_, idx) => (idx + rng.Next(3)) % 3).ToArray();
                                 var lockedMap = LiveState.BuildLockedBlockMask48(recBlockId);
                                 var recBlocks = new int[]?[recWinIds.Length][];
                                 for (int w = 0; w < recWinIds.Length; w++)
                                     if (((recMask >> recWinIds[w]) & 1UL) != 0)
                                         recBlocks[w] = lockedMap;
+                                var recAxes = LiveState.SelectBlockAwareJointAxes(recX, p, recWinIds, recBlocks, rng);
                                 int lockedBlock = recBlockId;
+                                bool recHadFullSpan = LiveState.BlockHasFullLocalSpan(recX, p, lockedBlock);
                                 Func<int[], bool> recAccept = cand =>
-                                    LiveState.ActiveProductsOnBlock(cand, lockedBlock) >= 7 && LiveState.FullFeasible(cand, p);
+                                    LiveState.ActiveProductsOnBlock(cand, lockedBlock) >= 7 &&
+                                    (!recHadFullSpan || LiveState.BlockHasFullLocalSpan(cand, p, lockedBlock)) &&
+                                    LiveState.FullFeasible(cand, p);
                                 activeStates[k] = (k, p, parentRank, parent, primeLane, recX, recStarts, recAxes, recBlocks, recAccept, rng, -1, null, null, 4097);
                                 alive[k] = true;
                                 return;
@@ -807,7 +841,7 @@ internal static unsafe partial class RankGpu
                         }
                     }
 
-                    var prof = LiveState.GetQuotientProfile(null, null, p, parent);
+                    var prof = LiveState.GetQuotientProfile(null, null, p, parent, primeLane.BasisInv);
                     int parentBound = Math.Max(prof.ThreeModeBound, prof.AncestorMinDrops);
                     // Switch directly to exploratory descent when recruitment fell through on an already-covered
                     // parent with >44 errors or when the parent's exact single-step bound exceeds max window width 24.
@@ -968,7 +1002,9 @@ internal static unsafe partial class RankGpu
                 }
                 int[] x = Array.ConvertAll(parent.Factors, v => (int)v);
                 int[] starts = ids.Select(t => t * Width).ToArray();
-                var axes = ids.Select(_ => rng.Next(3)).ToArray();
+                var axes = primeLane != null
+                    ? LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng)
+                    : ids.Select(_ => rng.Next(3)).ToArray();
                 bool perturbed = false;
                 if (job.Perturb)
                 {
@@ -978,6 +1014,17 @@ internal static unsafe partial class RankGpu
                             int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
                             if (x[pos] == 0) { x[pos] = rng.Next(1, p); perturbed = true; }
                         }
+                }
+                if (primeLane != null && exactMode[k] &&
+                    !LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out int obs0))
+                {
+                    var altAxes = LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng);
+                    if (LiveState.CanCloseAll216InOnePass(x, p, starts, altAxes, null, out int obs1) || obs1 < obs0)
+                    {
+                        axes = altAxes;
+                        obs0 = obs1;
+                    }
+                    if (obs0 > 0) onePassBlocked[k] = true;
                 }
                 Func<int[], bool>? accept = null;
                 if (primeLane != null)
@@ -1047,6 +1094,9 @@ internal static unsafe partial class RankGpu
                 BlockRecruitMode = blockRecruitMode,
                 MultiBlockRecruitMode = multiBlockRecruitMode,
                 BlockRecruitUnapplied = blockRecruitUnapplied,
+                OnePassBlocked = onePassBlocked,
+                MultiBlockTargets = multiBlockTargets,
+                MultiBlockProtected = multiBlockProtected,
                 LiveMap = liveMap,
                 Pass0Preps = pass0Preps,
             };
@@ -1125,6 +1175,7 @@ internal static unsafe partial class RankGpu
                 if (batch.ExactViable[k]) JointExactViable++;
                 if (batch.ExactExchanged[k]) JointExactExchanged++;
                 if (batch.ExactFallback[k]) JointExactFallback++;
+                if (batch.OnePassBlocked[k]) JointOnePassBlocked++;
                 if (batch.ExploratoryMode[k]) JointExploratoryWindows++;
                 if (batch.BlockRecruitMode[k])
                 {
@@ -1144,6 +1195,9 @@ internal static unsafe partial class RankGpu
 
             var activeStates = batch.ActiveStates;
             bool[] recruitAccepted = new bool[jobs.Length];
+            bool[] jobRetainedGain = new bool[jobs.Length];
+            bool[] jobErrorGain = new bool[jobs.Length];
+            bool[] jobConfirmedMulti = new bool[jobs.Length];
             bool anyBlockRecruit = false;
             foreach (int k in liveMap) if (batch.BlockRecruitMode[k]) { anyBlockRecruit = true; break; }
             int totalPasses = anyBlockRecruit ? 4 : 3;
@@ -1232,24 +1286,31 @@ internal static unsafe partial class RankGpu
                         int laneErr = ReferenceEquals(laneCand, res.X)
                             ? res.Errors
                             : FieldResidual(laneCand, st.P).Count(v => v != 0);
-                        int blockCeil = LiveState.BlockErrorCeiling(st.ParentRank);
-                        if (st.PrimeLane.FeasibleBest.Length == 0 || laneErr <= st.PrimeLane.FeasibleErrors || laneErr <= blockCeil)
+                        int prevFeasErr = st.PrimeLane.FeasibleErrors;
+                        int maxCeil = Math.Max(LiveState.BlockErrorCeiling(st.ParentRank),
+                            Math.Max(LiveState.CrossErrorCeiling(st.ParentRank), Math.Max(LiveState.RepairErrorCeiling(st.ParentRank), 48)));
+                        if (st.PrimeLane.FeasibleBest.Length != st.ParentRank * Width || laneErr <= prevFeasErr || laneErr <= maxCeil)
                         {
                             LiveState.AcceptJointFeasible(st.PrimeLane, laneCand, laneErr, out bool anyRecord, precheckedFeasible: true);
                             if (anyRecord)
                             {
                                 st.StructWinner = laneCand;
                                 st.StructErrors = laneErr;
-                                st.PrimeLane.RecentJointGains++;
-                                st.PrimeLane.StagnantJointStreak = 0;
+                                jobRetainedGain[k] = true;
+                                if (laneErr < Math.Min(prevFeasErr, st.Parent.Errors))
+                                    jobErrorGain[k] = true;
                                 if (batch.BlockRecruitMode[k])
                                 {
-                                    JointBlockRecruitGains++;
-                                    st.PrimeLane.BlockRecruitGains++;
-                                    if (batch.MultiBlockRecruitMode[k])
+                                    JointBlockRecruitPassGains++;
+                                    if (batch.MultiBlockRecruitMode[k] && batch.MultiBlockTargets?[k] is { Length: >= 2 } tSet)
                                     {
-                                        JointMultiBlockRecruitGains++;
-                                        st.PrimeLane.MultiBlockRecruitGains++;
+                                        int[] evalCand = res.X;
+                                        int[] keptSet = batch.MultiBlockProtected?[k] ?? [];
+                                        if (tSet.All(tb => LiveState.BlockHasFullLocalSpan(evalCand, st.P, tb)) &&
+                                            LiveState.BlocksAreExact(evalCand, st.P, keptSet))
+                                        {
+                                            jobConfirmedMulti[k] = true;
+                                        }
                                     }
                                 }
                             }
@@ -1263,6 +1324,23 @@ internal static unsafe partial class RankGpu
             foreach (int k in liveMap)
             {
                 var st = activeStates[k];
+                if (st.PrimeLane != null && jobRetainedGain[k])
+                {
+                    st.PrimeLane.RecentJointGains++;
+                    st.PrimeLane.StagnantJointStreak = 0;
+                    if (batch.BlockRecruitMode[k])
+                    {
+                        JointBlockRecruitGains++;
+                        st.PrimeLane.BlockRecruitGains++;
+                        if (jobErrorGain[k]) JointBlockRecruitErrorGains++;
+                        if (batch.MultiBlockRecruitMode[k])
+                        {
+                            JointMultiBlockRecruitGains++;
+                            st.PrimeLane.MultiBlockRecruitGains++;
+                            if (jobConfirmedMulti[k]) JointMultiBlockConfirmedGains++;
+                        }
+                    }
+                }
                 int target = jobs[k].Target;
                 if (target >= 0)
                 {
