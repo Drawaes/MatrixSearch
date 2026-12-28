@@ -61,7 +61,10 @@ internal static unsafe partial class RankGpu
         private sealed record Recovery(double[] Refined,Candidate Parent,int[]? Exact);
         private sealed record SatResult(int Slot,int P,int[] Values,int Original,int Errors,bool Changed,int[][] Variants,int Island,string? PrimeOrigin=null,int Partial=-1,int LoopIndex=-1,int[]? LoopZ=null,int[]? LoopSectors=null,int LoopTensorErrors=4097);
 
-        public LiveState Freeze()=>JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
+        public LiveState Freeze(){
+            CollectCleanCpuPolish(finish:true);
+            return JsonSerializer.Deserialize<LiveState>(JsonSerializer.SerializeToUtf8Bytes(this))!;
+        }
         private RankLiveUsage? usage;
         public object Summary()=>new{
             usage=usage?.Sample(Device.Sum(),TimeSpan.FromTicks(solvers.Sum(s=>s.CpuTime.Ticks))),
@@ -202,6 +205,7 @@ internal static unsafe partial class RankGpu
         }
 
         private int[]? Collect(int slot,int round,List<Candidate> candidates,bool finish){
+            CollectCleanCpuPolish(finish);
             if(CollectLoops(finish) is {} loopHit)return loopHit;
             int beforeGpu=candidates.Count;
             var gpu=CollectGpu(slot,round,candidates,finish);
@@ -323,6 +327,7 @@ internal static unsafe partial class RankGpu
         internal static PrimeLane? LowerRepairLane(IReadOnlyList<PrimeLane> lanes,long request,
             HashSet<PrimeLane>? picked,bool sat)
         {
+            for(int i=0;i<lanes.Count;i++)lanes[i].EnsureSessionBaselines();
             int rank=LowerRank(request);
             bool Eligible(PrimeLane l)=>l.Rank is >=40 and <=46 && l.P is 7 or 11 or 13 &&
                 l.FeasibleBest.Length==l.Rank*Width && l.FeasibleErrors is >0 and <=4096 &&
@@ -332,12 +337,21 @@ internal static unsafe partial class RankGpu
                 return lanes.Where(Eligible).MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
                     l.BlockBestDeficient,l.FeasibleErrors,l.P));
 
+            // Reserve every 6th cycle at each rank across ALL eligible lanes at that rank by unweighted session visits
+            // so neglected lanes outside the tight qualified set still receive Joint and CP-SAT exploration.
+            bool exploreDiversity=(request/22)%6==5;
+            if(exploreDiversity)
+                return atRank.MinBy(l=>(sat?l.SessionSatRequests:l.SessionJointVisits,
+                    sat?l.SatRequests:l.JointVisits,l.FeasibleErrors,l.P));
+
             int best=atRank.Min(l=>l.FeasibleErrors);
             int bestDef=atRank.Min(l=>Math.Min(l.FeasibleDeficientBlocks,l.BlockBestDeficient));
             int limit=Math.Max(48+4*(46-rank),best+16);
             int blockCeil=BlockErrorCeiling(rank);
             var qualified=atRank.Where(l=>
                 l.FeasibleErrors<=limit ||
+                l.HasActiveProtectedClean ||
+                l.FeasibleNonlinearCover<=3 ||
                 (l.BlockBest.Length==l.Rank*Width && l.BlockBestErrors<=blockCeil &&
                     (l.BlockBestDeficient==0 || l.BlockBestDeficient<=Math.Max(8,bestDef+4))) ||
                 (l.CrossBest.Length==l.Rank*Width && l.CrossBestMinRank>=l.Rank+3) ||
@@ -354,15 +368,11 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            // Reserve every 8th request at each rank for the least-visited lane overall to guarantee exploration diversity.
-            bool exploreDiversity=(request/22)%8==7;
-            if(exploreDiversity)
-                return qualified.MinBy(l=>(sat?l.SatRequests:l.JointVisits,l.FeasibleErrors,l.P));
-
             return qualified.MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
-                l.BlockBestDeficient==0 && l.BlockBestSpanDeficient==0?0:l.BlockBestDeficient==0?1:2,
+                l.HasActiveProtectedClean || (l.BlockBestDeficient==0 && l.BlockBestSpanDeficient==0)?0:l.BlockBestDeficient==0?1:2,
                 l.BlockBestDeficient,
                 l.BlockBestSpanDeficient,
+                Math.Min(l.FeasibleNonlinearCover, 8),
                 l.FeasibleErrors,l.P));
         }
 

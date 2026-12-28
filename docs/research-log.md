@@ -56,6 +56,16 @@ Of 141,877 windows intended for exact repair, 24,501 passed screening and 117,37
 
 The local directories are `results/live-20261228-b065733c-30m` and `results/live-20261228-lower-4h`. For replay, use the final checkpoint and the lane's `BasisInv`, then compare both frames as in [RankSubproblems.cs](../src/RankSubproblems.cs). Historical data remains outside Git.
 
+## One-hour continuation on four-law lower-rank checks
+
+On 28 December 2026, `3bf26eff` resumed a copy of the post-PR #5 pilot from round 2,197,934 to 2,490,644 (`292,710` rounds, `61.0%` mean GPU utilization, `4,861` CP-SAT solves with `0` failures, `0` rank-47 dispatches). **No exact modular or rational formula was found.** Ranks 40, 42, 44, 45 and 46 each received `287,761`–`287,762` prime visits and `13,610` joint selections; ranks 41 and 43 received `71,940` prime visits and `3,402`–`3,403` joint selections. Rank 45 improved its minimum feasible residual from $20$ to $19$ errors (meeting its cross-flattening floor $64 - 45 = 19$), maximum exact $\langle 2, 2, 2 \rangle$ blocks rose at six of seven ranks (`165` to `179` at rank 46, `33` to `50` at rank 44, `27` to `36` at rank 42), and rank-46 candidates passing all four local checks (`0 / 0 / 0 / 0`) grew from $4$ to $7$ (reaching $62$ errors).
+
+Post-run CPU auditing of all $1,513$ distinct retained lower-rank records established three structural bottlenecks addressed in [secant normal-bundle quadratic bilinearity and support covers](theorems/multi-product-quadratic-obstruction-and-support-covers.md):
+
+1. Every one of the $1,513$ retained records satisfied an explicit first-order left-null witness $w^{\mathsf{T}} J(P) = 0$, $w^{\mathsf{T}}(T_4 - P) = 1$, and minimum-error records at ranks $40$ through $45$ contained $16$ to $24$ zero-Jacobian-row residual entries requiring $\kappa_2(P) \in [3, 6]$ simultaneous two-leg products in one update.
+2. Of $7,262$ exact repair windows, $1,959$ passed preliminary flat screening while $0$ passed single-pass editable-leg viability because low-error parents entering `exactMode` had restricted blocks with $|A_b^{(3)}(P)| + |A_b^{(2)}(P)| < 7$ (a $0 \times 0$ zero-Jacobian saddle broken by $2 \times 2$ donor pre-seeding).
+3. Below rank 46, simultaneous four-criterion optimization produced explicit finite-field controls passing all four local $\langle 2, 2, 2 \rangle$ checks (`0 / 0 / 0 / 0`) at **every rank** $40 \le R \le 45$ ([`fixtures/field/clean_lower40_45.json`](../fixtures/field/clean_lower40_45.json), $94$ to $152$ errors), motivating the separately budgeted `CleanBest` / `CleanAlt` archive up to $112 + 12(47 - R)$ errors.
+
 ## Five-day GPU campaign
 
 The run ended on 18 December 2026 after 35,312,357 rounds and 22,275,502,063 starts, including restarts and controls. No candidate passed verification at a lower product count.

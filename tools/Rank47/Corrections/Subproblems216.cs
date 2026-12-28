@@ -573,6 +573,165 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
     Check(idx == 4, "Expected 4 partial identities");
 }
 
+// 2b. Verify all six committed rank 40-45 four-law structural seeds (fixtures/field/clean_lower40_45.json)
+//     and verify Theorem 4 (exact bilinearity of secant normal-bundle projection under multi-product 2-leg + 1-leg helper updates).
+if (File.Exists("fixtures/field/clean_lower40_45.json"))
+{
+    using var cleanDoc = JsonDocument.Parse(File.ReadAllBytes("fixtures/field/clean_lower40_45.json"));
+    var cleanLanes = cleanDoc.RootElement.GetProperty("Live").GetProperty("PrimeLanes");
+    int cleanCount = 0;
+    foreach (var row in cleanLanes.EnumerateArray())
+    {
+        int p = row.GetProperty("P").GetInt32();
+        int rank = row.GetProperty("Rank").GetInt32();
+        string origin = row.GetProperty("Origin").GetString()!;
+        int[] flat = row.GetProperty("FeasibleBest").Deserialize<int[]>()!;
+        Check(flat.Length == 48 * rank && rank is >= 40 and <= 46, $"clean seed {origin} R{rank} dimensions");
+        var act = AuditMod(flat, p);
+        var loc = AuditLocalConcisenessAndPairedRank(flat, p);
+        Check(act.DeficientCount == 0 && loc.SpanDefCount == 0 && loc.PairedDefCount == 0 && loc.RankSumDefCount == 0,
+            $"clean seed {origin} R{rank} mod {p} failed 0/0/0/0 four-law check");
+
+        // Verify global matrix-rank sums >= 64 and leg spans == 16 on all three modes.
+        for (int a = 0; a < 3; a++)
+        {
+            int[] legMat = new int[16 * rank];
+            int rkSum = 0;
+            for (int t = 0; t < rank; t++)
+            {
+                int[] m4 = new int[16];
+                for (int c = 0; c < 16; c++)
+                {
+                    int v = Mod(flat[48 * t + 16 * a + c], p);
+                    m4[c] = v;
+                    legMat[c * rank + t] = v;
+                }
+                rkSum += RankSmallMod(m4, 4, 4, p);
+            }
+            Check(rkSum >= 64 && RankSmallMod(legMat, 16, rank, p) == 16,
+                $"clean seed {origin} R{rank} mod {p} mode {a} failed global span or >=64 rank sum");
+            int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+            int[] pairMat = new int[256 * rank];
+            for (int t = 0; t < rank; t++)
+                for (int ib = 0; ib < 16; ib++)
+                {
+                    int bv = Mod(flat[48 * t + 16 * bAx + ib], p);
+                    if (bv == 0) continue;
+                    for (int ic = 0; ic < 16; ic++)
+                        pairMat[(16 * ib + ic) * rank + t] = bv * Mod(flat[48 * t + 16 * cAx + ic], p) % p;
+                }
+            Check(RankSmallMod(pairMat, 256, rank, p) == rank,
+                $"clean seed {origin} R{rank} mod {p} mode {a} failed paired-column rank {rank}");
+        }
+
+        // On the first seed (R40 F_7 tied/H8), verify Theorem 4 algebraically on an explicit left-null vector w^T J(x) = 0:
+        // applying simultaneous 2-leg perturbations on 4 products plus 1-leg perturbations on 8 disjoint helper products
+        // changes w^T (T_4 - P) by the exact sum of the 4 quadratic bilinear terms (zero linear helper or cubic leakage).
+        if (cleanCount == 0)
+        {
+            int r0 = rank;
+            int colsJ = 48 * r0;
+            int[] jT = new int[colsJ * 4096];
+            for (int t = 0; t < r0; t++)
+                for (int a = 0; a < 3; a++)
+                {
+                    int b = (a + 1) % 3, c = (a + 2) % 3;
+                    int shA = 8 - 4 * a, shB = 8 - 4 * b, shC = 8 - 4 * c;
+                    for (int ia = 0; ia < 16; ia++)
+                    {
+                        int rowJ = (48 * t + 16 * a + ia) * 4096;
+                        for (int jb = 0; jb < 16; jb++)
+                        {
+                            int bv = Mod(flat[48 * t + 16 * b + jb], p);
+                            if (bv == 0) continue;
+                            for (int kc = 0; kc < 16; kc++)
+                            {
+                                int cv = Mod(flat[48 * t + 16 * c + kc], p);
+                                if (cv == 0) continue;
+                                int cell = (ia << shA) | (jb << shB) | (kc << shC);
+                                jT[rowJ + cell] = (jT[rowJ + cell] + bv * cv) % p;
+                            }
+                        }
+                    }
+                }
+            // Extract a nonzero left-null vector w in ker(J(x)^T) via RREF on J(x)^T (colsJ x 4096).
+            int[] pivCol = new int[colsJ];
+            bool[] isPiv = new bool[4096];
+            int rkJ = 0;
+            for (int col = 0; col < 4096 && rkJ < colsJ; col++)
+            {
+                int piv = rkJ;
+                while (piv < colsJ && jT[piv * 4096 + col] == 0) piv++;
+                if (piv == colsJ) continue;
+                if (piv != rkJ)
+                    for (int j = col; j < 4096; j++) (jT[rkJ * 4096 + j], jT[piv * 4096 + j]) = (jT[piv * 4096 + j], jT[rkJ * 4096 + j]);
+                int invP = Inv(jT[rkJ * 4096 + col], p);
+                for (int j = col; j < 4096; j++) jT[rkJ * 4096 + j] = jT[rkJ * 4096 + j] * invP % p;
+                for (int i = 0; i < colsJ; i++)
+                {
+                    if (i == rkJ || jT[i * 4096 + col] == 0) continue;
+                    int f = jT[i * 4096 + col];
+                    for (int j = col; j < 4096; j++) jT[i * 4096 + j] = Mod(jT[i * 4096 + j] - f * jT[rkJ * 4096 + j], p);
+                }
+                pivCol[rkJ++] = col;
+                isPiv[col] = true;
+            }
+            int freeCell = Array.FindIndex(isPiv, v => !v);
+            Check(freeCell >= 0, "Expected non-empty ker(J^T)");
+            int[] wVec = new int[4096];
+            wVec[freeCell] = 1;
+            for (int i = 0; i < rkJ; i++)
+                wVec[pivCol[i]] = Mod(-jT[i * 4096 + freeCell], p);
+
+            int EvalWResidual(ReadOnlySpan<int> cand)
+            {
+                int acc = 0;
+                for (int u = 0; u < 4096; u++)
+                {
+                    if (wVec[u] == 0) continue;
+                    int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
+                    bool isTgt = (u0 & 3) == (u1 >> 2) && (u1 & 3) == (u2 >> 2) && (u2 & 3) == (u0 >> 2);
+                    int got = 0;
+                    for (int t = 0; t < r0; t++)
+                        got = (got + Mod(cand[48 * t + u0], p) * Mod(cand[48 * t + 16 + u1], p) % p * Mod(cand[48 * t + 32 + u2], p)) % p;
+                    int rVal = Mod((isTgt ? 1 : 0) - got, p);
+                    acc = (acc + wVec[u] * rVal) % p;
+                }
+                return acc;
+            }
+
+            int baseProj = EvalWResidual(flat);
+            int[] pert = flat.ToArray();
+            int quadSum = 0;
+            for (int t = 0; t < 4; t++)
+            {
+                int ca = (3 * t + 1) & 15, cb = (5 * t + 2) & 15;
+                int da = 2 + (t % (p - 2)), db = 1 + ((2 * t + 1) % (p - 1));
+                pert[48 * t + ca] = (pert[48 * t + ca] + da) % p;
+                pert[48 * t + 16 + cb] = (pert[48 * t + 16 + cb] + db) % p;
+                for (int kc = 0; kc < 16; kc++)
+                {
+                    int cv = Mod(flat[48 * t + 32 + kc], p);
+                    if (cv == 0) continue;
+                    int cell = (ca << 8) | (cb << 4) | kc;
+                    quadSum = (quadSum + wVec[cell] * (da * db % p) * cv) % p;
+                }
+            }
+            for (int h = 4; h < 12; h++)
+            {
+                int ax = h % 3;
+                for (int c = 0; c < 16; c++)
+                    pert[48 * h + 16 * ax + c] = (pert[48 * h + 16 * ax + c] + ((h + c) % p)) % p;
+            }
+            int newProj = EvalWResidual(pert);
+            Check(newProj == Mod(baseProj - quadSum, p), "Theorem 4 multi-product normal-bundle bilinearity identity failed");
+        }
+        cleanCount++;
+    }
+    Check(cleanCount == 12, $"Expected 12 lower-rank four-law clean seeds, got {cleanCount}");
+    Console.WriteLine($"Verified all {cleanCount} rank 40-46 four-law (0/0/0/0) seeds in fixtures/field/clean_lower40_45.json and Theorem 4 normal-bundle bilinearity.");
+}
+
 // 3. Optional live checkpoint audit (--checkpoint <path>):
 //    audits ALL retained champion slots (FeasibleBest, RepairBest, BlockBest, ExactBlockBest, CrossBest, and ParetoFrontier)
 //    across BOTH working and restored BasisInv frames, reporting lowest-error FeasibleBest leaders and archive-wide extrema.
@@ -700,7 +859,7 @@ if (args is ["--checkpoint", var cpPath])
         int[]? basisInv = l.TryGetProperty("BasisInv", out var biElem) ? biElem.Deserialize<int[]>() : null;
 
         var slotList = new List<(string Name, int[] Factors)>();
-        foreach (string sName in new[] { "FeasibleBest", "RepairBest", "BlockBest", "ExactBlockBest", "CrossBest" })
+        foreach (string sName in new[] { "FeasibleBest", "RepairBest", "BlockBest", "ExactBlockBest", "CrossBest", "CleanBest", "CleanAlt" })
         {
             if (l.TryGetProperty(sName, out var sElem) && sElem.ValueKind == JsonValueKind.Array && sElem.GetArrayLength() == 48 * rank)
                 slotList.Add((sName, sElem.Deserialize<int[]>()!));
