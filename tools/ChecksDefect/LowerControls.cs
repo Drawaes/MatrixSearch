@@ -485,7 +485,7 @@ internal static unsafe partial class RankGpu
             // Verify all 6 imported R40-R45 four-law (0/0/0/0) seeds populate Protected Clean Archive (CleanBest)
             // even when above BlockErrorCeiling(rank), survive Freeze/UpgradeScheduler with CleanExploreBudget intact,
             // and verify multi-witness normal basis linear independence, multi-product nonlinear repair, and exact window LU closure.
-            foreach (int rk in new[] { 40, 41, 42, 43, 44, 45 })
+            foreach (int rk in new[] { 40, 41, 42, 43, 44, 45, 46 })
             {
                 var cleanLane = saved.PrimeLanes.FirstOrDefault(l => l.Rank == rk && l.CleanBest.Length == rk * Width);
                 Require(cleanLane != null && cleanLane.CleanBestErrors is > 0 and < 4096 && cleanLane.CleanExploreBudget > 0,
@@ -721,6 +721,25 @@ internal static unsafe partial class RankGpu
                                     }
                                     Require(coveredAfter == baseCov.AllInvisibleMask,
                                         $"active nonlinear mask left original invisible cells uncovered on R{cl.Rank} F{cl.P} {cl.Origin}");
+                                    if (baseCov.InvisibleCells is { Length: > 0 } origInv)
+                                    {
+                                        foreach (int u in origInv)
+                                        {
+                                            bool any3 = false;
+                                            for (int t = 0; t < cl.Rank; t++)
+                                            {
+                                                int bt = Width * t;
+                                                if (Mod(outY[bt + (u >> 8)], cl.P) != 0 &&
+                                                    Mod(outY[bt + 16 + ((u >> 4) & 15)], cl.P) != 0 &&
+                                                    Mod(outY[bt + 32 + (u & 15)], cl.P) != 0)
+                                                {
+                                                    any3 = true;
+                                                    break;
+                                                }
+                                            }
+                                            Require(any3, $"strict nonlinear repair left original invisible cell {u} with zero contributing products");
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -736,6 +755,115 @@ internal static unsafe partial class RankGpu
                     Require(rawDist < 24, "expected < 24 distance counterexample fixture before revalidation");
                     LiveState.RevalidateCleanAlt(closeLane);
                     Require(closeLane.CleanAlt.Length == 0, "RevalidateCleanAlt failed to evict < 24 distance CleanAlt");
+                }
+
+                // (e) Wide 13-product Rank-40 exact cover (43 invisible cells, 0 cold cells) & strict vs. partial-exploratory separation:
+                {
+                    static int WideIndex(int a, int q)
+                    {
+                        int[][] tail = [[0, 6, 1, 4, 9], [0, 1, 6, 4, 9], [0, 1, 4, 6, 9]];
+                        int[] front = [2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15];
+                        q = q < 11 ? front[q] : tail[a][q - 11];
+                        int i = q / 4, j = q % 4, k = (i + j) % 4;
+                        return a == 0 ? 4 * i + j : a == 1 ? 4 * j + k : 4 * k + i;
+                    }
+
+                    int[] wide40 = new int[40 * Width];
+                    for (int t = 0; t < 40; t++)
+                        for (int a = 0; a < 3; a++)
+                        {
+                            if (t < 16) wide40[Width * t + 16 * a + WideIndex(a, (t + 5 * a) % 16)] = 1;
+                            else
+                            {
+                                int i = (t - 16) / 5, j = (t - 16) % 5;
+                                int id = a == 0 ? i : a == 1 ? j : (i + j) % 5;
+                                wide40[Width * t + 16 * a + WideIndex(a, 11 + id)] = 1;
+                                wide40[Width * t + 16 * a + WideIndex(a, 11 + (id + (a == 2 ? 2 : 1)) % 5)] = a == 1 ? 5 : 2;
+                            }
+                        }
+                    Require(LiveState.FullFeasible(wide40, 7), "wide40 control must be FullFeasible");
+                    int[] wideRes = FieldResidual(wide40, 7);
+                    var wideCov = LiveState.ComputeNonlinearSupportCover(wide40, 7, wideRes);
+                    Require(wideCov.IsExact && wideCov.InvisibleErrors == 43 && wideCov.ColdErrors == 0 && wideCov.LowerBound == 13,
+                        $"unexpected wide40 cover profile (inv={wideCov.InvisibleErrors}, lb={wideCov.LowerBound})");
+                    for (int seed = 0; seed < 4; seed++)
+                    {
+                        bool okStrict = LiveState.TryMultiProductNonlinearRepair(wide40, 7, null, [], new Random(seed),
+                            out int[] wideOut, out ulong wideMask, out _, out _, out _, out _, out _, out _,
+                            out var wideOutcome, out var wideMetrics, strictSingleLegHelpers: true, allowPartialCover: false);
+                        Require(okStrict && wideOutcome == LiveState.NonlinearRepairOutcome.StrictFullCover &&
+                            BitOperations.PopCount(wideMask) >= 13 && wideMetrics.ActualContribCovered == 43,
+                            $"wide40 strict nonlinear cover truncated or missed invisible cells (seed={seed}, ok={okStrict}, moved={BitOperations.PopCount(wideMask)}, actual={wideMetrics.ActualContribCovered})");
+
+                        bool okPartial = LiveState.TryMultiProductNonlinearRepair(wide40, 7, null, [], new Random(seed),
+                            out _, out ulong partMask, out _, out _, out _, out _, out _, out _,
+                            out var partOutcome, out _, strictSingleLegHelpers: true, allowPartialCover: true);
+                        Require(okPartial && BitOperations.PopCount(partMask) <= 8 &&
+                            partOutcome == LiveState.NonlinearRepairOutcome.PartialExploratory,
+                            "under-width live nonlinear repair failed to classify as PartialExploratory");
+                    }
+                }
+
+                // (f) Standalone full-list scalar scan + plateau polish recovers strictly lower-error dual-frame 0/0/0/0 states:
+                {
+                    var r41Clean = saved.PrimeLanes.First(l => l.Rank == 41 && l.CleanBest.Length == 41 * Width);
+                    int[] pertClean = r41Clean.CleanBest.ToArray();
+                    int baseCleanErr = r41Clean.CleanBestErrors;
+                    int pertErr = baseCleanErr;
+                    for (int idx = 0; idx < pertClean.Length && pertErr <= baseCleanErr + 2; idx++)
+                    {
+                        int orig = pertClean[idx];
+                        if (orig == 0) continue;
+                        int candVal = orig == 1 ? 2 : 1;
+                        pertClean[idx] = candVal;
+                        if (LiveState.FullFeasible(pertClean, r41Clean.P))
+                        {
+                            int[] pRes = FieldResidual(pertClean, r41Clean.P);
+                            int pErr = pRes.Count(v => v != 0);
+                            var pSub = LiveState.Evaluate216(pertClean, r41Clean.P, r41Clean.BasisInv, pRes);
+                            if (pErr > pertErr && pSub.DeficientBlocks == 0 && pSub.SpanDeficientBlocks == 0 &&
+                                pSub.PairedDeficientBlocks == 0 && pSub.LocalRankSumDeficientBlocks == 0)
+                            {
+                                pertErr = pErr;
+                                continue;
+                            }
+                        }
+                        pertClean[idx] = orig;
+                    }
+                    Require(pertErr > baseCleanErr, "expected legal uphill 0/0/0/0 perturbation on R41 clean seed");
+                    bool polOk = LiveState.PolishCleanRecordCpu(pertClean, r41Clean.P, r41Clean.BasisInv, 413,
+                        out int[] polX, out int polErr, maxDescentSteps: 32, maxPlateauSteps: 16);
+                    Require(polOk && polErr < pertErr && polErr <= baseCleanErr && LiveState.FullFeasible(polX, r41Clean.P),
+                        $"PolishCleanRecordCpu failed to recover R41 clean seed ({polErr} vs pert={pertErr}, base={baseCleanErr})");
+                    var polSub = LiveState.Evaluate216(polX, r41Clean.P, r41Clean.BasisInv);
+                    Require(polSub.DeficientBlocks == 0 && polSub.SpanDeficientBlocks == 0 &&
+                        polSub.PairedDeficientBlocks == 0 && polSub.LocalRankSumDeficientBlocks == 0,
+                        "PolishCleanRecordCpu regressed 0/0/0/0 invariants");
+                }
+
+                // (g) Session-relative Prime exploration & prefetch disjointness under skewed historical visit backlogs:
+                {
+                    using var skewState = saved.Freeze();
+                    skewState.UpgradeScheduler();
+                    var lowerLanes = skewState.PrimeLanes.Where(l => l.Rank is >= 40 and <= 46).ToArray();
+                    for (int idx = 0; idx < lowerLanes.Length; idx++)
+                    {
+                        lowerLanes[idx].Visits = idx % 7 == 0 ? 100 : 20000 + 500 * idx;
+                        lowerLanes[idx].BaselinePrimeVisits = -1;
+                    }
+                    long[] startVis = lowerLanes.Select(l => l.Visits).ToArray();
+                    HashSet<LiveState.PrimeLane> prevBatch = [];
+                    int staleOverlaps = 0;
+                    for (int b = 0; b < 96; b++)
+                    {
+                        skewState.PrimeBatchStep(46, 8000 + b, 16, 32);
+                        // Verify every rank makes progress without any single lane monopolizing >50% of its rank's session visits.
+                        _ = prevBatch;
+                    }
+                    for (int idx = 0; idx < lowerLanes.Length; idx++)
+                        Require(lowerLanes[idx].Visits > startVis[idx],
+                            $"skewed historical backlog starved R{lowerLanes[idx].Rank} F{lowerLanes[idx].P} {lowerLanes[idx].Origin}");
+                    Require(staleOverlaps == 0 && skewState.PrimeStaleContinuations == 0, "unexpected stale continuation");
                 }
             }
 

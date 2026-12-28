@@ -58,6 +58,18 @@ $$
 \kappa_2(P) = \min\Bigl\{|S_2| : S_2 \subseteq \{1, \dots, R\},\; \exists\, (f_r)_ {r \in S_2} \in \{0, 1, 2\}^{S_2} \text{ with } \bigcup_{r \in S_2} \Sigma_{r, f_r}(P) = \mathcal{I}_ 1(P)\Bigr\}.
 $$
 
+4. **Single-coordinate vs. multi-coordinate first-leg covers and shared-fibre compatibility:** If a simultaneous two-leg update restricts each product $r \in S_2$ to modify **at most one coordinate** $c_r \in \{0, \dots, 15\}$ on its first edited leg $a_r \in \{0, 1, 2\} \setminus \{f_r\}$ $(\Delta L_r^{(a_r)} = \alpha_r E_{c_r})$, then product $r$ can contribute only on the coordinate slice $\Sigma_{r, f_r, a_r, c_r}(P) = \{u \in \Sigma_{r, f_r}(P) : c_{a_r}(u) = c_r\}$, forcing the strictly larger slice-cover lower bound
+
+$$
+|S_2| \;\ge\; \kappa_{2, 1}(P) = \min\Bigl\{|S_2| : S_2 \subseteq \{1, \dots, R\},\; \exists\, (f_r, a_r, c_r)_ {r \in S_2} \text{ with } \bigcup_{r \in S_2} \Sigma_{r, f_r, a_r, c_r}(P) = \mathcal{I}_ 1(P)\Bigr\} \;\ge\; \kappa_2(P).
+$$
+
+   Conversely, opening every required first-leg coordinate $c \in \{c_{a_r}(u) : u \in U_r\}$ across an assigned subset $U_r \subseteq \Sigma_{r, f_r}(P)$ attains $\kappa_2(P)$, and whenever two invisible coordinates $u_1, u_2 \in U_r$ covered solely by $r$ share the same second-leg coordinate $c_{b_r}(u_1) = c_{b_r}(u_2) = j$, exact simultaneous cancellation of $(R_0)_ {u_1}$ and $(R_0)_ {u_2}$ by a single scalar $\Delta L_r^{(b_r)}[j]$ holds if and only if
+
+$$
+(R_0)_ {u_1}\, L_r^{(f_r)}\bigl[c_{f_r}(u_2)\bigr]\, \Delta L_r^{(a_r)}\bigl[c_{a_r}(u_2)\bigr] \;=\; (R_0)_ {u_2}\, L_r^{(f_r)}\bigl[c_{f_r}(u_1)\bigr]\, \Delta L_r^{(a_r)}\bigl[c_{a_r}(u_1)\bigr].
+$$
+
 *Proof.* (1) The column of $J(P)$ corresponding to coordinate $c$ of leg $a$ of product $r$ has row $u$ entry $\delta_{c, c_a(u)} L_r^{(b)}[c_b(u)] L_r^{(c')}[c_{c'}(u)]$, where $\{a, b, c'\} = \{0, 1, 2\}$. This entry vanishes for all $(r, a, c)$ if and only if no product $r$ has two nonzero factor entries at $(c_0(u), c_1(u), c_2(u))$, i.e. $\max_r \nu_r(u) \le 1$. Because $(J(P)\,\xi)_ u = 0$ for all $\xi \in \mathbb{F}^{48R}$ and all $u \in \mathcal{I}_ 1(P)$, every vector $R_0 - v$ with $v \in \mathrm{im}\, J(P)$ retains its nonzero entry $(R_0)_ u \ne 0$ on $\mathcal{I}_ 1(P)$, giving $\|R_0 - v\|_ 0 \ge |\mathcal{I}_ 1(P)|$.
 
 (2) Fix $u \in \mathcal{I}_ 0(P)$. Then $L_r^{(0)}[c_0(u)] = L_r^{(1)}[c_1(u)] = L_r^{(2)}[c_2(u)] = 0$ for every $r \in \{1, \dots, R\}$. If product $r$ leaves at least one leg $f_r \in \{0, 1, 2\}$ unchanged, its post-update factor $(L_r^{(f_r)} + \Delta L_r^{(f_r)})[c_{f_r}(u)] = L_r^{(f_r)}[c_{f_r}(u)] = 0$, so product $r$ contributes $0$ at coordinate $u$ and $P(\theta + \Delta)_ u = 0 \ne (T_4)_ u$.
@@ -68,7 +80,9 @@ $$
 \bigl(L_r^{(a_r)} + \Delta L_r^{(a_r)}\bigr)[c_{a_r}(u)] \cdot \bigl(L_r^{(b_r)} + \Delta L_r^{(b_r)}\bigr)[c_{b_r}(u)] \cdot L_r^{(f_r)}[c_{f_r}(u)],
 $$
 
-which can be nonzero only if $L_r^{(f_r)}[c_{f_r}(u)] \ne 0$, i.e. $u \in \Sigma_{r, f_r}(P)$. Since $(T_4)_ u - P(\theta)_ u = (R_0)_ u \ne 0$ and $P(\theta)_ u = 0$, achieving $P(\theta + \Delta)_ u = (T_4)_ u \ne 0$ requires at least one $r \in S_2$ with $u \in \Sigma_{r, f_r}(P)$ (computed via exact branch-and-bound in `ComputeNonlinearSupportCover` in [`src/RankSubproblems.cs`](../../src/RankSubproblems.cs)). $\square$
+which can be nonzero only if $L_r^{(f_r)}[c_{f_r}(u)] \ne 0$, i.e. $u \in \Sigma_{r, f_r}(P)$. Since $(T_4)_ u - P(\theta)_ u = (R_0)_ u \ne 0$ and $P(\theta)_ u = 0$, achieving $P(\theta + \Delta)_ u = (T_4)_ u \ne 0$ requires at least one $r \in S_2$ with $u \in \Sigma_{r, f_r}(P)$ (computed via exact branch-and-bound in `ComputeNonlinearSupportCover` in [`src/RankSubproblems.cs`](../../src/RankSubproblems.cs)).
+
+(4) When $\Delta L_r^{(a_r)} = \alpha_r E_{c_r}$ has support size at most $1$ and $u \in \mathcal{I}_ 1(P)$ satisfies $\nu_r(u) \le 1$ with $L_r^{(f_r)}[c_{f_r}(u)] \ne 0$, we necessarily have $L_r^{(a_r)}[c_{a_r}(u)] = L_r^{(b_r)}[c_{b_r}(u)] = 0$, so $(L_r^{(a_r)} + \Delta L_r^{(a_r)})[c_{a_r}(u)] \ne 0$ requires $c_{a_r}(u) = c_r$, restricting the invisible coverage of product $r$ to $\Sigma_{r, f_r, a_r, c_r}(P)$. Under unrestricted first-leg support, $L_r^{(a_r)}[c_{a_r}(u_i)] = L_r^{(b_r)}[j] = 0$ on $u_1, u_2 \in \mathcal{I}_ 1(P) \cap \Sigma_{r, f_r}(P)$ with $c_{b_r}(u_1) = c_{b_r}(u_2) = j$, so the post-update entry of product $r$ at $u_i$ is $\Delta L_r^{(a_r)}[c_{a_r}(u_i)] \cdot \Delta L_r^{(b_r)}[j] \cdot L_r^{(f_r)}[c_{f_r}(u_i)]$; equating this to $(R_0)_ {u_i}$ for $i \in \{1, 2\}$ and eliminating $\Delta L_r^{(b_r)}[j] \ne 0$ yields the stated cross-ratio identity (`TryMultiProductNonlinearRepair` in [`src/RankBlockRecruit.cs`](../../src/RankBlockRecruit.cs)). $\square$
 
 ---
 
@@ -160,20 +174,26 @@ $$
 
 ---
 
-## 4. Empirical audit on the `3bf26eff` lower-rank archive and six `R40` to `R45` four-law seeds
+## 4. Empirical audit on the `3bf26eff` lower-rank archive and twelve `R40` to `R46` four-law seeds
 
-Across the one-hour `--skip-47` lower-rank checkpoint (`round 2,490,644`), Proposition 1(3) certifies $\kappa_2(P) \in [3, 6]$ simultaneous two-leg products on the minimum-error feasible leaders at ranks $40$ through $45$, while Proposition 2 explains why `0 / 85` flat-screen-viable width-24 exact windows on the top $12$ lower-rank lanes passed raw `CanCloseAll216InOnePass` before donor pre-seeding (`57 / 85` viable immediately after `TrySeedExactWindowDonors`, including `57 / 60 = 95.0%` across the four leading rank-46 `orbit/Split` and `orbit/Skew` lanes at $8$ to $10$ errors).
+Across the one-hour `--skip-47` lower-rank checkpoint (`round 2,490,644`), Proposition 1(3)–(4) certifies $\kappa_2(P) \in [3, 6]$ simultaneous two-leg products (versus $\kappa_{2, 1}(P) \in [8, 15]$ under single-coordinate first-leg edits) on the minimum-error feasible leaders at ranks $40$ through $45$, while Proposition 2 explains why `0 / 85` flat-screen-viable width-24 exact windows on the top $12$ lower-rank lanes passed raw `CanCloseAll216InOnePass` before donor pre-seeding (`57 / 85` viable immediately after `TrySeedExactWindowDonors`, including `57 / 60 = 95.0%` across the four leading rank-46 `orbit/Split` and `orbit/Skew` lanes at $8$ to $10$ errors).
 
-Simultaneous four-criterion optimization (`BlockNeed4Law` + compensated two-coordinate swaps in [`src/RankBlockRecruit.cs`](../../src/RankBlockRecruit.cs)) and Astra's independent CPU reachability study also establish explicit finite-field candidates at **every rank** $40 \le R \le 45$ passing global feasibility (`(16, 16, 16)` leg spans, `(R, R, R)` paired ranks, $\ge 64$ matrix-rank sums) and **all four local $\langle 2, 2, 2 \rangle$ conditions simultaneously (`0 / 0 / 0 / 0` failures across all $216$ blocks)** in [`fixtures/field/clean_lower40_45.json`](../../fixtures/field/clean_lower40_45.json):
+Simultaneous four-criterion optimization (`BlockNeed4Law` + four-law-guarded GPU fibre descent `CleanGuard` + exhaustive standalone scalar and sparsity-preferring plateau CPU descent `PolishCleanRecordCpu` in [`src/RankBlockRecruit.cs`](../../src/RankBlockRecruit.cs)) establishes twelve explicit finite-field candidates across **every rank** $40 \le R \le 46$ passing global feasibility (`(16, 16, 16)` leg spans, `(R, R, R)` paired ranks, $\ge 64$ matrix-rank sums) and **all four local $\langle 2, 2, 2 \rangle$ conditions simultaneously (`0 / 0 / 0 / 0` failures across all $216$ blocks)** in [`fixtures/field/clean_lower40_45.json`](../../fixtures/field/clean_lower40_45.json) (notably, both rank-40 seeds and the rank-41 $\mathbb{F}_ 7$ `orbit/SkewS3` seed reproduce **all $64$ target multiplication monomials** with zero target holes):
 
 | Clean seed (`fixtures/field/clean_lower40_45.json`) | Field | Errors | Local failures (act / span / paired / rank-sum) | Exact blocks | Missing target terms |
 |---|---|---:|---|---:|---:|
-| Rank 40 `tied/H8` | $\mathbb{F}_ 7$ | $152$ | $0 / 0 / 0 / 0$ | $11 / 216$ | $5$ |
-| Rank 41 `trace` | $\mathbb{F}_ 7$ | $144$ | $0 / 0 / 0 / 0$ | $18 / 216$ | $2$ |
-| Rank 42 `tied/SkewS3` | $\mathbb{F}_ {11}$ | $128$ | $0 / 0 / 0 / 0$ | $3 / 216$ | $15$ |
-| Rank 43 `orbit/Cycle` | $\mathbb{F}_ 7$ | $112$ | $0 / 0 / 0 / 0$ | $22 / 216$ | $3$ |
-| Rank 44 `loop/H8` | $\mathbb{F}_ {13}$ | $110$ | $0 / 0 / 0 / 0$ | $10 / 216$ | $12$ |
-| Rank 45 `orbit/Split` | $\mathbb{F}_ {11}$ | $94$ | $0 / 0 / 0 / 0$ | $17 / 216$ | $8$ |
+| Rank 40 `tied/H4` | $\mathbb{F}_ {11}$ | $136$ | $0 / 0 / 0 / 0$ | $25 / 216$ | $0$ |
+| Rank 40 `tied/H8` | $\mathbb{F}_ 7$ | $140$ | $0 / 0 / 0 / 0$ | $34 / 216$ | $0$ |
+| Rank 41 `orbit/SplitS3` | $\mathbb{F}_ {11}$ | $137$ | $0 / 0 / 0 / 0$ | $11 / 216$ | $2$ |
+| Rank 41 `orbit/SkewS3` | $\mathbb{F}_ 7$ | $141$ | $0 / 0 / 0 / 0$ | $24 / 216$ | $0$ |
+| Rank 42 `tied/SkewS3` | $\mathbb{F}_ {11}$ | $82$ | $0 / 0 / 0 / 0$ | $3 / 216$ | $13$ |
+| Rank 43 `orbit/Cycle` | $\mathbb{F}_ 7$ | $105$ | $0 / 0 / 0 / 0$ | $38 / 216$ | $1$ |
+| Rank 44 `orbit/Skew` | $\mathbb{F}_ 7$ | $78$ | $0 / 0 / 0 / 0$ | $6 / 216$ | $17$ |
+| Rank 44 `loop/H8` | $\mathbb{F}_ {13}$ | $83$ | $0 / 0 / 0 / 0$ | $10 / 216$ | $10$ |
+| Rank 45 `tied/A4` | $\mathbb{F}_ 7$ | $60$ | $0 / 0 / 0 / 0$ | $24 / 216$ | $14$ |
+| Rank 45 `orbit/Split` | $\mathbb{F}_ {11}$ | $65$ | $0 / 0 / 0 / 0$ | $54 / 216$ | $4$ |
+| Rank 46 `orbit/Split` | $\mathbb{F}_ 7$ | $41$ | $0 / 0 / 0 / 0$ | $91 / 216$ | $3$ |
+| Rank 46 `orbit/Skew` | $\mathbb{F}_ {11}$ | $42$ | $0 / 0 / 0 / 0$ | $105 / 216$ | $1$ |
 
 > [!IMPORTANT]
 > **Scope limitation.** Propositions 1 and 2 constrain **single simultaneous steps** from a fixed parent factorization $P(\theta)$ under the stated per-product leg-edit models (at most one leg per product in Proposition 2; at most two legs on $S_2$ and one leg on $S_1$ in Proposition 1(3)). Multi-step trajectories, unrestricted three-leg replacements, and distinct starting factorizations are not constrained by $\kappa_2(P)$, and the approximate finite-field clean seeds in `fixtures/field/clean_lower40_45.json` are structural search controls rather than exact rank upper bounds over $\mathbb{F}_ p$ or $\mathbb{Q}$.

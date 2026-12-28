@@ -119,27 +119,65 @@ internal static unsafe partial class RankGpu
         private PrimeLane ChoosePrime(int rank, HashSet<PrimeLane>? exclude = null)
         {
             long disp = PrimeDispatches;
-            var lane = ChoosePrimeAt(rank, exclude, ref disp);
+            Span<int> rankOffsets = stackalloc int[8];
+            rankOffsets.Clear();
+            var lane = ChoosePrimeAt(rank, exclude, ref disp, null, rankOffsets);
             PrimeDispatches = disp;
             return lane;
         }
 
-        private PrimeLane ChoosePrimeAt(int rank, HashSet<PrimeLane>? exclude, ref long simDispatches)
+        private void EnsurePrimeSessionBaselines()
+        {
+            for (int i = 0; i < PrimeLanes.Count; i++)
+                PrimeLanes[i].EnsureSessionBaselines();
+        }
+
+        private PrimeLane ChoosePrimeAt(int rank, HashSet<PrimeLane>? exclude, ref long simDispatches,
+            HashSet<PrimeLane>? inFlightLanes = null, Span<int> simRankOffsets = default)
         {
             if (Skip47)
             {
+                EnsurePrimeSessionBaselines();
                 long request = simDispatches++;
                 int requested = LowerRank(request);
-                bool focus = (request / LowerCycle.Length) % 3 == 1;
-                // Rank first, then the lane. A large population or a backlog of
-                // old visits at a different rank must not take the reserved turn.
+                int rIdx = Math.Clamp(requested - 40, 0, 7);
+                long rankSessionTurn = simRankOffsets.Length > rIdx ? simRankOffsets[rIdx]++ : 0;
+                for (int i = 0; i < PrimeLanes.Count; i++)
+                {
+                    var pl = PrimeLanes[i];
+                    if (pl.Rank == requested)
+                        rankSessionTurn += pl.SessionPrimeVisits;
+                }
+                long mode = rankSessionTurn & 3;
+                // Rank first, then prefer lanes disjoint from the currently in-flight prefetched batch,
+                // then pending bursts. Rotate each rank's turns across:
+                //   mode == 0 (25%): guaranteed per-rank neglect / exploration floor by unweighted SessionPrimeVisits,
+                //   mode == 1 (25%): reserved active 0/0/0/0 clean-lane rotation by SessionPrimeVisits,
+                //   mode >= 2 (50%): recent/session weighted merit (SessionPrimeVisits / EffectiveRecentWeight, never historical Visits).
                 return PrimeLanes.Where(l => l.Rank is >= 40 and <= 46 && l.Rank <= rank &&
                         (exclude == null || !exclude.Contains(l)))
-                    .MinBy(l => (l.Rank == requested ? 0 : 1, l.PendingBurst > 0 ? 0 : 1,
-                        l.Visits == 0 ? 0 : 1,
-                        focus && l.FeasibleErrors > 36 + 8 * (47 - l.Rank) &&
-                            l.BlockBestDeficient > 0 && l.CrossBestMinRank < l.Rank + 3 && l.ExactBlockBestCount < 16 ? 1 : 0,
-                        l.Visits / l.EffectiveRecentWeight, l.FeasibleErrors, l.Visits))
+                    .MinBy(l =>
+                    {
+                        int wrongRank = l.Rank == requested ? 0 : 1;
+                        int busyInFlight = inFlightLanes != null && inFlightLanes.Contains(l) ? 1 : 0;
+                        int notBurst = l.PendingBurst > 0 ? 0 : 1;
+                        long sessVis = l.SessionPrimeVisits;
+                        if (mode == 0)
+                            return (wrongRank, busyInFlight, notBurst, 0, sessVis, l.Visits == 0 ? 0 : 1, l.FeasibleErrors, l.Visits);
+                        if (mode == 1)
+                        {
+                            int notClean = l.HasActiveProtectedClean ? 0 : 1;
+                            int cleanScore = l.HasActiveProtectedClean ? l.CleanBestErrors : l.FeasibleErrors;
+                            return (wrongRank, busyInFlight, notBurst, notClean, sessVis, 0, cleanScore, l.Visits);
+                        }
+                        bool focused = l.FeasibleErrors <= 36 + 8 * (47 - l.Rank) ||
+                            l.HasActiveProtectedClean ||
+                            l.BlockBestDeficient == 0 ||
+                            l.CrossBestMinRank >= l.Rank + 3 ||
+                            l.ExactBlockBestCount >= 16;
+                        return (wrongRank, busyInFlight, notBurst, focused ? 0 : 1,
+                            sessVis / l.EffectiveRecentWeight, l.Visits == 0 ? 0 : 1, l.FeasibleErrors, sessVis);
+                    })
                     ?? throw new InvalidOperationException("No distinct lower-rank field lane");
             }
             var urgent = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&

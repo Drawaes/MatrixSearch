@@ -439,10 +439,15 @@ internal static unsafe partial class RankGpu
         public long JointWitnessEscapes { get; set; }
         public long JointMultiNonlinearTried { get; set; }
         public long JointMultiNonlinearApplied { get; set; }
+        public long JointMultiNonlinearStrictCovered { get; set; }
+        public long JointMultiNonlinearPartialExploratory { get; set; }
         public long JointMultiNonlinearStillObstructed { get; set; }
+        public long JointMultiActualInvisibleCovered { get; set; }
+        public long JointMultiExactInvisibleCleared { get; set; }
         public long JointMultiWitnessesBeforeHelper { get; set; }
         public long JointMultiWitnessesCleared { get; set; }
         public long JointMultiWitnessesAfterGpu { get; set; }
+        public long JointMultiPostGpuObstructionTested { get; set; }
         public long JointMultiPostGpuUnobstructed { get; set; }
         public long JointAboveCeilingBeforeCuda { get; set; }
         public long JointAboveCeilingAfterCuda { get; set; }
@@ -542,7 +547,10 @@ internal static unsafe partial class RankGpu
             internal required bool[] WitnessEscaped;
             internal required bool[] MultiNonlinearTried;
             internal required bool[] MultiNonlinearApplied;
+            internal required bool[] MultiNonlinearStrictCovered;
             internal required bool[] MultiNonlinearStillObstructed;
+            internal required int[] MultiActualInvisibleCovered;
+            internal required int[] MultiExactInvisibleCleared;
             internal required int[] MultiWitnessesBeforeHelper;
             internal required int[] MultiWitnessesCleared;
             internal required (int Cell, int Weight)[][][] MultiBaseWitnesses;
@@ -673,8 +681,8 @@ internal static unsafe partial class RankGpu
                              parent.Errors == primeLane.BlockBestErrors && parent.Errors <= LiveState.BlockErrorCeiling(parentRank)) ||
                             (primeLane.CleanBest.Length == parentRank * Width &&
                              parent.Errors == primeLane.CleanBestErrors && parent.Errors <= LiveState.CleanErrorCeiling(parentRank));
-                        exploratory = !blockRecruit && !parentIsSpanPassingClean &&
-                            ((LowerRankRotation && parent.Errors > 44) ||
+                        exploratory = !blockRecruit &&
+                            ((!parentIsSpanPassingClean && LowerRankRotation && parent.Errors > 44) ||
                              ((primeTurn + (jv >> 2) + (jv >> 4)) & 3) == 3);
                         cutTurn = jv;
                     }
@@ -740,7 +748,10 @@ internal static unsafe partial class RankGpu
             bool[] witnessEscaped = new bool[m];
             bool[] multiNonlinearTried = new bool[m];
             bool[] multiNonlinearApplied = new bool[m];
+            bool[] multiNonlinearStrictCovered = new bool[m];
             bool[] multiNonlinearStillObstructed = new bool[m];
+            int[] multiActualInvisibleCovered = new int[m];
+            int[] multiExactInvisibleCleared = new int[m];
             int[] multiWitnessesBeforeHelper = new int[m];
             int[] multiWitnessesCleared = new int[m];
             var multiBaseWitnesses = new (int Cell, int Weight)[m][][];
@@ -1187,13 +1198,17 @@ internal static unsafe partial class RankGpu
                         if (LiveState.TryMultiProductNonlinearRepair(x, p, primeLane.BasisInv, [], rng,
                             out int[] multiNlX, out _, out int[] helperIds, out int[] helperAxes,
                             out int beforeHelperCleared, out int witCleared, out bool stillObs,
-                            out var baseWits, strictSingleLegHelpers: strictHelpers))
+                            out var baseWits, out var nlOutcome, out var nlCov,
+                            strictSingleLegHelpers: strictHelpers, allowPartialCover: true))
                         {
                             x = multiNlX;
                             perturbed = true;
                             witnessEscaped[k] = true;
                             multiNonlinearApplied[k] = true;
+                            multiNonlinearStrictCovered[k] = nlOutcome == LiveState.NonlinearRepairOutcome.StrictFullCover;
                             multiNonlinearStillObstructed[k] = stillObs;
+                            multiActualInvisibleCovered[k] = nlCov.ActualContribCovered;
+                            multiExactInvisibleCleared[k] = nlCov.ExactCoeffCleared;
                             multiWitnessesBeforeHelper[k] = beforeHelperCleared;
                             multiWitnessesCleared[k] = witCleared;
                             multiBaseWitnesses[k] = baseWits;
@@ -1358,7 +1373,10 @@ internal static unsafe partial class RankGpu
                 WitnessEscaped = witnessEscaped,
                 MultiNonlinearTried = multiNonlinearTried,
                 MultiNonlinearApplied = multiNonlinearApplied,
+                MultiNonlinearStrictCovered = multiNonlinearStrictCovered,
                 MultiNonlinearStillObstructed = multiNonlinearStillObstructed,
+                MultiActualInvisibleCovered = multiActualInvisibleCovered,
+                MultiExactInvisibleCleared = multiExactInvisibleCleared,
                 MultiWitnessesBeforeHelper = multiWitnessesBeforeHelper,
                 MultiWitnessesCleared = multiWitnessesCleared,
                 MultiBaseWitnesses = multiBaseWitnesses,
@@ -1452,6 +1470,10 @@ internal static unsafe partial class RankGpu
                 if (batch.MultiNonlinearApplied[k])
                 {
                     JointMultiNonlinearApplied++;
+                    if (batch.MultiNonlinearStrictCovered[k]) JointMultiNonlinearStrictCovered++;
+                    else JointMultiNonlinearPartialExploratory++;
+                    JointMultiActualInvisibleCovered += batch.MultiActualInvisibleCovered[k];
+                    JointMultiExactInvisibleCleared += batch.MultiExactInvisibleCleared[k];
                     JointMultiWitnessesBeforeHelper += batch.MultiWitnessesBeforeHelper[k];
                     JointMultiWitnessesCleared += batch.MultiWitnessesCleared[k];
                     if (batch.MultiNonlinearStillObstructed[k]) JointMultiNonlinearStillObstructed++;
@@ -1511,6 +1533,9 @@ internal static unsafe partial class RankGpu
                 int laneErr = ReferenceEquals(laneCand, rawCand) && rawErrors >= 0
                     ? rawErrors
                     : FieldResidual(laneCand, st.P).Count(v => v != 0);
+                // Count any valid feasible candidate beating its parent in the lane's frame independently before archive retention.
+                if (laneErr < st.Parent.Errors)
+                    jobParentErrorDrop[k] = true;
                 int prevFeasErr = st.PrimeLane.FeasibleErrors;
                 int maxCeil = Math.Max(LiveState.CleanErrorCeiling(st.ParentRank),
                     Math.Max(LiveState.BlockErrorCeiling(st.ParentRank),
@@ -1526,8 +1551,6 @@ internal static unsafe partial class RankGpu
                         jobRetainedGain[k] = true;
                         if (laneErr < prevFeasErr)
                             jobErrorGain[k] = true;
-                        if (laneErr < st.Parent.Errors)
-                            jobParentErrorDrop[k] = true;
                         var candSub = LiveState.Evaluate216(laneCand, st.P, st.PrimeLane.BasisInv);
                         if (candSub.DeficientBlocks == 0 && candSub.SpanDeficientBlocks == 0 &&
                             candSub.PairedDeficientBlocks == 0 && candSub.LocalRankSumDeficientBlocks == 0)
@@ -1675,32 +1698,37 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            // Precompute post-CUDA residuals once in parallel and run exact window sparse LU only on low-error or
-            // dispatched-viable windows with zero linearly invisible cells (avoiding foreground RREF stalls on unreachable states).
-            var postResiduals = new int[jobs.Length][];
-            var postErrCounts = new int[jobs.Length];
+            // Preserve post-GPU residuals separately from post-LU residuals so both stages are measured independently.
+            var postGpuStates = new int[jobs.Length][];
+            var postGpuResiduals = new int[jobs.Length][];
+            var postGpuErrCounts = new int[jobs.Length];
+            var postGpuObs = new (bool Tested, bool Unobstructed)[jobs.Length];
             var luResults = new (bool Tried, bool Consistent, bool Improved, int[]? X, int Err)[jobs.Length];
             void PostProcessJob(int idx)
             {
                 int k = liveMap[idx];
                 var st = activeStates[k];
-                int[] pRes = FieldResidual(st.X, st.P);
+                int[] gpuX = st.X;
+                int[] pRes = FieldResidual(gpuX, st.P);
                 int pErr = pRes.Count(v => v != 0);
-                postResiduals[k] = pRes;
-                postErrCounts[k] = pErr;
+                postGpuStates[k] = gpuX;
+                postGpuResiduals[k] = pRes;
+                postGpuErrCounts[k] = pErr;
+
+                bool zeroInv = pErr > 0 && HasZeroInvisibleResidual(gpuX, st.P, pRes);
+                if (batch.MultiNonlinearApplied[k] && zeroInv && pErr <= Math.Max(64, st.Parent.Errors))
+                {
+                    bool unobs = !LiveState.GetJacobianObstructionWitness(gpuX, st.P, pRes).Obstructed;
+                    postGpuObs[k] = (true, unobs);
+                }
 
                 bool wantLu = (batch.ExactMode[k] && batch.ExactDispatchedFirstPassViable[k] && pErr <= 64) ||
                     ((batch.ExactMode[k] || batch.MultiNonlinearApplied[k]) && pErr <= 36);
-                if (wantLu && pErr > 0 && HasZeroInvisibleResidual(st.X, st.P, pRes))
+                if (wantLu && zeroInv)
                 {
-                    bool okLu = LiveState.TrySolveExactWindowLinearClosure(st.X, st.P, st.Starts, st.Axes, st.Blocks,
+                    bool okLu = LiveState.TrySolveExactWindowLinearClosure(gpuX, st.P, st.Starts, st.Axes, st.Blocks,
                         st.Accept, out int[] luX, out int luErr, out bool linCons);
                     luResults[k] = (true, linCons, okLu, okLu ? luX : null, luErr);
-                    if (okLu && luX != null)
-                    {
-                        postResiduals[k] = FieldResidual(luX, st.P);
-                        postErrCounts[k] = luErr;
-                    }
                 }
             }
             if (liveCount == 1) PostProcessJob(0);
@@ -1730,6 +1758,8 @@ internal static unsafe partial class RankGpu
             foreach (int k in liveMap)
             {
                 var st = activeStates[k];
+                int postGpuErr = postGpuErrCounts[k];
+                int finalErr = postGpuErr;
                 var lu = luResults[k];
                 if (lu.Tried)
                 {
@@ -1747,6 +1777,7 @@ internal static unsafe partial class RankGpu
                             return (hit, totalMs, st.P);
                         }
                         JointExactLuDrops++;
+                        finalErr = lu.Err;
                         st.X = lu.X;
                         if (!batch.BlockRecruitMode[k] && lu.Err < st.Best)
                         {
@@ -1760,24 +1791,24 @@ internal static unsafe partial class RankGpu
                     }
                 }
 
-                int postErr = postErrCounts[k];
-                if (postErr < preCudaErrors[k])
+                if (postGpuErr < preCudaErrors[k])
                     JointPrepRecoveries++;
 
                 if (batch.MultiNonlinearApplied[k] && batch.MultiBaseWitnesses[k] is { Length: > 0 } baseW)
                 {
-                    JointMultiWitnessesAfterGpu += LiveState.CountAnnihilatedWitnesses(baseW, postResiduals[k], st.P);
-                    if (postErr <= 24 && HasZeroInvisibleResidual(st.X, st.P, postResiduals[k]) &&
-                        !LiveState.GetJacobianObstructionWitness(st.X, st.P, postResiduals[k]).Obstructed)
+                    JointMultiWitnessesAfterGpu += LiveState.CountAnnihilatedWitnesses(baseW, postGpuResiduals[k], st.P);
+                    if (postGpuObs[k].Tested)
                     {
-                        JointMultiPostGpuUnobstructed++;
+                        JointMultiPostGpuObstructionTested++;
+                        if (postGpuObs[k].Unobstructed)
+                            JointMultiPostGpuUnobstructed++;
                     }
                 }
 
                 if (st.PrimeLane != null)
                 {
                     int blockCeil = LiveState.BlockErrorCeiling(st.ParentRank);
-                    if (postErr > blockCeil)
+                    if (finalErr > blockCeil)
                         JointAboveCeilingAfterCuda++;
                     else if (preCudaErrors[k] > blockCeil)
                         JointReturnedBelowCeiling++;

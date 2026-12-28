@@ -1551,7 +1551,8 @@ internal static unsafe partial class RankGpu
             int UpperBound = 0,
             int RelaxedLowerBound = 0,
             UInt128 AllInvisibleMask = default,
-            UInt128[]? SlotSupportMasks = null);
+            UInt128[]? SlotSupportMasks = null,
+            int[]? InvisibleCells = null);
 
         // Bitmask O(216) check of Proposition 4: counts <2, 2, 2> blocks b where |A_b^{(3)}(P)| + |A_b^{(2)}(P)| < 7,
         // proving no single-leg-per-product pass (even editing all R products simultaneously) can reach 7 active products on b.
@@ -1600,7 +1601,21 @@ internal static unsafe partial class RankGpu
 
             int invisible = 0, cold = 0, targetInv = 0, bitCount = 0;
             var coldCells = new List<int>(8);
+            var invCells = new List<int>(32);
             var sets = new UInt128[3 * n];
+            int[] legNnz = new int[3 * n];
+            for (int t = 0; t < n; t++)
+                for (int a = 0; a < 3; a++)
+                {
+                    int off = Width * t + 16 * a, cnt = 0;
+                    for (int c = 0; c < 16; c++)
+                        if (Mod(x[off + c], p) != 0) cnt++;
+                    legNnz[3 * t + a] = cnt;
+                }
+            int[] slotSpillCost = new int[3 * n];
+            for (int t = 0; t < n; t++)
+                for (int a = 0; a < 3; a++)
+                    slotSpillCost[3 * t + a] = legNnz[3 * t + a] * (1 + legNnz[3 * t + ((a + 1) % 3)] + legNnz[3 * t + ((a + 2) % 3)]);
 
             for (int u = 0; u < 4096; u++)
             {
@@ -1636,6 +1651,7 @@ internal static unsafe partial class RankGpu
 
                 if (bitCount < 128)
                 {
+                    invCells.Add(u);
                     UInt128 bit = UInt128.One << bitCount++;
                     for (int t = 0; t < n; t++)
                     {
@@ -1657,7 +1673,7 @@ internal static unsafe partial class RankGpu
             if (bitCount == 0)
                 return new(invisible, cold, targetInv, 0, maxTouch, [], [.. coldCells],
                     IsExact: true, LowerBound: 0, UpperBound: 0, RelaxedLowerBound: 0,
-                    AllInvisibleMask: UInt128.Zero, SlotSupportMasks: sets);
+                    AllInvisibleMask: UInt128.Zero, SlotSupportMasks: sets, InvisibleCells: []);
 
             UInt128 allBits = bitCount == 128 ? UInt128.MaxValue : (UInt128.One << bitCount) - 1;
 
@@ -1688,21 +1704,29 @@ internal static unsafe partial class RankGpu
             candidates.Sort((a, b) =>
             {
                 int cmp = b.Pop.CompareTo(a.Pop);
-                return cmp != 0 ? cmp : a.Slot.CompareTo(b.Slot);
+                if (cmp != 0) return cmp;
+                int spCmp = slotSpillCost[a.Slot].CompareTo(slotSpillCost[b.Slot]);
+                return spCmp != 0 ? spCmp : a.Slot.CompareTo(b.Slot);
             });
 
-            // Step 2: Compute a valid distinct-product greedy upper bound first.
+            // Step 2: Compute a valid distinct-product greedy upper bound first (breaking equal-gain ties by minimum leg-density spill).
             var greedyPick = new List<int>(8);
             ulong greedyUsed = 0;
             UInt128 remGreedy = allBits;
             while (remGreedy != UInt128.Zero)
             {
-                int bestIdx = -1, bestGain = 0;
+                int bestIdx = -1, bestGain = 0, bestCost = int.MaxValue;
                 for (int i = 0; i < candidates.Count; i++)
                 {
                     if ((greedyUsed & (1UL << candidates[i].Prod)) != 0) continue;
                     int g = (int)UInt128.PopCount(candidates[i].Mask & remGreedy);
-                    if (g > bestGain) { bestGain = g; bestIdx = i; }
+                    int sc = slotSpillCost[candidates[i].Slot];
+                    if (g > bestGain || (g == bestGain && g > 0 && sc < bestCost))
+                    {
+                        bestGain = g;
+                        bestCost = sc;
+                        bestIdx = i;
+                    }
                 }
                 if (bestIdx < 0) break;
                 greedyPick.Add(candidates[bestIdx].Slot);
@@ -1813,6 +1837,7 @@ internal static unsafe partial class RankGpu
                         if ((candidates[i].Mask & targetM) == targetM)
                             oList.Add(i);
                     if (oList.Count == 0) { allHaveOwners = false; break; }
+                    oList.Sort((i1, i2) => slotSpillCost[candidates[i1].Slot].CompareTo(slotSpillCost[candidates[i2].Slot]));
                     ownersPerMask[q] = [.. oList];
                 }
                 if (allHaveOwners)
@@ -1955,7 +1980,7 @@ internal static unsafe partial class RankGpu
             return new(invisible, cold, targetInv, lowerBound, maxTouch, selected, [.. coldCells],
                 IsExact: isExact, LowerBound: lowerBound, UpperBound: upperBound,
                 RelaxedLowerBound: Math.Min(relaxedLb, lowerBound),
-                AllInvisibleMask: allBits, SlotSupportMasks: sets);
+                AllInvisibleMask: allBits, SlotSupportMasks: sets, InvisibleCells: [.. invCells]);
         }
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<int[], JacobianWitnessProfile> ArrayWitnessCache = new();

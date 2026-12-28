@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 internal static unsafe partial class RankGpu
 {
@@ -98,8 +100,43 @@ internal static unsafe partial class RankGpu
             public string Origin { get; init; } = "";
             public int[] BasisInv { get; set; } = [];
             public int[] Best { get; set; } = [];
-            public int[] Current { get; set; } = [];
+            public int[] Current
+            {
+                get;
+                set
+                {
+                    if (!ReferenceEquals(field, value))
+                    {
+                        field = value;
+                        CurrentGeneration++;
+                    }
+                }
+            } = [];
             public int Errors { get; set; }
+
+            [JsonIgnore]
+            internal LiveState? OwnerState;
+            [JsonIgnore]
+            internal long CurrentGeneration;
+            [JsonIgnore]
+            internal long BaselinePrimeVisits = -1;
+            [JsonIgnore]
+            internal long BaselineJointVisits = -1;
+            [JsonIgnore]
+            internal long BaselineSatRequests = -1;
+            [JsonIgnore]
+            internal ulong LastCleanPolishedHash;
+
+            internal long SessionPrimeVisits => BaselinePrimeVisits < 0 ? 0 : Math.Max(0, Visits - BaselinePrimeVisits);
+            internal long SessionJointVisits => BaselineJointVisits < 0 ? 0 : Math.Max(0, JointVisits - BaselineJointVisits);
+            internal long SessionSatRequests => BaselineSatRequests < 0 ? 0 : Math.Max(0, SatRequests - BaselineSatRequests);
+
+            internal void EnsureSessionBaselines()
+            {
+                if (BaselinePrimeVisits < 0) BaselinePrimeVisits = Visits;
+                if (BaselineJointVisits < 0) BaselineJointVisits = JointVisits;
+                if (BaselineSatRequests < 0) BaselineSatRequests = SatRequests;
+            }
             public int[] BaselineSupport { get; set; } = [];
             public int BaselineErrors { get; set; }
             public int BaselineTargetHoles { get; set; } = 64;
@@ -1556,6 +1593,8 @@ internal static unsafe partial class RankGpu
                 }
 
                 RevalidateCleanAlt(lane, prevClean, prevAlt);
+                if (!isRefresh)
+                    lane.OwnerState?.EnqueueCleanCpuPolish(lane, y, errors);
 
                 cleanRecord = true;
                 return reward;
@@ -1581,6 +1620,7 @@ internal static unsafe partial class RankGpu
                         lane.CleanGains++;
                         if (renewAlt)
                             lane.CleanExploreBudget = Math.Max(lane.CleanExploreBudget, 8);
+                        lane.OwnerState?.EnqueueCleanCpuPolish(lane, y, errors);
                     }
                     cleanRecord = true;
                 }
@@ -2845,6 +2885,8 @@ internal static unsafe partial class RankGpu
                 lane = new() { P = p, Rank = rank, Origin = name, Errors = 4097 };
                 PrimeLanes.Add(lane);
             }
+            lane.OwnerState = this;
+            lane.EnsureSessionBaselines();
             bool bridged = name.StartsWith("loop/", StringComparison.Ordinal) || name.StartsWith("tied/", StringComparison.Ordinal);
             bool rawImproved = !(lane.Best.Length > 0 && FullStructure(lane.Best, p) && !FullStructure(x, p)) && errors < lane.Errors;
             bool attachedFrame = false;
@@ -2872,6 +2914,7 @@ internal static unsafe partial class RankGpu
 
         private void ImportCleanLowerSeeds()
         {
+            if (!Skip47) return;
             const string seedPath = "fixtures/field/clean_lower40_45.json";
             if (!File.Exists(seedPath)) return;
             using var doc = JsonDocument.Parse(File.ReadAllBytes(seedPath));
@@ -2909,7 +2952,9 @@ internal static unsafe partial class RankGpu
                     AddPrime(p, cleanOrigin, f, err);
                     lane = PrimeLanes.Find(l => l.P == p && l.Rank == r && l.Origin == cleanOrigin)!;
                 }
-                if (lane.CleanBest.Length != r * Width)
+                lane.OwnerState = this;
+                lane.EnsureSessionBaselines();
+                if (lane.CleanBest.Length != r * Width || err < lane.CleanBestErrors)
                 {
                     UpdateProtectedCleanArchive(lane, f, err, res, in sub, isRefresh: true, out bool seeded);
                     if (seeded && lane.CleanExploreBudget == 0)
@@ -2925,6 +2970,8 @@ internal static unsafe partial class RankGpu
             InitializeIndependent();
             foreach (var lane in PrimeLanes)
             {
+                lane.OwnerState = this;
+                lane.EnsureSessionBaselines();
                 if (Skip47 && lane.Rank == 47) continue;
                 EnsureBaselineSupport(lane);
                 if (lane.CrossBest.Length == lane.Rank * Width && lane.CrossBestTargetHoles >= 64)
@@ -2936,6 +2983,14 @@ internal static unsafe partial class RankGpu
                     UpdateFeasibleChampions(lane, lane.Best, lane.Errors, out _);
             }
             ImportCleanLowerSeeds();
+            if (Skip47)
+            {
+                foreach (var lane in PrimeLanes)
+                {
+                    if (lane.Rank is >= 40 and <= 46 && lane.CleanBest.Length == lane.Rank * Width)
+                        EnqueueCleanCpuPolish(lane, lane.CleanBest, lane.CleanBestErrors);
+                }
+            }
             if (PrimeLanes.Any(l => l.Origin == "allgpu" && l.Rank == (Skip47 ? 46 : 47))) return;
             foreach (int p in new[] { 7, 11, 13 })
                 foreach (string name in new[] { "allgpu", "sparse", "groups/D4", "groups/S3xC2", "groups/A4" })
@@ -3393,6 +3448,73 @@ internal static unsafe partial class RankGpu
             return (clean, actual, ms, absorbed);
         }
 
+        public long CleanCpuPolishQueued { get; set; }
+        public long CleanCpuPolishRuns { get; set; }
+        public long CleanCpuPolishGains { get; set; }
+        public long PrimeStalePrefetchRebuilt { get; set; }
+        public long PrimeStaleContinuations { get; set; }
+
+        private readonly ConcurrentQueue<(PrimeLane Lane, int[] SnapshotX, int StartErr, int[] BasisSnap, int Seed)> cleanPolishPending = new();
+        private readonly ConcurrentQueue<(PrimeLane Lane, int[] ImprovedX, int ImprovedErr)> cleanPolishDone = new();
+        private readonly object cleanPolishGate = new();
+        private Task? cleanPolishWorker;
+        private int cleanPolishSeedCounter = 413;
+
+        private static ulong HashFactors64(ReadOnlySpan<int> f)
+        {
+            ulong h = 14695981039346656037UL;
+            for (int i = 0; i < f.Length; i++)
+                h = unchecked((h ^ (uint)f[i]) * 1099511628211UL);
+            return h == 0 ? 1UL : h;
+        }
+
+        internal void EnqueueCleanCpuPolish(PrimeLane lane, int[] snapshot, int errors)
+        {
+            if (directory.Length == 0 || snapshot.Length != lane.Rank * Width || errors <= 0) return;
+            if (Skip47 && lane.Rank >= 47) return;
+            ulong h = HashFactors64(snapshot);
+            if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64) return;
+            lane.LastCleanPolishedHash = h;
+            int seed = Interlocked.Add(ref cleanPolishSeedCounter, 157);
+            cleanPolishPending.Enqueue((lane, snapshot.ToArray(), errors, lane.BasisInv.ToArray(), seed));
+            CleanCpuPolishQueued++;
+            lock (cleanPolishGate)
+            {
+                if (cleanPolishWorker == null || cleanPolishWorker.IsCompleted)
+                    cleanPolishWorker = Task.Run(RunCleanCpuPolishLoop);
+            }
+        }
+
+        private void RunCleanCpuPolishLoop()
+        {
+            while (cleanPolishPending.TryDequeue(out var item))
+            {
+                bool improved = PolishCleanRecordCpu(item.SnapshotX, item.Lane.P, item.BasisSnap, item.Seed,
+                    out int[] impX, out int impErr, maxDescentSteps: 48, maxPlateauSteps: 36);
+                cleanPolishDone.Enqueue((item.Lane, improved ? impX : [], improved ? impErr : -1));
+            }
+        }
+
+        internal void CollectCleanCpuPolish(bool finish)
+        {
+            if (finish)
+            {
+                Task? worker;
+                lock (cleanPolishGate) worker = cleanPolishWorker;
+                worker?.GetAwaiter().GetResult();
+            }
+            while (cleanPolishDone.TryDequeue(out var done))
+            {
+                CleanCpuPolishRuns++;
+                if (done.ImprovedErr > 0 && done.ImprovedX.Length == done.Lane.Rank * Width)
+                {
+                    done.Lane.LastCleanPolishedHash = HashFactors64(done.ImprovedX);
+                    AcceptJointFeasible(done.Lane, done.ImprovedX, done.ImprovedErr, out bool rec, precheckedFeasible: true);
+                    if (rec) CleanCpuPolishGains++;
+                }
+            }
+        }
+
         private sealed record PrimeSlotPlan(
             PrimeLane Lane,
             int[] BaseFactors,
@@ -3408,7 +3530,9 @@ internal static unsafe partial class RankGpu
             bool UseAnchor,
             bool PerturbAnchor,
             bool AnchorKnownFeasible,
-            bool CleanGuard);
+            bool CleanGuard,
+            bool IsContinuation,
+            long ExpectedGeneration);
 
         private sealed record PrimeBatchPlan(
             int Rank,
@@ -3426,20 +3550,24 @@ internal static unsafe partial class RankGpu
             int TotalTerms);
 
         private readonly Task<PreparedPrimeBatch>?[] stagedPrime = new Task<PreparedPrimeBatch>?[2];
+        private readonly HashSet<PrimeLane> lastPlannedPrimeLanes = [];
+        private readonly HashSet<PrimeLane> cleanAnchoredInSession = [];
 
         private PrimeBatchPlan PlanPrimeJobsReadOnly(int rank, int seed, int batchCount, int trials)
         {
-            int available = Skip47 ? PrimeLanes.Count(l => l.Rank >= 40 && l.Rank <= Math.Min(rank,46)) : PrimeLanes.Count;
+            int available = Skip47 ? PrimeLanes.Count(l => l.Rank >= 40 && l.Rank <= Math.Min(rank, 46)) : PrimeLanes.Count;
             int count = Math.Clamp(batchCount, 1, Math.Max(1, available));
             HashSet<PrimeLane>? picked = count > 1 ? new(count) : null;
             var slots = new PrimeSlotPlan[count];
             long startDispatches = PrimeDispatches;
             long simDispatches = startDispatches;
+            Span<int> simRankOffsets = stackalloc int[8];
+            simRankOffsets.Clear();
 
             for (int s = 0; s < count; s++)
             {
                 int stepSeed = s == 0 ? seed : unchecked(seed + s * 1000000007) & int.MaxValue;
-                var lane = ChoosePrimeAt(rank, picked, ref simDispatches);
+                var lane = ChoosePrimeAt(rank, picked, ref simDispatches, lastPlannedPrimeLanes, simRankOffsets);
                 picked?.Add(lane);
                 int r = lane.Rank;
                 long visit = lane.Visits;
@@ -3464,10 +3592,22 @@ internal static unsafe partial class RankGpu
                         case 4 when r <= 41 && cleanAboveCeil:
                         case 5 when cleanAboveCeil:
                         case 6 when lane.HasActiveProtectedClean:
-                            bool useCleanAlt = lane.CleanAlt.Length == r * Width && lane.CleanExploreBudget > 0 && (((cycle / 8) & 3) == 3);
-                            anchor = useCleanAlt ? lane.CleanAlt : lane.CleanBest;
-                            anchorKnownFeasible = true;
-                            cleanGuard = true;
+                            if (visit % 3 == 0 || cleanAnchoredInSession.Contains(lane))
+                            {
+                                bool useCleanAlt = lane.CleanAlt.Length == r * Width && lane.CleanExploreBudget > 0 && (((cycle / 8) & 3) == 3);
+                                anchor = useCleanAlt ? lane.CleanAlt : lane.CleanBest;
+                                anchorKnownFeasible = true;
+                                cleanGuard = true;
+                            }
+                            else if (lane.FeasibleBest.Length == r * Width)
+                            {
+                                anchor = lane.FeasibleBest;
+                                anchorKnownFeasible = true;
+                            }
+                            else
+                            {
+                                anchor = lane.Best;
+                            }
                             break;
                         case 4 when lane.RepairBest.Length == r * Width:
                             anchor = lane.RepairBest;
@@ -3506,8 +3646,11 @@ internal static unsafe partial class RankGpu
                     {
                         perturb = true;
                     }
+                    if (cleanGuard && (useAnchor || perturb))
+                        cleanAnchoredInSession.Add(lane);
                 }
 
+                bool isContinuation = !burst && !fresh && !useAnchor && !perturb;
                 slots[s] = new PrimeSlotPlan(
                     lane,
                     lane.Current,
@@ -3523,8 +3666,14 @@ internal static unsafe partial class RankGpu
                     useAnchor,
                     perturb,
                     anchorKnownFeasible && useAnchor && !perturb,
-                    cleanGuard);
+                    cleanGuard,
+                    isContinuation,
+                    lane.CurrentGeneration);
             }
+
+            lastPlannedPrimeLanes.Clear();
+            for (int s = 0; s < count; s++)
+                lastPlannedPrimeLanes.Add(slots[s].Lane);
 
             return new PrimeBatchPlan(rank, seed, trials, startDispatches, simDispatches, slots);
         }
@@ -3621,14 +3770,45 @@ internal static unsafe partial class RankGpu
         internal (int[]? Hit, double Ms, double Reward) ConsumeOrRunPrimeBatch(int slot, int rank, int seed,
             int batchCount = 16, int trials = 2048, Action? beforeLaunch = null)
         {
+            CollectCleanCpuPolish(finish: false);
             if ((uint)slot < 2 && stagedPrime[slot] is { } task)
             {
                 stagedPrime[slot] = null;
                 var prepared = task.GetAwaiter().GetResult();
                 if (prepared.Plan.Rank == rank && prepared.Plan.Trials == trials)
+                {
+                    prepared = ValidateOrRefreshPrefetchedContinuations(prepared);
                     return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
+                }
             }
             return PrimeBatchStep(rank, seed, batchCount, trials, beforeLaunch);
+        }
+
+        private PreparedPrimeBatch ValidateOrRefreshPrefetchedContinuations(PreparedPrimeBatch prepared)
+        {
+            var slots = prepared.Plan.Slots;
+            bool anyStale = false;
+            for (int s = 0; s < slots.Length; s++)
+            {
+                var sl = slots[s];
+                if (sl.IsContinuation && sl.Lane.CurrentGeneration != sl.ExpectedGeneration)
+                {
+                    int[] freshX = sl.Lane.Current;
+                    prepared.Inputs[s] = freshX;
+                    prepared.Preps[s] = PrepareModeSystem(freshX, sl.Lane.P, sl.Axis, sl.StepSeed,
+                        prepared.Plan.Trials, inputKnownFeasible: false, sl.CleanGuard, sl.Lane.BasisInv);
+                    PrimeStalePrefetchRebuilt++;
+                    anyStale = true;
+                }
+            }
+            if (!anyStale) return prepared;
+            int totalOff = 0, totalTerms = 0;
+            for (int s = 0; s < slots.Length; s++)
+            {
+                totalOff += prepared.Preps[s].Rank + 1;
+                totalTerms += prepared.Preps[s].Terms.Length;
+            }
+            return prepared with { TotalOff = totalOff, TotalTerms = totalTerms };
         }
 
         internal (int[]? Hit, double Ms, double Reward) PrimeStep(int rank, int seed, int trials = 512) =>
@@ -3655,6 +3835,8 @@ internal static unsafe partial class RankGpu
             {
                 var sl = slots[s];
                 var lane = sl.Lane;
+                if (sl.IsContinuation && !ReferenceEquals(inputs[s], lane.Current))
+                    PrimeStaleContinuations++;
                 lane.Visits++;
                 if (sl.Burst)
                 {

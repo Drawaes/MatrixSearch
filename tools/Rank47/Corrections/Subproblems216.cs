@@ -586,7 +586,7 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
         int rank = row.GetProperty("Rank").GetInt32();
         string origin = row.GetProperty("Origin").GetString()!;
         int[] flat = row.GetProperty("FeasibleBest").Deserialize<int[]>()!;
-        Check(flat.Length == 48 * rank && rank is >= 40 and <= 45, $"clean seed {origin} R{rank} dimensions");
+        Check(flat.Length == 48 * rank && rank is >= 40 and <= 46, $"clean seed {origin} R{rank} dimensions");
         var act = AuditMod(flat, p);
         var loc = AuditLocalConcisenessAndPairedRank(flat, p);
         Check(act.DeficientCount == 0 && loc.SpanDefCount == 0 && loc.PairedDefCount == 0 && loc.RankSumDefCount == 0,
@@ -610,6 +610,18 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
             }
             Check(rkSum >= 64 && RankSmallMod(legMat, 16, rank, p) == 16,
                 $"clean seed {origin} R{rank} mod {p} mode {a} failed global span or >=64 rank sum");
+            int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+            int[] pairMat = new int[256 * rank];
+            for (int t = 0; t < rank; t++)
+                for (int ib = 0; ib < 16; ib++)
+                {
+                    int bv = Mod(flat[48 * t + 16 * bAx + ib], p);
+                    if (bv == 0) continue;
+                    for (int ic = 0; ic < 16; ic++)
+                        pairMat[(16 * ib + ic) * rank + t] = bv * Mod(flat[48 * t + 16 * cAx + ic], p) % p;
+                }
+            Check(RankSmallMod(pairMat, 256, rank, p) == rank,
+                $"clean seed {origin} R{rank} mod {p} mode {a} failed paired-column rank {rank}");
         }
 
         // On the first seed (R40 F_7 tied/H8), verify Theorem 4 algebraically on an explicit left-null vector w^T J(x) = 0:
@@ -716,8 +728,8 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
         }
         cleanCount++;
     }
-    Check(cleanCount == 6, "Expected 6 lower-rank four-law clean seeds");
-    Console.WriteLine($"Verified all {cleanCount} rank 40-45 four-law (0/0/0/0) seeds in fixtures/field/clean_lower40_45.json and Theorem 4 normal-bundle bilinearity.");
+    Check(cleanCount == 12, $"Expected 12 lower-rank four-law clean seeds, got {cleanCount}");
+    Console.WriteLine($"Verified all {cleanCount} rank 40-46 four-law (0/0/0/0) seeds in fixtures/field/clean_lower40_45.json and Theorem 4 normal-bundle bilinearity.");
 }
 
 // 3. Optional live checkpoint audit (--checkpoint <path>):
