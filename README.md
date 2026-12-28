@@ -65,3 +65,7 @@ The repository includes [reference formulas](fixtures/), [proofs and verifiers](
 - [Rank-47 certificates, finite-field searches and open questions](tools/Rank47/README.md)
 - [Discovery experiments](tools/Discovery/README.md)
 - [Related experiments](docs/running.md#related-experiments) and [sources](docs/running.md#sources)
+
+## License
+
+You can use the original MatrixSearch code under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option. The SPDX expression is `MIT OR Apache-2.0`. Third-party dependencies and [upstream repositories](docs/running.md#sources) retain their own licenses.
