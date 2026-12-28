@@ -762,9 +762,39 @@ internal static unsafe partial class RankGpu
             var rng = new Random(seed);
             int[] res0 = FieldResidual(sourceX, p);
             var sub = Evaluate216(sourceX, p, basisInv48, res0);
+            int n0 = sourceX.Length / Width;
             if (sub.DeficientBlocks == 0 && sub.SpanDeficientBlocks == 0 &&
                 sub.PairedDeficientBlocks == 0 && sub.LocalRankSumDeficientBlocks == 0)
             {
+                bool cleanOrig = basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48) && (seed & 3) == 0;
+                int[] cleanBase = cleanOrig ? UnapplyBasisFrame(sourceX, basisInv48!, p) : sourceX.ToArray();
+                int[]? cleanBasis = cleanOrig ? null : basisInv48;
+                bool movedClean = TryCompensatedCleanSwapPolish(cleanBase, p, cleanBasis, maxSteps: 28, rng, out int[] swappedClean);
+                ulong nlMask = 0;
+                int[] nlWin = [];
+                if (((seed & 1) == 1 || !movedClean) &&
+                    TryMultiProductNonlinearRepair(movedClean ? swappedClean : cleanBase, p, cleanBasis, [], rng,
+                        out int[] nlClean, out nlMask, out nlWin, out _, out _))
+                {
+                    swappedClean = nlClean;
+                    movedClean = true;
+                }
+                if (movedClean && !swappedClean.AsSpan().SequenceEqual(cleanBase))
+                {
+                    if (nlWin.Length == 0)
+                    {
+                        int[] cRes = FieldResidual(swappedClean, p);
+                        int wClean = Math.Min(24, n0);
+                        nlWin = SelectQuotientWindow(swappedClean, cRes, p, wClean, rng, out _);
+                    }
+                    workX = swappedClean;
+                    targetBlocks = [0, 215];
+                    protectedExactBlocks = [];
+                    unappliedFrame = cleanOrig;
+                    recruitedMask = 0;
+                    windowIds = nlWin;
+                    return true;
+                }
                 workX = sourceX;
                 targetBlocks = [];
                 protectedExactBlocks = [];
@@ -772,6 +802,36 @@ internal static unsafe partial class RankGpu
                 recruitedMask = 0;
                 windowIds = [];
                 return false;
+            }
+
+            // Simultaneous 4-criterion lower-rank structural optimizer (activity + 4D span + 16D paired rank + >=8 local rank sums):
+            // allows lower ranks (40..45) to improve all four local laws jointly in a private buffer with compensated 2-coordinate swaps.
+            if (n0 <= 45 && (seed & 1) == 1 &&
+                (basisInv48 is not { Length: 48 } || IsIdentityFrame48(basisInv48)) &&
+                TrySimultaneousFourLawGrowAndSwap(sourceX, p, basisInv48, maxGrowSteps: 28, maxSwapSteps: 24, rng,
+                    out int[] jointFourX, out ulong jointEditMask))
+            {
+                int[] jfRes = FieldResidual(jointFourX, p);
+                int jfWinW = Math.Min(24, n0);
+                int[] jfQuot = SelectQuotientWindow(jointFourX, jfRes, p, jfWinW, rng, out _);
+                var jfSet = new HashSet<int>(jfWinW);
+                for (ulong b = jointEditMask; b != 0 && jfSet.Count < Math.Min(12, jfWinW); b &= b - 1)
+                    jfSet.Add(BitOperations.TrailingZeroCount(b));
+                foreach (int t in jfQuot)
+                {
+                    if (jfSet.Count >= jfWinW) break;
+                    jfSet.Add(t);
+                }
+                for (int t = 0; t < n0 && jfSet.Count < jfWinW; t++) jfSet.Add(t);
+                int pBlk = sub.DeficientBlocks > 0 ? Math.Max(0, sub.WorstBlock) : Math.Max(0, sub.WorstSpanBlock);
+                int sBlk = (pBlk + 1) % 216;
+                workX = jointFourX;
+                targetBlocks = [pBlk, sBlk];
+                protectedExactBlocks = [];
+                unappliedFrame = false;
+                recruitedMask = 0;
+                windowIds = [.. jfSet];
+                return true;
             }
 
             bool wantOrig = (sub.DeficientBlocks > 0 ? sub.WorstFromOriginalFrame : sub.WorstSpanFromOriginalFrame) &&
@@ -1113,12 +1173,29 @@ internal static unsafe partial class RankGpu
                 }
                 if ((seed & 1) == 1 || !openedAny)
                 {
-                    if (TryApplyWitnessCoupledEscape(openedAny ? yPaired : baseX, p, evalBasis, keptArr, rng,
+                    if (TryMultiProductNonlinearRepair(openedAny ? yPaired : baseX, p, evalBasis, keptArr, rng,
+                        out int[] yMultiNl, out ulong nlProds, out _, out _, out _))
+                    {
+                        yPaired = yMultiNl;
+                        editedProds |= nlProds;
+                        openedAny = true;
+                    }
+                    else if (TryApplyWitnessCoupledEscape(openedAny ? yPaired : baseX, p, evalBasis, keptArr, rng,
                         out int[] yEsc, out int escProd))
                     {
                         yPaired = yEsc;
                         editedProds |= 1UL << escProd;
                         openedAny = true;
+                    }
+                }
+                if (openedAny)
+                {
+                    var postSub = Evaluate216(yPaired, p, evalBasis);
+                    if (postSub.DeficientBlocks == 0 && postSub.SpanDeficientBlocks == 0 &&
+                        postSub.PairedDeficientBlocks == 0 && postSub.LocalRankSumDeficientBlocks == 0 &&
+                        TryCompensatedCleanSwapPolish(yPaired, p, evalBasis, maxSteps: 20, rng, out int[] ySwapped))
+                    {
+                        yPaired = ySwapped;
                     }
                 }
                 if (!openedAny || yPaired.AsSpan().SequenceEqual(baseX))
@@ -1626,6 +1703,27 @@ internal static unsafe partial class RankGpu
             return effect;
         }
 
+        internal static void ApplySingleCoordResidualDelta(ReadOnlySpan<int> x, int p, Span<int> res, int coordIdx, int oldVal, int newVal)
+        {
+            int diff = Mod(newVal - oldVal, p);
+            if (diff == 0) return;
+            int a = coordIdx % Width / 16, i = coordIdx % 16, baseT = coordIdx / Width * Width;
+            int offB = baseT + 16 * ((a + 1) % 3), offC = baseT + 16 * ((a + 2) % 3);
+            for (int j = 0; j < 16; j++)
+            {
+                int bv = Mod(x[offB + j], p);
+                if (bv == 0) continue;
+                int u = bv * diff % p;
+                for (int k = 0; k < 16; k++)
+                {
+                    int cv = Mod(x[offC + k], p);
+                    if (cv == 0) continue;
+                    int idx = Index47(a, i, (j << 4) | k);
+                    res[idx] = Mod(res[idx] - u * cv, p);
+                }
+            }
+        }
+
         // Direct nonlinear opener + private-buffer constrained descent for candidates whose 216 <2,2,2> blocks
         // pass activity (>=7) and 4D local spans (=4) yet fail 16D paired-column ranks (>=7) or >=8 local 2x2 rank sums.
         // Operates in a private buffer so transient residual increases above BlockErrorCeiling can descend before archiving.
@@ -1922,6 +2020,1238 @@ internal static unsafe partial class RankGpu
             if (bestCand == null) return false;
             escapedX = bestCand;
             escapedProd = bestProd;
+            return true;
+        }
+
+        internal static int TargetNonlinearProductWidth(int rank, int coverMin, Random rng)
+        {
+            int band = rank >= 46
+                ? 2 + rng.Next(3)
+                : rank == 45
+                    ? 3 + rng.Next(3)
+                    : rank >= 42
+                        ? 4 + rng.Next(3)
+                        : 6 + rng.Next(3);
+            return Math.Clamp(Math.Max(band, coverMin), 2, Math.Min(rank, 10));
+        }
+
+        internal static int TargetLinearHelperWidth(int rank, Random rng) =>
+            Math.Min(rank, rank >= 45 ? 12 + 4 * rng.Next(3) : 16 + 4 * rng.Next(3));
+
+        // Simultaneous multi-product two-leg nonlinear repair across k in [2..8] support-cover-selected products:
+        // solves W^T (R(x) - sum_{t in S_nl} Delta A_t x Delta B_t x C_t) = 0 (mod p) jointly against up to 20
+        // linearly independent left-null Jacobian witnesses, then selects 12-24 linear helper products.
+        internal static bool TryMultiProductNonlinearRepair(
+            int[] baseX, int p, int[]? evalBasis, ReadOnlySpan<int> lockedExactBlocks, Random rng,
+            out int[] escapedX, out ulong nonlinearMask, out int[] helperWindowIds,
+            out int witnessesCleared, out bool stillObstructed)
+        {
+            escapedX = baseX;
+            nonlinearMask = 0;
+            helperWindowIds = [];
+            witnessesCleared = 0;
+            stillObstructed = true;
+            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0) return false;
+
+            int n = baseX.Length / Width;
+            Span<bool> lockedCol48 = stackalloc bool[Width];
+            lockedCol48.Clear();
+            for (int ei = 0; ei < lockedExactBlocks.Length; ei++)
+            {
+                int eb = lockedExactBlocks[ei];
+                if ((uint)eb >= 216) continue;
+                var ebc = BlockCoords216[eb];
+                for (int a = 0; a < 3; a++)
+                    for (int h = 0; h < 4; h++)
+                        lockedCol48[16 * a + ebc[a][h]] = true;
+            }
+
+            int[] workBase = baseX.ToArray();
+            int[] res = FieldResidual(workBase, p);
+            var initSub = Evaluate216(workBase, p, evalBasis, res);
+            bool initClean = initSub.DeficientBlocks == 0 && initSub.SpanDeficientBlocks == 0 &&
+                initSub.PairedDeficientBlocks == 0 && initSub.LocalRankSumDeficientBlocks == 0;
+            var initCover = ComputeNonlinearSupportCover(workBase, p, res);
+
+            // Pre-open at most one unlocked fixed-leg coordinate if a cold (0-leg) residual coordinate exists.
+            if (initCover.ColdCells.Length > 0 && !initClean)
+            {
+                int coldCell = initCover.ColdCells[0];
+                int cAxis = rng.Next(3);
+                int cCoord = (coldCell >> (8 - 4 * cAxis)) & 15;
+                if (!lockedCol48[16 * cAxis + cCoord])
+                {
+                    int tPick = rng.Next(n);
+                    int[] coldTry = workBase.ToArray();
+                    coldTry[Width * tPick + 16 * cAxis + cCoord] = 1 + rng.Next(p - 1);
+                    if (FullFeasible(coldTry, p))
+                    {
+                        Evaluate216FastGate(coldTry, p, evalBasis, out int cd, out int cs);
+                        if (cd <= initSub.DeficientBlocks && cs <= initSub.SpanDeficientBlocks)
+                        {
+                            workBase = coldTry;
+                            res = FieldResidual(workBase, p);
+                            initCover = ComputeNonlinearSupportCover(workBase, p, res);
+                        }
+                    }
+                }
+            }
+
+            var mw = GetMultiWitnessObstructionBasis(workBase, p, maxWitnesses: 20, res);
+            int m = mw.Witnesses.Length;
+            if (mw.NormalWeight == 0 || m == 0)
+            {
+                stillObstructed = false;
+                return false;
+            }
+
+            int targetK = TargetNonlinearProductWidth(n, initCover.TwoLegCoverSize, rng);
+            var chosen = new List<(int Prod, int FixedAxis)>(targetK);
+            ulong usedProds = 0;
+
+            foreach (var (prod, fixedAx) in initCover.SelectedCover)
+            {
+                if (chosen.Count >= targetK) break;
+                if (((usedProds >> prod) & 1UL) != 0) continue;
+                int aAx = (fixedAx + 1) % 3, bAx = (fixedAx + 2) % 3;
+                bool hasFreeA = false, hasFreeB = false;
+                for (int c = 0; c < 16; c++)
+                {
+                    if (!lockedCol48[16 * aAx + c]) hasFreeA = true;
+                    if (!lockedCol48[16 * bAx + c]) hasFreeB = true;
+                }
+                if (!hasFreeA || !hasFreeB) continue;
+                chosen.Add((prod, fixedAx));
+                usedProds |= 1UL << prod;
+            }
+
+            // Score all (product, fixedAxis) pairs against the multi-witness basis W^T to fill remaining nonlinear slots.
+            int[] slotWitnessHits = new int[3 * n];
+            for (int q = 0; q < m; q++)
+            {
+                var wq = mw.Witnesses[q];
+                for (int t = 0; t < n; t++)
+                {
+                    if (((usedProds >> t) & 1UL) != 0) continue;
+                    int baseT = Width * t;
+                    bool hit0 = false, hit1 = false, hit2 = false;
+                    for (int wi = 0; wi < wq.Length; wi++)
+                    {
+                        int cell = wq[wi].Cell;
+                        if (!hit0 && Mod(workBase[baseT + (cell >> 8)], p) != 0) hit0 = true;
+                        if (!hit1 && Mod(workBase[baseT + 16 + ((cell >> 4) & 15)], p) != 0) hit1 = true;
+                        if (!hit2 && Mod(workBase[baseT + 32 + (cell & 15)], p) != 0) hit2 = true;
+                        if (hit0 && hit1 && hit2) break;
+                    }
+                    if (hit0) slotWitnessHits[3 * t]++;
+                    if (hit1) slotWitnessHits[3 * t + 1]++;
+                    if (hit2) slotWitnessHits[3 * t + 2]++;
+                }
+            }
+
+            var (ancMask, ancNeed) = DetectPartialAncestorConstraint(workBase, p, evalBasis);
+            while (chosen.Count < targetK)
+            {
+                int bestT = -1, bestFixed = -1, bestSc = 0;
+                for (int t = 0; t < n; t++)
+                {
+                    if (((usedProds >> t) & 1UL) != 0) continue;
+                    int ancBonus = ancNeed > 0 && ((ancMask >> t) & 1UL) != 0 ? 3 : 0;
+                    for (int fAx = 0; fAx < 3; fAx++)
+                    {
+                        int hits = slotWitnessHits[3 * t + fAx];
+                        if (hits <= 0) continue;
+                        int aAx = (fAx + 1) % 3, bAx = (fAx + 2) % 3;
+                        bool okA = false, okB = false;
+                        for (int c = 0; c < 16; c++)
+                        {
+                            if (!lockedCol48[16 * aAx + c]) okA = true;
+                            if (!lockedCol48[16 * bAx + c]) okB = true;
+                        }
+                        if (!okA || !okB) continue;
+                        int sc = 8 * hits + ancBonus + rng.Next(6);
+                        if (sc > bestSc) { bestSc = sc; bestT = t; bestFixed = fAx; }
+                    }
+                }
+                if (bestT < 0) break;
+                chosen.Add((bestT, bestFixed));
+                usedProds |= 1UL << bestT;
+            }
+
+            int k = chosen.Count;
+            if (k == 0) return false;
+
+            // Precompute bilinear witness coupling M[slot, q, 16*ca + cb] = sum_{u in w_q} w_q[u] * L_t^{(c_t)}[u_c] (mod p),
+            // plus residual-targeted ca/cb masks and leg sparsity weights so Gauss-Jordan picks minimum-collateral pivots.
+            int[] errCells = new int[res.Count(v => v != 0)];
+            {
+                int ep = 0;
+                for (int u = 0; u < 4096; u++)
+                    if (Mod(res[u], p) != 0) errCells[ep++] = u;
+            }
+            int[] coupling = new int[k * m * 256];
+            var activeCaPerSlot = new int[k][];
+            var preferredCaPerSlot = new int[k][];
+            ushort[] resHitCbPerSlot = new ushort[k];
+            int[] slotColCost = new int[k];
+            for (int sl = 0; sl < k; sl++)
+            {
+                var (t, cAx) = chosen[sl];
+                int aAx = (cAx + 1) % 3, bAx = (cAx + 2) % 3;
+                int shC = 8 - 4 * cAx, shA = 8 - 4 * aAx, shB = 8 - 4 * bAx;
+                int offA = Width * t + 16 * aAx, offC = Width * t + 16 * cAx;
+                int nnzA = 0, nnzC = 0;
+                for (int c = 0; c < 16; c++)
+                {
+                    if (Mod(workBase[offA + c], p) != 0) nnzA++;
+                    if (Mod(workBase[offC + c], p) != 0) nnzC++;
+                }
+                slotColCost[sl] = nnzA * nnzC;
+                int slBase = sl * m * 256;
+                ushort caMask = 0;
+                for (int q = 0; q < m; q++)
+                {
+                    var wq = mw.Witnesses[q];
+                    int qBase = slBase + q * 256;
+                    for (int wi = 0; wi < wq.Length; wi++)
+                    {
+                        var (cell, weight) = wq[wi];
+                        int cv = Mod(workBase[offC + ((cell >> shC) & 15)], p);
+                        if (cv == 0) continue;
+                        int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15;
+                        if (lockedCol48[16 * aAx + ca] || lockedCol48[16 * bAx + cb]) continue;
+                        int idx = qBase + (ca << 4) + cb;
+                        coupling[idx] = (coupling[idx] + weight * cv) % p;
+                    }
+                    for (int ca = 0; ca < 16; ca++)
+                    {
+                        if (lockedCol48[16 * aAx + ca]) continue;
+                        for (int cb = 0; cb < 16; cb++)
+                            if (coupling[qBase + (ca << 4) + cb] != 0) { caMask |= (ushort)(1 << ca); break; }
+                    }
+                }
+                ushort resCaMask = 0, resCbMask = 0;
+                for (int ei = 0; ei < errCells.Length; ei++)
+                {
+                    int cell = errCells[ei];
+                    if (Mod(workBase[offC + ((cell >> shC) & 15)], p) == 0) continue;
+                    int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15;
+                    if (!lockedCol48[16 * aAx + ca] && (caMask & (1 << ca)) != 0) resCaMask |= (ushort)(1 << ca);
+                    if (!lockedCol48[16 * bAx + cb]) resCbMask |= (ushort)(1 << cb);
+                }
+                resHitCbPerSlot[sl] = resCbMask;
+                var caList = new List<int>(16);
+                var prefList = new List<int>(16);
+                for (int ca = 0; ca < 16; ca++)
+                {
+                    if ((caMask & (1 << ca)) == 0) continue;
+                    caList.Add(ca);
+                    if ((resCaMask & (1 << ca)) != 0) prefList.Add(ca);
+                }
+                activeCaPerSlot[sl] = [.. caList];
+                preferredCaPerSlot[sl] = prefList.Count > 0 ? [.. prefList] : activeCaPerSlot[sl];
+            }
+
+            Span<int> inv = stackalloc int[p];
+            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+
+            int colsB = 16 * k;
+            int strideG = colsB + 1;
+            int[] matG = new int[m * strideG];
+            int[] pivColG = new int[m];
+            int[] deltaA = new int[16 * k];
+            int[] deltaB = new int[colsB];
+
+            int[] colOrder = Enumerable.Range(0, colsB)
+                .OrderBy(col =>
+                {
+                    int sl = col / 16, cb = col % 16;
+                    int bAx = (chosen[sl].FixedAxis + 2) % 3;
+                    bool isZeroB = Mod(workBase[Width * chosen[sl].Prod + 16 * bAx + cb], p) == 0;
+                    bool hitsRes = ((resHitCbPerSlot[sl] >> cb) & 1) != 0;
+                    int tier = (isZeroB ? 0 : 2) + (hitsRes ? 0 : 1);
+                    return (tier << 16) + (cb << 10) + (slotColCost[sl] << 3) + sl;
+                })
+                .ToArray();
+
+            int initErr = errCells.Length;
+            int primaryMSolve = initClean
+                ? Math.Min(m, Math.Max(2, k))
+                : Math.Min(m, Math.Max(4, k + 1));
+            bool checkFullSub = initClean || initSub.PairedDeficientBlocks <= 8;
+            int[]? bestCand = null;
+            int[]? bestRes = null;
+            ulong bestUsedMask = 0;
+            int bestCleared = -1;
+            int bestCold = int.MaxValue;
+            int bestInv = int.MaxValue;
+            int bestErr = int.MaxValue;
+
+            for (int trial = 0; trial < 12; trial++)
+            {
+                int mSolve = trial >= 9 && bestCand == null ? Math.Min(m, 2) : primaryMSolve;
+                int errCap = initErr + 48 * mSolve + 64;
+                Array.Clear(deltaA, 0, deltaA.Length);
+                for (int sl = 0; sl < k; sl++)
+                {
+                    var caOpts = trial < 9 ? preferredCaPerSlot[sl] : activeCaPerSlot[sl];
+                    if (caOpts.Length == 0) continue;
+                    int aAx = (chosen[sl].FixedAxis + 1) % 3;
+                    int offA = Width * chosen[sl].Prod + 16 * aAx;
+                    int c1 = caOpts[rng.Next(caOpts.Length)];
+                    for (int tries = 0; tries < 4; tries++)
+                    {
+                        int candC = caOpts[rng.Next(caOpts.Length)];
+                        if (Mod(workBase[offA + candC], p) == 0) { c1 = candC; break; }
+                    }
+                    deltaA[16 * sl + c1] = DrawNonCancellingDelta(Mod(workBase[offA + c1], p), p, rng);
+                }
+
+                // Assemble G * deltaB = 1 (mod p) across all m independent left-null witnesses and pivot up to mSolve rows:
+                // rows 0..rkG-1 form I_{rkG} on pivColG[0..rkG-1], clearing rkG == mSolve independent witnesses with <= mSolve nonzeros.
+                Array.Clear(matG, 0, m * strideG);
+                for (int q = 0; q < m; q++)
+                {
+                    int rowOff = q * strideG;
+                    matG[rowOff + colsB] = 1; // Each normalized witness satisfies w_q^T R(workBase) == 1 (mod p).
+                    for (int sl = 0; sl < k; sl++)
+                    {
+                        int bAx = (chosen[sl].FixedAxis + 2) % 3;
+                        int qBase = (sl * m + q) * 256;
+                        for (int cb = 0; cb < 16; cb++)
+                        {
+                            if (lockedCol48[16 * bAx + cb]) continue;
+                            int sum = 0;
+                            for (int ca = 0; ca < 16; ca++)
+                            {
+                                int da = deltaA[16 * sl + ca];
+                                if (da != 0) sum += coupling[qBase + (ca << 4) + cb] * da;
+                            }
+                            matG[rowOff + 16 * sl + cb] = sum % p;
+                        }
+                    }
+                }
+
+                int rkG = 0;
+                for (int ci = 0; ci < colsB && rkG < mSolve; ci++)
+                {
+                    int col = colOrder[(ci + (trial % 5) * k) % colsB];
+                    int piv = rkG;
+                    while (piv < m && matG[piv * strideG + col] == 0) piv++;
+                    if (piv == m) continue;
+                    if (piv != rkG)
+                        for (int j = 0; j <= colsB; j++)
+                            (matG[rkG * strideG + j], matG[piv * strideG + j]) = (matG[piv * strideG + j], matG[rkG * strideG + j]);
+                    int sc = inv[matG[rkG * strideG + col]];
+                    for (int j = 0; j <= colsB; j++)
+                        matG[rkG * strideG + j] = matG[rkG * strideG + j] * sc % p;
+                    for (int r = 0; r < m; r++)
+                    {
+                        if (r == rkG) continue;
+                        int f = matG[r * strideG + col];
+                        if (f == 0) continue;
+                        int mult = p - f;
+                        for (int j = 0; j <= colsB; j++)
+                            matG[r * strideG + j] = (matG[r * strideG + j] + mult * matG[rkG * strideG + j]) % p;
+                    }
+                    pivColG[rkG++] = col;
+                }
+                if (rkG == 0) continue;
+
+                Array.Clear(deltaB, 0, colsB);
+                for (int r = 0; r < rkG; r++)
+                    deltaB[pivColG[r]] = matG[r * strideG + colsB];
+
+                int[] cand = workBase.ToArray();
+                ulong activeNlMask = 0;
+                for (int sl = 0; sl < k; sl++)
+                {
+                    bool hasDb = false;
+                    for (int c = 0; c < 16; c++)
+                        if (deltaB[16 * sl + c] != 0) { hasDb = true; break; }
+                    if (!hasDb) continue;
+                    var (t, cAx) = chosen[sl];
+                    int aAx = (cAx + 1) % 3, bAx = (cAx + 2) % 3;
+                    int offA = Width * t + 16 * aAx, offB = Width * t + 16 * bAx;
+                    bool slotMoved = false;
+                    for (int c = 0; c < 16; c++)
+                    {
+                        int da = deltaA[16 * sl + c], db = deltaB[16 * sl + c];
+                        if (da != 0) { cand[offA + c] = (Mod(cand[offA + c], p) + da) % p; slotMoved = true; }
+                        if (db != 0) { cand[offB + c] = (Mod(cand[offB + c], p) + db) % p; slotMoved = true; }
+                    }
+                    if (slotMoved) activeNlMask |= 1UL << t;
+                }
+                if (activeNlMask == 0 || !FullFeasible(cand, p)) continue;
+
+                Evaluate216FastGate(cand, p, evalBasis, out int dOut, out int sOut);
+                if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks) continue;
+                int[] cRes = FieldResidual(cand, p);
+                int cErr = cRes.Count(v => v != 0);
+                if (cErr > errCap) continue;
+                if (checkFullSub)
+                {
+                    var cSub = Evaluate216(cand, p, evalBasis, cRes);
+                    if (cSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks) continue;
+                    if (initClean && cSub.LocalRankSumDeficientBlocks > 0) continue;
+                }
+                if (lockedExactBlocks.Length > 0 && !BlocksAreExact(cand, p, lockedExactBlocks, cRes)) continue;
+
+                int cleared = 0;
+                for (int q = 0; q < m; q++)
+                {
+                    int dot = 0;
+                    var wq = mw.Witnesses[q];
+                    for (int wi = 0; wi < wq.Length; wi++)
+                        dot += wq[wi].Weight * cRes[wq[wi].Cell];
+                    if (dot % p == 0) cleared++;
+                }
+                CountInvisibleAndColdFast(cand, p, cRes, out int invNow, out int coldNow);
+
+                // Require full mSolve witness clearance whenever attainable, then minimize linear collateral + invisible errors.
+                bool fullClear = cleared >= mSolve;
+                bool bestFullClear = bestCleared >= mSolve;
+                int curMetric = bestCleared < 0 ? int.MaxValue : bestErr + 8 * bestInv - 16 * bestCleared;
+                int candMetric = cErr + 8 * invNow - 16 * cleared;
+                bool better = (coldNow < bestCold) ||
+                    (coldNow == bestCold && (fullClear != bestFullClear
+                        ? fullClear
+                        : fullClear
+                            ? candMetric < curMetric
+                            : cleared > bestCleared || (cleared == bestCleared && candMetric < curMetric)));
+                if (better)
+                {
+                    bestCand = cand;
+                    bestRes = cRes;
+                    bestUsedMask = activeNlMask;
+                    bestCleared = cleared;
+                    bestCold = coldNow;
+                    bestInv = invNow;
+                    bestErr = cErr;
+                    if (cleared >= mSolve && invNow == 0 && cErr <= initErr + 4)
+                        break;
+                }
+            }
+
+            if (bestCand == null || bestRes == null) return false;
+
+            nonlinearMask = bestUsedMask != 0 ? bestUsedMask : usedProds;
+            int helperW = TargetLinearHelperWidth(n, rng);
+            int[] quotHelpers = SelectQuotientWindow(bestCand, bestRes, p, Math.Min(n, helperW + k), rng, out _);
+            var hList = new List<int>(helperW);
+            foreach (int t in quotHelpers)
+            {
+                if (((nonlinearMask >> t) & 1UL) == 0)
+                {
+                    hList.Add(t);
+                    if (hList.Count >= helperW) break;
+                }
+            }
+            foreach (int t in quotHelpers)
+            {
+                if (hList.Count >= helperW) break;
+                if (!hList.Contains(t)) hList.Add(t);
+            }
+            for (int t = 0; t < n && hList.Count < helperW; t++)
+                if (!hList.Contains(t)) hList.Add(t);
+            helperWindowIds = [.. hList];
+
+            // Fast first-order 1-coordinate projection across disjoint linear helpers S_1:
+            // by Theorem 1, single-leg moves on S_1 \cap S_2 == empty preserve W^T R(x) identically while stripping immediate collateral.
+            for (int step = 0; step < 8 && bestErr > 0; step++)
+            {
+                int bestId = -1, bestVal = -1, bestDe = 0;
+                for (int hi = 0; hi < helperWindowIds.Length; hi++)
+                {
+                    int t = helperWindowIds[hi];
+                    if (((nonlinearMask >> t) & 1UL) != 0) continue;
+                    int baseT = Width * t;
+                    for (int h = 0; h < Width; h++)
+                    {
+                        if (lockedCol48[h]) continue;
+                        int curV = Mod(bestCand[baseT + h], p);
+                        for (int nv = 0; nv < p; nv++)
+                        {
+                            if (nv == curV) continue;
+                            if (initClean && nv == 0 && curV != 0) continue;
+                            int de = SingleCoordErrorDelta(bestCand, p, bestRes, baseT + h, nv);
+                            if (de < bestDe) { bestDe = de; bestId = baseT + h; bestVal = nv; }
+                        }
+                    }
+                }
+                if (bestId < 0) break;
+                int prevV = bestCand[bestId];
+                bestCand[bestId] = bestVal;
+                bool okProj = FullFeasible(bestCand, p);
+                if (okProj)
+                {
+                    Evaluate216FastGate(bestCand, p, evalBasis, out int dP, out int sP);
+                    if (dP > initSub.DeficientBlocks || sP > initSub.SpanDeficientBlocks) okProj = false;
+                }
+                if (okProj && checkFullSub)
+                {
+                    var pSub = Evaluate216(bestCand, p, evalBasis);
+                    if (pSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks ||
+                        (initClean && pSub.LocalRankSumDeficientBlocks > 0))
+                        okProj = false;
+                }
+                if (!okProj)
+                {
+                    bestCand[bestId] = prevV;
+                    break;
+                }
+                ApplySingleCoordResidualDelta(bestCand, p, bestRes, bestId, prevV, bestVal);
+                bestErr += bestDe;
+            }
+
+            escapedX = bestCand;
+            witnessesCleared = Math.Max(0, bestCleared);
+            stillObstructed = GetJacobianObstructionWitness(bestCand, p, bestRes).Obstructed;
+            return true;
+
+            static int DrawNonCancellingDelta(int curValModP, int prime, Random random)
+            {
+                if (curValModP == 0 || prime <= 2) return 1 + random.Next(prime - 1);
+                int cancel = prime - curValModP;
+                int raw = 1 + random.Next(prime - 2);
+                return raw >= cancel ? raw + 1 : raw;
+            }
+
+            static void CountInvisibleAndColdFast(int[] x, int prime, int[] residual, out int invisibleCount, out int coldCount)
+            {
+                int nProd = x.Length / Width;
+                invisibleCount = 0;
+                coldCount = 0;
+                for (int cell = 0; cell < 4096; cell++)
+                {
+                    if (Mod(residual[cell], prime) == 0) continue;
+                    int i0 = cell >> 8, i1 = (cell >> 4) & 15, i2 = cell & 15;
+                    int maxActive = 0;
+                    for (int t = 0; t < nProd; t++)
+                    {
+                        int baseT = Width * t;
+                        int cnt = (Mod(x[baseT + i0], prime) != 0 ? 1 : 0) +
+                                  (Mod(x[baseT + 16 + i1], prime) != 0 ? 1 : 0) +
+                                  (Mod(x[baseT + 32 + i2], prime) != 0 ? 1 : 0);
+                        if (cnt > maxActive)
+                        {
+                            maxActive = cnt;
+                            if (maxActive >= 2) break;
+                        }
+                    }
+                    if (maxActive <= 1)
+                    {
+                        invisibleCount++;
+                        if (maxActive == 0) coldCount++;
+                    }
+                }
+            }
+        }
+
+        private static int[][]? s_coordToBlocks216;
+        private static bool[][]? s_coordBlockLookup216;
+        private static int[][] CoordToBlocks216 => s_coordToBlocks216 ??= BuildCoordToBlocks216();
+        private static bool[][] CoordBlockLookup216 => s_coordBlockLookup216 ??= BuildCoordBlockLookup216();
+
+        private static int[][] BuildCoordToBlocks216()
+        {
+            var res = new int[Width][];
+            for (int h = 0; h < Width; h++)
+            {
+                int a = h / 16, c = h % 16;
+                var list = new List<int>(54);
+                for (int b = 0; b < 216; b++)
+                    if (Array.IndexOf(BlockCoords216[b][a], c) >= 0)
+                        list.Add(b);
+                res[h] = [.. list];
+            }
+            return res;
+        }
+
+        private static bool[][] BuildCoordBlockLookup216()
+        {
+            var res = new bool[Width][];
+            for (int h = 0; h < Width; h++)
+            {
+                var map = new bool[216];
+                foreach (int b in CoordToBlocks216[h]) map[b] = true;
+                res[h] = map;
+            }
+            return res;
+        }
+
+        // Joint four-law deficit score on a single <2, 2, 2> block b (0 iff activity >= 7, 4D spans == 4,
+        // 16D paired-column ranks >= 7, and local 2x2 matrix-rank sums >= 8 on all three orientations).
+        internal static int BlockNeed4Law(ReadOnlySpan<int> x, int p, int blockId, ReadOnlySpan<int> inv)
+        {
+            var b = BlockCoords216[blockId];
+            Span<int> active = stackalloc int[64];
+            Span<int> actIds = stackalloc int[64];
+            Span<int> mat = stackalloc int[16 * 64];
+            int m = 0;
+            for (int offT = 0; offT < x.Length; offT += Width)
+            {
+                int a = 0;
+                for (; a < 3; a++)
+                {
+                    var q = b[a];
+                    int h = offT + 16 * a;
+                    if ((Mod(x[h + q[0]], p) | Mod(x[h + q[1]], p) | Mod(x[h + q[2]], p) | Mod(x[h + q[3]], p)) == 0)
+                        break;
+                }
+                if (a == 3)
+                {
+                    active[m] = offT;
+                    actIds[m] = offT / Width;
+                    m++;
+                }
+            }
+            int need = 4 * Math.Max(0, 7 - m);
+            if (m == 0) return need + 3 * (8 + 12 + 7);
+            var actSlice = actIds.Slice(0, m);
+            for (int a = 0; a < 3; a++)
+            {
+                var q = b[a];
+                int srank = 0;
+                for (int i = 0; i < m; i++)
+                {
+                    int h = active[i] + 16 * a;
+                    int c0 = Mod(x[h + q[0]], p), c1 = Mod(x[h + q[1]], p), c2 = Mod(x[h + q[2]], p), c3 = Mod(x[h + q[3]], p);
+                    mat[i] = c0;
+                    mat[m + i] = c1;
+                    mat[2 * m + i] = c2;
+                    mat[3 * m + i] = c3;
+                    srank += (c0 * c3 - c1 * c2) % p == 0 ? 1 : 2;
+                }
+                need += Math.Max(0, 8 - srank) + 3 * (4 - Rank4WithCoLoops(mat.Slice(0, 4 * m), m, p, inv, actSlice, out _));
+
+                int u = (a + 1) % 3, v = (a + 2) % 3;
+                var bu = b[u];
+                var bv = b[v];
+                for (int i = 0; i < m; i++)
+                {
+                    int offU = active[i] + 16 * u, offV = active[i] + 16 * v;
+                    for (int k = 0; k < 16; k++)
+                        mat[k * m + i] = Mod(x[offU + bu[k >> 2]], p) * Mod(x[offV + bv[k & 3]], p) % p;
+                }
+                need += 7 - PairedRankCap7WithCoLoops(mat.Slice(0, 16 * m), m, p, inv, actSlice, out _);
+            }
+            return need;
+        }
+
+        // Simultaneous four-criterion structural optimizer (activity + 4D span + 16D paired rank + >=8 local rank sums)
+        // in a private buffer, followed by compensated 2-coordinate clean swap descent once all 216 blocks clear.
+        internal static bool TrySimultaneousFourLawGrowAndSwap(
+            int[] sourceX, int p, int[]? evalBasis, int maxGrowSteps, int maxSwapSteps, Random rng,
+            out int[] improvedX, out ulong editedProdsMask)
+        {
+            improvedX = sourceX;
+            editedProdsMask = 0;
+            if (p < 2 || sourceX.Length == 0 || sourceX.Length % Width != 0) return false;
+            if (evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis)) return false;
+
+            int[] inv = new int[p];
+            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            int[] y = sourceX.ToArray();
+            int initTotalNeed = 0;
+            for (int b = 0; b < 216; b++) initTotalNeed += BlockNeed4Law(y, p, b, inv);
+            if (initTotalNeed == 0)
+            {
+                bool swOk = TryCompensatedCleanSwapPolish(y, p, evalBasis, maxSwapSteps, rng, out improvedX);
+                return swOk;
+            }
+
+            bool Hits(int baseOff, int ax, int[] q)
+            {
+                int h = baseOff + 16 * ax;
+                return (y[h + q[0]] | y[h + q[1]] | y[h + q[2]] | y[h + q[3]]) != 0;
+            }
+
+            int curTotalNeed = initTotalNeed;
+            double bias = rng.Next(3) switch { 0 => 0.5, 1 => 0.02, _ => 1.5 };
+            for (int step = 0; step < maxGrowSteps && curTotalNeed > 0; step++)
+            {
+                int[] res = FieldResidual(y, p);
+                var bad = new Dictionary<int, List<(int Block, int Score)>>(128);
+                for (int b = 0; b < 216; b++)
+                {
+                    int sc = BlockNeed4Law(y, p, b, inv);
+                    if (sc == 0) continue;
+                    var bc = BlockCoords216[b];
+                    for (int h = 0; h < y.Length; h += Width)
+                    {
+                        for (int a = 0; a < 3; a++)
+                        {
+                            int u = (a + 1) % 3, v = (a + 2) % 3;
+                            if (!Hits(h, u, bc[u]) || !Hits(h, v, bc[v])) continue;
+                            var ca = bc[a];
+                            for (int ci = 0; ci < 4; ci++)
+                            {
+                                int j = h + 16 * a + ca[ci];
+                                if (y[j] != 0) continue;
+                                if (!bad.TryGetValue(j, out var list)) bad[j] = list = new(8);
+                                list.Add((b, sc));
+                            }
+                        }
+                    }
+                }
+                if (bad.Count == 0) break;
+
+                var edits = new List<(double Ratio, int Pos, int Val)>(bad.Count);
+                foreach (var (j, list) in bad)
+                {
+                    int bestV = 0, bestDe = 10000;
+                    for (int v = 1; v < p; v++)
+                    {
+                        int d = SingleCoordErrorDelta(y, p, res, j, v);
+                        if (d < bestDe || (d == bestDe && rng.Next(v + 1) == 0)) { bestDe = d; bestV = v; }
+                    }
+                    if (bestDe > 24 || bestV == 0) continue;
+                    int gain = 0;
+                    y[j] = bestV;
+                    for (int li = 0; li < list.Count; li++)
+                        gain += list[li].Score - BlockNeed4Law(y, p, list[li].Block, inv);
+                    y[j] = 0;
+                    if (gain <= 0) continue;
+                    double ratio = (Math.Max(0.02, bestDe + bias) + rng.NextDouble() * 0.06) / gain;
+                    edits.Add((ratio, j, bestV));
+                }
+                if (edits.Count == 0) break;
+                edits.Sort((a, b) => a.Ratio.CompareTo(b.Ratio));
+
+                bool accepted = false;
+                int checkCap = Math.Min(edits.Count, 24);
+                for (int ei = 0; ei < checkCap; ei++)
+                {
+                    var (_, j, val) = edits[ei];
+                    y[j] = val;
+                    int sum = 0;
+                    for (int b = 0; b < 216 && sum < curTotalNeed; b++)
+                        sum += BlockNeed4Law(y, p, b, inv);
+                    if (sum < curTotalNeed && FullFeasible(y, p))
+                    {
+                        curTotalNeed = sum;
+                        editedProdsMask |= 1UL << (j / Width);
+                        accepted = true;
+                        break;
+                    }
+                    y[j] = 0;
+                }
+                if (!accepted) break;
+            }
+
+            if (curTotalNeed >= initTotalNeed) return false;
+
+            if (curTotalNeed == 0)
+            {
+                if (TryCompensatedCleanSwapPolish(y, p, evalBasis, maxSwapSteps, rng, out int[] polished))
+                    y = polished;
+            }
+            else
+            {
+                // Constrained 1-coordinate descent holding per-block Need non-increasing on every affected block.
+                for (int it = 0; it < 20; it++)
+                {
+                    int[] res = FieldResidual(y, p);
+                    var moves = new List<(int De, int Tie, int Pos, int Val)>(64);
+                    for (int j = 0; j < y.Length; j++)
+                    {
+                        int curV = y[j];
+                        for (int v = 0; v < p; v++)
+                        {
+                            if (v == curV) continue;
+                            int de = SingleCoordErrorDelta(y, p, res, j, v);
+                            if (de < 0) moves.Add((de, rng.Next(16), j, v));
+                        }
+                    }
+                    if (moves.Count == 0) break;
+                    moves.Sort();
+                    bool moved = false;
+                    int tryCap = Math.Min(moves.Count, 32);
+                    for (int mi = 0; mi < tryCap; mi++)
+                    {
+                        var (_, _, j, val) = moves[mi];
+                        var aff = CoordToBlocks216[j % Width];
+                        int beforeSum = 0;
+                        for (int bi = 0; bi < aff.Length; bi++) beforeSum += BlockNeed4Law(y, p, aff[bi], inv);
+                        int prev = y[j];
+                        y[j] = val;
+                        int afterSum = 0;
+                        for (int bi = 0; bi < aff.Length; bi++) afterSum += BlockNeed4Law(y, p, aff[bi], inv);
+                        if (afterSum <= beforeSum && FullFeasible(y, p))
+                        {
+                            curTotalNeed += afterSum - beforeSum;
+                            editedProdsMask |= 1UL << (j / Width);
+                            moved = true;
+                            break;
+                        }
+                        y[j] = prev;
+                    }
+                    if (!moved) break;
+                }
+            }
+
+            improvedX = y;
+            return !y.AsSpan().SequenceEqual(sourceX);
+        }
+
+        // Compensated two-coordinate swap + bounded uphill (+2) plateau polish strictly preserving all four local laws (0/0/0/0).
+        internal static bool TryCompensatedCleanSwapPolish(
+            int[] startX, int p, int[]? evalBasis, int maxSteps, Random rng, out int[] championX)
+        {
+            championX = startX;
+            if (p < 2 || startX.Length == 0 || startX.Length % Width != 0 || maxSteps <= 0) return false;
+            if (evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis)) return false;
+
+            int[] inv = new int[p];
+            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int b = 0; b < 216; b++)
+                if (BlockNeed4Law(startX, p, b, inv) > 0) return false;
+
+            int[] y = startX.ToArray();
+            int[] champion = startX;
+            int record = FieldResidual(y, p).Count(v => v != 0);
+            int curErr = record;
+            int lastGain = 0;
+
+            bool Hits(int baseOff, int ax, int[] q)
+            {
+                int h = baseOff + 16 * ax;
+                return (y[h + q[0]] | y[h + q[1]] | y[h + q[2]] | y[h + q[3]]) != 0;
+            }
+
+            var trial = new List<(int De, int Pos, int Val)>(256);
+            var candidates = new List<int>(64);
+            var badList = new List<int>(16);
+
+            for (int step = 0; step < maxSteps; step++)
+            {
+                int[] res = FieldResidual(y, p);
+                trial.Clear();
+                for (int j = 0; j < y.Length; j++)
+                {
+                    int curV = y[j];
+                    for (int v = 0; v < p; v++)
+                    {
+                        if (v == curV) continue;
+                        int delta = SingleCoordErrorDelta(y, p, res, j, v);
+                        if (delta < 0) trial.Add((delta, j, v));
+                    }
+                }
+                if (trial.Count == 0) break;
+                trial.Sort();
+
+                int bestAllow = step - lastGain > 8 ? 2 : 0;
+                int bestDelta = bestAllow + 1;
+                int[]? saved = null;
+                int tie = 0;
+                int scanLimit = Math.Min(trial.Count, 40);
+
+                for (int ti = 0; ti < scanLimit; ti++)
+                {
+                    var (de, j, val) = trial[ti];
+                    int first = y[j];
+                    y[j] = val;
+                    badList.Clear();
+                    var jBlocks = CoordToBlocks216[j % Width];
+                    for (int bi = 0; bi < jBlocks.Length; bi++)
+                        if (BlockNeed4Law(y, p, jBlocks[bi], inv) > 0)
+                            badList.Add(jBlocks[bi]);
+
+                    if (badList.Count == 0)
+                    {
+                        if (de < bestDelta && FullFeasible(y, p))
+                        {
+                            saved = y.ToArray();
+                            bestDelta = de;
+                            y[j] = first;
+                            break;
+                        }
+                        y[j] = first;
+                        continue;
+                    }
+
+                    int[] res1 = FieldResidual(y, p);
+                    candidates.Clear();
+                    var bb = BlockCoords216[badList[0]];
+                    for (int a = 0; a < 3; a++)
+                    {
+                        var bba = bb[a];
+                        for (int ci = 0; ci < 4; ci++)
+                        {
+                            int off = 16 * a + bba[ci];
+                            var look = CoordBlockLookup216[off];
+                            bool coversAll = true;
+                            for (int bi = 1; bi < badList.Count; bi++)
+                                if (!look[badList[bi]]) { coversAll = false; break; }
+                            if (!coversAll) continue;
+                            int u = (a + 1) % 3, v = (a + 2) % 3;
+                            for (int z = 0; z < y.Length; z += Width)
+                            {
+                                if (z + off == j) continue;
+                                if (!Hits(z, u, bb[u]) || !Hits(z, v, bb[v])) continue;
+                                candidates.Add(z + off);
+                            }
+                        }
+                    }
+
+                    for (int ki = 0; ki < candidates.Count; ki++)
+                    {
+                        int kPos = candidates[ki];
+                        int prior = y[kPos];
+                        var kBlocks = CoordToBlocks216[kPos % Width];
+                        for (int val2 = 0; val2 < p; val2++)
+                        {
+                            if (val2 == prior) continue;
+                            int delta = de + SingleCoordErrorDelta(y, p, res1, kPos, val2);
+                            if (delta > bestAllow || delta > bestDelta) continue;
+                            y[kPos] = val2;
+                            bool good = true;
+                            for (int bi = 0; bi < badList.Count; bi++)
+                                if (BlockNeed4Law(y, p, badList[bi], inv) > 0) { good = false; break; }
+                            if (good)
+                            {
+                                for (int bi = 0; bi < kBlocks.Length; bi++)
+                                    if (BlockNeed4Law(y, p, kBlocks[bi], inv) > 0) { good = false; break; }
+                            }
+                            if (good && FullFeasible(y, p))
+                            {
+                                if (delta < bestDelta) tie = 0;
+                                if (rng.Next(++tie) == 0)
+                                {
+                                    saved = y.ToArray();
+                                    bestDelta = delta;
+                                }
+                            }
+                            y[kPos] = prior;
+                        }
+                    }
+                    y[j] = first;
+                    if (bestDelta < 0 && saved != null) break;
+                }
+
+                if (saved == null) break;
+                y = saved;
+                curErr += bestDelta;
+                if (curErr < record)
+                {
+                    champion = saved;
+                    record = curErr;
+                    lastGain = step;
+                }
+                else if (curErr > record + 4 || step - lastGain > 16)
+                {
+                    y = champion.ToArray();
+                    curErr = record;
+                    lastGain = step;
+                }
+            }
+
+            championX = champion;
+            return !ReferenceEquals(champion, startX);
+        }
+
+        // Breaks the 0 x 0 bilinear alternating-least-squares saddle on Screen-viable exact windows:
+        // opens minimal 2x2 rank-2 diagonal entries on the non-editable vanishing restricted legs of 1-leg/0-leg window donors
+        // so Pass 0's single-leg Jacobian has nonzero columns inside deficient <2, 2, 2> blocks.
+        internal static bool TrySeedExactWindowDonors(
+            int[] x, int p, ReadOnlySpan<int> ids, ReadOnlySpan<int> axes, Random rng, out int[] seededX)
+        {
+            seededX = x.ToArray();
+            int n = seededX.Length / Width;
+            if (n == 0 || ids.Length == 0 || p < 2) return false;
+
+            Span<int> slotOf = stackalloc int[64];
+            slotOf.Slice(0, n).Fill(-1);
+            for (int k = 0; k < ids.Length; k++)
+                if ((uint)ids[k] < (uint)n) slotOf[ids[k]] = k;
+
+            bool anyChanged = false;
+            for (int pass = 0; pass < 3; pass++)
+            {
+                bool passSeeded = false;
+                for (int b = 0; b < 216; b++)
+                {
+                    var bc = BlockCoords216[b];
+                    int mc = 0;
+                    for (int t = 0; t < n; t++)
+                    {
+                        bool h0 = false, h1 = false, h2 = false;
+                        for (int c = 0; c < 4; c++)
+                        {
+                            if (Mod(seededX[Width * t + bc[0][c]], p) != 0) h0 = true;
+                            if (Mod(seededX[Width * t + 16 + bc[1][c]], p) != 0) h1 = true;
+                            if (Mod(seededX[Width * t + 32 + bc[2][c]], p) != 0) h2 = true;
+                        }
+                        int k = slotOf[t];
+                        if (k < 0)
+                        {
+                            if (h0 && h1 && h2) mc++;
+                        }
+                        else
+                        {
+                            int e = axes[k];
+                            bool frozenOk = e switch { 0 => h1 && h2, 1 => h2 && h0, _ => h0 && h1 };
+                            if (frozenOk) mc++;
+                        }
+                    }
+                    if (mc >= 7) continue;
+
+                    int need = 7 - mc;
+                    for (int tier = 1; tier >= 0 && need > 0; tier--)
+                    {
+                        for (int k = 0; k < ids.Length && need > 0; k++)
+                        {
+                            int t = ids[k];
+                            int e = axes[k];
+                            int f1 = (e + 1) % 3, f2 = (e + 2) % 3;
+                            bool hf1 = false, hf2 = false;
+                            for (int c = 0; c < 4; c++)
+                            {
+                                if (Mod(seededX[Width * t + 16 * f1 + bc[f1][c]], p) != 0) hf1 = true;
+                                if (Mod(seededX[Width * t + 16 * f2 + bc[f2][c]], p) != 0) hf2 = true;
+                            }
+                            if (hf1 && hf2) continue;
+                            int haveFrozen = (hf1 ? 1 : 0) + (hf2 ? 1 : 0);
+                            if (haveFrozen != tier) continue;
+                            if (!hf1)
+                            {
+                                seededX[Width * t + 16 * f1 + bc[f1][0]] = 1 + rng.Next(p - 1);
+                                seededX[Width * t + 16 * f1 + bc[f1][3]] = 1 + rng.Next(p - 1);
+                            }
+                            if (!hf2)
+                            {
+                                seededX[Width * t + 16 * f2 + bc[f2][0]] = 1 + rng.Next(p - 1);
+                                seededX[Width * t + 16 * f2 + bc[f2][3]] = 1 + rng.Next(p - 1);
+                            }
+                            need--;
+                            passSeeded = true;
+                            anyChanged = true;
+                        }
+                    }
+                }
+                if (!passSeeded) break;
+            }
+
+            if (!anyChanged) return false;
+            if (!FullFeasible(seededX, p))
+                (seededX, _, _) = AbsorbAndRefill(seededX, p);
+            return FullFeasible(seededX, p);
+        }
+
+        // Exact full-window 4096 x (16*w) sparse L*U linear solver over F_p:
+        // guarantees exact 0-error closure whenever R(x) lies in the full window Jacobian column space
+        // (fixing 47-column subminor blindness) and accepts strict full-window tangential error drops.
+        internal static bool TrySolveExactWindowLinearClosure(
+            int[] x, int p, ReadOnlySpan<int> starts, ReadOnlySpan<int> axes, int[]?[][]? blocks,
+            Func<int[], bool>? accept, out int[] solvedX, out int solvedErrors)
+        {
+            solvedX = x;
+            solvedErrors = -1;
+            int w = starts.Length;
+            int cols = 16 * w;
+            if (w == 0 || cols > 384 || p is < 2 or > 15) return false;
+
+            Span<byte> inv = stackalloc byte[16];
+            for (int v = 1; v < p; v++) inv[v] = (byte)Reciprocal(v, p);
+            Span<byte> modP = stackalloc byte[256];
+            for (int u = 0; u < 256; u++) modP[u] = (byte)(u % p);
+
+            var rowsL = new ushort[]?[4096];
+            short[] pivRankAtCell = new short[4096];
+            Array.Fill(pivRankAtCell, (short)-1);
+            int[] pivCol = new int[cols];
+            int strideU = cols + 1;
+            byte[] upperU = new byte[cols * strideU];
+            byte[] work = new byte[4096];
+            int rk = 0;
+
+            for (int j = 0; j < cols; j++)
+            {
+                int slot = j / 16, rem = j % 16;
+                int start = starts[slot], axis = axes[slot], col = 16 * axis + rem;
+                int[]? image = blocks?[slot]?[col];
+                if (image is { Length: 0 }) continue; // Locked coordinate
+
+                Array.Clear(work, 0, 4096);
+                int minCell = 4096, maxCell = -1;
+                if (image == null)
+                {
+                    int b = (axis + 1) % 3, c = (axis + 2) % 3;
+                    int offB = start + 16 * b, offC = start + 16 * c;
+                    int shA = 8 - 4 * axis, shB = 8 - 4 * b, shC = 8 - 4 * c;
+                    int cellA = rem << shA;
+                    for (int jj = 0; jj < 16; jj++)
+                    {
+                        int bv = Mod(x[offB + jj], p);
+                        if (bv == 0) continue;
+                        int cellAB = cellA | (jj << shB);
+                        for (int kk = 0; kk < 16; kk++)
+                        {
+                            int cv = Mod(x[offC + kk], p);
+                            if (cv == 0) continue;
+                            int cell = cellAB | (kk << shC);
+                            work[cell] = modP[work[cell] + bv * cv];
+                            if (cell < minCell) minCell = cell;
+                            if (cell > maxCell) maxCell = cell;
+                        }
+                    }
+                }
+                else
+                {
+                    for (int u = 0; u < image.Length; u++)
+                    {
+                        int scale = Mod(image[u], p);
+                        if (scale == 0) continue;
+                        int mode = u % Width / 16;
+                        int tOff = start + u / Width * Width;
+                        int b = (mode + 1) % 3, c = (mode + 2) % 3;
+                        int offB = tOff + 16 * b, offC = tOff + 16 * c;
+                        for (int jj = 0; jj < 16; jj++)
+                        {
+                            int bv = Mod(x[offB + jj], p);
+                            if (bv == 0) continue;
+                            for (int kk = 0; kk < 16; kk++)
+                            {
+                                int cv = Mod(x[offC + kk], p);
+                                if (cv == 0) continue;
+                                int cell = Index47(mode, u % 16, 16 * jj + kk);
+                                work[cell] = (byte)((work[cell] + scale * bv * cv) % p);
+                                if (cell < minCell) minCell = cell;
+                                if (cell > maxCell) maxCell = cell;
+                            }
+                        }
+                    }
+                }
+                if (minCell > maxCell) continue;
+
+                for (int cur = minCell; cur <= maxCell; cur++)
+                {
+                    byte f = work[cur];
+                    if (f == 0) continue;
+                    var pivRow = rowsL[cur];
+                    if (pivRow == null)
+                    {
+                        int r = rk++;
+                        pivRankAtCell[cur] = (short)r;
+                        pivCol[r] = j;
+                        upperU[r * strideU + j] = f;
+                        byte sc = inv[f];
+                        int nnz = 1;
+                        for (int m = cur + 1; m <= maxCell; m++)
+                            if (work[m] != 0) nnz++;
+                        var packed = new ushort[nnz];
+                        packed[0] = (ushort)((cur << 4) | 1);
+                        int pos = 1;
+                        for (int m = cur + 1; m <= maxCell; m++)
+                        {
+                            byte wm = work[m];
+                            if (wm != 0) packed[pos++] = (ushort)((m << 4) | modP[wm * sc]);
+                        }
+                        rowsL[cur] = packed;
+                        break;
+                    }
+                    else
+                    {
+                        int r = pivRankAtCell[cur];
+                        upperU[r * strideU + j] = f;
+                        int mult = p - f;
+                        work[cur] = 0;
+                        for (int rIdx = 1; rIdx < pivRow.Length; rIdx++)
+                        {
+                            ushort pk = pivRow[rIdx];
+                            int colCell = pk >> 4;
+                            work[colCell] = modP[work[colCell] + mult * (pk & 15)];
+                            if (colCell > maxCell) maxCell = colCell;
+                        }
+                    }
+                }
+            }
+
+            if (rk == 0) return false;
+
+            int[] res = FieldResidual(x, p);
+            Array.Clear(work, 0, 4096);
+            int initErr = 0, rMin = 4096, rMax = -1;
+            for (int u = 0; u < 4096; u++)
+            {
+                int rv = Mod(res[u], p);
+                if (rv != 0)
+                {
+                    work[u] = (byte)rv;
+                    initErr++;
+                    if (u < rMin) rMin = u;
+                    if (u > rMax) rMax = u;
+                }
+            }
+            if (initErr == 0) { solvedErrors = 0; return true; }
+
+            int remNormal = 0;
+            for (int cur = rMin; cur <= rMax; cur++)
+            {
+                byte f = work[cur];
+                if (f == 0) continue;
+                var pivRow = rowsL[cur];
+                if (pivRow == null)
+                {
+                    remNormal++;
+                    continue;
+                }
+                int r = pivRankAtCell[cur];
+                upperU[r * strideU + cols] = f;
+                int mult = p - f;
+                work[cur] = 0;
+                for (int rIdx = 1; rIdx < pivRow.Length; rIdx++)
+                {
+                    ushort pk = pivRow[rIdx];
+                    int colCell = pk >> 4;
+                    work[colCell] = modP[work[colCell] + mult * (pk & 15)];
+                    if (colCell > rMax) rMax = colCell;
+                }
+            }
+
+            if (remNormal >= initErr) return false;
+
+            Span<byte> delta = stackalloc byte[cols];
+            delta.Clear();
+            for (int r = rk - 1; r >= 0; r--)
+            {
+                int rowOff = r * strideU;
+                int rhsVal = upperU[rowOff + cols];
+                for (int s = r + 1; s < rk; s++)
+                {
+                    int pc = pivCol[s];
+                    int dv = delta[pc];
+                    if (dv != 0) rhsVal += (p - upperU[rowOff + pc]) * dv;
+                }
+                int pcSelf = pivCol[r];
+                delta[pcSelf] = modP[(rhsVal % p) * inv[upperU[rowOff + pcSelf]]];
+            }
+
+            int[] cand = x.ToArray();
+            for (int j = 0; j < cols; j++)
+            {
+                int v = delta[j];
+                if (v == 0) continue;
+                int slot = j / 16, rem = j % 16;
+                int start = starts[slot], col = 16 * axes[slot] + rem;
+                int[]? image = blocks?[slot]?[col];
+                if (image == null) cand[start + col] = (Mod(cand[start + col], p) + v) % p;
+                else
+                {
+                    for (int u = 0; u < image.Length; u++)
+                        cand[start + u] = (Mod(cand[start + u], p) + v * Mod(image[u], p)) % p;
+                }
+            }
+
+            int actualErr = FieldResidual(cand, p).Count(v => v != 0);
+            if (actualErr != remNormal)
+                throw new InvalidDataException($"Exact window LU replay mismatch ({actualErr} != {remNormal})");
+            if (actualErr > 0 && (!HasProducts(cand) || accept?.Invoke(cand) == false))
+                return false;
+
+            solvedX = cand;
+            solvedErrors = actualErr;
             return true;
         }
     }

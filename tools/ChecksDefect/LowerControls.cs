@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 
 internal static unsafe partial class RankGpu
@@ -480,6 +481,147 @@ internal static unsafe partial class RankGpu
                 "checkpoint UpgradeScheduler reset StagnantJointStreak or RecruitParentCursor");
             Require(saved.Skip47 && !saved.Allocation.Promoted && saved.NextSlot(null) == 1 &&
                 saved.Defect.LowerRankRotation, "lower checkpoint restore");
+
+            // Verify all 6 imported R40-R45 four-law (0/0/0/0) seeds populate Protected Clean Archive (CleanBest)
+            // even when above BlockErrorCeiling(rank), survive Freeze/UpgradeScheduler with CleanExploreBudget intact,
+            // and verify multi-witness normal basis linear independence, multi-product nonlinear repair, and exact window LU closure.
+            foreach (int rk in new[] { 40, 41, 42, 43, 44, 45 })
+            {
+                var cleanLane = saved.PrimeLanes.FirstOrDefault(l => l.Rank == rk && l.CleanBest.Length == rk * Width);
+                Require(cleanLane != null && cleanLane.CleanBestErrors is > 0 and < 4096 && cleanLane.CleanExploreBudget > 0,
+                    $"missing imported Protected Clean Archive seed at rank {rk}");
+                int[] cRes = FieldResidual(cleanLane!.CleanBest, cleanLane.P);
+                var cSub = LiveState.Evaluate216(cleanLane.CleanBest, cleanLane.P, cleanLane.BasisInv, cRes);
+                Require(cSub.DeficientBlocks == 0 && cSub.SpanDeficientBlocks == 0 &&
+                    cSub.PairedDeficientBlocks == 0 && cSub.LocalRankSumDeficientBlocks == 0,
+                    $"imported CleanBest at rank {rk} failed four-law 0/0/0/0 verification");
+
+                var mw = LiveState.GetMultiWitnessObstructionBasis(cleanLane.CleanBest, cleanLane.P, maxWitnesses: 12, cRes);
+                Require(mw.NormalWeight > 0 && mw.Witnesses.Length > 0, $"expected obstructed multi-witness basis at rank {rk}");
+                // Verify W^T J(x) == 0, W^T R(x) == (1, ..., 1)^T, and full row rank rk(W^T) == m over F_p.
+                int m = mw.Witnesses.Length, p = cleanLane.P;
+                var usedCells = new SortedSet<int>();
+                for (int q = 0; q < m; q++)
+                {
+                    int dotR = 0;
+                    foreach (var (cell, w) in mw.Witnesses[q])
+                    {
+                        usedCells.Add(cell);
+                        dotR = (dotR + w * Mod(cRes[cell], p)) % p;
+                    }
+                    Require(dotR == 1, $"multi-witness row {q} at rank {rk} failed w_q^T R == 1");
+                    for (int t = 0; t < rk; t++)
+                        for (int a = 0; a < 3; a++)
+                        {
+                            int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+                            int shA = 8 - 4 * a, shB = 8 - 4 * bAx, shC = 8 - 4 * cAx;
+                            for (int ia = 0; ia < 16; ia++)
+                            {
+                                int dotJ = 0;
+                                foreach (var (cell, w) in mw.Witnesses[q])
+                                {
+                                    if (((cell >> shA) & 15) != ia) continue;
+                                    int jb = (cell >> shB) & 15, kc = (cell >> shC) & 15;
+                                    dotJ += w * Mod(cleanLane.CleanBest[Width * t + 16 * bAx + jb], p) *
+                                        Mod(cleanLane.CleanBest[Width * t + 16 * cAx + kc], p);
+                                }
+                                Require(Mod(dotJ, p) == 0, $"multi-witness row {q} at rank {rk} failed w_q^T J == 0");
+                            }
+                        }
+                }
+                int[] cellMap = [.. usedCells];
+                int colsW = cellMap.Length;
+                int[] matW = new int[m * colsW];
+                for (int q = 0; q < m; q++)
+                    foreach (var (cell, w) in mw.Witnesses[q])
+                        matW[q * colsW + Array.BinarySearch(cellMap, cell)] = Mod(w, p);
+                int rkW = 0;
+                for (int col = 0; col < colsW && rkW < m; col++)
+                {
+                    int piv = rkW;
+                    while (piv < m && matW[piv * colsW + col] == 0) piv++;
+                    if (piv == m) continue;
+                    if (piv != rkW)
+                        for (int j = col; j < colsW; j++) (matW[rkW * colsW + j], matW[piv * colsW + j]) = (matW[piv * colsW + j], matW[rkW * colsW + j]);
+                    int invP = Reciprocal(matW[rkW * colsW + col], p);
+                    for (int j = col; j < colsW; j++) matW[rkW * colsW + j] = matW[rkW * colsW + j] * invP % p;
+                    for (int i = 0; i < m; i++)
+                    {
+                        if (i == rkW || matW[i * colsW + col] == 0) continue;
+                        int f = matW[i * colsW + col];
+                        for (int j = col; j < colsW; j++) matW[i * colsW + j] = Mod(matW[i * colsW + j] - f * matW[rkW * colsW + j], p);
+                    }
+                    rkW++;
+                }
+                Require(rkW == m, $"multi-witness basis at rank {rk} was linearly dependent ({rkW} < {m})");
+            }
+
+            // Verify simultaneous multi-product nonlinear repair preserves 0/0/0/0 invariants while clearing normal-bundle
+            // witnesses on the R42 clean seed AND clears >=4 independent witnesses simultaneously across >=3 products on sparse R42 leaders.
+            {
+                var r42Clean = saved.PrimeLanes.First(l => l.Rank == 42 && l.CleanBest.Length == 42 * Width);
+                var r42CleanMw = LiveState.GetMultiWitnessObstructionBasis(r42Clean.CleanBest, r42Clean.P, maxWitnesses: 20);
+                bool nlCleanOk = LiveState.TryMultiProductNonlinearRepair(r42Clean.CleanBest, r42Clean.P, null, [],
+                    new Random(4207), out int[] nlCleanCand, out ulong nlCleanMask, out int[] cleanHelpers, out int cleanCleared, out _);
+                Require(nlCleanOk && nlCleanMask != 0 && cleanHelpers.Length >= 16 &&
+                    cleanCleared >= Math.Min(2, r42CleanMw.Witnesses.Length) && cleanCleared > 0,
+                    $"TryMultiProductNonlinearRepair failed witness clearance on R42 clean seed (ok={nlCleanOk}, m={r42CleanMw.Witnesses.Length}, cleared={cleanCleared})");
+                var nlSub = LiveState.Evaluate216(nlCleanCand, r42Clean.P);
+                Require(nlSub.DeficientBlocks == 0 && nlSub.SpanDeficientBlocks == 0 &&
+                    nlSub.PairedDeficientBlocks == 0 && nlSub.LocalRankSumDeficientBlocks == 0,
+                    "TryMultiProductNonlinearRepair regressed 0/0/0/0 invariants on R42 clean seed");
+
+                var r42Sparse = saved.PrimeLanes
+                    .Where(l => l.Rank == 42 && l.FeasibleBest.Length == 42 * Width)
+                    .Select(l => (Lane: l, Mw: LiveState.GetMultiWitnessObstructionBasis(l.FeasibleBest, l.P, maxWitnesses: 20)))
+                    .OrderByDescending(x => x.Mw.Witnesses.Length)
+                    .First();
+                Require(r42Sparse.Mw.Witnesses.Length >= 4, "expected >=4 independent witnesses on sparse R42 leader");
+                bool nlSparseOk = LiveState.TryMultiProductNonlinearRepair(r42Sparse.Lane.FeasibleBest, r42Sparse.Lane.P, r42Sparse.Lane.BasisInv, [],
+                    new Random(4219), out _, out ulong nlSparseMask, out int[] sparseHelpers, out int sparseCleared, out _);
+                Require(nlSparseOk && BitOperations.PopCount(nlSparseMask) >= 3 && sparseHelpers.Length >= 16 && sparseCleared >= 4,
+                    $"TryMultiProductNonlinearRepair failed multi-witness clearance on sparse R42 leader (ok={nlSparseOk}, prods={BitOperations.PopCount(nlSparseMask)}, cleared={sparseCleared}/{r42Sparse.Mw.Witnesses.Length})");
+            }
+
+            // Verify TrySolveExactWindowLinearClosure recovers a planted 20-product (320-column) 1-leg perturbation to exact 0 errors in one shot.
+            {
+                using var doc48 = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes("fixtures/rank48.json"));
+                var terms48 = doc48.RootElement.GetProperty("Terms");
+                int[] exact48 = Enumerable.Range(0, terms48.GetArrayLength()).SelectMany(t =>
+                {
+                    var term = terms48[t];
+                    return term.GetProperty("U").EnumerateArray().Select(e => ParseMod7(e.GetString()!))
+                        .Concat(term.GetProperty("V").EnumerateArray().Select(e => ParseMod7(e.GetString()!)))
+                        .Concat(term.GetProperty("W").EnumerateArray().Select(e => ParseMod7(e.GetString()!)));
+                }).ToArray();
+                Require(FieldResidual(exact48, 7).All(v => v == 0), "rank48 mod 7 exactness check");
+                int[] planted = exact48.ToArray();
+                int[] win20 = Enumerable.Range(0, 20).ToArray();
+                int[] starts20 = win20.Select(t => t * Width).ToArray();
+                int[] axes20 = win20.Select(t => t % 3).ToArray();
+                var pRng = new Random(20261228);
+                for (int s = 0; s < 20; s++)
+                {
+                    int off = starts20[s] + 16 * axes20[s];
+                    for (int c = 0; c < 4; c++)
+                        planted[off + pRng.Next(16)] = (planted[off + pRng.Next(16)] + 1 + pRng.Next(6)) % 7;
+                }
+                Require(FieldResidual(planted, 7).Any(v => v != 0), "planted 20-product perturbation must be nonzero");
+                bool closed = LiveState.TrySolveExactWindowLinearClosure(planted, 7, starts20, axes20, null, null,
+                    out int[] recovered48, out int recErr);
+                Require(closed && recErr == 0 && FieldResidual(recovered48, 7).All(v => v == 0),
+                    "TrySolveExactWindowLinearClosure failed 1-shot 320-column exact recovery");
+
+                static int ParseMod7(string s)
+                {
+                    string[] parts = s.Split('/');
+                    int num = Mod(int.Parse(parts[0]), 7);
+                    if (parts.Length == 1) return num;
+                    int den = Mod(int.Parse(parts[1]), 7);
+                    return num * Reciprocal(den, 7) % 7;
+                }
+            }
+
             Console.WriteLine("Lower controls passed for ranks 40 through 46");
         }
     }

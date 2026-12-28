@@ -32,14 +32,63 @@ template<int P> __host__ __device__ constexpr int WarpBytes(int rows,int cols){
 // inconsistent, so always score the resulting point on ALL equations.
 template<int P>
 __device__ void minorSolve(const int *offset,const int *terms,byte *error,byte *point,byte *a,
-                           int *row,int *pivot,const int *inv,const byte *reduce,int rows,int cols,unsigned seed){
+                           int *row,int *pivot,const int *inv,const byte *reduce,int rows,int cols,unsigned seed,bool prioritizeResidual){
     int lane=threadIdx.x&31, n=min(rows,MinorWidth), k=min(cols,MinorWidth);
     int start=draw(seed)%cols;
+    int filled=0;
+    if(prioritizeResidual && rows>=1024){
+        // On sparse 4,096-row joint systems, 47 uniformly sampled rows miss all nonzero
+        // residuals >90% of the time at <=8 errors. Gather up to 32 nonzero residual rows
+        // first across permuted 32-row chunks, then guard with active-column zero rows.
+        unsigned cSeed=draw(seed);
+        int nChunks=(rows+31)>>5;
+        int cStart=int(cSeed%unsigned(nChunks));
+        int cStep=int(((cSeed>>8)&63u)<<1)|1;
+        int lShift=int((cSeed>>16)&31u);
+        for(int c=0;c<nChunks && filled<min(n,32);c++){
+            int chunk=(cStart+c*cStep)%nChunks;
+            int r=(chunk<<5)+lane;
+            unsigned mask=__ballot_sync(0xffffffffu,r<rows && error[r]!=0);
+            if(!mask)continue;
+            if(!lane){
+                for(int b=0;b<32 && filled<min(n,32);b++){
+                    int bit=(lShift+b)&31;
+                    if(mask&(1u<<bit))row[filled++]=(chunk<<5)+bit;
+                }
+            }
+            filled=__shfl_sync(0xffffffffu,filled,0);
+        }
+        if(!lane && filled>0 && filled<n && k>0){
+            int guardLimit=min(n,filled+24);
+            for(int tries=0;tries<48 && filled<guardLimit;tries++){
+                int col=(start+int(draw(seed)%unsigned(k)))%cols;
+                int base=offset[col], end=offset[col+1];
+                if(end<=base)continue;
+                int cand=terms[base+int(draw(seed)%unsigned(end-base))]>>8;
+                bool seen=false;
+                for(int j=0;j<filled;j++)if(row[j]==cand){seen=true;break;}
+                if(!seen)row[filled++]=cand;
+            }
+        }
+        filled=__shfl_sync(0xffffffffu,filled,0);
+    }
     if(!lane){
-        // Floyd sampling without replacement, including for non-power-of-two sizes.
-        for(int i=0;i<n;i++){
+        // Floyd sampling without replacement for any remaining rows (or all rows on control restarts).
+        for(int i=filled;i<n;i++){
             int last=rows-n+i, pick=draw(seed)%(last+1);
             for(int j=0;j<i;j++)if(row[j]==pick){pick=last;break;}
+            if(filled>0){
+                bool clash=false;
+                for(int j=0;j<i;j++)if(row[j]==pick){clash=true;break;}
+                if(clash){
+                    for(int scan=0;scan<rows;scan++){
+                        int alt=(pick+scan)%rows;
+                        bool ok=true;
+                        for(int j=0;j<i;j++)if(row[j]==alt){ok=false;break;}
+                        if(ok){pick=alt;break;}
+                    }
+                }
+            }
             row[i]=pick;
         }
     }
@@ -128,7 +177,8 @@ __global__ void __launch_bounds__(64) votes(int count,const int *offset,const in
     }
     __syncwarp();
     bool solve=(id/sides)&1;
-    if(solve)minorSolve<P>(offset,terms,error,point,a,row,pivot,inv,reduce,rows,cols,order);
+    bool prioritizeResidual=sides==1 && rows>=1024 && ((id/sides)&6)!=0;
+    if(solve)minorSolve<P>(offset,terms,error,point,a,row,pivot,inv,reduce,rows,cols,order,prioritizeResidual);
     // Generate coordinated edits on device for tied or mixed-mode
     // windows. Keep an unperturbed control and score the full tensor.
     if(sides==1 && cols>=192 && id%8==4){

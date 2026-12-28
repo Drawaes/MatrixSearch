@@ -338,6 +338,8 @@ internal static unsafe partial class RankGpu
             int blockCeil=BlockErrorCeiling(rank);
             var qualified=atRank.Where(l=>
                 l.FeasibleErrors<=limit ||
+                l.HasActiveProtectedClean ||
+                l.FeasibleNonlinearCover<=3 ||
                 (l.BlockBest.Length==l.Rank*Width && l.BlockBestErrors<=blockCeil &&
                     (l.BlockBestDeficient==0 || l.BlockBestDeficient<=Math.Max(8,bestDef+4))) ||
                 (l.CrossBest.Length==l.Rank*Width && l.CrossBestMinRank>=l.Rank+3) ||
@@ -360,9 +362,10 @@ internal static unsafe partial class RankGpu
                 return qualified.MinBy(l=>(sat?l.SatRequests:l.JointVisits,l.FeasibleErrors,l.P));
 
             return qualified.MinBy(l=>((sat?l.RecentSatRequests:l.RecentJointVisits)/l.EffectiveRecentWeight,
-                l.BlockBestDeficient==0 && l.BlockBestSpanDeficient==0?0:l.BlockBestDeficient==0?1:2,
+                l.HasActiveProtectedClean || (l.BlockBestDeficient==0 && l.BlockBestSpanDeficient==0)?0:l.BlockBestDeficient==0?1:2,
                 l.BlockBestDeficient,
                 l.BlockBestSpanDeficient,
+                Math.Min(l.FeasibleNonlinearCover, 8),
                 l.FeasibleErrors,l.P));
         }
 
