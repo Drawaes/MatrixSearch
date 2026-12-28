@@ -110,13 +110,21 @@ internal static unsafe partial class RankGpu
 
         private PrimeLane ChoosePrime(int rank, HashSet<PrimeLane>? exclude = null)
         {
+            long disp = PrimeDispatches;
+            var lane = ChoosePrimeAt(rank, exclude, ref disp);
+            PrimeDispatches = disp;
+            return lane;
+        }
+
+        private PrimeLane ChoosePrimeAt(int rank, HashSet<PrimeLane>? exclude, ref long simDispatches)
+        {
             var urgent = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
                 l.PendingBurst > 0 && l.Rank <= rank && (rank - l.Rank) % 2 == 0)
                 .OrderBy(l => l.Errors).ThenBy(l => l.Visits).FirstOrDefault();
             if (urgent != null) return urgent;
             // Retire stagnant donors from the fast rotation. A periodic
             // revisit reseeds their trajectory without losing any record.
-            long turn = PrimeDispatches++;
+            long turn = simDispatches++;
             if ((turn & 7) == 0)
             {
                 int r = rank - (((turn >> 3) & 1) == 0 ? 0 : 2);
@@ -228,47 +236,167 @@ internal static unsafe partial class RankGpu
             return (hit, ms, reward);
         }
 
-        internal (int[]? Hit, double Ms, double Reward) SignedAndTiedBatchStep(int seed, int pairs = 4, int signedTrials = 2048, int tiedTrials = 2048)
+        private sealed record SignedPairPlan(
+            PrimeLane SignedLane,
+            int[] SignedBase,
+            int[] SignedAnchor,
+            long SignedVisit,
+            bool SignedReseed,
+            bool SignedUseAnchor,
+            int SignedSeed,
+            PrimeLane TiedLane,
+            int[] TiedBase,
+            bool TiedReseed,
+            int TiedSeed);
+
+        private sealed record SignedBatchPlan(
+            int Pairs,
+            int SignedTrials,
+            int TiedTrials,
+            SignedPairPlan[] Items);
+
+        private sealed record PreparedSignedBatch(
+            SignedBatchPlan Plan,
+            JointPrepared[] Preps);
+
+        private Task<PreparedSignedBatch>? stagedSigned;
+
+        private SignedBatchPlan PlanSignedJobsReadOnly(int seed, int pairs, int signedTrials, int tiedTrials)
         {
             int pairCount = Math.Clamp(pairs, 1, 6);
-            int total = 2 * pairCount;
-            var signedItems = new (PrimeLane Lane, int[] Input, int[][] Images, int[] Terms, int[] Axes, int Floor, int Seed)[pairCount];
-            var tiedItems = new (PrimeLane Lane, LiveModularOrbit.TiedPlan Plan, int[] Input, int Seed)[pairCount];
+            var items = new SignedPairPlan[pairCount];
+            var simSignedVisits = new Dictionary<PrimeLane, (long Visits, long LastReseed)>(pairCount);
+            var simTiedVisits = new Dictionary<PrimeLane, long>(pairCount);
+            long sDisp = SignedDispatches, tDisp = TiedVisits;
+
             for (int k = 0; k < pairCount; k++)
             {
                 int sSeed = unchecked(seed + (2 * k) * 1000000007) & int.MaxValue;
-                var s = AdvanceSignedInput(sSeed);
-                signedItems[k] = (s.Lane, s.Input, s.Images, s.Terms, s.Axes, s.MinSum, sSeed);
+                var sLane = SignedLanes[(int)(sDisp++ % SignedLanes.Count)];
+                if (!simSignedVisits.TryGetValue(sLane, out var sState))
+                    sState = (sLane.Visits, sLane.LastReseed);
+                long age = sState.Visits - Math.Max(sState.LastReseed, sLane.LastGain);
+                bool sReseed = age >= 24;
+                bool sUseAnchor = !sReseed && age == 12;
+                long nextLastReseed = sReseed ? sState.Visits : sState.LastReseed;
+                simSignedVisits[sLane] = (sState.Visits + 1, nextLastReseed);
+                int[] sAnchor = sLane.FeasibleBest.Length > 0 ? sLane.FeasibleBest : sLane.Best;
 
                 int tSeed = unchecked(seed + (2 * k + 1) * 1000000007) & int.MaxValue;
-                var tLane = TiedLanes[(int)(TiedVisits++ % TiedLanes.Count)];
-                var tPlan = new LiveModularOrbit.TiedPlan(tLane.Origin, tLane.P);
-                if (tLane.Visits++ % 18 == 0)
-                {
-                    tLane.Current = tPlan.Draw(new Random(tSeed));
-                    tLane.Reseeds++;
-                }
-                tiedItems[k] = (tLane, tPlan, tLane.Current, tSeed);
+                var tLane = TiedLanes[(int)(tDisp++ % TiedLanes.Count)];
+                if (!simTiedVisits.TryGetValue(tLane, out long tVis))
+                    tVis = tLane.Visits;
+                bool tReseed = tVis % 18 == 0;
+                simTiedVisits[tLane] = tVis + 1;
+
+                items[k] = new SignedPairPlan(
+                    sLane,
+                    sLane.Current,
+                    sAnchor,
+                    sState.Visits,
+                    sReseed,
+                    sUseAnchor,
+                    sSeed,
+                    tLane,
+                    tLane.Current,
+                    tReseed,
+                    tSeed);
             }
 
+            return new SignedBatchPlan(pairCount, signedTrials, tiedTrials, items);
+        }
+
+        private static PreparedSignedBatch BuildPreparedSignedBatch(SignedBatchPlan plan)
+        {
+            int pairCount = plan.Pairs, total = 2 * pairCount;
             var preps = new JointPrepared[total];
             Parallel.For(0, total, idx =>
             {
+                var item = plan.Items[idx / 2];
                 if ((idx & 1) == 0)
                 {
-                    var s = signedItems[idx / 2];
-                    int p = s.Lane.P, floor = s.Floor;
-                    preps[idx] = PrepareJoint(s.Input, p, s.Terms, s.Axes, s.Images, s.Seed, signedTrials,
+                    var lane = item.SignedLane;
+                    int p = lane.P;
+                    var rng = new Random(item.SignedSeed);
+                    int[] input = item.SignedReseed
+                        ? SignedStart(lane.Origin, p, rng)
+                        : item.SignedUseAnchor ? item.SignedAnchor : item.SignedBase;
+                    int[][] images = LiveModularOrbit.SignedColumns(lane.Origin, p);
+                    int n = input.Length / images[0].Length;
+                    var terms = Enumerable.Range(0, n).Select(i => i * images[0].Length).ToArray();
+                    int axis = (int)(item.SignedVisit % 3);
+                    var axes = terms.Select(_ => rng.Next(3) == 0 ? rng.Next(3) : axis).ToArray();
+                    int floor = Math.Min(64, MinMatrixRankSum(input, p));
+                    preps[idx] = PrepareJoint(input, p, terms, axes, images, item.SignedSeed, plan.SignedTrials,
                         accept: y => MinMatrixRankSum(y, p) >= floor, maxDistinct: 128);
                 }
                 else
                 {
-                    var t = tiedItems[idx / 2];
-                    preps[idx] = t.Plan.Prepare(t.Input, t.Seed, tiedTrials);
+                    var tLane = item.TiedLane;
+                    var tPlan = new LiveModularOrbit.TiedPlan(tLane.Origin, tLane.P);
+                    int[] tInput = item.TiedReseed ? tPlan.Draw(new Random(item.TiedSeed)) : item.TiedBase;
+                    preps[idx] = tPlan.Prepare(tInput, item.TiedSeed, plan.TiedTrials);
                 }
             });
+            return new PreparedSignedBatch(plan, preps);
+        }
 
-            var solved = JointBatchStep(preps);
+        internal void StageSignedBatch(int seed, int pairs = 6, int signedTrials = 4096, int tiedTrials = 4096)
+        {
+            if (stagedSigned != null || SignedLanes.Count == 0 || TiedLanes.Count == 0) return;
+            var plan = PlanSignedJobsReadOnly(seed, pairs, signedTrials, tiedTrials);
+            stagedSigned = Task.Run(() => BuildPreparedSignedBatch(plan));
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) ConsumeOrRunSignedBatch(int seed, int pairs = 6,
+            int signedTrials = 4096, int tiedTrials = 4096, Action? beforeLaunch = null)
+        {
+            if (stagedSigned is { } task)
+            {
+                stagedSigned = null;
+                var prepared = task.GetAwaiter().GetResult();
+                if (prepared.Plan.Pairs == Math.Clamp(pairs, 1, 6) &&
+                    prepared.Plan.SignedTrials == signedTrials &&
+                    prepared.Plan.TiedTrials == tiedTrials)
+                    return CommitAndExecuteSignedBatch(prepared, beforeLaunch);
+            }
+            return SignedAndTiedBatchStep(seed, pairs, signedTrials, tiedTrials, beforeLaunch);
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) SignedAndTiedBatchStep(int seed, int pairs = 4,
+            int signedTrials = 2048, int tiedTrials = 2048, Action? beforeLaunch = null)
+        {
+            var plan = PlanSignedJobsReadOnly(seed, pairs, signedTrials, tiedTrials);
+            var prepared = BuildPreparedSignedBatch(plan);
+            return CommitAndExecuteSignedBatch(prepared, beforeLaunch);
+        }
+
+        private (int[]? Hit, double Ms, double Reward) CommitAndExecuteSignedBatch(PreparedSignedBatch batch, Action? beforeLaunch)
+        {
+            var plan = batch.Plan;
+            var preps = batch.Preps;
+            int pairCount = plan.Pairs, total = 2 * pairCount;
+            SignedDispatches += pairCount;
+            TiedVisits += pairCount;
+            for (int k = 0; k < pairCount; k++)
+            {
+                var item = plan.Items[k];
+                var sLane = item.SignedLane;
+                long sVis = sLane.Visits++;
+                if (item.SignedReseed)
+                {
+                    sLane.Reseeds++;
+                    sLane.LastReseed = sVis;
+                }
+                sLane.Current = preps[2 * k].X;
+
+                var tLane = item.TiedLane;
+                tLane.Visits++;
+                if (item.TiedReseed) tLane.Reseeds++;
+                tLane.Current = preps[2 * k + 1].X;
+            }
+
+            var solved = JointBatchStep(preps, beforeLaunch);
             double totalMs = 0, totalReward = 0;
             int[]? hit = null;
             for (int idx = 0; idx < total; idx++)
@@ -277,13 +405,13 @@ internal static unsafe partial class RankGpu
                 totalMs += ms;
                 if ((idx & 1) == 0)
                 {
-                    var (sHit, sRew) = CommitSignedResult(signedItems[idx / 2].Lane, x, errors, ms);
+                    var (sHit, sRew) = CommitSignedResult(plan.Items[idx / 2].SignedLane, x, errors, ms);
                     totalReward += sRew;
                     hit ??= sHit;
                 }
                 else
                 {
-                    var lane = tiedItems[idx / 2].Lane;
+                    var lane = plan.Items[idx / 2].TiedLane;
                     lane.KernelMs += ms;
                     if (errors == 0)
                     {

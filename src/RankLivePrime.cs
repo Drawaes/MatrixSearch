@@ -1393,7 +1393,79 @@ internal static unsafe partial class RankGpu
             return ranks;
         }
 
+        [ThreadStatic]
+        private static byte[]? tlsPairedBasis;
+
         internal static bool FullPairedRanks(int[] x, int p)
+        {
+            int n = x.Length / Width;
+            if (n > 64 || p > 15) return FullPairedRanksGeneral(x, p);
+            byte[] basis = tlsPairedBasis ??= new byte[64 * 256];
+            Span<byte> row = stackalloc byte[256];
+            Span<int> pivCol = stackalloc int[64];
+            Span<int> maxCol = stackalloc int[64];
+            Span<byte> inv = stackalloc byte[16];
+            Span<byte> modP = stackalloc byte[256];
+            for (int v = 1; v < p; v++) inv[v] = (byte)Reciprocal(v, p);
+            int pSq = p * p;
+            for (int u = 0; u < pSq; u++) modP[u] = (byte)(u % p);
+
+            for (int a = 0; a < 3; a++)
+            {
+                int b = 16 * ((a + 1) % 3), c = 16 * ((a + 2) % 3);
+                for (int t = 0; t < n; t++)
+                {
+                    row.Clear();
+                    int baseT = Width * t;
+                    bool any = false;
+                    for (int j = 0; j < 16; j++)
+                    {
+                        int bj = x[baseT + b + j];
+                        if (bj == 0) continue;
+                        int rowOff = j << 4;
+                        for (int k = 0; k < 16; k++)
+                        {
+                            int ck = x[baseT + c + k];
+                            if (ck == 0) continue;
+                            int prod = modP[bj * ck];
+                            if (prod != 0) { row[rowOff | k] = (byte)prod; any = true; }
+                        }
+                    }
+                    if (!any) return false;
+                    for (int q = 0; q < t; q++)
+                    {
+                        int pc = pivCol[q];
+                        int f = row[pc];
+                        if (f == 0) continue;
+                        int mult = p - f;
+                        int bOff = q << 8;
+                        int hi = maxCol[q];
+                        for (int col = pc; col <= hi; col++)
+                            row[col] = modP[row[col] + mult * basis[bOff + col]];
+                    }
+                    int np = row.IndexOfAnyExcept((byte)0);
+                    if (np < 0) return false;
+                    pivCol[t] = np;
+                    if (t + 1 < n)
+                    {
+                        int last = row.LastIndexOfAnyExcept((byte)0);
+                        maxCol[t] = last;
+                        int scale = inv[row[np]];
+                        int dst = t << 8;
+                        Array.Clear(basis, dst + np, last - np + 1);
+                        basis[dst + np] = 1;
+                        for (int col = np + 1; col <= last; col++)
+                        {
+                            int rv = row[col];
+                            if (rv != 0) basis[dst + col] = modP[rv * scale];
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        private static bool FullPairedRanksGeneral(int[] x, int p)
         {
             int n = x.Length / Width;
             int[] m = new int[256 * n];
@@ -1436,14 +1508,25 @@ internal static unsafe partial class RankGpu
             return FullPairedRanks(x, p);
         }
 
+        internal static (int[] X, int Errors, int Absorbed) AbsorbAndRefill(int[] x, int p)
+        {
+            var (y, err, abs, _) = AbsorbAndRefillCore(x, p, knownErrors: -1);
+            return (y, err, abs);
+        }
+
         // Exact paired-column absorption + residual coordinate-fibre refill.
         // Dependent paired columns L_r^{(b)} \otimes L_r^{(c)} are absorbed into
         // the independent pivot products' third leg with zero tensor change;
         // if the residual already lies in the reduced paired span, solve for an
         // exact lower-rank closure immediately, otherwise refill freed slots
         // with independent residual fibres and restore any missing leg dimension.
-        internal static (int[] X, int Errors, int Absorbed) AbsorbAndRefill(int[] x, int p)
+        private static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) AbsorbAndRefillCore(int[] x, int p, int knownErrors)
         {
+            if (FullFeasible(x, p))
+            {
+                int err = knownErrors >= 0 ? knownErrors : FieldResidual(x, p).Count(v => v != 0);
+                return (x, err, 0, true);
+            }
             int n = x.Length / Width;
             int[] y = x.ToArray();
             int totalAbsorbed = 0;
@@ -1521,7 +1604,7 @@ internal static unsafe partial class RankGpu
 
                     int[] res = FieldResidual(y, p);
                     int beforeErr = res.Count(v => v != 0);
-                    if (beforeErr == 0) return (y, 0, totalAbsorbed);
+                    if (beforeErr == 0) return (y, 0, totalAbsorbed, false);
 
                     for (int r = 0; r < n; r++)
                     {
@@ -1599,7 +1682,7 @@ internal static unsafe partial class RankGpu
                                 for (int i = 0; i < 16; i++)
                                     y[Width * s + 16 * a + i] = (y[Width * s + 16 * a + i] + rref[idx * stride + activeCount + i]) % p;
                             }
-                            if (FieldResidual(y, p).All(v => v == 0)) return (y, 0, totalAbsorbed);
+                            if (FieldResidual(y, p).All(v => v == 0)) return (y, 0, totalAbsorbed, false);
                         }
                     }
 
@@ -1971,7 +2054,7 @@ internal static unsafe partial class RankGpu
                         if (!y.AsSpan(Width * t + 16 * a, 16).ContainsAnyExcept(0))
                             y[Width * t + 16 * a + (t % 16)] = 1;
             }
-            return (y, FieldResidual(y, p).Count(v => v != 0), totalAbsorbed);
+            return (y, FieldResidual(y, p).Count(v => v != 0), totalAbsorbed, false);
         }
 
         // Compress an orbit residual using a linked row and inverse
@@ -2149,93 +2232,145 @@ internal static unsafe partial class RankGpu
                 }
         }
 
-        private sealed record ModePrepared(int P, int Rank, int Axis, int Trials, uint Seed,
-            int[] X, int[] Offsets, int[] Terms, byte[] Rhs, int[] OrigFibreScore);
+        private const int PrimeTopKeep = 32;
 
-        private static ModePrepared PrepareModeSystem(int[] x, int p, int axis, int seed, int trials)
+        private sealed class PrimeTopBuffers
+        {
+            public int[] Primes = new int[16];
+            public int[] Rows = new int[16];
+            public int[] Cols = new int[16];
+            public int[] Sides = new int[16];
+            public int[] Trials = new int[16];
+            public int[] Passes = new int[16];
+            public int[] Keep = new int[16];
+            public uint[] Seeds = new uint[16];
+            public int[] AllOff = new int[16 * 48];
+            public int[] AllTerms = new int[16 * 47 * 64];
+            public byte[] AllRhs = new byte[16 * 4096];
+            public int[] TopCounts = new int[16 * 16];
+            public int[] TopScores = new int[16 * 16 * PrimeTopKeep];
+            public byte[] TopDelta = new byte[16 * 16 * PrimeTopKeep * 48];
+
+            public static void Ensure<T>(ref T[] array, int needed)
+            {
+                if (array.Length >= needed) return;
+                int next = Math.Max(needed, array.Length + (array.Length >> 1));
+                array = new T[next];
+            }
+        }
+
+        [ThreadStatic]
+        private static PrimeTopBuffers? tlsPrimeBuffers;
+
+        private sealed record ModePrepared(int P, int Rank, int Axis, int Trials, int Keep, uint Seed,
+            int[] X, int[] Offsets, int[] Terms, byte[] Rhs, int[] OrigFibreScore, bool InputKnownFeasible);
+
+        private static ModePrepared PrepareModeSystem(int[] x, int p, int axis, int seed, int trials, bool inputKnownFeasible = false)
         {
             int rank = x.Length / Width;
+            int keep = Math.Min(trials, PrimeTopKeep);
             var offsets = new int[rank + 1];
-            var terms = new int[256 * rank];
-            var rhs = new byte[4096];
-            var origFibreScore = new int[16];
-            var residual = FieldResidual(x, p);
+            Span<int> inv = stackalloc int[Math.Max(16, p)];
+            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
             int b = 16 * ((axis + 1) % 3), c = 16 * ((axis + 2) % 3);
+            int totalNz = 0;
+            for (int t = 0; t < rank; t++)
+            {
+                int nzB = 0, nzC = 0;
+                for (int u = 0; u < 16; u++)
+                {
+                    if (x[t * Width + b + u] != 0) nzB++;
+                    if (x[t * Width + c + u] != 0) nzC++;
+                }
+                totalNz += nzB * nzC;
+            }
+            var terms = new int[totalNz];
             int k = 0;
             for (int t = 0; t < rank; t++)
             {
-                for (int h = 0; h < 256; h++)
+                int bOff = t * Width + b, cOff = t * Width + c;
+                for (int u = 0; u < 16; u++)
                 {
-                    int v = x[t * Width + b + h / 16] * x[t * Width + c + h % 16] % p;
-                    if (v != 0) terms[k++] = (h << 8) | (v << 4) | Reciprocal(v, p);
+                    int xb = x[bOff + u];
+                    if (xb == 0) continue;
+                    int hBase = u << 4;
+                    for (int w = 0; w < 16; w++)
+                    {
+                        int xc = x[cOff + w];
+                        if (xc == 0) continue;
+                        int v = xb * xc % p;
+                        if (v != 0) terms[k++] = ((hBase | w) << 8) | (v << 4) | inv[v];
+                    }
                 }
                 offsets[t + 1] = k;
             }
             if (k < terms.Length) Array.Resize(ref terms, k);
+            var rhs = new byte[4096];
+            var origFibreScore = new int[16];
+            var residual = FieldResidual(x, p);
             for (int i = 0; i < 16; i++)
+            {
+                int sc = 0;
+                int dstBase = i << 8;
                 for (int h = 0; h < 256; h++)
                 {
                     byte rv = (byte)residual[Index47(axis, i, h)];
-                    rhs[i * 256 + h] = rv;
-                    if (rv != 0) origFibreScore[i]++;
+                    rhs[dstBase + h] = rv;
+                    if (rv != 0) sc++;
                 }
-            return new(p, rank, axis, trials, (uint)seed, x, offsets, terms, rhs, origFibreScore);
+                origFibreScore[i] = sc;
+            }
+            return new(p, rank, axis, trials, keep, (uint)seed, x, offsets, terms, rhs, origFibreScore, inputKnownFeasible);
         }
 
-        private static (int[] X, int Errors, int Absorbed) PostProcessModeSystem(ModePrepared prep,
-            byte[] allDelta, int deltaOffset, int[] allScores, int scoreOffset, bool absorb)
+        private static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) PostProcessModeSystemTop(
+            ModePrepared prep, ReadOnlySpan<byte> topDelta, ReadOnlySpan<int> topScores, ReadOnlySpan<int> topCounts, bool absorb)
         {
-            int p = prep.P, rank = prep.Rank, axis = prep.Axis, trials = prep.Trials;
+            int p = prep.P, rank = prep.Rank, axis = prep.Axis, keep = prep.Keep;
             int[] x = prep.X, origFibreScore = prep.OrigFibreScore;
-            int scoreCount = trials * 16;
 
             // Unconstrained check: allow exact zero-error collapses through untouched.
             int unconstrainedTotal = 0;
-            Span<int> rawBest = stackalloc int[16];
-            for (int i = 0; i < 16; i++)
-            {
-                int best = i;
-                for (int j = i + 16; j < scoreCount; j += 16)
-                    if (allScores[scoreOffset + j] < allScores[scoreOffset + best]) best = j;
-                rawBest[i] = best;
-                unconstrainedTotal += allScores[scoreOffset + best];
-            }
+            for (int i = 0; i < 16; i++) unconstrainedTotal += topScores[i * keep];
             if (unconstrainedTotal == 0)
             {
                 int[] yExact = x.ToArray();
                 for (int i = 0; i < 16; i++)
+                {
+                    int off = i * keep * rank;
                     for (int t = 0; t < rank; t++)
                     {
                         int j = Width * t + 16 * axis + i;
-                        yExact[j] = (x[j] + allDelta[deltaOffset + rank * rawBest[i] + t]) % p;
+                        yExact[j] = (x[j] + topDelta[off + t]) % p;
                     }
+                }
                 if (FieldResidual(yExact, p).Any(v => v != 0))
                     throw new InvalidDataException("Field mode exact replay");
-                return (yExact, 0, 0);
+                return (yExact, 0, 0, false);
             }
 
-            static bool NonZeroTrial(int[] src, byte[] dBuf, int dBase, int r, int ax, int mod, int fibre, int tr)
+            static bool NonZeroOrig(int[] src, int r, int ax, int fibre)
             {
-                if (tr < 0)
-                {
-                    for (int t = 0; t < r; t++)
-                        if (src[Width * t + 16 * ax + fibre] != 0) return true;
-                    return false;
-                }
-                int off = dBase + r * (tr * 16 + fibre);
+                for (int t = 0; t < r; t++)
+                    if (src[Width * t + 16 * ax + fibre] != 0) return true;
+                return false;
+            }
+
+            static bool NonZeroTop(int[] src, ReadOnlySpan<byte> dBuf, int off, int r, int ax, int mod, int fibre)
+            {
                 for (int t = 0; t < r; t++)
                     if ((src[Width * t + 16 * ax + fibre] + dBuf[off + t]) % mod != 0) return true;
                 return false;
             }
 
-            static void WriteColumn(int[] src, byte[] dBuf, int dBase, int r, int ax, int mod, int fibre, int tr, Span<int> dest)
+            static void WriteColumnTop(int[] src, ReadOnlySpan<byte> dBuf, int keepSlots, int r, int ax, int mod, int fibre, int q, Span<int> dest)
             {
-                if (tr < 0)
+                if (q < 0)
                 {
                     for (int t = 0; t < r; t++) dest[t] = src[Width * t + 16 * ax + fibre];
                     return;
                 }
-                int off = dBase + r * (tr * 16 + fibre);
+                int off = (fibre * keepSlots + q) * r;
                 for (int t = 0; t < r; t++)
                     dest[t] = (src[Width * t + 16 * ax + fibre] + dBuf[off + t]) % mod;
             }
@@ -2261,46 +2396,70 @@ internal static unsafe partial class RankGpu
                 return true;
             }
 
-            // Fast path: pick the lowest-error non-zero column per fibre.
+            // Fast path: topScores[i * keep .. + kept] are pre-sorted ascending on GPU.
             int[] y = x.ToArray();
+            int chosenScoreSum = 0;
+            bool anyChangedCol = false;
             for (int i = 0; i < 16; i++)
             {
-                int bestTr = -2, bestSc = int.MaxValue;
-                if (NonZeroTrial(x, allDelta, deltaOffset, rank, axis, p, i, -1))
+                int kept = topCounts[i];
+                bool origNz = NonZeroOrig(x, rank, axis, i);
+                int bestQ = origNz ? -1 : -2;
+                int bestSc = origNz ? origFibreScore[i] : int.MaxValue;
+                int sBase = i * keep;
+                int dBase = sBase * rank;
+                for (int q = 0; q < kept; q++)
                 {
-                    bestTr = -1;
-                    bestSc = origFibreScore[i];
-                }
-                for (int tr = 0; tr < trials; tr++)
-                {
-                    int sc = allScores[scoreOffset + tr * 16 + i];
-                    if (sc < bestSc && NonZeroTrial(x, allDelta, deltaOffset, rank, axis, p, i, tr))
+                    int sc = topScores[sBase + q];
+                    if (sc >= bestSc) break;
+                    if (NonZeroTop(x, topDelta, dBase + q * rank, rank, axis, p, i))
                     {
                         bestSc = sc;
-                        bestTr = tr;
+                        bestQ = q;
+                        break;
                     }
                 }
-                if (bestTr >= 0)
+                if (bestQ >= 0)
                 {
-                    int off = deltaOffset + rank * (bestTr * 16 + i);
+                    int off = dBase + bestQ * rank;
                     for (int t = 0; t < rank; t++)
-                        y[Width * t + 16 * axis + i] = (x[Width * t + 16 * axis + i] + allDelta[off + t]) % p;
+                    {
+                        int pos = Width * t + 16 * axis + i;
+                        int oldV = x[pos];
+                        int newV = (oldV + topDelta[off + t]) % p;
+                        y[pos] = newV;
+                        if (newV != oldV) anyChangedCol = true;
+                    }
                 }
+                chosenScoreSum += bestSc < int.MaxValue ? bestSc : origFibreScore[i];
             }
 
             // If any fibre dependencies occurred, select a 16-dimensional column transversal.
             if (LegRank(y, axis, p) < 16)
             {
-                var lists = new (int Score, int Trial)[16][];
+                chosenScoreSum = -1;
+                var lists = new (int Score, int Q)[16][];
                 for (int i = 0; i < 16; i++)
                 {
-                    var items = new List<(int Score, int Trial)>(trials + 1);
-                    if (NonZeroTrial(x, allDelta, deltaOffset, rank, axis, p, i, -1))
-                        items.Add((origFibreScore[i], -1));
-                    for (int tr = 0; tr < trials; tr++)
-                        if (NonZeroTrial(x, allDelta, deltaOffset, rank, axis, p, i, tr))
-                            items.Add((allScores[scoreOffset + tr * 16 + i], tr));
-                    items.Sort((u, v) => u.Score.CompareTo(v.Score));
+                    int kept = topCounts[i];
+                    var items = new List<(int Score, int Q)>(kept + 1);
+                    bool origNz = NonZeroOrig(x, rank, axis, i);
+                    int origSc = origFibreScore[i];
+                    bool origInserted = !origNz;
+                    int sBase = i * keep;
+                    int dBase = sBase * rank;
+                    for (int q = 0; q < kept; q++)
+                    {
+                        int sc = topScores[sBase + q];
+                        if (!origInserted && origSc <= sc)
+                        {
+                            items.Add((origSc, -1));
+                            origInserted = true;
+                        }
+                        if (NonZeroTop(x, topDelta, dBase + q * rank, rank, axis, p, i))
+                            items.Add((sc, q));
+                    }
+                    if (!origInserted) items.Add((origSc, -1));
                     lists[i] = [.. items];
                 }
                 int[] fibreOrder = Enumerable.Range(0, 16)
@@ -2316,7 +2475,7 @@ internal static unsafe partial class RankGpu
                     bool placed = false;
                     foreach (var cand in lists[i])
                     {
-                        WriteColumn(x, allDelta, deltaOffset, rank, axis, p, i, cand.Trial, colVec);
+                        WriteColumnTop(x, topDelta, keep, rank, axis, p, i, cand.Q, colVec);
                         if (TryInsert(colVec, work, basis, pivCol, ref basisCount, rank, p))
                         {
                             for (int t = 0; t < rank; t++) y[Width * t + 16 * axis + i] = colVec[t];
@@ -2327,7 +2486,7 @@ internal static unsafe partial class RankGpu
                     if (!placed)
                     {
                         if (lists[i].Length > 0)
-                            WriteColumn(x, allDelta, deltaOffset, rank, axis, p, i, lists[i][0].Trial, colVec);
+                            WriteColumnTop(x, topDelta, keep, rank, axis, p, i, lists[i][0].Q, colVec);
                         else colVec.Clear();
                         for (int t = 0; t < rank; t++)
                         {
@@ -2342,11 +2501,14 @@ internal static unsafe partial class RankGpu
                         }
                     }
                 }
+                anyChangedCol = true;
             }
 
             // Changing an all-zero row of a rank-16 R x 16 matrix preserves rank 16.
             if (!HasProducts(y))
             {
+                chosenScoreSum = -1;
+                anyChangedCol = true;
                 for (int t = 0; t < rank; t++)
                 {
                     int off = Width * t + 16 * axis;
@@ -2358,8 +2520,14 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            if (!absorb) return (y, FieldResidual(y, p).Count(v => v != 0), 0);
-            return AbsorbAndRefill(y, p);
+            if (!absorb)
+            {
+                int err = chosenScoreSum >= 0 ? chosenScoreSum : FieldResidual(y, p).Count(v => v != 0);
+                return (y, err, 0, false);
+            }
+            if (!anyChangedCol && prep.InputKnownFeasible)
+                return (x, chosenScoreSum >= 0 ? chosenScoreSum : FieldResidual(x, p).Count(v => v != 0), 0, true);
+            return AbsorbAndRefillCore(y, p, chosenScoreSum);
         }
 
         internal static (int[] X, int Errors, float Ms) ModeStep(int[] x, int p, int axis, int seed, int trials)
@@ -2375,79 +2543,190 @@ internal static unsafe partial class RankGpu
         internal static (int[] X, int Errors, float Ms, int Absorbed) ModeStep(int[] x, int p, int axis, int seed, int trials, bool absorb)
         {
             var prep = PrepareModeSystem(x, p, axis, seed, trials);
-            var delta = new byte[trials * 16 * prep.Rank];
-            var scores = new int[trials * 16];
+            int keep = prep.Keep;
+            var buf = tlsPrimeBuffers ??= new PrimeTopBuffers();
+            PrimeTopBuffers.Ensure(ref buf.TopCounts, 16);
+            PrimeTopBuffers.Ensure(ref buf.TopScores, 16 * keep);
+            PrimeTopBuffers.Ensure(ref buf.TopDelta, 16 * keep * prep.Rank);
+            int pVal = p, rowsVal = 256, colsVal = prep.Rank, sidesVal = 16, trialsVal = trials, passesVal = 2;
+            uint seedVal = prep.Seed;
             float ms;
-            fixed (int* start = prep.Offsets, nz = prep.Terms, costs = scores)
-            fixed (byte* target = prep.Rhs, d = delta)
+            fixed (int* start = prep.Offsets, nz = prep.Terms, costs = buf.TopScores, counts = buf.TopCounts)
+            fixed (byte* target = prep.Rhs, d = buf.TopDelta)
             {
-                int rc = MatrixMath.FieldKernels.FieldModes(p, 256, prep.Rank, 16, trials, 2, prep.Seed, start, nz, target, d, costs, out ms);
+                int rc = MatrixMath.FieldKernels.FieldModesTop(1, &pVal, &rowsVal, &colsVal, &sidesVal, &trialsVal, &passesVal,
+                    &keep, &seedVal, start, nz, target, d, costs, counts, out ms);
                 if (rc != 0) throw new InvalidOperationException($"CUDA field mode failed ({rc})");
             }
-            var (clean, actual, absorbed) = PostProcessModeSystem(prep, delta, 0, scores, 0, absorb);
+            var (clean, actual, absorbed, _) = PostProcessModeSystemTop(prep,
+                buf.TopDelta.AsSpan(0, 16 * keep * prep.Rank),
+                buf.TopScores.AsSpan(0, 16 * keep),
+                buf.TopCounts.AsSpan(0, 16),
+                absorb);
             return (clean, actual, ms, absorbed);
         }
 
-        internal (int[]? Hit, double Ms, double Reward) PrimeStep(int rank, int seed, int trials = 512) =>
-            PrimeBatchStep(rank, seed, 1, trials);
+        private sealed record PrimeSlotPlan(
+            PrimeLane Lane,
+            int[] BaseFactors,
+            int[] AnchorFactors,
+            int[] BaselineSupport,
+            int Axis,
+            int StepSeed,
+            long Visit,
+            bool Burst,
+            bool FinishBurst,
+            bool FreshReseed,
+            long NextReseeds,
+            bool UseAnchor,
+            bool PerturbAnchor,
+            bool AnchorKnownFeasible);
 
-        internal (int[]? Hit, double Ms, double Reward) PrimeBatchStep(int rank, int seed, int batchCount = 8, int trials = 512)
+        private sealed record PrimeBatchPlan(
+            int Rank,
+            int Seed,
+            int Trials,
+            long ExpectedPrimeDispatches,
+            long NextPrimeDispatches,
+            PrimeSlotPlan[] Slots);
+
+        private sealed record PreparedPrimeBatch(
+            PrimeBatchPlan Plan,
+            int[][] Inputs,
+            ModePrepared[] Preps,
+            int TotalOff,
+            int TotalTerms);
+
+        private readonly Task<PreparedPrimeBatch>?[] stagedPrime = new Task<PreparedPrimeBatch>?[2];
+
+        private PrimeBatchPlan PlanPrimeJobsReadOnly(int rank, int seed, int batchCount, int trials)
         {
             int count = Math.Clamp(batchCount, 1, Math.Max(1, PrimeLanes.Count));
             HashSet<PrimeLane>? picked = count > 1 ? new(count) : null;
-            var items = new (PrimeLane Lane, int[] Input, int Axis, int Seed, bool FinishBurst)[count];
+            var slots = new PrimeSlotPlan[count];
+            long startDispatches = PrimeDispatches;
+            long simDispatches = startDispatches;
 
             for (int s = 0; s < count; s++)
             {
                 int stepSeed = s == 0 ? seed : unchecked(seed + s * 1000000007) & int.MaxValue;
-                var lane = ChoosePrime(rank, picked);
+                var lane = ChoosePrimeAt(rank, picked, ref simDispatches);
                 picked?.Add(lane);
-                int r = lane.Rank, p = lane.P;
-                long visit = lane.Visits++;
-                int[] x = lane.Current;
+                int r = lane.Rank;
+                long visit = lane.Visits;
                 bool burst = lane.PendingBurst > 0;
+                bool finishBurst = burst && lane.PendingBurst == 1;
                 int axis = (int)((visit + visit / 6) % 3);
-                if (burst)
-                {
-                    lane.PendingBurst--;
-                }
-                else
+                int[] anchor = lane.Current;
+                bool anchorKnownFeasible = false;
+                bool fresh = false, useAnchor = false, perturb = false;
+                long nextReseeds = lane.Reseeds;
+
+                if (!burst)
                 {
                     long cycle = visit / 6;
-                    int[] anchor = (cycle % 8) switch
+                    switch (cycle % 8)
                     {
-                        2 or 3 when lane.CrossBest.Length == r * Width => lane.CrossBest,
-                        4 when lane.RepairBest.Length == r * Width => lane.RepairBest,
-                        5 or 6 when lane.BlockBest.Length == r * Width && !lane.BlockBest.AsSpan().SequenceEqual(lane.FeasibleBest) => lane.BlockBest,
-                        7 when lane.ParetoFrontier.Count > 0 => lane.ParetoFrontier[(int)((cycle / 8) % lane.ParetoFrontier.Count)].Factors,
-                        _ when lane.FeasibleBest.Length == r * Width => lane.FeasibleBest,
-                        _ => lane.Best,
-                    };
-                    bool fresh = visit - Math.Max(lane.LastGain, lane.LastReseed) >= 48;
+                        case 2 or 3 when lane.CrossBest.Length == r * Width:
+                            anchor = lane.CrossBest;
+                            anchorKnownFeasible = true;
+                            break;
+                        case 4 when lane.RepairBest.Length == r * Width:
+                            anchor = lane.RepairBest;
+                            anchorKnownFeasible = true;
+                            break;
+                        case 5 or 6 when lane.BlockBest.Length == r * Width && !lane.BlockBest.AsSpan().SequenceEqual(lane.FeasibleBest):
+                            anchor = lane.BlockBest;
+                            anchorKnownFeasible = true;
+                            break;
+                        case 7 when lane.ParetoFrontier.Count > 0:
+                            anchor = lane.ParetoFrontier[(int)((cycle / 8) % lane.ParetoFrontier.Count)].Factors;
+                            anchorKnownFeasible = true;
+                            break;
+                        default:
+                            if (lane.FeasibleBest.Length == r * Width)
+                            {
+                                anchor = lane.FeasibleBest;
+                                anchorKnownFeasible = true;
+                            }
+                            else
+                            {
+                                anchor = lane.Best;
+                            }
+                            break;
+                    }
+                    fresh = visit - Math.Max(lane.LastGain, lane.LastReseed) >= 48;
                     if (fresh)
                     {
-                        lane.Reseeds++;
-                        lane.LastReseed = visit;
-                        x = TraceStart(r, p, new Random(stepSeed), lane.Reseeds % 4 != 0);
+                        nextReseeds = lane.Reseeds + 1;
                     }
                     else if (visit % 6 == 0 && visit - lane.LastReseed >= 12)
                     {
-                        x = anchor;
+                        useAnchor = true;
                     }
-                    if (visit % 6 == 3 && visit - lane.LastReseed >= 12)
+                    if (!fresh && visit % 6 == 3 && visit - lane.LastReseed >= 12)
                     {
-                        x = anchor.ToArray();
-                        var rng = new Random(stepSeed);
-                        // On even cycles, open paired legs on an inherited/missing target monomial
-                        // so the subsequent ModeStep on axis can cancel it and raise cross-flattening rank.
-                        if ((cycle & 1) == 0 && lane.BaselineSupport.Length > 0)
+                        perturb = true;
+                    }
+                }
+
+                slots[s] = new PrimeSlotPlan(
+                    lane,
+                    lane.Current,
+                    anchor,
+                    lane.BaselineSupport,
+                    axis,
+                    stepSeed,
+                    visit,
+                    burst,
+                    finishBurst,
+                    fresh,
+                    nextReseeds,
+                    useAnchor,
+                    perturb,
+                    anchorKnownFeasible && useAnchor && !perturb);
+            }
+
+            return new PrimeBatchPlan(rank, seed, trials, startDispatches, simDispatches, slots);
+        }
+
+        private static PreparedPrimeBatch BuildPreparedPrimeBatch(PrimeBatchPlan plan)
+        {
+            var slots = plan.Slots;
+            int count = slots.Length, trials = plan.Trials;
+            var inputs = new int[count][];
+            var preps = new ModePrepared[count];
+
+            void BuildSlot(int s)
+            {
+                var sl = slots[s];
+                int r = sl.Lane.Rank, p = sl.Lane.P;
+                int[] x = sl.BaseFactors;
+                bool knownFeasible = false;
+                if (!sl.Burst)
+                {
+                    if (sl.FreshReseed)
+                    {
+                        x = TraceStart(r, p, new Random(sl.StepSeed), sl.NextReseeds % 4 != 0);
+                    }
+                    else if (sl.UseAnchor)
+                    {
+                        x = sl.AnchorFactors;
+                        knownFeasible = sl.AnchorKnownFeasible;
+                    }
+                    if (sl.PerturbAnchor)
+                    {
+                        long cycle = sl.Visit / 6;
+                        x = sl.AnchorFactors.ToArray();
+                        var rng = new Random(sl.StepSeed);
+                        if ((cycle & 1) == 0 && sl.BaselineSupport.Length > 0)
                         {
                             int[] resA = FieldResidual(x, p);
-                            var activeInh = lane.BaselineSupport.Where(u => resA[u] != 0).ToArray();
+                            var activeInh = sl.BaselineSupport.Where(u => resA[u] != 0).ToArray();
                             if (activeInh.Length > 0)
                             {
                                 int cell = activeInh[rng.Next(activeInh.Length)];
-                                int bLeg = (axis + 1) % 3, cLeg = (axis + 2) % 3;
+                                int bLeg = (sl.Axis + 1) % 3, cLeg = (sl.Axis + 2) % 3;
                                 int ib = (cell >> (8 - 4 * bLeg)) & 15, ic = (cell >> (8 - 4 * cLeg)) & 15;
                                 int injectCount = 1 + (int)(cycle / 2 % 2);
                                 for (int q = 0; q < injectCount; q++)
@@ -2464,94 +2743,180 @@ internal static unsafe partial class RankGpu
                             int i = rng.Next(x.Length);
                             x[i] = (x[i] + rng.Next(1, p)) % p;
                         }
-                        if (!HasProducts(x)) x = anchor;
-                        lane.Restarts++;
+                        if (!HasProducts(x)) x = sl.AnchorFactors;
                     }
                 }
-                items[s] = (lane, x, axis, stepSeed, burst && lane.PendingBurst == 0);
+                inputs[s] = x;
+                preps[s] = PrepareModeSystem(x, p, sl.Axis, sl.StepSeed, trials, knownFeasible);
             }
 
-            var preps = new ModePrepared[count];
-            if (count == 1)
-            {
-                var it = items[0];
-                preps[0] = PrepareModeSystem(it.Input, it.Lane.P, it.Axis, it.Seed, trials);
-            }
-            else
-            {
-                Parallel.For(0, count, s =>
-                {
-                    var it = items[s];
-                    preps[s] = PrepareModeSystem(it.Input, it.Lane.P, it.Axis, it.Seed, trials);
-                });
-            }
+            if (count == 1) BuildSlot(0);
+            else Parallel.For(0, count, BuildSlot);
 
-            int totalOff = 0, totalTerms = 0, totalScores = count * trials * 16, totalDelta = 0;
+            int totalOff = 0, totalTerms = 0;
             for (int s = 0; s < count; s++)
             {
                 totalOff += preps[s].Rank + 1;
                 totalTerms += preps[s].Terms.Length;
-                totalDelta += trials * 16 * preps[s].Rank;
             }
-            int[] primes = new int[count], rows = new int[count], cols = new int[count];
-            int[] sides = new int[count], trialsArr = new int[count], passes = new int[count];
-            uint[] seeds = new uint[count];
-            int[] allOff = new int[totalOff], allTerms = new int[totalTerms], allScores = new int[totalScores];
-            byte[] allRhs = new byte[count * 4096], allDelta = new byte[totalDelta];
-            int[] scoreStarts = new int[count], deltaStarts = new int[count];
-            int offCur = 0, termCur = 0, scoreCur = 0, deltaCur = 0;
+            return new PreparedPrimeBatch(plan, inputs, preps, totalOff, totalTerms);
+        }
+
+        internal void StagePrimeBatch(int slot, int rank, int seed, int batchCount = 16, int trials = 2048)
+        {
+            if ((uint)slot >= 2 || stagedPrime[slot] != null || PrimeLanes.Count == 0) return;
+            var plan = PlanPrimeJobsReadOnly(rank, seed, batchCount, trials);
+            stagedPrime[slot] = Task.Run(() => BuildPreparedPrimeBatch(plan));
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) ConsumeOrRunPrimeBatch(int slot, int rank, int seed,
+            int batchCount = 16, int trials = 2048, Action? beforeLaunch = null)
+        {
+            if ((uint)slot < 2 && stagedPrime[slot] is { } task)
+            {
+                stagedPrime[slot] = null;
+                var prepared = task.GetAwaiter().GetResult();
+                if (prepared.Plan.Rank == rank && prepared.Plan.Trials == trials)
+                    return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
+            }
+            return PrimeBatchStep(rank, seed, batchCount, trials, beforeLaunch);
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) PrimeStep(int rank, int seed, int trials = 512) =>
+            PrimeBatchStep(rank, seed, 1, trials);
+
+        internal (int[]? Hit, double Ms, double Reward) PrimeBatchStep(int rank, int seed, int batchCount = 8, int trials = 512, Action? beforeLaunch = null)
+        {
+            var plan = PlanPrimeJobsReadOnly(rank, seed, batchCount, trials);
+            var prepared = BuildPreparedPrimeBatch(plan);
+            return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
+        }
+
+        private (int[]? Hit, double Ms, double Reward) CommitAndExecutePrimeBatch(PreparedPrimeBatch batch, Action? beforeLaunch)
+        {
+            var plan = batch.Plan;
+            var slots = plan.Slots;
+            var inputs = batch.Inputs;
+            var preps = batch.Preps;
+            int count = slots.Length, rank = plan.Rank, seed = plan.Seed;
+            long dispatchDelta = plan.NextPrimeDispatches - plan.ExpectedPrimeDispatches;
+            PrimeDispatches += dispatchDelta;
+
+            for (int s = 0; s < count; s++)
+            {
+                var sl = slots[s];
+                var lane = sl.Lane;
+                lane.Visits++;
+                if (sl.Burst)
+                {
+                    if (lane.PendingBurst > 0) lane.PendingBurst--;
+                }
+                else
+                {
+                    if (sl.FreshReseed)
+                    {
+                        lane.Reseeds++;
+                        lane.LastReseed = sl.Visit;
+                    }
+                    if (sl.PerturbAnchor)
+                    {
+                        lane.Restarts++;
+                    }
+                }
+            }
+
+            int keep = preps[0].Keep;
+            int totalSides = count * 16;
+            int topScoresLen = totalSides * keep;
+            int topDeltaLen = 0;
+            for (int s = 0; s < count; s++) topDeltaLen += 16 * keep * preps[s].Rank;
+
+            var buf = tlsPrimeBuffers ??= new PrimeTopBuffers();
+            PrimeTopBuffers.Ensure(ref buf.Primes, count);
+            PrimeTopBuffers.Ensure(ref buf.Rows, count);
+            PrimeTopBuffers.Ensure(ref buf.Cols, count);
+            PrimeTopBuffers.Ensure(ref buf.Sides, count);
+            PrimeTopBuffers.Ensure(ref buf.Trials, count);
+            PrimeTopBuffers.Ensure(ref buf.Passes, count);
+            PrimeTopBuffers.Ensure(ref buf.Keep, count);
+            PrimeTopBuffers.Ensure(ref buf.Seeds, count);
+            PrimeTopBuffers.Ensure(ref buf.AllOff, batch.TotalOff);
+            PrimeTopBuffers.Ensure(ref buf.AllTerms, Math.Max(1, batch.TotalTerms));
+            PrimeTopBuffers.Ensure(ref buf.AllRhs, count * 4096);
+            PrimeTopBuffers.Ensure(ref buf.TopCounts, totalSides);
+            PrimeTopBuffers.Ensure(ref buf.TopScores, topScoresLen);
+            PrimeTopBuffers.Ensure(ref buf.TopDelta, topDeltaLen);
+
+            Span<int> deltaStarts = count <= 64 ? stackalloc int[count] : new int[count];
+            int offCur = 0, termCur = 0, deltaCur = 0;
             for (int s = 0; s < count; s++)
             {
                 var pr = preps[s];
-                primes[s] = pr.P;
-                rows[s] = 256;
-                cols[s] = pr.Rank;
-                sides[s] = 16;
-                trialsArr[s] = trials;
-                passes[s] = 2;
-                seeds[s] = pr.Seed;
-                pr.Offsets.CopyTo(allOff, offCur);
-                pr.Terms.CopyTo(allTerms, termCur);
-                pr.Rhs.CopyTo(allRhs, s * 4096);
-                scoreStarts[s] = scoreCur;
+                buf.Primes[s] = pr.P;
+                buf.Rows[s] = 256;
+                buf.Cols[s] = pr.Rank;
+                buf.Sides[s] = 16;
+                buf.Trials[s] = pr.Trials;
+                buf.Passes[s] = 2;
+                buf.Keep[s] = pr.Keep;
+                buf.Seeds[s] = pr.Seed;
+                pr.Offsets.CopyTo(buf.AllOff, offCur);
+                pr.Terms.CopyTo(buf.AllTerms, termCur);
+                pr.Rhs.CopyTo(buf.AllRhs, s * 4096);
                 deltaStarts[s] = deltaCur;
                 offCur += pr.Rank + 1;
                 termCur += pr.Terms.Length;
-                scoreCur += trials * 16;
-                deltaCur += trials * 16 * pr.Rank;
+                deltaCur += 16 * pr.Keep * pr.Rank;
             }
 
+            // Cue background preparation of the next field batch while CUDA executes this one.
+            beforeLaunch?.Invoke();
+
             float batchMs;
-            fixed (int* pPrimes = primes, pRows = rows, pCols = cols, pSides = sides, pTrials = trialsArr, pPasses = passes)
-            fixed (uint* pSeeds = seeds)
-            fixed (int* pOff = allOff, pTerms = allTerms, pScores = allScores)
-            fixed (byte* pRhs = allRhs, pDelta = allDelta)
+            fixed (int* pPrimes = buf.Primes, pRows = buf.Rows, pCols = buf.Cols, pSides = buf.Sides,
+                   pTrials = buf.Trials, pPasses = buf.Passes, pKeep = buf.Keep)
+            fixed (uint* pSeeds = buf.Seeds)
+            fixed (int* pOff = buf.AllOff, pTerms = buf.AllTerms, pScores = buf.TopScores, pCounts = buf.TopCounts)
+            fixed (byte* pRhs = buf.AllRhs, pDelta = buf.TopDelta)
             {
-                int rc = MatrixMath.FieldKernels.FieldModesBatch(count, pPrimes, pRows, pCols, pSides, pTrials, pPasses,
-                    pSeeds, pOff, pTerms, pRhs, pDelta, pScores, out batchMs);
+                int rc = MatrixMath.FieldKernels.FieldModesTop(count, pPrimes, pRows, pCols, pSides, pTrials, pPasses,
+                    pKeep, pSeeds, pOff, pTerms, pRhs, pDelta, pScores, pCounts, out batchMs);
                 if (rc != 0) throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
             }
 
+            int[] deltaStartsArr = deltaStarts.ToArray();
+            byte[] topDelta = buf.TopDelta;
+            int[] topScores = buf.TopScores;
+            int[] topCounts = buf.TopCounts;
             var outputs = new (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int[]? CfRanks, int? RepBound, SubproblemSummary? Sub216)[count];
             void ProcessSlot(int s)
             {
-                var lane = items[s].Lane;
-                int p = lane.P;
-                var (y, err, abs) = PostProcessModeSystem(preps[s], allDelta, deltaStarts[s], allScores, scoreStarts[s], absorb: true);
-                if (err > 0 && items[s].FinishBurst && err <= 192)
+                var sl = slots[s];
+                var lane = sl.Lane;
+                int p = lane.P, kp = preps[s].Keep, r = preps[s].Rank;
+                var (y, err, abs, preFeas) = PostProcessModeSystemTop(
+                    preps[s],
+                    topDelta.AsSpan(deltaStartsArr[s], 16 * kp * r),
+                    topScores.AsSpan(s * 16 * kp, 16 * kp),
+                    topCounts.AsSpan(s * 16, 16),
+                    absorb: true);
+                if (err > 0 && sl.FinishBurst && err <= 192)
+                {
                     (y, err) = SparseOrbit(y, p, err, maxSteps: 16);
+                    preFeas = false;
+                }
                 if (err == 0)
                 {
                     outputs[s] = (y, null, 0, abs, false, null, 0, null);
                     return;
                 }
-                if (abs == 0 && y.AsSpan().SequenceEqual(items[s].Input))
+                if (abs == 0 && (ReferenceEquals(y, inputs[s]) || y.AsSpan().SequenceEqual(inputs[s])))
                 {
                     outputs[s] = (y, null, err, abs, false, null, null, null);
                     return;
                 }
                 bool mayUpdateFeas = lane.FeasibleBest.Length == 0 || err <= lane.FeasibleErrors || err <= 72;
-                if (!mayUpdateFeas || !FullFeasible(y, p))
+                if (!mayUpdateFeas || (!preFeas && !FullFeasible(y, p)))
                 {
                     outputs[s] = (y, null, err, abs, false, null, null, null);
                     return;
@@ -2578,7 +2943,7 @@ internal static unsafe partial class RankGpu
             int[]? hit = null;
             for (int s = 0; s < count; s++)
             {
-                var lane = items[s].Lane;
+                var lane = slots[s].Lane;
                 int p = lane.P, r = lane.Rank;
                 var (y, res, errors, absorbed, feas, cfRanks, repBound, sub216) = outputs[s];
                 lane.Absorptions += absorbed;

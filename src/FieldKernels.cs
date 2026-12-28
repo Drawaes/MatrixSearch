@@ -12,9 +12,15 @@ internal static unsafe partial class FieldKernels
     private static partial int Native(int count, int* primes, int* rows, int* cols, int* sides, int* trials, int* passes,
         uint* seeds, int* allOffsets, int* allTerms, byte* allRhs, byte* allDelta, int* allScores, out float ms);
 
+    [LibraryImport("matrix_field", EntryPoint = "field_modes_top")]
+    private static partial int NativeTop(int count, int* primes, int* rows, int* cols, int* sides, int* trials, int* passes,
+        int* keep, uint* seeds, int* allOffsets, int* allTerms, byte* allRhs,
+        byte* outDelta, int* outScores, int* outCounts, out float ms);
+
     // MATRIX_FIELD_CAPTURE=<directory> records the first 32 batches before their launch.
-    // tools/FieldReplay.cs replays the files through the same entry point.
-    private static readonly string? CaptureDirectory = Environment.GetEnvironmentVariable("MATRIX_FIELD_CAPTURE");
+    // tools/FieldReplay.cs replays the files through field_modes_batch.
+    private static readonly string? CaptureDirectory =
+        Environment.GetEnvironmentVariable("MATRIX_FIELD_CAPTURE") is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : null;
     private static int captured;
 
     internal static int FieldModesBatch(int count, int* primes, int* rows, int* cols, int* sides, int* trials, int* passes,
@@ -23,6 +29,15 @@ internal static unsafe partial class FieldKernels
         if (CaptureDirectory != null && Volatile.Read(ref captured) < 32)
             Capture(count, primes, rows, cols, sides, trials, passes, seeds, allOffsets, allTerms, allRhs);
         return Native(count, primes, rows, cols, sides, trials, passes, seeds, allOffsets, allTerms, allRhs, allDelta, allScores, out ms);
+    }
+
+    internal static int FieldModesTop(int count, int* primes, int* rows, int* cols, int* sides, int* trials, int* passes,
+        int* keep, uint* seeds, int* allOffsets, int* allTerms, byte* allRhs,
+        byte* outDelta, int* outScores, int* outCounts, out float ms)
+    {
+        if (CaptureDirectory != null && Volatile.Read(ref captured) < 32)
+            Capture(count, primes, rows, cols, sides, trials, passes, seeds, allOffsets, allTerms, allRhs);
+        return NativeTop(count, primes, rows, cols, sides, trials, passes, keep, seeds, allOffsets, allTerms, allRhs, outDelta, outScores, outCounts, out ms);
     }
 
     // Counts come first so that a replay allocates the outputs without the caller's metadata.

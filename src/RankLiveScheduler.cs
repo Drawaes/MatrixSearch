@@ -194,11 +194,26 @@ internal static unsafe partial class RankGpu
 
         private int Engine(int? solved)=>Allocation.Next(solved==47);
 
+        private long primeStageSeq;
+        private long signedStageSeq;
+
         private static int Prime(long step)=>(step%5) switch {0=>3,1=>5,3=>101,_=>7};
         private static int ProposalSeed(int campaignSeed,int slot,long projection)=>
             unchecked(campaignSeed+slot*1000000007+(int)projection*1640531527)&int.MaxValue;
         private static int JointBatchSeed(int campaignSeed,int slot,long batchCount)=>
             unchecked(campaignSeed+slot*1000000007+(int)(batchCount>>3)*1640531527+0x3c6ef372)&int.MaxValue;
+        private int NextPrimeStageSeed(int campaignSeed,int slot)=>
+            unchecked(campaignSeed+slot*1000000007+(int)(primeStageSeq++)*1640531527+0x27d4eb2f)&int.MaxValue;
+        private int NextSignedStageSeed(int campaignSeed)=>
+            unchecked(campaignSeed+(int)(signedStageSeq++)*1640531527+0x517cc1b7)&int.MaxValue;
+
+        private void PrefetchFieldEngines(int campaignSeed,int? verified){
+            for(int s=verified==47?1:0;s<2;s++)
+                if(stagedPrime[s]==null)
+                    StagePrimeBatch(s,47-s,NextPrimeStageSeed(campaignSeed,s),16,2048);
+            if(stagedSigned==null)
+                StageSignedBatch(NextSignedStageSeed(campaignSeed),6,4096,4096);
+        }
 
         private void PrefetchDefect(int campaignSeed,int? verified){
             for(int offset=0;offset<2;offset++)
@@ -213,6 +228,7 @@ internal static unsafe partial class RankGpu
                     Defect.StageJointBatch(s,47-s,JointBatchSeed(campaignSeed,s,target),6,4096,PrimeLanes);
                 }
             }
+            PrefetchFieldEngines(campaignSeed,verified);
         }
 
         public int NextSlot(int? solved){
@@ -336,7 +352,8 @@ internal static unsafe partial class RankGpu
                     break;
                 case 8:{
                     StartLoops(Enumerable.Range(4,12).Select(i=>unchecked(seed+i*1000000007)&int.MaxValue).ToArray());
-                    var batch8=SignedAndTiedBatchStep(seed,pairs:6,signedTrials:4096,tiedTrials:4096);
+                    var batch8=ConsumeOrRunSignedBatch(seed,pairs:6,signedTrials:4096,tiedTrials:4096,
+                        beforeLaunch:()=>PrefetchFieldEngines(settings.Seed,verified));
                     ms=batch8.Ms;
                     reward+=batch8.Reward;
                     hit=batch8.Hit;
@@ -345,8 +362,9 @@ internal static unsafe partial class RankGpu
                 case 7:{
                     StartModular(slot,seed);
                     // Dispatch one batched 16-lane GPU field wave (2048 restarts per fibre)
-                    // with parallel host preparation and rank-preserving post-processing.
-                    var next7=PrimeBatchStep(rank,seed,16,trials:2048);
+                    // with async background preparation, on-device top-K compaction, and rank-preserving post-processing.
+                    var next7=ConsumeOrRunPrimeBatch(slot,rank,seed,16,trials:2048,
+                        beforeLaunch:()=>PrefetchFieldEngines(settings.Seed,verified));
                     ms=next7.Ms;
                     reward+=next7.Reward;
                     hit=next7.Hit;

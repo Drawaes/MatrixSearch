@@ -4,6 +4,41 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
+    [ThreadStatic]
+    private static int[]? tlsJointSum;
+    [ThreadStatic]
+    private static int[]? tlsJointTouched;
+
+    private sealed class JointHostBuffers
+    {
+        public int[] Primes = new int[16];
+        public int[] Rows = new int[16];
+        public int[] Cols = new int[16];
+        public int[] Sides = new int[16];
+        public int[] Trials = new int[16];
+        public int[] Passes = new int[16];
+        public int[] Keep = new int[16];
+        public uint[] Seeds = new uint[16];
+        public int[] ScoreStarts = new int[16];
+        public int[] DeltaStarts = new int[16];
+        public int[] AllOff = new int[8192];
+        public int[] AllTerms = new int[131072];
+        public byte[] AllRhs = new byte[16 * 4096];
+        public int[] TopCounts = new int[16];
+        public int[] TopScores = new int[16 * 256];
+        public byte[] TopDelta = new byte[16 * 256 * 384];
+
+        public static void Ensure<T>(ref T[] array, int needed)
+        {
+            if (array.Length >= needed) return;
+            int next = Math.Max(needed, array.Length + (array.Length >> 1));
+            array = new T[next];
+        }
+    }
+
+    [ThreadStatic]
+    private static JointHostBuffers? tlsJointBuffers;
+
     internal sealed record JointPrepared(int[] X, int P, int[] Starts, int[] Axes, int[][]? Images,
         int[]?[][]? Blocks, int Cols, int Trials, uint Seed, int[] Offsets, int[] Terms, byte[] Rhs,
         Func<int[], bool>? Accept, int MaxDistinct = 24, int ScoreCeiling = int.MaxValue);
@@ -115,8 +150,11 @@ internal static unsafe partial class RankGpu
             return new(x, p, starts, axes, null, null, n, trials, (uint)seed, offsets, terms, rhs, accept, maxDistinct, scoreCeiling);
         }
 
-        int[] sum = new int[4096], touched = new int[4096];
-        var nz = new List<int>();
+        int[] sum = tlsJointSum ??= new int[4096];
+        int[] touched = tlsJointTouched ??= new int[4096];
+        Span<int> invLookup = stackalloc int[Math.Max(16, p)];
+        for (int v = 1; v < p; v++) invLookup[v] = Reciprocal(v, p);
+        var nz = new List<int>(n * 16);
         for (int j = 0; j < n; j++)
         {
             int start = starts[j / 16], axis = axes[j / 16], col = axis * 16 + j % 16, count = 0;
@@ -142,7 +180,7 @@ internal static unsafe partial class RankGpu
             for (int h = 0; h < count; h++)
             {
                 int id = touched[h], v = sum[id] % p;
-                if (v != 0) nz.Add((id << 8) | (v << 4) | Reciprocal(v, p));
+                if (v != 0) nz.Add((id << 8) | (v << 4) | invLookup[v]);
                 sum[id] = 0;
             }
             offsets[j + 1] = nz.Count;
@@ -213,11 +251,48 @@ internal static unsafe partial class RankGpu
         return (prep.X, initErrors);
     }
 
-    internal static (int[] X, int Errors, float Ms)[] JointBatchStep(JointPrepared[] systems)
+    internal static (int[] X, int Errors) ReplayJointTop(JointPrepared prep, ReadOnlySpan<byte> topDelta, ReadOnlySpan<int> topScores, int kept)
+    {
+        int n = prep.Cols, p = prep.P;
+        int initErrors = prep.Rhs.Count(v => v != 0);
+        var y = new int[prep.X.Length];
+        int maxDistinct = Math.Clamp(prep.MaxDistinct, 1, 256);
+        int distinctChecked = 0;
+        for (int q = 0; q < kept; q++)
+        {
+            int sc = topScores[q];
+            if (sc > prep.ScoreCeiling) break;
+            if (sc > 0 && prep.Accept != null)
+            {
+                if (distinctChecked >= maxDistinct) break;
+                distinctChecked++;
+            }
+            var slice = topDelta.Slice(q * n, n);
+            prep.X.CopyTo(y, 0);
+            for (int j = 0; j < n; j++)
+            {
+                int v = slice[j];
+                if (v == 0) continue;
+                int start = prep.Starts[j / 16], col = prep.Axes[j / 16] * 16 + j % 16;
+                int[]? image = (prep.Blocks?[j / 16] ?? prep.Images)?[col];
+                if (image == null) y[start + col] = (y[start + col] + v) % p;
+                else for (int u = 0; u < image.Length; u++)
+                    y[start + u] = (y[start + u] + v * image[u]) % p;
+            }
+            if (sc != 0 && (!HasProducts(y) || prep.Accept?.Invoke(y) == false)) continue;
+            if (FieldResidual(y, p).Count(v => v != 0) != sc)
+                throw new InvalidDataException("Joint field replay");
+            return (y, sc);
+        }
+        return (prep.X, initErrors);
+    }
+
+    internal static (int[] X, int Errors, float Ms)[] JointBatchStep(JointPrepared[] systems, Action? beforeLaunch = null)
     {
         var results = new (int[] X, int Errors, float Ms)[systems.Length];
-        var active = new List<int>(systems.Length);
-        int totalOff = 0, totalTerms = 0, totalRhs = 0, totalScores = 0, totalDelta = 0;
+        Span<int> active = systems.Length <= 64 ? stackalloc int[systems.Length] : new int[systems.Length];
+        int m = 0;
+        int totalOff = 0, totalTerms = 0, totalRhs = 0, topScoresLen = 0, topDeltaLen = 0;
         for (int s = 0; s < systems.Length; s++)
         {
             var sys = systems[s];
@@ -226,71 +301,98 @@ internal static unsafe partial class RankGpu
                 results[s] = (sys.X, sys.Rhs.Count(v => v != 0), 0);
                 continue;
             }
-            active.Add(s);
+            active[m++] = s;
+            int keep = Math.Min(sys.Trials, Math.Clamp(Math.Max(sys.MaxDistinct + 16, 48), 48, 256));
             totalOff += sys.Cols + 1;
             totalTerms += sys.Terms.Length;
             totalRhs += 4096;
-            totalScores += sys.Trials;
-            totalDelta += sys.Cols * sys.Trials;
+            topScoresLen += keep;
+            topDeltaLen += sys.Cols * keep;
         }
-        if (active.Count == 0) return results;
+        if (m == 0) return results;
 
-        int m = active.Count;
-        int[] primes = new int[m], rows = new int[m], cols = new int[m], sides = new int[m], trials = new int[m], passes = new int[m];
-        uint[] seeds = new uint[m];
-        int[] allOff = new int[totalOff], allTerms = new int[totalTerms], allScores = new int[totalScores];
-        byte[] allRhs = new byte[totalRhs], allDelta = new byte[totalDelta];
-        int[] scoreStarts = new int[m], deltaStarts = new int[m];
+        var buf = tlsJointBuffers ??= new JointHostBuffers();
+        JointHostBuffers.Ensure(ref buf.Primes, m);
+        JointHostBuffers.Ensure(ref buf.Rows, m);
+        JointHostBuffers.Ensure(ref buf.Cols, m);
+        JointHostBuffers.Ensure(ref buf.Sides, m);
+        JointHostBuffers.Ensure(ref buf.Trials, m);
+        JointHostBuffers.Ensure(ref buf.Passes, m);
+        JointHostBuffers.Ensure(ref buf.Keep, m);
+        JointHostBuffers.Ensure(ref buf.Seeds, m);
+        JointHostBuffers.Ensure(ref buf.ScoreStarts, m);
+        JointHostBuffers.Ensure(ref buf.DeltaStarts, m);
+        JointHostBuffers.Ensure(ref buf.TopCounts, m);
+        JointHostBuffers.Ensure(ref buf.AllOff, totalOff);
+        JointHostBuffers.Ensure(ref buf.AllTerms, Math.Max(1, totalTerms));
+        JointHostBuffers.Ensure(ref buf.AllRhs, totalRhs);
+        JointHostBuffers.Ensure(ref buf.TopScores, topScoresLen);
+        JointHostBuffers.Ensure(ref buf.TopDelta, topDeltaLen);
+
         int offCur = 0, termCur = 0, rhsCur = 0, scoreCur = 0, deltaCur = 0;
         for (int k = 0; k < m; k++)
         {
             var sys = systems[active[k]];
-            primes[k] = sys.P;
-            rows[k] = 4096;
-            cols[k] = sys.Cols;
-            sides[k] = 1;
-            trials[k] = sys.Trials;
-            passes[k] = 2;
-            seeds[k] = sys.Seed;
-            sys.Offsets.CopyTo(allOff, offCur);
-            sys.Terms.CopyTo(allTerms, termCur);
-            sys.Rhs.CopyTo(allRhs, rhsCur);
-            scoreStarts[k] = scoreCur;
-            deltaStarts[k] = deltaCur;
+            int keep = Math.Min(sys.Trials, Math.Clamp(Math.Max(sys.MaxDistinct + 16, 48), 48, 256));
+            buf.Primes[k] = sys.P;
+            buf.Rows[k] = 4096;
+            buf.Cols[k] = sys.Cols;
+            buf.Sides[k] = 1;
+            buf.Trials[k] = sys.Trials;
+            buf.Passes[k] = 2;
+            buf.Keep[k] = keep;
+            buf.Seeds[k] = sys.Seed;
+            sys.Offsets.CopyTo(buf.AllOff, offCur);
+            sys.Terms.CopyTo(buf.AllTerms, termCur);
+            sys.Rhs.CopyTo(buf.AllRhs, rhsCur);
+            buf.ScoreStarts[k] = scoreCur;
+            buf.DeltaStarts[k] = deltaCur;
             offCur += sys.Cols + 1;
             termCur += sys.Terms.Length;
             rhsCur += 4096;
-            scoreCur += sys.Trials;
-            deltaCur += sys.Cols * sys.Trials;
+            scoreCur += keep;
+            deltaCur += sys.Cols * keep;
         }
 
+        beforeLaunch?.Invoke();
+
         float batchMs;
-        fixed (int* pPrimes = primes, pRows = rows, pCols = cols, pSides = sides, pTrials = trials, pPasses = passes)
-        fixed (uint* pSeeds = seeds)
-        fixed (int* pOff = allOff, pTerms = allTerms, pScores = allScores)
-        fixed (byte* pRhs = allRhs, pDelta = allDelta)
+        fixed (int* pPrimes = buf.Primes, pRows = buf.Rows, pCols = buf.Cols, pSides = buf.Sides,
+               pTrials = buf.Trials, pPasses = buf.Passes, pKeep = buf.Keep)
+        fixed (uint* pSeeds = buf.Seeds)
+        fixed (int* pOff = buf.AllOff, pTerms = buf.AllTerms, pScores = buf.TopScores, pCounts = buf.TopCounts)
+        fixed (byte* pRhs = buf.AllRhs, pDelta = buf.TopDelta)
         {
-            int rc = MatrixMath.FieldKernels.FieldModesBatch(m, pPrimes, pRows, pCols, pSides, pTrials, pPasses,
-                pSeeds, pOff, pTerms, pRhs, pDelta, pScores, out batchMs);
+            int rc = MatrixMath.FieldKernels.FieldModesTop(m, pPrimes, pRows, pCols, pSides, pTrials, pPasses,
+                pKeep, pSeeds, pOff, pTerms, pRhs, pDelta, pScores, pCounts, out batchMs);
             if (rc != 0) throw new InvalidOperationException($"CUDA joint batch solve failed ({rc})");
         }
         float perMs = batchMs / m;
+        int[] activeArr = active[..m].ToArray();
+        int[] keeps = buf.Keep;
+        int[] scoreStarts = buf.ScoreStarts;
+        int[] deltaStarts = buf.DeltaStarts;
+        int[] topCounts = buf.TopCounts;
+        int[] topScores = buf.TopScores;
+        byte[] topDelta = buf.TopDelta;
         if (m == 1)
         {
-            int idx = active[0];
+            int idx = activeArr[0];
             var sys = systems[idx];
-            var (y, err) = ReplayJoint(sys, allDelta.AsSpan(0, sys.Cols * sys.Trials), allScores.AsSpan(0, sys.Trials));
+            var (y, err) = ReplayJointTop(sys, topDelta.AsSpan(0, sys.Cols * keeps[0]), topScores.AsSpan(0, keeps[0]), topCounts[0]);
             results[idx] = (y, err, perMs);
         }
         else
         {
             Parallel.For(0, m, k =>
             {
-                int idx = active[k];
+                int idx = activeArr[k];
                 var sys = systems[idx];
-                var (y, err) = ReplayJoint(sys,
-                    allDelta.AsSpan(deltaStarts[k], sys.Cols * sys.Trials),
-                    allScores.AsSpan(scoreStarts[k], sys.Trials));
+                int kp = keeps[k];
+                var (y, err) = ReplayJointTop(sys,
+                    topDelta.AsSpan(deltaStarts[k], sys.Cols * kp),
+                    topScores.AsSpan(scoreStarts[k], kp),
+                    topCounts[k]);
                 results[idx] = (y, err, perMs);
             });
         }
