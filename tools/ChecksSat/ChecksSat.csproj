@@ -5,7 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../MatrixSearch.csproj" />
-    <ProjectReference Include="../LiveSat/LiveSat.csproj" AdditionalProperties="RuntimeIdentifier=$(RuntimeIdentifier)" />
+    <ProjectReference Include="../LiveSat/LiveSat.csproj" />
     <Content Include="../../fixtures/binary47.json;../Discovery/Sat/F3Two.txt"
              Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />

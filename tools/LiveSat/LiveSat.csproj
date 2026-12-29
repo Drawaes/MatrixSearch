@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- One lock file covers every host; Build.cs passes the identifier of the current one. -->
+    <!-- The solution and ChecksSat resolve the same worker output for the current host. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and ('$(NETCoreSdkRuntimeIdentifier)' == 'win-x64' or '$(NETCoreSdkRuntimeIdentifier)' == 'linux-x64' or '$(NETCoreSdkRuntimeIdentifier)' == 'linux-arm64')">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
     <RuntimeIdentifiers>win-x64;linux-x64;linux-arm64</RuntimeIdentifiers>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- The managed Microsoft.Z3 assembly is marked x64 and ships no Linux native library.

@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="MatrixSearch.csproj" />
+  <Project Path="tools/LiveSat/LiveSat.csproj" />
   <Folder Name="/Benchmarks/">
     <Project Path="benchmarks/MatrixSearch.Benchmarks/MatrixSearch.Benchmarks.csproj" />
   </Folder>

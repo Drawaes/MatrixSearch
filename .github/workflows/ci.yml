@@ -35,6 +35,9 @@ jobs:
         run: ./bin/LiveSat/LiveSat --worker < /dev/null
       - name: Build checks, tests and benchmarks
         run: dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+      - name: Check C# formatting
+        if: runner.os == 'Linux'
+        run: dotnet format whitespace MatrixSearch.slnx --verify-no-changes --no-restore
       - name: Test
         run: dotnet test tests/MatrixSearch.Tests -c Release --no-build
       - name: Test scalar paths
