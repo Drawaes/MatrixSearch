@@ -1,0 +1,62 @@
+name: .NET
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  managed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          global-json-file: global.json
+      - name: Build the solver and SAT worker
+        run: dotnet run --file Build.cs -- --managed-only
+      - name: Build checks, tests and benchmarks
+        run: dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+      - name: Test
+        run: dotnet test tests/MatrixSearch.Tests -c Release --no-build
+      - name: Test scalar paths
+        env:
+          DOTNET_EnableHWIntrinsic: "0"
+        run: dotnet test tests/MatrixSearch.Tests -c Release --no-build
+      - name: Check rank allocation
+        run: dotnet tools/ChecksQuotient/bin/ChecksQuotient.dll --allocation
+      - name: Check lower-rank search
+        run: dotnet tools/ChecksDefect/bin/ChecksDefect.dll --lower-cpu
+      - name: Check worker result handling
+        run: dotnet tools/ChecksDefect/bin/ChecksDefect.dll --worker-results
+      - name: Check worker startup and reuse
+        run: dotnet run --project tools/ChecksSat -c Release --no-build
+      - name: Check coordinated repair windows
+        run: dotnet run --project tools/ChecksSat -c Release --no-build -- windows
+      - name: Check worker timeout and invalid replies
+        run: dotnet run --project tools/ChecksSat -c Release --no-build -- timeout
+      - name: Check arithmetic
+        run: dotnet run --file tools/CheckMath.cs
+      - name: Verify local restrictions
+        run: dotnet run --file tools/Rank47/Corrections/Subproblems216.cs
+      - name: Verify rank certificates
+        run: >-
+          dotnet run --project tools/Rank47/Certificate --
+          tools/Rank47/ExactBorder/border47.json
+          tools/Rank47/Geometry/exact.json
+          tools/Rank47/Corrections/reduced.json
