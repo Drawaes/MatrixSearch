@@ -341,9 +341,11 @@ internal static unsafe partial class RankGpu
 
         internal sealed record PreparedSignedBatch(
             SignedBatchPlan Plan,
-            JointPrepared[] Preps);
+            JointPrepared[] Preps,
+            TiedColumnWorkspace[]? Workspaces = null);
 
         private Task<PreparedSignedBatch>? stagedSigned;
+        private TiedColumnWorkspace[]? spareSignedWorkspaces;
 
         internal SignedBatchPlan PlanSignedJobsReadOnly(int seed, int pairs, int signedTrials, int tiedTrials)
         {
@@ -397,12 +399,17 @@ internal static unsafe partial class RankGpu
             return new SignedBatchPlan(pairCount, signedTrials, tiedTrials, tDisp - tiedStart - pairCount, items);
         }
 
-        private static PreparedSignedBatch BuildPreparedSignedBatch(SignedBatchPlan plan)
+        private PreparedSignedBatch BuildPreparedSignedBatch(SignedBatchPlan plan)
         {
             int pairCount = plan.Pairs, total = 2 * pairCount;
             var preps = new JointPrepared[total];
+            // A prefetch can overlap a live solve. Transfer the spare buffers as a unit.
+            // A failed or discarded batch owns ordinary arrays and needs no pool cleanup.
+            var workspaces = Interlocked.Exchange(ref spareSignedWorkspaces, null);
+            if (workspaces == null || workspaces.Length < total) workspaces = new TiedColumnWorkspace[total];
             Parallel.For(0, total, idx =>
             {
+                var workspace = workspaces[idx] ??= new();
                 var item = plan.Items[idx / 2];
                 if ((idx & 1) == 0)
                 {
@@ -419,17 +426,17 @@ internal static unsafe partial class RankGpu
                     var axes = terms.Select(_ => rng.Next(3) == 0 ? rng.Next(3) : axis).ToArray();
                     int floor = Math.Min(64, MinMatrixRankSum(input, p));
                     preps[idx] = PrepareJoint(input, p, terms, axes, images, item.SignedSeed, plan.SignedTrials,
-                        accept: y => MinMatrixRankSum(y, p) >= floor, maxDistinct: 128);
+                        accept: y => MinMatrixRankSum(y, p) >= floor, maxDistinct: 128, workspace: workspace);
                 }
                 else
                 {
                     var tLane = item.TiedLane;
                     var tPlan = new LiveModularOrbit.TiedPlan(tLane.Origin, tLane.P, tLane.Rank);
                     int[] tInput = item.TiedReseed ? tPlan.Draw(new Random(item.TiedSeed)) : item.TiedBase;
-                    preps[idx] = tPlan.Prepare(tInput, item.TiedSeed, plan.TiedTrials);
+                    preps[idx] = tPlan.Prepare(tInput, item.TiedSeed, plan.TiedTrials, workspace);
                 }
             });
-            return new PreparedSignedBatch(plan, preps);
+            return new PreparedSignedBatch(plan, preps, workspaces);
         }
 
         internal void StageSignedBatch(int seed, int pairs = 6, int signedTrials = 4096, int tiedTrials = 4096)
@@ -495,6 +502,7 @@ internal static unsafe partial class RankGpu
             var preps = batch.Preps;
             int total = 2 * plan.Pairs;
             var solved = JointBatchStep(preps, beforeLaunch);
+            Interlocked.Exchange(ref spareSignedWorkspaces, batch.Workspaces);
             double totalMs = 0, totalReward = 0;
             int[]? hit = null;
             for (int idx = 0; idx < total; idx++)

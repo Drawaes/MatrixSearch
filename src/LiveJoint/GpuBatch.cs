@@ -39,7 +39,7 @@ internal static unsafe partial class RankGpu
         for (int s = 0; s < systems.Length; s++)
         {
             var sys = systems[s];
-            if (sys.Terms.Length == 0)
+            if (sys.PackedTerms.IsEmpty)
             {
                 results[s] = (sys.X, sys.Rhs.Count(v => v != 0), 0);
                 continue;
@@ -47,7 +47,7 @@ internal static unsafe partial class RankGpu
             active[m++] = s;
             int keep = Math.Min(sys.Trials, Math.Clamp(Math.Max(sys.MaxDistinct + 16, 48), 48, 256));
             totalOff += sys.Cols + 1;
-            totalTerms += sys.Terms.Length;
+            totalTerms += sys.PackedTerms.Length;
             totalRhs += 4096;
             topScoresLen += keep;
             topDeltaLen += sys.Cols * keep;
@@ -86,12 +86,12 @@ internal static unsafe partial class RankGpu
             buf.Keep[k] = keep;
             buf.Seeds[k] = sys.Seed;
             sys.Offsets.CopyTo(buf.AllOff, offCur);
-            sys.Terms.CopyTo(buf.AllTerms, termCur);
+            sys.PackedTerms.CopyTo(buf.AllTerms.AsSpan(termCur));
             sys.Rhs.CopyTo(buf.AllRhs, rhsCur);
             buf.ScoreStarts[k] = scoreCur;
             buf.DeltaStarts[k] = deltaCur;
             offCur += sys.Cols + 1;
-            termCur += sys.Terms.Length;
+            termCur += sys.PackedTerms.Length;
             rhsCur += 4096;
             scoreCur += keep;
             deltaCur += sys.Cols * keep;

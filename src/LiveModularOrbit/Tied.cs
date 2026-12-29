@@ -94,11 +94,11 @@ internal static unsafe partial class RankGpu
                 return JointStep(x, p, starts[..^1], axes, null, seed, trials, blocks, Eligible, maxDistinct: 256);
             }
 
-            internal JointPrepared Prepare(int[] x, int seed, int trials)
+            internal JointPrepared Prepare(int[] x, int seed, int trials, TiedColumnWorkspace? workspace = null)
             {
                 var rng = new Random(seed);
                 int[] axes = blocks.Select(_ => rng.Next(3)).ToArray();
-                return PrepareJoint(x, p, starts[..^1], axes, null, seed, trials, blocks, Eligible, maxDistinct: 128);
+                return PrepareJoint(x, p, starts[..^1], axes, null, seed, trials, blocks, Eligible, maxDistinct: 128, workspace: workspace);
             }
         }
     }
