@@ -1,12 +1,8 @@
+using System.Buffers;
 using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    [ThreadStatic]
-    private static int[]? tlsJointSum;
-    [ThreadStatic]
-    private static int[]? tlsJointTouched;
-
     internal sealed record JointPrepared(int[] X, int P, int[] Starts, int[] Axes, int[][]? Images,
         int[]?[][]? Blocks, int Cols, int Trials, uint Seed, int[] Offsets, int[] Terms, byte[] Rhs,
         Func<int[], bool>? Accept, int MaxDistinct = 24, int ScoreCeiling = int.MaxValue);
@@ -25,7 +21,11 @@ internal static unsafe partial class RankGpu
         }
         else
         {
-            rhs = Array.ConvertAll(FieldResidual(x, p), v => (byte)v);
+            Span<int> residual = stackalloc int[4096];
+            FieldResidual(x, p, residual);
+            rhs = GC.AllocateUninitializedArray<byte>(residual.Length);
+            for (int i = 0; i < residual.Length; i++)
+                rhs[i] = (byte)residual[i];
         }
         Span<int> inverse = stackalloc int[Math.Max(16, p)];
         for (int v = 1; v < p; v++) inverse[v] = Reciprocal(v, p);
@@ -113,39 +113,73 @@ internal static unsafe partial class RankGpu
         int[]?[][]? blocks, int[] offsets, ReadOnlySpan<int> inverse)
     {
         int n = 16 * starts.Length;
-        int[] sum = tlsJointSum ??= new int[4096];
-        int[] touched = tlsJointTouched ??= new int[4096];
-        var nz = new List<int>(n * 16);
-        for (int j = 0; j < n; j++)
+        Span<int> sum = stackalloc int[4096];
+        Span<ulong> cells = stackalloc ulong[64];
+        sum.Clear();
+        cells.Clear();
+        int cursor = 0;
+        var pool = ArrayPool<int>.Shared;
+        int[] terms = pool.Rent(Math.Max(4096, n * 128));
+        try
         {
-            int start = starts[j / 16], axis = axes[j / 16], col = axis * 16 + j % 16, count = 0;
-            int[]? image = (blocks?[j / 16] ?? images)?[col];
-            int span = image?.Length ?? Width;
-            for (int u = 0; u < span; u++)
+            for (int j = 0; j < n; j++)
             {
-                int scale = image?[u] ?? (u == col ? 1 : 0);
-                if (scale == 0) continue;
-                // S3 sends this leg to a different mode in each image.
-                int mode = u % Width / 16;
-                int t = start + u / Width * Width;
-                int b = t + 16 * ((mode + 1) % 3), c = t + 16 * ((mode + 2) % 3);
-                for (int v = 0; v < 16; v++) if (x[b + v] != 0)
-                    for (int w = 0; w < 16; w++) if (x[c + w] != 0)
+                int slot = j / 16;
+                int start = starts[slot], col = axes[slot] * 16 + j % 16;
+                int[]? image = (blocks?[slot] ?? images)?[col];
+                int end = image?.Length ?? (col + 1);
+                ulong groups = 0;
+                for (int u = image == null ? col : 0; u < end; u++)
+                {
+                    int scale = image?[u] ?? 1;
+                    if (scale == 0) continue;
+                    // S3 may move a leg to a different mode in each image.
+                    int mode = u % Width / 16;
+                    int t = start + u / Width * Width;
+                    int b = t + 16 * ((mode + 1) % 3), c = t + 16 * ((mode + 2) % 3);
+                    for (int v = 0; v < 16; v++)
                     {
-                        int id = Index47(mode, u % 16, 16 * v + w);
-                        if (sum[id] == 0) touched[count++] = id;
-                        sum[id] += scale * x[b + v] * x[c + w];
+                        if (x[b + v] == 0) continue;
+                        int factor = scale * x[b + v];
+                        for (int w = 0; w < 16; w++)
+                        {
+                            if (x[c + w] == 0) continue;
+                            int id = Index47(mode, u % 16, 16 * v + w);
+                            sum[id] += factor * x[c + w];
+                            groups |= 1UL << (id >> 6);
+                            cells[id >> 6] |= 1UL << (id & 63);
+                        }
                     }
+                }
+
+                // Each set bit names a group of 64 tensor cells. Visiting bits from
+                // low to high emits each coefficient once, in tensor address order.
+                if (terms.Length - cursor < 4096)
+                {
+                    int[] larger = pool.Rent(terms.Length * 2);
+                    terms.AsSpan(0, cursor).CopyTo(larger);
+                    pool.Return(terms);
+                    terms = larger;
+                }
+                for (; groups != 0; groups &= groups - 1)
+                {
+                    int group = BitOperations.TrailingZeroCount(groups);
+                    for (ulong bits = cells[group]; bits != 0; bits &= bits - 1)
+                    {
+                        int id = (group << 6) + BitOperations.TrailingZeroCount(bits);
+                        int v = sum[id] % p;
+                        sum[id] = 0;
+                        if (v != 0) terms[cursor++] = (id << 8) | (v << 4) | inverse[v];
+                    }
+                    cells[group] = 0;
+                }
+                offsets[j + 1] = cursor;
             }
-            Array.Sort(touched, 0, count);
-            for (int h = 0; h < count; h++)
-            {
-                int id = touched[h], v = sum[id] % p;
-                if (v != 0) nz.Add((id << 8) | (v << 4) | inverse[v]);
-                sum[id] = 0;
-            }
-            offsets[j + 1] = nz.Count;
+            return terms.AsSpan(0, cursor).ToArray();
         }
-        return [.. nz];
+        finally
+        {
+            pool.Return(terms);
+        }
     }
 }
