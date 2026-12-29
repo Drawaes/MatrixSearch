@@ -314,7 +314,7 @@ dotnet run --project tools/ChecksDefect -- --gpu-ab
 
 #### Full route suite
 
-Build the CUDA libraries first so the [device checks](../tools/SearchChecks.props) copy the host libraries from `bin/`. Run the checks from the repository root with the pinned submodules and discovery inputs. The SAT tests create and terminate isolated worker processes.
+Build the CUDA libraries first so the [device checks](../tools/SearchChecks.props) copy the host libraries from `bin/`. Run the checks from the repository root with the pinned submodules and local discovery inputs. The optional symmetry, border and reconstruction replays read `results/discovery-audit/{GpuCatalog,Complex,Quadratic}`. The managed CI checks run from a fresh checkout without those archives. The SAT tests create and terminate isolated worker processes.
 
 ```powershell
 dotnet run --file Build.cs
@@ -330,28 +330,28 @@ foreach ($name in 'Circuit','CircuitDevice','Span','Diversity','Wide','Beam','Fa
 
 Run `dotnet run --project tools/ChecksQuotient -- --bridge` for reverse depth, restart and join checks. Run `dotnet run --project tools/ChecksScaled -- --gpu` for device repair. Use `dotnet run --project tools/ChecksConstrained -- <checkpoint.json> --scheduler` for feasibility, replay and scheduler checks. The walk checker accepts `--capture 16384` for timing and `--replay <transition.json>` for a single journal entry. Create `tmp/R7Walk` before exporting a replay there.
 
-Use `tmp/checks/Walk/ChecksWalk.exe --squares 128` for aligned starts and `tmp/checks/Walk/ChecksWalk.exe --supports` for rank-49 exchanges and replay. Run `tmp/checks/CircuitDevice/ChecksCircuitDevice.exe --exact <quotient.sqlite>` on a copy of the graph to compare CPU and GPU support sets, fallback counts and timings by batch size. `tmp/checks/Wide/ChecksWide.exe` checks the circuit fixture, span selection, cache and restart. Pass a copy of `quotient.sqlite` as its sole argument to include up to 192 reverse arrivals and check multi-exchange witnesses.
+Use `dotnet tools/ChecksWalk/bin/ChecksWalk.dll --squares 128` for aligned starts and `dotnet tools/ChecksWalk/bin/ChecksWalk.dll --supports` for rank-49 exchanges and replay. Run `dotnet tools/ChecksCircuitDevice/bin/ChecksCircuitDevice.dll --exact <quotient.sqlite>` on a copy of the graph to compare CPU and GPU support sets, fallback counts and timings by batch size. `dotnet tools/ChecksWide/bin/ChecksWide.dll` checks the circuit fixture, span selection, cache and restart. Pass a copy of `quotient.sqlite` as its sole argument to include up to 192 reverse arrivals and check multi-exchange witnesses.
 
-Run `tmp/checks/Beam/ChecksBeam.exe` for path replay and checkpoint tests. Run `tmp/checks/Walk/ChecksWalk.exe --allocation` to check route scheduling. To replay a campaign, set `$snapshot` to a copy of its checkpoint and run these commands from the repository root. The family report contains diagnostics for each scale window.
+Run `dotnet tools/ChecksBeam/bin/ChecksBeam.dll` for path replay and checkpoint tests. Run `dotnet tools/ChecksWalk/bin/ChecksWalk.dll --allocation` to check route scheduling. To replay a campaign, set `$snapshot` to a copy of its checkpoint and run these commands from the repository root. The family report contains diagnostics for each scale window.
 
 ```powershell
-tmp/checks/Family/ChecksFamily.exe $snapshot tmp/family-report.json
-tmp/checks/Expansion/ChecksExpansion.exe $snapshot tmp/expansions
-tmp/checks/Complement/ChecksComplement.exe $snapshot
-tmp/checks/ResidualDiversity/ChecksResidualDiversity.exe $snapshot
+dotnet tools/ChecksFamily/bin/ChecksFamily.dll $snapshot tmp/family-report.json
+dotnet tools/ChecksExpansion/bin/ChecksExpansion.dll $snapshot tmp/expansions
+dotnet tools/ChecksComplement/bin/ChecksComplement.dll $snapshot
+dotnet tools/ChecksResidualDiversity/bin/ChecksResidualDiversity.dll $snapshot
 foreach ($name in 'Arc','Crossing','TrajectoryDevice','Continuation','Collective','NullEscape','Poles','Pipeline') {
-    & "tmp/checks/$name/Checks$name.exe" $snapshot
+    dotnet "tools/Checks$name/bin/Checks$name.dll" $snapshot
     if ($LASTEXITCODE) { throw "$name checkpoint replay failed" }
 }
-tmp/checks/Pipeline/ChecksPipeline.exe $snapshot --gpu
-tmp/checks/Walk/ChecksWalk.exe --blocks $snapshot
-tmp/checks/Walk/ChecksWalk.exe 64 48
-tmp/checks/SharedResidual/ChecksSharedResidual.exe $snapshot
-tmp/checks/Scaled/ChecksScaled.exe --gpu --replay $snapshot
-tmp/checks/Defect/ChecksDefect.exe --window-bench $snapshot
+dotnet tools/ChecksPipeline/bin/ChecksPipeline.dll $snapshot --gpu
+dotnet tools/ChecksWalk/bin/ChecksWalk.dll --blocks $snapshot
+dotnet tools/ChecksWalk/bin/ChecksWalk.dll 64 48
+dotnet tools/ChecksSharedResidual/bin/ChecksSharedResidual.dll $snapshot
+dotnet tools/ChecksScaled/bin/ChecksScaled.dll --gpu --replay $snapshot
+dotnet tools/ChecksDefect/bin/ChecksDefect.dll --window-bench $snapshot
 ```
 
-Use `tmp/checks/Polish/ChecksPolish.exe --release` for progressive symmetry checks. Run `tmp/checks/Quotient/ChecksQuotient.exe --layouts` for every symmetry projection and `tmp/checks/Defect/ChecksDefect.exe --gpu-ab` for the transfer and scoring controls. Use `tmp/checks/Sat/ChecksSat.exe windows` for planted coordinated repairs and `tmp/checks/Equivalence/ChecksEquivalence.exe --stress` for additional dense and symmetric cases. The [SAT controls](../tools/ChecksSat/README.md) also support a frozen checkpoint. The walk control accepts a lane count and a batch count. For a production-size sample run `tmp/checks/Walk/ChecksWalk.exe 16384 12`. The defect control accepts `--bench` for host preparation and selection costs. To measure the integrated workload, run `rank-gpu --live --minutes 1` with an unused output directory and inspect `status.json`. Give the process additional time to drain CPU tasks and finish its final checkpoint.
+Use `dotnet tools/ChecksPolish/bin/ChecksPolish.dll --release` for progressive symmetry checks. Run `dotnet tools/ChecksQuotient/bin/ChecksQuotient.dll --layouts` for every symmetry projection and `dotnet tools/ChecksDefect/bin/ChecksDefect.dll --gpu-ab` for the transfer and scoring controls. Use `dotnet tools/ChecksSat/bin/ChecksSat.dll windows` for planted coordinated repairs and `dotnet tools/ChecksEquivalence/bin/ChecksEquivalence.dll --stress` for additional dense and symmetric cases. The [SAT controls](../tools/ChecksSat/README.md) also support a frozen checkpoint. The walk control accepts a lane count and a batch count. For a production-size sample run `dotnet tools/ChecksWalk/bin/ChecksWalk.dll 16384 12`. The defect control accepts `--bench` for host preparation and selection costs. To measure the integrated workload, run `rank-gpu --live --minutes 1` with an unused output directory and inspect `status.json`. Give the process additional time to drain CPU tasks and finish its final checkpoint.
 
 ## Commands
 

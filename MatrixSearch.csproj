@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- Limit discovery to solver inputs. Local campaigns can contain hundreds of thousands of files. -->
+    <EnableDefaultItems>false</EnableDefaultItems>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <None Include="LICENSE-MIT;LICENSE-APACHE" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="src/RankCutStarts.txt;src/RankOrbitSeeds.json;src/RankRepairCore.json;src/RankCore.json;
