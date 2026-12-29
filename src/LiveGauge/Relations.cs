@@ -8,12 +8,21 @@ internal static partial class LiveGauge
     // Fraction-free Gram-Schmidt follows src/RankLatticeLift.cs.
     internal static int Lattice(double[] x, double tolerance)
     {
+        ArgumentNullException.ThrowIfNull(x);
         long m = (long)Math.Ceiling(1 / tolerance);
-        long[] values = x.Select(a => (long)Math.Round(m * Math.Abs(a)))
-            .Where(z => z > 1 && z < m - 1).Distinct().Take(4).ToArray();
-        int n = values.Length + 1;
-        if (n == 1) return 1;
-        BigInteger[][] b = Enumerable.Range(0, n).Select(_ => new BigInteger[n]).ToArray();
+        Span<long> values = stackalloc long[4];
+        int count = 0;
+        foreach (double coordinate in x)
+        {
+            long value = (long)Math.Round(m * Math.Abs(coordinate));
+            if (value <= 1 || value >= m - 1 || values[..count].Contains(value)) continue;
+            values[count++] = value;
+            if (count == values.Length) break;
+        }
+        if (count == 0) return 1;
+        int n = count + 1;
+        var b = new BigInteger[n][];
+        for (int i = 0; i < n; i++) b[i] = new BigInteger[n];
         b[0][0] = 1;
         for (int i = 1; i < n; i++)
         {
@@ -23,28 +32,37 @@ internal static partial class LiveGauge
         var d = new BigInteger[n + 1];
         var l = new BigInteger[n, n];
         d[0] = 1;
-        void Gram(int low)
+        void GramRow(int i)
         {
-            for (int i = low; i < n; i++)
             for (int j = 0; j <= i; j++)
             {
                 BigInteger u = 0;
                 for (int h = 0; h < n; h++) u += b[i][h] * b[j][h];
-                for (int h = 0; h < j; h++) u = (d[h + 1] * u - l[i, h] * l[j, h]) / d[h];
+                for (int h = 0; h < j; h++)
+                {
+                    u = d[h + 1] * u - l[i, h] * l[j, h];
+                    if (h > 0) u /= d[h]; // d[0] = 1.
+                }
                 if (i == j) d[i + 1] = u;
                 else l[i, j] = u;
             }
         }
-        Gram(0);
+        GramRow(0);
         int k = 1;
         for (int steps = 0; k < n && steps < 512; steps++)
         {
+            // The step reads only rows 0..k. A swap invalidates rows k-1
+            // onward, so rebuild each row only when it reaches the front.
+            GramRow(k);
             for (int j = k - 1; j >= 0; j--)
             {
                 var den = d[j + 1];
                 var t = l[k, j];
-                if (2 * BigInteger.Abs(t) <= den) continue;
-                BigInteger q = (t + t.Sign * (den / 2)) / den;
+                if (t.IsZero) continue;
+                // Since den is positive, floor(den / 2) also tests 2 * |t| <= den.
+                BigInteger half = den >> 1;
+                if (BigInteger.Abs(t) <= half) continue;
+                BigInteger q = (t + (t.Sign > 0 ? half : -half)) / den;
                 for (int h = 0; h < n; h++) b[k][h] -= q * b[j][h];
                 for (int h = 0; h < j; h++) l[k, h] -= q * l[j, h];
                 l[k, j] -= q * den;
@@ -54,8 +72,8 @@ internal static partial class LiveGauge
             else
             {
                 (b[k], b[k - 1]) = (b[k - 1], b[k]);
-                Gram(k - 1);
-                k = Math.Max(1, k - 1);
+                if (k == 1) GramRow(0);
+                else k--;
             }
         }
         var result = BigInteger.Abs(b[0][0]);
@@ -95,7 +113,13 @@ internal static partial class LiveGauge
             }
             h = (int)lcm;
         }
-        bool Fits(int q) => q > 0 && ratios.All(v => Math.Abs(v - Math.Round(q * v) / q) <= epsilon);
+        bool Fits(int q)
+        {
+            if (q <= 0) return false;
+            foreach (double v in ratios)
+                if (!(Math.Abs(v - Math.Round(q * v) / q) <= epsilon)) return false;
+            return true;
+        }
         if (Fits(h)) return h;
         if (latticeBudget == 0) return 0;
         latticeBudget--;
