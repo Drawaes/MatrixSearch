@@ -181,6 +181,27 @@ public sealed class JointTests
         Assert.Equal(actual, after);
     }
 
+    /// <summary>Check all block and slot constraints across a coordinated repair.</summary>
+    [Fact]
+    public void RecruitmentProtectsDisjointBlocksAndPrioritizesDonors()
+    {
+        int[] x = Fixture(46, 11, "FeasibleBest");
+        Assert.True(RankGpu.LiveState.TryCreateMultiBlockRecruitProposal(x, 11, [], 1520,
+            out var y, out var targets, out var retained, out bool unapplied, out ulong mask, out var ids));
+
+        Assert.False(unapplied);
+        Assert.Equal(new[] { 169, 157, 163 }, targets);
+        Assert.Equal(new[] { 40, 46, 52, 58 }, retained);
+        Assert.True(RankGpu.LiveState.BlocksAreExact(y, 11, retained));
+        Assert.Equal(0x39424482502UL, mask);
+        Assert.Equal(new[] { 1, 8, 10, 13, 19, 22, 26, 29, 34, 36, 39, 40, 41, 21, 11, 3, 28, 16, 6, 27, 12, 45, 0, 2 }, ids);
+        foreach (int block in targets)
+        {
+            Assert.True(RankGpu.LiveState.ActiveProductsOnBlock(y, block) >= 7);
+            Assert.True(RankGpu.LiveState.BlockHasFullLocalSpan(y, 11, block));
+        }
+    }
+
     private static int[] Fixture(int rank, int p, string record)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "nonlinear-controls.json");
