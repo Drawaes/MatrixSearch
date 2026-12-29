@@ -77,13 +77,27 @@ foreach (int p in new[] { 2, 3, 5, 7, 11, 13, 101, 127 })
     }).ToArray();
     var solved = FieldSolver.Solve(field, rows, cols, rng);
     Check(solved.Errors == 0 && solved.Delta.SequenceEqual(truth), "Planted linear systems");
+    int[] changed = [.. truth];
+    changed[cols] = (changed[cols] + 1) % p;
+    Check(FieldSolver.Score(field, rows, cols, changed).SequenceEqual([0, rows.Count(row => row[0] != 0), 0]),
+        "Only the perturbed side has residuals");
     int[] inconsistent = new int[cols + sides];
     inconsistent[^1] = 1;
     Check(FieldSolver.Solve(field, [.. rows, inconsistent], cols, rng).Errors == 1, "Inconsistent row");
+    if (p is 7 or 11 or 13)
+        Check(FieldSolver.Shortlist(field, [inconsistent], cols, 128, rng).Count == 0, "No editable coefficients");
     if (args.Length == 1 && p is 7 or 11 or 13)
     {
         var best = FieldSolver.Shortlist(field, rows, cols, 128, rng).First();
         Check(best.Errors == 0 && best.Delta.SequenceEqual(truth), $"CUDA solve over F{p}");
+        // A single variable over F7 forces duplicates even before the eight-result limit.
+        if (p == 7)
+        {
+            var repeated = FieldSolver.Shortlist(field, [[1, 0]], 1, 128, new Random(47));
+            Check(repeated.Count is >= 1 and <= 7 && repeated[0].Errors == 0 &&
+                repeated.Select(x => x.Delta[0]).Distinct().Count() == repeated.Count,
+                "Duplicate CUDA trials return each delta once");
+        }
     }
 }
 Console.WriteLine("Exact arithmetic, elimination, tensor residuals and eight prime fields passed." +
