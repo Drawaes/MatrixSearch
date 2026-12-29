@@ -48,13 +48,13 @@ The rank-46 F7 Split lane received 52,101 refinement visits and 183 joint select
 ### Next repair experiments
 
 1. Track local span failures and exact blocks alongside activity on shortlisted candidates. Compare candidates in both bases. A useful test at rank 44 is whether a repair can restore a missing direction without breaking blocks that were already exact.
-2. Vary parent choice independently of the [joint recruitment schedule](../src/RankLiveJoint.cs). In this revision recruitment requires `jv % 3 == 1`, while the [parent selector](../src/RankLivePrime.cs) uses `jv % 6`. Only slots 1 and 4 qualify. With distinct block and Pareto entries present, these slots select the block entry and a Pareto entry. Other parents participate only through overlap or fallback. Record attempts and retained gains per parent type.
+2. Vary parent choice independently of the [joint recruitment schedule](../src/LiveJoint/Planning.cs). In `ef4bdbbe`, recruitment requires `jv % 3 == 1`, while the [parent selector](../src/LivePrime/Lanes.cs) uses `jv % 6`. Only slots 1 and 4 qualify. With distinct block and Pareto entries present, these slots select the block entry and a Pareto entry. Other parents participate only through overlap or fallback. Record attempts and retained gains per parent type.
 3. Select exact repair widths from the actual parent. The three-mode replacement screen returned lower bounds of 13–16 changed products for all 763 distinct retained candidates at ranks 40–45. A 12-product window can still be used for incremental improvement. At rank 46 the minimum bound was six. A lower bound gives no guarantee that a window of that size can solve the residual.
 4. Compare the current lifetime visit counts with recent-window counts inside each rank. The rank quotas held, but rank 43 sent 16,712 of 16,713 prime joint selections to a single F13 Skew lane. At rank 46, the F7 Split lane competed with newly eligible lanes that started with zero joint visits. Log the number of eligible alternatives before interpreting a concentration of work.
 
 Of 141,877 windows intended for exact repair, 24,501 passed screening and 117,376 fell back to exploratory work. Of 112,853 recruitment attempts, 459 recorded a gain. The next comparison should use matched parents and count improvements retained per GPU-second. The earlier 30-minute campaign used a different rank mix and seed pool.
 
-The local directories are `results/live-20261228-b065733c-30m` and `results/live-20261228-lower-4h`. For replay, use the final checkpoint and the lane's `BasisInv`, then compare both frames as in [RankSubproblems.cs](../src/RankSubproblems.cs). Historical data remains outside Git.
+The local directories are `results/live-20261228-b065733c-30m` and `results/live-20261228-lower-4h`. For replay, use the final checkpoint and the lane's `BasisInv`, then compare both frames as in [`Evaluate216`](../src/Subproblems/Evaluation.cs). Historical data remains outside Git.
 
 ## One-hour continuation on four-law lower-rank checks
 

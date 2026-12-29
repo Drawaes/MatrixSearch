@@ -10,7 +10,8 @@ internal static class Program
     static int Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        if (args is ["--self-test"]) return Tests.Run();
+        if (args is ["--self-test"])
+            return Tests.Run();
         if (args.Length == 0 || args is ["--help"])
         {
             Console.WriteLine("Certificate <file.json> [more.json ...] | --self-test");
@@ -25,7 +26,8 @@ internal static class Program
                 byte[] bytes = File.ReadAllBytes(path);
                 var model = Read(bytes);
                 Console.WriteLine($"{path} SHA256={Convert.ToHexString(SHA256.HashData(bytes))}");
-                if (!Replay(model)) status = Math.Max(status, 1);
+                if (!Replay(model))
+                    status = Math.Max(status, 1);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
                                              or InvalidDataException or ArgumentException or NotSupportedException)
@@ -44,11 +46,13 @@ internal static class Program
 
     internal static (long Mantissa, int Exponent) Decode(double value)
     {
-        if (value == 0) return (0, 0);
+        if (value == 0)
+            return (0, 0);
         ulong bits = BitConverter.DoubleToUInt64Bits(value);
         int field = (int)(bits >> 52) & 2047;
         ulong significand = bits & ((1UL << 52) - 1);
-        if (field != 0) significand |= 1UL << 52;
+        if (field != 0)
+            significand |= 1UL << 52;
         int zeros = BitOperations.TrailingZeroCount(significand);
         long odd = (long)(significand >> zeros);
         return (value < 0 ? -odd : odd, Math.Max(1, field) - 1075 + zeros);
@@ -58,13 +62,15 @@ internal static class Program
     {
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
         var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected an object");
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Expected an object");
         int bits = 0;
         var arrays = new Dictionary<string, double[][]>();
         foreach ((string name, int count) in new[] { ("X", 99), ("Y", 99), ("W", 99), ("M", 27), ("D", 27), ("S", 15) })
         {
             if (!root.TryGetProperty(name, out var rows) || rows.ValueKind != JsonValueKind.Array ||
-                rows.GetArrayLength() != count) throw new InvalidDataException($"Expected {count} rows in {name}");
+                rows.GetArrayLength() != count)
+                throw new InvalidDataException($"Expected {count} rows in {name}");
             var array = arrays[name] = new double[count][];
             for (int i = 0; i < count; i++)
             {
@@ -75,7 +81,8 @@ internal static class Program
                 for (int j = 0; j < 16; j++)
                 {
                     if (row[j].ValueKind != JsonValueKind.Number || !row[j].TryGetDouble(out double v) ||
-                        !double.IsFinite(v)) throw new InvalidDataException($"Invalid number in {name}[{i}][{j}]");
+                        !double.IsFinite(v))
+                        throw new InvalidDataException($"Invalid number in {name}[{i}][{j}]");
                     bits = Math.Max(bits, -Decode(v).Exponent);
                     array[i][j] = v;
                 }
@@ -112,13 +119,16 @@ internal static class Program
                         {
                             var dest = c[offset + a + b + d];
                             var z = factors[d][r + 2];
-                            if (Array.TrueForAll(z, v => v.IsZero)) continue;
+                            if (Array.TrueForAll(z, v => v.IsZero))
+                                continue;
                             for (int i = 0; i < 16; i++)
                                 for (int j = 0; j < 16; j++)
                                 {
                                     var xy = factors[a][r][i] * factors[b][r + 1][j];
-                                    if (xy.IsZero) continue;
-                                    for (int k = 0; k < 16; k++) dest[256 * i + 16 * j + k] += xy * z[k];
+                                    if (xy.IsZero)
+                                        continue;
+                                    for (int k = 0; k < 16; k++)
+                                        dest[256 * i + 16 * j + k] += xy * z[k];
                                 }
                         }
         }
@@ -146,8 +156,10 @@ internal static class Program
                 result[n] += rows[r][a] * rows[r + 1][b] * rows[r + 2][d];
 
             BigInteger sum = 0;
-            for (int p = 0; p < 7; p++) sum += c[p][n] << ((6 - p) * k);
-            if (sum != result[n]) throw new InvalidOperationException($"Finite mismatch at {n}, k={k}");
+            for (int p = 0; p < 7; p++)
+                sum += c[p][n] << ((6 - p) * k);
+            if (sum != result[n])
+                throw new InvalidOperationException($"Finite mismatch at {n}, k={k}");
         }
         return result;
     }
@@ -160,7 +172,8 @@ internal static class Program
         for (int p = 0; p < 7; p++)
         {
             bool zero = Report($"t^{p - 2}", c[p], bits);
-            if (p <= 2) exact &= zero;
+            if (p <= 2)
+                exact &= zero;
         }
         Console.WriteLine($"Exact limit equals target: {exact}");
         int[] samples = [4, 8, 12, 16, 17, 18, 19, 20, 24, 28, 32];
@@ -177,10 +190,12 @@ internal static class Program
         for (int i = 0; i < values.Length; i++)
         {
             var v = BigInteger.Abs(values[i]);
-            if (v.IsZero) continue;
+            if (v.IsZero)
+                continue;
             count++;
             square += v * v;
-            if (v > max) (max, index) = (v, i);
+            if (v > max)
+                (max, index) = (v, i);
         }
         // Shift by an even amount before taking the approximate square root.
         int shift = Math.Max(0, (int)square.GetBitLength() / 2 - 50);

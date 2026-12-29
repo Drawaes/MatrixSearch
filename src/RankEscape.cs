@@ -1,6 +1,6 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public long ResidualMerges { get; set; }
         public long TrapFlags { get; set; }
@@ -26,8 +26,13 @@ internal static unsafe partial class RankGpu
         List<LocalMember> retained = [];
         foreach (var m in ranked)
         {
-            if (retained.Any(x => SameError(x.Seed, m.Seed))) { h.ResidualMerges++; continue; }
-            if (m.Age < 96 || retained.Count < 4) retained.Add(m);
+            if (retained.Any(x => SameError(x.Seed, m.Seed)))
+            {
+                h.ResidualMerges++;
+                continue;
+            }
+            if (m.Age < 96 || retained.Count < 4)
+                retained.Add(m);
         }
         // Preserve six leaders and two alternatives outside missing-product traps.
         h.LocalPool = retained.Take(6).Concat(retained.Skip(6)
@@ -61,7 +66,9 @@ internal static unsafe partial class RankGpu
             int partner = rng.Next(rank);
             for (int j = 0; j < 2; j++)
             {
-                do partner = (partner + 1) % rank; while (drops.Contains(partner));
+                do
+                    partner = (partner + 1) % rank;
+                while (drops.Contains(partner));
                 int a = rng.Next(3), b = (a + rng.Next(1, 3)) % 3;
                 var x = work.Slice(term * Width + a * 16, 16);
                 var y = work.Slice(partner * Width + a * 16, 16);
@@ -74,7 +81,8 @@ internal static unsafe partial class RankGpu
         work[..target.Length].CopyTo(target);
         for (int i = 0; i < drops.Length; i++)
             work.Slice((rank + i) * Width, Width).CopyTo(target.Slice(drops[i] * Width, Width));
-        foreach (int drop in drops) Absorb(work.Slice(drop * Width, Width), target);
+        foreach (int drop in drops)
+            Absorb(work.Slice(drop * Width, Width), target);
     }
 
     private static Candidate? EscapeLocal(Progress h, LocalMember first, Random rng, int round, ref double ms)
@@ -83,7 +91,8 @@ internal static unsafe partial class RankGpu
         Candidate seed = first.Seed;
         int rank = seed.Rank, length = seed.Factors.Length;
         int width = Shape(seed).Products.Length / Width;
-        if (width == 0) return null;
+        if (width == 0)
+            return null;
         int[] remove = Enumerable.Range(0, rank).ToArray();
         rng.Shuffle(remove);
         var batch = Batch.Create(count, rank);
@@ -91,11 +100,13 @@ internal static unsafe partial class RankGpu
         for (int i = 0; i < count; i++)
         {
             var chosen = drops.AsSpan(i * width, width);
-            for (int j = 0; j < width; j++) chosen[j] = remove[(i + j) % rank];
+            for (int j = 0; j < width; j++)
+                chosen[j] = remove[(i + j) % rank];
             EscapeSeed(seed, batch.Factors.AsSpan(i * length, length), chosen, rng);
         }
         h.EscapeAttempts++;
-        if (width > 1) h.MultiEscapes++;
+        if (width > 1)
+            h.MultiEscapes++;
         h.EscapeStarts += count;
         ms += Solve(batch, rank, 48);
         var eligible = new List<(Candidate Child, double Similarity, int Order)>();
@@ -104,18 +115,26 @@ internal static unsafe partial class RankGpu
         {
             order++;
             var f = batch.Factors.AsSpan(i * length, length).ToArray();
-            if (!FitsScale(f)) continue;
+            if (!FitsScale(f))
+                continue;
             double loss = Loss(f);
-            if (!double.IsFinite(loss)) continue;
+            if (!double.IsFinite(loss))
+                continue;
             var child = seed with { Round = round, Factors = f, Loss = loss, DeletedTerm = drops[i * width], Sweep = batch.Steps[i] };
             // Compare every feasible lane to the whole archive before selection.
             double similarity = h.LocalPool.Max(m => Math.Abs(Inner(Shape(m.Seed).Direction, Shape(child).Direction)));
             h.EscapeScored++;
-            if (loss > seed.Loss * 1.25) continue;
-            if (loss >= Near && SameError(seed, child)) { h.EscapeReturns++; continue; }
+            if (loss > seed.Loss * 1.25)
+                continue;
+            if (loss >= Near && SameError(seed, child))
+            {
+                h.EscapeReturns++;
+                continue;
+            }
             eligible.Add((child, similarity, order));
         }
-        if (eligible.Count == 0) return null;
+        if (eligible.Count == 0)
+            return null;
         Candidate best = eligible.MinBy(x => x.Child.Loss).Child;
         var alt = eligible.Where(x => x.Similarity < .99 && x.Child.Loss >= Near)
             .OrderBy(x => Shape(x.Child).Share >= .95)
@@ -124,19 +143,24 @@ internal static unsafe partial class RankGpu
         if (alt.Child != null)
         {
             h.AlternateScored++;
-            if (Shape(alt.Child).Share < .95) h.AlternateDispersed++;
-            if (alt.Order > 8) h.EscapeOutsideTopEight++;
+            if (Shape(alt.Child).Share < .95)
+                h.AlternateDispersed++;
+            if (alt.Order > 8)
+                h.EscapeOutsideTopEight++;
             var diverse = Link(alt.Child, seed, "local-diverse");
             var member = first with { Seed = diverse, Age = 0 };
             ProtectFit(h, member);
-            if (best != alt.Child) SelectLocal(h, h.LocalPool.Append(member));
+            if (best != alt.Child)
+                SelectLocal(h, h.LocalPool.Append(member));
         }
         if (best.Loss >= Near)
         {
             var next = LocalNewton(best.Factors, Enumerable.Range(0, rank).ToArray(), h, ref ms, true);
             var polished = best with { Factors = next, Loss = Loss(next) };
-            if (polished.Loss < Near || !SameError(seed, polished)) best = polished;
-            else h.EscapeReturns++;
+            if (polished.Loss < Near || !SameError(seed, polished))
+                best = polished;
+            else
+                h.EscapeReturns++;
         }
         return Link(best, seed, "local-escape");
     }
@@ -149,19 +173,26 @@ internal static unsafe partial class RankGpu
         if (escape)
         {
             h.EscapeNovel++;
-            if (record) h.EscapeRecords++;
-            if (!h.LocalPool.Any(m => SameError(m.Seed, child))) h.EscapeDistinct++;
-            if (Shape(child).Share < .95) h.EscapeDispersed++;
-            if (improved) h.EscapeGains++;
+            if (record)
+                h.EscapeRecords++;
+            if (!h.LocalPool.Any(m => SameError(m.Seed, child)))
+                h.EscapeDistinct++;
+            if (Shape(child).Share < .95)
+                h.EscapeDispersed++;
+            if (improved)
+                h.EscapeGains++;
             h.BestEscapeLoss = Math.Min(loss, h.BestEscapeLoss ?? loss);
         }
         else
         {
-            if (improved) h.ContinuedGains++;
-            if (control && improved) h.TrapControlGains++;
+            if (improved)
+                h.ContinuedGains++;
+            if (control && improved)
+                h.TrapControlGains++;
             h.BestContinuedLoss = Math.Min(loss, h.BestContinuedLoss ?? loss);
         }
-        if (record) h.BestGroupLoss = loss;
+        if (record)
+            h.BestGroupLoss = loss;
         var routes = (Route[])h.Routes.Clone();
         var r = routes[parent.Route];
         routes[parent.Route] = r with

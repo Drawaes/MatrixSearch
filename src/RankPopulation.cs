@@ -1,18 +1,21 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private const int PopulationLimit = 32;
     private const int BoundaryPolicy = 1024;
     private const int StagedFraction = 4096, DyadicFraction = 8192;
     private static bool IsStaged(int policy) => (policy & (SavedLimit | StagedFraction | 4)) == (StagedFraction | 4);
 
-    private sealed partial class Progress
+    private static FieldState[] CreateFieldStates() =>
+        FieldPrimes.Select(p => new FieldState { Modulus = p }).ToArray();
+
+    internal sealed partial class Progress
     {
         public Island Sparse { get; set; } = new();
         public Island Cyclic { get; set; } = new();
         public Island Dense { get; set; } = new();
         public Island Dyadic { get; set; } = new();
         public Refinement Jacobian { get; set; } = new();
-        public FieldState[] Fields { get; set; } = FieldPrimes.Select(p => new FieldState { Modulus = p }).ToArray();
+        public FieldState[] Fields { get; set; } = CreateFieldStates();
         public long Starts { get; set; }
         public long Deletions { get; set; }
         public long Reductions { get; set; }
@@ -75,15 +78,19 @@ internal static unsafe partial class RankGpu
 
     private static int[] ParseRanks(string value)
     {
-        if (value == "both") return [47, 46];
-        if (value == "all") return Enumerable.Range(34, 15).Reverse().ToArray();
+        if (value == "both")
+            return [47, 46];
+        if (value == "all")
+            return Enumerable.Range(34, 15).Reverse().ToArray();
         SortedSet<int> ranks = [];
         foreach (string part in value.Split(','))
         {
             string[] ends = part.Split('-');
             if (ends.Length > 2 || !int.TryParse(ends[0], out int first) || !int.TryParse(ends[^1], out int last) ||
-                first < 34 || last > 48 || first > last) throw new ArgumentException("Use ranks 34–48, e.g. 34-38,44,47");
-            for (int rank = first; rank <= last; rank++) ranks.Add(rank);
+                first < 34 || last > 48 || first > last)
+                throw new ArgumentException("Use ranks 34–48, e.g. 34-38,44,47");
+            for (int rank = first; rank <= last; rank++)
+                ranks.Add(rank);
         }
         return ranks.Reverse().ToArray();
     }
@@ -97,7 +104,8 @@ internal static unsafe partial class RankGpu
         {
             double total = 0;
             for (int index = 0; index < sizes.Length; index++)
-                if (sizes[index] < 8192) total += .02 + history[index].Gain;
+                if (sizes[index] < 8192)
+                    total += .02 + history[index].Gain;
             int budget = remaining;
             for (int index = 0; index < sizes.Length && remaining > 0; index++)
             {
@@ -113,7 +121,8 @@ internal static unsafe partial class RankGpu
     private static long Choose(int total, int selected)
     {
         long result = 1;
-        for (int index = 1; index <= selected; index++) result = result * (total + 1 - index) / index;
+        for (int index = 1; index <= selected; index++)
+            result = result * (total + 1 - index) / index;
         return result;
     }
 
@@ -142,7 +151,8 @@ internal static unsafe partial class RankGpu
             {
                 int first = (leg + 1) % 3, second = (leg + 2) % 3;
                 double score = alignment[first] * alignment[second];
-                if (score <= best) continue;
+                if (score <= best)
+                    continue;
                 best = score;
                 destination = offset + leg * 16;
                 scale = projection[first] * projection[second];
@@ -156,7 +166,8 @@ internal static unsafe partial class RankGpu
     {
         int count = source.Length / Width;
         int remove = count - target.Length / Width;
-        if (remove < 1 || target.Length % Width != 0) throw new ArgumentException("Reduction needs a larger parent");
+        if (remove < 1 || target.Length % Width != 0)
+            throw new ArgumentException("Reduction needs a larger parent");
         long combinations = Choose(count, remove);
         long code = (long)((Int128)ordinal * 104729 % combinations);
         Span<int> removed = stackalloc int[remove];
@@ -166,14 +177,19 @@ internal static unsafe partial class RankGpu
             if (remove > 0)
             {
                 long block = Choose(count - term - 1, remove - 1);
-                if (code < block) { removed[--remove] = term; continue; }
+                if (code < block)
+                {
+                    removed[--remove] = term;
+                    continue;
+                }
                 code -= block;
             }
             source.Slice(term * Width, Width).CopyTo(target[position..]);
             position += Width;
         }
         if (absorb)
-            foreach (int term in removed) Absorb(source.Slice(term * Width, Width), target);
+            foreach (int term in removed)
+                Absorb(source.Slice(term * Width, Width), target);
         return ordinal >= combinations;
     }
 
@@ -183,27 +199,28 @@ internal static unsafe partial class RankGpu
     {
         int group = mask >> 12 == 0 ? 2 : 4;
         for (int offset = 0; offset < values.Length; offset += Width * group)
-        for (int index = 0; index < Width; index++)
-        {
-            int first = Sign(mask, index), second = Sign(mask >> 12, index);
-            int remaining = (values.Length - offset) / Width;
-            if (remaining >= 4 && group == 4)
+            for (int index = 0; index < Width; index++)
             {
-                values[offset + Width + index] = first * values[offset + index];
-                values[offset + 2 * Width + index] = second * values[offset + index];
-                values[offset + 3 * Width + index] = first * second * values[offset + index];
-            }
-            else
-            {
-                if (remaining >= 2)
+                int first = Sign(mask, index), second = Sign(mask >> 12, index);
+                int remaining = (values.Length - offset) / Width;
+                if (remaining >= 4 && group == 4)
                 {
-                    if (second < 0) values[offset + index] = 0;
                     values[offset + Width + index] = first * values[offset + index];
+                    values[offset + 2 * Width + index] = second * values[offset + index];
+                    values[offset + 3 * Width + index] = first * second * values[offset + index];
                 }
-                if ((remaining == 1 || remaining == 3 && group == 4) && (first < 0 || second < 0))
-                    values[values.Length - Width + index] = 0;
+                else
+                {
+                    if (remaining >= 2)
+                    {
+                        if (second < 0)
+                            values[offset + index] = 0;
+                        values[offset + Width + index] = first * values[offset + index];
+                    }
+                    if ((remaining == 1 || remaining == 3 && group == 4) && (first < 0 || second < 0))
+                        values[values.Length - Width + index] = 0;
+                }
             }
-        }
     }
 
     private static Batch Initialize(Options options, int round, int rank, double[]? source, Candidate[] elites,
@@ -254,7 +271,7 @@ internal static unsafe partial class RankGpu
         Candidate?[] limited = guided ? NormLeaders(elites) : [];
         double[]?[] tierRepairs = limited.Select(item => item == null ? null : MissingProducts(item, true)).ToArray();
         int mainCount = batch.MainCount;
-        int[] alternatives=adaptive && mainCount>=128?AlternativeLanes(count,mainCount):[];
+        int[] alternatives = adaptive && mainCount >= 128 ? AlternativeLanes(count, mainCount) : [];
         Random denseRandom = new(unchecked(options.Seed + rank * 51031 + round * 84017));
         Random dyadicRandom = new(unchecked(options.Seed + rank * 10037 + round * 97003));
         Random blocks = new(unchecked(options.Seed + rank * 8209 + round * 82421));
@@ -265,7 +282,8 @@ internal static unsafe partial class RankGpu
         Candidate?[] lowerLimits = guided ? NormLeaders(lower ?? []) : [];
         double[]?[] smaller = guided ? AugmentNormLeaders(lowerLimits) : [];
         double[]? repair = guided && bounded != null ? MissingProducts(bounded) : null;
-        if (repair != null) history.BoundedTraps++;
+        if (repair != null)
+            history.BoundedTraps++;
         for (int lane = 0; lane < count; lane++)
         {
             Span<double> values = batch.Factors.AsSpan(lane * rank * Width, rank * Width);
@@ -282,17 +300,17 @@ internal static unsafe partial class RankGpu
                     cyclic ? cyclicRandom : sparseRandom);
                 continue;
             }
-            if(alternatives.Length!=0 && alternatives[lane]!=0)
+            if (alternatives.Length != 0 && alternatives[lane] != 0)
             {
-                SeedBoundPool(history,batch,lane,values,round,alternatives[lane]-1);
+                SeedBoundPool(history, batch, lane, values, round, alternatives[lane] - 1);
                 continue;
             }
-            if(adaptive && rank==47 && lane%64==31 && history.CurveArchive.Count!=0 && CurveRoute(history) is int route && route>=0)
+            if (adaptive && rank == 47 && lane % 64 == 31 && history.CurveArchive.Count != 0 && CurveRoute(history) is int route && route >= 0)
             {
-                SeedCurve(history,batch,lane,values,round,route);
+                SeedCurve(history, batch, lane, values, round, route);
                 continue;
             }
-            if(adaptive && rank is 46 or 47 && lane%128==67 && SeedReleased(history,batch,lane,values,round))
+            if (adaptive && rank is 46 or 47 && lane % 128 == 67 && SeedReleased(history, batch, lane, values, round))
                 continue;
             if (adaptive && count >= 64 && lane % 16 == 8)
             {
@@ -307,12 +325,12 @@ internal static unsafe partial class RankGpu
                 if (history.PendingLocal is { } local)
                 {
                     local.Factors.CopyTo(values);
-                    batch.Parents[lane]=local;
-                    batch.Operations[lane]="group-refit";
-                    batch.Families[lane]=4;
-                    batch.Policies[lane]=16 | BoundaryPolicy;
+                    batch.Parents[lane] = local;
+                    batch.Operations[lane] = "group-refit";
+                    batch.Families[lane] = 4;
+                    batch.Policies[lane] = 16 | BoundaryPolicy;
                     history.GroupRefits++;
-                    history.PendingLocal=null;
+                    history.PendingLocal = null;
                     continue;
                 }
                 GridLeader leader = grids[history.GridSeeds++ % grids.Length];
@@ -327,24 +345,35 @@ internal static unsafe partial class RankGpu
             int family = 1;
             int group = lane / 8;
             int policy = (lane + group + round) & 7;
-            if ((policy & 2) != 0 && (group + round) % 2 == 0) policy = (policy & ~2) | 8;
+            if ((policy & 2) != 0 && (group + round) % 2 == 0)
+                policy = (policy & ~2) | 8;
             int kind = structural ? ((lane % 3) switch { 0 => 5, 1 => 1, _ => 9 }) : lane % 8;
-            if (trapped && !structural && group % 4 != 3 && kind is 0 or 3 or 7) kind = kind == 3 ? 9 : 1;
+            if (trapped && !structural && group % 4 != 3 && kind is 0 or 3 or 7)
+                kind = kind == 3 ? 9 : 1;
             if (!structural && elites.Length != 0 && lane == 3 && history.WarmCount > 0 && !history.WarmContinued)
             {
                 kind = 10;
                 history.WarmContinued = true;
             }
-            if (guided && elites.Length > 0 && lane % 8 == 5) kind = 11;
-            if (additions.Length > 0 && lane % 16 == 0) kind = 12;
-            if (guided && elites.Length > 0 && lane % 16 is 10 or 14) kind = 13;
+            if (guided && elites.Length > 0 && lane % 8 == 5)
+                kind = 11;
+            if (additions.Length > 0 && lane % 16 == 0)
+                kind = 12;
+            if (guided && elites.Length > 0 && lane % 16 is 10 or 14)
+                kind = 13;
             if (rank is >= 42 and <= 47 && elites.Length > 0 &&
-                (structural ? lane % 6 == 2 : lane % 32 == 17)) kind = 14;
-            if (adaptive && elites.Length > 0 && lane % 16 is 9 or 15) kind = 15;
-            if (adaptive && bridges is { Length: > 0 } && lane % 32 == 7) kind = 16;
-            if (adaptive && elites.Length > 0 && lane % 32 == 23) kind = 17;
-            if (restart && lane % 8 == 3 && kind != 10) kind = 18;
-            if (wave != null && lane % 8 == (mainCount < 5 ? 1 : 4) && lane < 768) kind = 19;
+                (structural ? lane % 6 == 2 : lane % 32 == 17))
+                kind = 14;
+            if (adaptive && elites.Length > 0 && lane % 16 is 9 or 15)
+                kind = 15;
+            if (adaptive && bridges is { Length: > 0 } && lane % 32 == 7)
+                kind = 16;
+            if (adaptive && elites.Length > 0 && lane % 32 == 23)
+                kind = 17;
+            if (restart && lane % 8 == 3 && kind != 10)
+                kind = 18;
+            if (wave != null && lane % 8 == (mainCount < 5 ? 1 : 4) && lane < 768)
+                kind = 19;
             switch (kind)
             {
                 case 19:
@@ -356,14 +385,17 @@ internal static unsafe partial class RankGpu
                     int version = lane / 8 + 96 * (3 - wave.Remaining);
                     policy = (version % 6) switch
                     {
-                        0 => 0, 1 => 16 | BoundaryPolicy, 2 => RatioPolicy(NormRatio(propagated.Factors) * .98),
+                        0 => 0,
+                        1 => 16 | BoundaryPolicy,
+                        2 => RatioPolicy(NormRatio(propagated.Factors) * .98),
                         3 => TierPolicy(version / 6 % NormLimits.Length) | 256,
                         4 => TierPolicy(version / 6 % NormLimits.Length) | BoundaryPolicy,
                         _ => 16 | BoundaryPolicy | StagedFraction | 4
                     };
                     noise = version < 6 ? 0 : .000001 * (1 << (version / 6 % 15));
                     history.WaveStarts++;
-                    if (IsStaged(policy)) history.FractionStarts++;
+                    if (IsStaged(policy))
+                        history.FractionStarts++;
                     break;
                 case 18:
                     family = 1;
@@ -404,19 +436,23 @@ internal static unsafe partial class RankGpu
                         Candidate donor = choice == 0 ? bounded ?? elites[0] : elites[0];
                         if (exchanges[choice] == null)
                         {
-                            if (choice == 1 || choice == 5) donor = elites[armRandom.Next(elites.Length)];
+                            if (choice == 1 || choice == 5)
+                                donor = elites[armRandom.Next(elites.Length)];
                             if (choice is 2 or 3 && limited.Length > 0)
                                 donor = limited[armRandom.Next(limited.Length)] ?? bounded ?? donor;
                             bool correlated = choice != 5;
                             exchangeParents[choice] = donor;
                             exchanges[choice] = Exchange(donor, armRandom, choice >= 3 ? armRandom.Next(5, 10) : armRandom.Next(2, 6), correlated);
-                            if (correlated && exchanges[choice] != null) history.Correlated++;
-                            if (exchanges[choice] != null) history.Exchanges++;
+                            if (correlated && exchanges[choice] != null)
+                                history.Correlated++;
+                            if (exchanges[choice] != null)
+                                history.Exchanges++;
                         }
                         batch.Parents[lane] = exchanges[choice] == null ? donor : exchangeParents[choice];
                         (exchanges[choice] ?? donor.Factors).CopyTo(values);
                         family = ExchangeMode;
-                        if (visit % 4 == 1) policy = 0;
+                        if (visit % 4 == 1)
+                            policy = 0;
                     }
                     else if (arm == 1)
                     {
@@ -425,10 +461,13 @@ internal static unsafe partial class RankGpu
                         Candidate transferred = seeds[(visit / 2) % seeds.Length];
                         batch.Parents[lane] = transferred;
                         transferred.Factors.CopyTo(values);
-                        if (down) history.DownStarts++;
-                        else history.AugmentedStarts++;
+                        if (down)
+                            history.DownStarts++;
+                        else
+                            history.AugmentedStarts++;
                         family = down ? 3 : AugmentMode;
-                        if (visit % 4 < 2) policy = 0;
+                        if (visit % 4 < 2)
+                            policy = 0;
                     }
                     else
                     {
@@ -436,13 +475,15 @@ internal static unsafe partial class RankGpu
                         if (limited.Length > 0 && visit % 3 != 0)
                         {
                             int level = (round + visit) % limited.Length;
-                            if (limited[level] != null && tierRepairs[level] == null) stable = limited[level]!;
+                            if (limited[level] != null && tierRepairs[level] == null)
+                                stable = limited[level]!;
                         }
                         batch.Parents[lane] = stable;
                         stable.Factors.CopyTo(values);
                         family = Array.IndexOf(Modes, stable.Mode);
                         policy = RatioPolicy(NormRatio(stable.Factors) * (visit % 4 == 3 ? .97 : 1));
-                        if (visit > 0) noise = Math.Max(1e-8, noise * .01);
+                        if (visit > 0)
+                            noise = Math.Max(1e-8, noise * .01);
                     }
                     break;
                 case 14:
@@ -497,7 +538,8 @@ internal static unsafe partial class RankGpu
                     policy = TierPolicy(tier) | (cycle & 1) | (tighten ? 256 : 0);
                     if (options.Explore && !tighten && tierRepairs[tier] == null && cycle % 2 == 0)
                         policy |= BoundaryPolicy;
-                    if (tighten) stats.Tightened++;
+                    if (tighten)
+                        stats.Tightened++;
                     stats.Starts++;
                     history.NormStarts++;
                     break;
@@ -529,7 +571,8 @@ internal static unsafe partial class RankGpu
                         noise = group < 2 ? 0 : .0001 * (1 << (group % 10));
                     }
                     policy = 16 | (group % 4);
-                    if ((policy & 2) != 0) policy = (policy & ~2) | 8;
+                    if ((policy & 2) != 0)
+                        policy = (policy & ~2) | 8;
                     if (options.Explore && repair == null && seed == bounded && group % 2 == 0)
                         policy = 16 | BoundaryPolicy;
                     break;
@@ -551,7 +594,8 @@ internal static unsafe partial class RankGpu
                         batch.Parents[lane] = elites[group % elites.Length];
                         elites[group % elites.Length].Factors.CopyTo(values);
                     }
-                    else DeleteTerms(source!, values, random.NextInt64());
+                    else
+                        DeleteTerms(source!, values, random.NextInt64());
                     Rebuild(values, random, random.Next(13, 33));
                     history.Rebuilds++;
                     noise = 0;
@@ -560,7 +604,8 @@ internal static unsafe partial class RankGpu
                     family = 5;
                     int first = random.Next(1, 512);
                     int second = random.Next(1, 511);
-                    if (second >= first) second++;
+                    if (second >= first)
+                        second++;
                     batch.Masks[lane] = Mask(first) | (Mask(second) << 12);
                     history.Quartets++;
                     break;
@@ -612,14 +657,21 @@ internal static unsafe partial class RankGpu
             batch.Families[lane] = family;
             batch.Policies[lane] = policy;
             batch.Repeatable[lane] = noise == 0 && !batch.Shear[lane] && !batch.Lift[lane];
-            if ((policy & 16) != 0) history.BoundedStarts++;
-            if ((policy & BoundaryPolicy) != 0) history.BoundaryStarts++;
-            if ((policy & 1) != 0) history.GradientStarts++;
-            if ((policy & 26) != 0) history.RegularizedStarts++;
-            if ((policy & 4) != 0) history.RationalStarts++;
+            if ((policy & 16) != 0)
+                history.BoundedStarts++;
+            if ((policy & BoundaryPolicy) != 0)
+                history.BoundaryStarts++;
+            if ((policy & 1) != 0)
+                history.GradientStarts++;
+            if ((policy & 26) != 0)
+                history.RegularizedStarts++;
+            if ((policy & 4) != 0)
+                history.RationalStarts++;
             if (noise != 0)
-                for (int index = 0; index < values.Length; index++) values[index] += noise * (2 * random.NextDouble() - 1);
-            if (batch.Masks[lane] != 0) Pair(values, batch.Masks[lane]);
+                for (int index = 0; index < values.Length; index++)
+                    values[index] += noise * (2 * random.NextDouble() - 1);
+            if (batch.Masks[lane] != 0)
+                Pair(values, batch.Masks[lane]);
         }
         return batch;
     }
@@ -631,31 +683,36 @@ internal static unsafe partial class RankGpu
         for (int offset = 0; offset < values.Length; offset += 16)
         {
             double squared = 0;
-            for (int index = offset; index < offset + 16; index++) squared += values[index] * values[index];
-            if (squared == 0) continue;
+            for (int index = offset; index < offset + 16; index++)
+                squared += values[index] * values[index];
+            if (squared == 0)
+                continue;
             double scale = 1 / Math.Sqrt(squared);
-            for (int index = offset; index < offset + 16; index++) normalized[index] = scale * values[index];
+            for (int index = offset; index < offset + 16; index++)
+                normalized[index] = scale * values[index];
         }
         List<(int First, int Second, double Similarity)> pairs = new(rank * (rank - 1) / 2);
         for (int first = 0; first < rank; first++)
-        for (int second = first + 1; second < rank; second++)
-        {
-            double similarity = 0;
-            for (int index = 0; index < Width; index++)
-                similarity += Math.Abs(normalized[first * Width + index] * normalized[second * Width + index]);
-            pairs.Add((first, second, similarity));
-        }
+            for (int second = first + 1; second < rank; second++)
+            {
+                double similarity = 0;
+                for (int index = 0; index < Width; index++)
+                    similarity += Math.Abs(normalized[first * Width + index] * normalized[second * Width + index]);
+                pairs.Add((first, second, similarity));
+            }
         int[] order = new int[rank];
         int count = 0;
         bool[] assigned = new bool[rank];
         foreach (var pair in pairs.OrderByDescending(pair => pair.Similarity))
         {
-            if (assigned[pair.First] || assigned[pair.Second]) continue;
+            if (assigned[pair.First] || assigned[pair.Second])
+                continue;
             order[count++] = pair.First;
             order[count++] = pair.Second;
             assigned[pair.First] = assigned[pair.Second] = true;
         }
-        if (count < rank) order[count] = Array.IndexOf(assigned, false);
+        if (count < rank)
+            order[count] = Array.IndexOf(assigned, false);
         var adjacent = ScorePairs(normalized, null);
         var matched = ScorePairs(normalized, order);
         return matched.Score > adjacent.Score ? matched : adjacent;
@@ -680,7 +737,11 @@ internal static unsafe partial class RankGpu
             double score = 0;
             for (int index = 0; index < Width; index++)
                 score += Sign(mask, index) * products[index];
-            if (score > highest) { highest = score; best = mask; }
+            if (score > highest)
+            {
+                highest = score;
+                best = mask;
+            }
         }
         return (best, highest / (3 * ((rank + 1) / 2)), order);
     }
@@ -705,33 +766,41 @@ internal static unsafe partial class RankGpu
         {
             Candidate[] diverse = [ordered[0], .. ordered.Skip(1).Where(item =>
                 item == bounded || limited.Contains(item) || (!trapped && !FitsScale(item.Factors)) || MissingProducts(item) == null)];
-            if (progress != null) progress.TrappedAlternatives += ordered.Length - diverse.Length;
+            if (progress != null)
+                progress.TrappedAlternatives += ordered.Length - diverse.Length;
             ordered = diverse;
         }
         List<Candidate> selected = ordered.DistinctBy(item => item.Mode).ToList();
         Candidate compact = ordered.MinBy(item => CompactScore(item.Factors, item.Loss))!;
-        if (!selected.Contains(compact)) selected.Add(compact);
-        if (bounded != null && !selected.Contains(bounded)) selected.Add(bounded);
+        if (!selected.Contains(compact))
+            selected.Add(compact);
+        if (bounded != null && !selected.Contains(bounded))
+            selected.Add(bounded);
         if (progress != null && bounded != null && QualityLeader(ordered, bounded) is { } preferred && !selected.Contains(preferred))
             selected.Add(preferred);
         foreach (Candidate candidate in limited.OfType<Candidate>())
-            if (!selected.Contains(candidate)) selected.Add(candidate);
+            if (!selected.Contains(candidate))
+                selected.Add(candidate);
         if (boundedTrap)
         {
             Candidate? alternate = ordered.FirstOrDefault(item => item != bounded && FitsScale(item.Factors) && MissingProducts(item) == null);
-            if (alternate != null && !selected.Contains(alternate)) selected.Add(alternate);
+            if (alternate != null && !selected.Contains(alternate))
+                selected.Add(alternate);
         }
         List<double[]> profiles = selected.Select(Profile).ToList();
         foreach (Candidate candidate in ordered)
         {
-            if (selected.Count >= PopulationLimit) break;
+            if (selected.Count >= PopulationLimit)
+                break;
             double[] profile = Profile(candidate);
             if (profiles.Any(other =>
             {
                 double distance = 0;
-                for (int index = 0; index < profile.Length; index++) distance += Math.Abs(profile[index] - other[index]);
+                for (int index = 0; index < profile.Length; index++)
+                    distance += Math.Abs(profile[index] - other[index]);
                 return distance < .025 * profile.Length;
-            })) continue;
+            }))
+                continue;
             selected.Add(candidate);
             profiles.Add(profile);
         }
@@ -747,10 +816,12 @@ internal static unsafe partial class RankGpu
         {
             int[] sizes = Allocate(walks, progress);
             if (sizes.Sum() != walks * progress.Length || sizes.Any(size => size < Math.Max(4, walks / 2) || size > 8192) ||
-                walks == 128 && sizes[0] <= sizes[1]) throw new InvalidOperationException("Invalid adaptive budget");
+                walks == 128 && sizes[0] <= sizes[1])
+                throw new InvalidOperationException("Invalid adaptive budget");
         }
         double[] labels = new double[48 * Width];
-        for (int term = 0; term < 48; term++) labels[term * Width] = term;
+        for (int term = 0; term < 48; term++)
+            labels[term * Width] = term;
         foreach (int rank in new[] { 46, 47 })
         {
             HashSet<long> seen = [];
@@ -758,31 +829,39 @@ internal static unsafe partial class RankGpu
             int count = rank == 46 ? 1128 : 48;
             for (int ordinal = 0; ordinal < count; ordinal++)
             {
-                if (DeleteTerms(labels, remaining, ordinal)) throw new InvalidOperationException("Deletion cycle ended early");
+                if (DeleteTerms(labels, remaining, ordinal))
+                    throw new InvalidOperationException("Deletion cycle ended early");
                 long bits = 0;
-                for (int term = 0; term < rank; term++) bits |= 1L << (int)remaining[term * Width];
-                if (!seen.Add(bits)) throw new InvalidOperationException("Repeated deletion");
+                for (int term = 0; term < rank; term++)
+                    bits |= 1L << (int)remaining[term * Width];
+                if (!seen.Add(bits))
+                    throw new InvalidOperationException("Repeated deletion");
             }
-            if (!DeleteTerms(labels, remaining, count)) throw new InvalidOperationException("Incorrect deletion cycle");
+            if (!DeleteTerms(labels, remaining, count))
+                throw new InvalidOperationException("Incorrect deletion cycle");
         }
         double[] shared = new double[2 * Width], merged = new double[Width];
         shared[0] = 2;
         shared[16] = -3;
         shared[32] = shared[Width] = shared[Width + 16] = shared[Width + 33] = 1;
         DeleteTerms(shared, merged, 0, true);
-        if (merged[32] != -6 || merged[33] != 1) throw new InvalidOperationException("Incorrect shared-factor merge");
+        if (merged[32] != -6 || merged[33] != 1)
+            throw new InvalidOperationException("Incorrect shared-factor merge");
         Random random = new(123);
         double[] factors = Enumerable.Range(0, 36 * Width).Select(_ => random.NextDouble()).ToArray();
         Pair(factors, Mask(321));
         for (int index = 0; index < Width; index++)
             (factors[index], factors[Width * 2 + index]) = (factors[Width * 2 + index], factors[index]);
         (int mask, double score, int[]? order) = InferSymmetry(factors);
-        if (mask != Mask(321) || Math.Abs(1 - score) > 1e-12 || order == null) throw new InvalidOperationException("Failed to infer paired signs");
+        if (mask != Mask(321) || Math.Abs(1 - score) > 1e-12 || order == null)
+            throw new InvalidOperationException("Failed to infer paired signs");
         Candidate parent = new(36, 0, 0, mask, 0, "paired", 1, factors);
         Candidate[] parents = SelectPopulation([parent, parent with { Loss = 2 }, parent with { Mode = "random", Loss = 3 }]);
-        if (parents.Length != 1 || parents[0] != parent) throw new InvalidOperationException("Population selection failed");
+        if (parents.Length != 1 || parents[0] != parent)
+            throw new InvalidOperationException("Population selection failed");
         Progress state = new();
         Batch batch = Initialize(new(1, 8, 32, [36, 34], null), 0, 34, null, [], state, parents, 8);
-        if (state.Reductions != 1 || batch.Families[4] != 3) throw new InvalidOperationException("No progressive reduction");
+        if (state.Reductions != 1 || batch.Families[4] != 3)
+            throw new InvalidOperationException("No progressive reduction");
     }
 }

@@ -30,14 +30,16 @@ internal sealed class LiveEquivalence
                 int w = prev ^ (m >> (4 * i) & 15);
                 result |= (ulong)w << (4 * v);
                 image |= 1 << w;
-                if (w == 0) kernel |= 1 << v;
+                if (w == 0)
+                    kernel |= 1 << v;
             }
             values = result;
             Image = (ushort)image;
             Kernel = (ushort)kernel;
             Rank = (byte)BitOperations.Log2((uint)BitOperations.PopCount((uint)image));
             int t = 0;
-            for (int i = 0; i < 16; i++) t |= (m >> i & 1) << (i % 4 * 4 + i / 4);
+            for (int i = 0; i < 16; i++)
+                t |= (m >> i & 1) << (i % 4 * 4 + i / 4);
             Transpose = (ushort)t;
         }
     }
@@ -50,7 +52,8 @@ internal sealed class LiveEquivalence
     private static int Pack(ReadOnlySpan<int> f)
     {
         int bits = 0;
-        for (int i = 0; i < 16; i++) bits |= f[i] << i;
+        for (int i = 0; i < 16; i++)
+            bits |= f[i] << i;
         return Matrices[bits].Transpose;
     }
 
@@ -101,12 +104,14 @@ internal sealed class LiveEquivalence
             }
         }
         terms.AsSpan().Sort();
-        if (full) ColorDifferences();
+        if (full)
+            ColorDifferences();
         ulong points = 0;
         for (int v = 0; v < 6; v++)
         {
             ulong profile = 0;
-            for (int j = 1; j < 16; j++) profile = unchecked(profile + Mix(colors[v * 16 + j]));
+            for (int j = 1; j < 16; j++)
+                profile = unchecked(profile + Mix(colors[v * 16 + j]));
             profiles[v] = profile;
             points = unchecked(points + Mix(profile));
         }
@@ -119,10 +124,12 @@ internal sealed class LiveEquivalence
     {
         for (int i = 0; i < terms.Length; i++)
         {
-            if (i > 0 && terms[i] == terms[i - 1]) continue;
+            if (i > 0 && terms[i] == terms[i - 1])
+                continue;
             for (int j = 0; j < i; j++)
             {
-                if (j > 0 && terms[j] == terms[j - 1]) continue;
+                if (j > 0 && terms[j] == terms[j - 1])
+                    continue;
                 for (int a = 0; a < 3; a++)
                 {
                     int b = (a + 1) % 3;
@@ -162,8 +169,10 @@ internal sealed class LiveEquivalence
     internal bool Equivalent(LiveEquivalence other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        if (Signature != other.Signature) return false;
-        if (terms.AsSpan().SequenceEqual(other.terms)) return true;
+        if (Signature != other.Signature)
+            return false;
+        if (terms.AsSpan().SequenceEqual(other.terms))
+            return true;
 
         Span<ulong> oriented = stackalloc ulong[terms.Length];
         Span<int> choices = stackalloc int[48];
@@ -173,7 +182,8 @@ internal sealed class LiveEquivalence
             int a = mode, b = mode < 3 ? (mode + 1) % 3 : 3 + (mode + 2) % 3;
             int c = mode < 3 ? (mode + 2) % 3 : 3 + (mode + 1) % 3;
             if (!Options(a, other, 0, choices) || !Options(b, other, 1, choices) ||
-                !Options(c, other, 2, choices)) continue;
+                !Options(c, other, 2, choices))
+                continue;
             for (int i = 0; i < terms.Length; i++)
             {
                 ulong t = terms[i];
@@ -181,21 +191,25 @@ internal sealed class LiveEquivalence
                     Triple(Matrices[Leg(t, b - 3)].Transpose, Matrices[Leg(t, c - 3)].Transpose,
                         Matrices[Leg(t, a - 3)].Transpose);
             }
-            if (Match(oriented, other.terms, choices)) return true;
+            if (Match(oriented, other.terms, choices))
+                return true;
         }
         return false;
     }
 
     private bool Options(int a, LiveEquivalence other, int b, Span<int> choices)
     {
-        if (profiles[a] != other.profiles[b]) return false;
+        if (profiles[a] != other.profiles[b])
+            return false;
         for (int i = 1; i < 16; i++)
         {
             uint color = colors[16 * a + i];
             int mask = 0;
             for (int j = 1; j < 16; j++)
-                if (other.colors[16 * b + j] == color) mask |= 1 << j;
-            if (mask == 0) return false;
+                if (other.colors[16 * b + j] == color)
+                    mask |= 1 << j;
+            if (mask == 0)
+                return false;
             choices[16 * b + i] = mask;
         }
         return true;
@@ -218,7 +232,8 @@ internal sealed class LiveEquivalence
         {
             Size = Mask = 1;
             Vector[0] = Coordinate[0] = 0;
-            for (int i = 1; i < 16; i++) Coordinate[i] = 16;
+            for (int i = 1; i < 16; i++)
+                Coordinate[i] = 16;
         }
 
         internal void Extend(int v)
@@ -246,14 +261,17 @@ internal sealed class LiveEquivalence
             for (int v = 1; v < 16 && src[a].Size < 16; v++)
             {
                 int mask = choices[16 * a + v];
-                if (!BitOperations.IsPow2(mask) || src[a].Coordinate[v] != 16) continue;
-                if ((dst[a].Mask & mask) != 0) return false;
+                if (!BitOperations.IsPow2(mask) || src[a].Coordinate[v] != 16)
+                    continue;
+                if ((dst[a].Mask & mask) != 0)
+                    return false;
                 src[a].Extend(v);
                 dst[a].Extend(BitOperations.TrailingZeroCount(mask));
                 depth++;
             }
             for (int i = 1; i < src[a].Size; i++)
-                if ((choices[16 * a + src[a].Vector[i]] & (1 << dst[a].Vector[i])) == 0) return false;
+                if ((choices[16 * a + src[a].Vector[i]] & (1 << dst[a].Vector[i])) == 0)
+                    return false;
         }
         // Give each trace symmetry a separate budget for ambiguous branches.
         int budget = 1024;
@@ -263,7 +281,8 @@ internal sealed class LiveEquivalence
     private static bool Search(ReadOnlySpan<ulong> x, ReadOnlySpan<ulong> y, ReadOnlySpan<int> choices,
         Span<Frame> src, Span<Frame> dst, int depth, int preferred, ref int budget)
     {
-        if (depth == 12) return Verify(x, y, src, dst);
+        if (depth == 12)
+            return Verify(x, y, src, dst);
 
         // Prefer small color classes. For a tie, follow the preceding
         // arrow so that even repeated invertible factors constrain the next basis.
@@ -275,9 +294,11 @@ internal sealed class LiveEquivalence
                 int v = BitOperations.TrailingZeroCount(free);
                 int options = choices[16 * a + v];
                 int mask = options & ~dst[a].Mask;
-                if (mask == 0) return false;
+                if (mask == 0)
+                    return false;
                 int score = BitOperations.PopCount((uint)options) * 32 + (preferred == 16 * a + v ? 0 : src[a].Size);
-                if (score >= best) continue;
+                if (score >= best)
+                    continue;
                 (axis, point, candidates, best) = (a, v, mask, score);
             }
         }
@@ -296,15 +317,22 @@ internal sealed class LiveEquivalence
             for (int i = before.Size + 1; i < src[axis].Size; i++)
             {
                 int options = choices[16 * axis + src[axis].Vector[i]];
-                if ((options & (1 << dst[axis].Vector[i])) == 0) { compatible = false; break; }
+                if ((options & (1 << dst[axis].Vector[i])) == 0)
+                {
+                    compatible = false;
+                    break;
+                }
             }
-            if (!compatible) continue;
+            if (!compatible)
+                continue;
             if (ambiguous)
             {
                 budget--;
-                if (expected != Partial(y, dst)) continue;
+                if (expected != Partial(y, dst))
+                    continue;
             }
-            if (Search(x, y, choices, src, dst, depth + 1, follow, ref budget)) return true;
+            if (Search(x, y, choices, src, dst, depth + 1, follow, ref budget))
+                return true;
         }
         src[axis] = before;
         dst[axis] = target;
@@ -321,7 +349,8 @@ internal sealed class LiveEquivalence
         {
             ulong t = terms[j];
             int start = j++;
-            while (j < terms.Length && terms[j] == t) j++;
+            while (j < terms.Length && terms[j] == t)
+                j++;
             ulong code = 1;
             for (int a = 0; a < 3; a++)
             {
@@ -353,7 +382,8 @@ internal sealed class LiveEquivalence
         for (int a = 0; a < 3; a++)
         {
             int m = 0;
-            for (int i = 0; i < 4; i++) m |= dst[a].Vector[src[a].Coordinate[1 << i]] << (4 * i);
+            for (int i = 0; i < 4; i++)
+                m |= dst[a].Vector[src[a].Coordinate[1 << i]] << (4 * i);
             maps[a] = m;
         }
         Span<ulong> left = stackalloc ulong[x.Length], right = stackalloc ulong[x.Length];

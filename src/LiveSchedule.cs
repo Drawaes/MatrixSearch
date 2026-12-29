@@ -14,7 +14,8 @@ internal static partial class LiveSchedule
 
         double[] start = [.. factors];
         for (int i = 0; i < start.Length; i++)
-            if (!double.IsFinite(start[i])) start[i] = 0;
+            if (!double.IsFinite(start[i]))
+                start[i] = 0;
 
         var search = new Search(start);
         if (search.InitialError > 0)
@@ -23,10 +24,14 @@ internal static partial class LiveSchedule
             // direct LM or correction-only continuation on most checkpoints.
             int fold = (int)((uint)seed % 5);
             Path path = Path.Polish;
-            if (search.InitialError >= .1) new Als(search).Explore(start, fold);
-            else if (search.Rank == 46) path = (seed & 1) == 0 ? Path.Direct : Path.Ramp;
-            else path = fold switch { 0 => Path.Predict, 1 or 2 => Path.Direct, _ => Path.Ramp };
-            if (!search.Expired) new Lm(search).Refine(path);
+            if (search.InitialError >= .1)
+                new Als(search).Explore(start, fold);
+            else if (search.Rank == 46)
+                path = (seed & 1) == 0 ? Path.Direct : Path.Ramp;
+            else
+                path = fold switch { 0 => Path.Predict, 1 or 2 => Path.Direct, _ => Path.Ramp };
+            if (!search.Expired)
+                new Lm(search).Refine(path);
         }
         return search.Best;
     }
@@ -63,7 +68,8 @@ internal static partial class LiveSchedule
         {
             Map(x, image);
             double ratio = 0;
-            for (int k = 0; k < x.Length; k += 48) ratio += Weight(x, k);
+            for (int k = 0; k < x.Length; k += 48)
+                ratio += Weight(x, k);
             return (Math.Sqrt(Loss(image, Target)) / 8, ratio / 8);
         }
 

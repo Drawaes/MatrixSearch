@@ -1,0 +1,367 @@
+internal static partial class RankGpu
+{
+    sealed partial class LiveState
+    {
+        internal enum NonlinearRepairOutcome
+        {
+            Failed = 0,
+            StrictFullCover = 1,
+            PartialExploratory = 2,
+        }
+
+        internal readonly record struct NonlinearCoverageMetrics(
+            int InvisibleErrors,
+            int ColdErrors,
+            int SelectedSupportCovered,
+            int ActualContribCovered,
+            int ExactCoeffCleared,
+            int HomogeneousQuiet = 0,
+            HomogeneousCheck FullCheck = default,
+            bool AdaptiveTried = false,
+            bool AdaptiveKept = false);
+
+        private readonly record struct NonlinearScore(int Errors, int Invisible, int Cold, int Cleared,
+            bool FullCover, int Covered, int Exact, HomogeneousCheck Check)
+        {
+            internal bool Improves(NonlinearScore best, int target)
+            {
+                if (Errors == 0)
+                    return true;
+                if (FullCover != best.FullCover)
+                    return FullCover;
+                if (!FullCover && Covered != best.Covered)
+                    return Covered > best.Covered;
+                if (Check.LinearCompatible != best.Check.LinearCompatible)
+                    return Check.LinearCompatible;
+                if (Cold != best.Cold)
+                    return Cold < best.Cold;
+                return Cost(target) < best.Cost(target);
+            }
+
+            // The discrepancy count depends on pivot order. After checking actual
+            // linear compatibility, value one error as two discrepancies.
+            private int Cost(int target) =>
+                2 * (Errors + 8 * Invisible - 6 * Cleared - 6 * Exact - (Cleared >= target ? 8 : 0)) + Check.Violations;
+        }
+
+        internal static int TargetNonlinearProductWidth(int rank, int coverMin, Random rng, bool initClean = false, bool allowPartialCover = false)
+        {
+            if (initClean && coverMin == 0)
+                return Math.Clamp(2 + rng.Next(3), 2, Math.Min(rank, 4));
+            int band = rank >= 46
+                ? 2 + rng.Next(3)
+                : rank == 45
+                    ? 3 + rng.Next(3)
+                    : rank >= 42
+                        ? 4 + rng.Next(3)
+                        : 6 + rng.Next(3);
+            int maxCap = allowPartialCover
+                ? Math.Max(2, Math.Min(rank - 10, 8))
+                : Math.Max(2, Math.Min(rank - 8, 16));
+            return Math.Clamp(Math.Max(band, coverMin), 2, maxCap);
+        }
+
+        internal static int TargetLinearHelperWidth(int rank, Random rng) =>
+            Math.Min(rank, rank >= 45 ? 12 + 4 * rng.Next(3) : 16 + 4 * rng.Next(3));
+
+        internal static bool TryMultiProductNonlinearRepair(
+            int[] baseX, int p, int[]? evalBasis, ReadOnlySpan<int> lockedExactBlocks, Random rng,
+            out int[] escapedX, out ulong nonlinearMask, out int[] helperWindowIds,
+            out int witnessesCleared, out bool stillObstructed) =>
+            TryMultiProductNonlinearRepair(baseX, p, evalBasis, lockedExactBlocks, rng,
+                out escapedX, out nonlinearMask, out helperWindowIds, out _,
+                out _, out witnessesCleared, out stillObstructed, out _,
+                out _, out _, strictSingleLegHelpers: true, allowPartialCover: false);
+
+        internal static bool TryMultiProductNonlinearRepair(
+            int[] baseX, int p, int[]? evalBasis, ReadOnlySpan<int> lockedExactBlocks, Random rng,
+            out int[] escapedX, out ulong nonlinearMask, out int[] helperWindowIds, out int[] helperAxes,
+            out int beforeHelperWitnessesCleared, out int witnessesCleared, out bool stillObstructed,
+            out (int Cell, int Weight)[][] baseWitnesses, bool strictSingleLegHelpers = true) =>
+            TryMultiProductNonlinearRepair(baseX, p, evalBasis, lockedExactBlocks, rng,
+                out escapedX, out nonlinearMask, out helperWindowIds, out helperAxes,
+                out beforeHelperWitnessesCleared, out witnessesCleared, out stillObstructed,
+                out baseWitnesses, out _, out _, strictSingleLegHelpers, allowPartialCover: !strictSingleLegHelpers);
+
+        // Pick disjoint products, apply two-leg changes to clear the selected
+        // witnesses, then reduce collateral with linear helpers outside the cover.
+        internal static bool TryMultiProductNonlinearRepair(
+            int[] baseX, int p, int[]? evalBasis, ReadOnlySpan<int> lockedExactBlocks, Random rng,
+            out int[] escapedX, out ulong nonlinearMask, out int[] helperWindowIds, out int[] helperAxes,
+            out int beforeHelperWitnessesCleared, out int witnessesCleared, out bool stillObstructed,
+            out (int Cell, int Weight)[][] baseWitnesses, out NonlinearRepairOutcome outcome,
+            out NonlinearCoverageMetrics coverageMetrics, bool strictSingleLegHelpers = true, bool allowPartialCover = false)
+        {
+            escapedX = baseX;
+            nonlinearMask = 0;
+            helperWindowIds = [];
+            helperAxes = [];
+            beforeHelperWitnessesCleared = 0;
+            witnessesCleared = 0;
+            stillObstructed = true;
+            baseWitnesses = [];
+            outcome = NonlinearRepairOutcome.Failed;
+            coverageMetrics = default;
+            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0)
+                return false;
+
+            Span<bool> lockedCol48 = stackalloc bool[Width];
+            lockedCol48.Clear();
+            for (int ei = 0; ei < lockedExactBlocks.Length; ei++)
+            {
+                int eb = lockedExactBlocks[ei];
+                if ((uint)eb >= 216)
+                    continue;
+                var ebc = BlockCoords216[eb];
+                for (int a = 0; a < 3; a++)
+                    for (int h = 0; h < 4; h++)
+                        lockedCol48[16 * a + ebc[a][h]] = true;
+            }
+
+            int[] res = FieldResidual(baseX, p);
+            var mw = GetMultiWitnessObstructionBasis(baseX, p, maxWitnesses: 20, res);
+            int m = mw.Witnesses.Length;
+            baseWitnesses = mw.Witnesses;
+            if (mw.NormalWeight == 0 || m == 0)
+            {
+                stillObstructed = false;
+                return false;
+            }
+
+            var initSub = Evaluate216(baseX, p, evalBasis);
+            bool initClean = initSub.DeficientBlocks == 0 && initSub.SpanDeficientBlocks == 0 &&
+                initSub.PairedDeficientBlocks == 0 && initSub.LocalRankSumDeficientBlocks == 0;
+            var initCover = ComputeNonlinearSupportCover(baseX, p, res);
+            int[] invCells = initCover.InvisibleCells ?? [];
+            int invCount = invCells.Length;
+            coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, 0, 0, 0);
+
+            // By Proposition 1(2), any cold residual coordinate (0 nonzero legs on every product) cannot be closed
+            // by a 2-leg + 1-leg helper decomposition; strict full-cover calls explicitly fail rather than claiming coverage.
+            if (!allowPartialCover && (initCover.ColdErrors > 0 || !initCover.IsExact || invCount != initCover.InvisibleErrors))
+                return false;
+
+            var support = SelectNonlinearSupport(baseX, p, evalBasis, lockedCol48, mw, initCover, invCells,
+                initClean, allowPartialCover, rng, out int selectedSupportCovered);
+            if (support == null)
+            {
+                coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered, 0, 0);
+                return false;
+            }
+            int k = support.Slots.Count, reqCoverSlots = support.RequiredCount;
+            var homWits = mw.HomogeneousGuards ?? [];
+            using var system = new NonlinearSystem(baseX, p, res, support, mw);
+            system.Initialize(mw, lockedCol48);
+
+            int[] cand = new int[baseX.Length];
+            int[] cRes = new int[4096];
+            int initErr = res.Length - res.AsSpan().Count(0);
+            int primaryMSolve = initClean
+                ? Math.Min(m, Math.Max(2, k))
+                : Math.Min(m, Math.Max(Math.Max(4, reqCoverSlots), k + 1));
+            bool checkFullSub = initClean || initSub.PairedDeficientBlocks <= 8;
+            int[]? bestCand = null;
+            int[]? bestRes = null;
+            ulong bestUsedMask = 0;
+            NonlinearScore best = default;
+            HomogeneousQuotient? quotient = null;
+            bool adaptiveTried = false, adaptiveKept = false;
+            bool addedGuards = false;
+
+            for (int trial = 0; trial < 14; trial++)
+            {
+                int mSolve = trial >= 10 && bestCand == null ? Math.Min(m, Math.Max(2, reqCoverSlots)) : primaryMSolve;
+                int errCap = (!allowPartialCover && trial >= 10 && !best.FullCover)
+                    ? 4096
+                    : initErr + 64 * Math.Max(mSolve, k) + 128;
+
+                if (!system.TryGenerate(trial, mSolve, lockedCol48, rng, cand, cRes,
+                    out ulong activeNlMask, out bool adaptivePivot, ref adaptiveTried))
+                    continue;
+                int cErr = cRes.Length - cRes.AsSpan().Count(0);
+                if (cErr > errCap)
+                    continue;
+                if (cErr != 0)
+                {
+                    if (activeNlMask == 0 || !FullFeasible(cand, p))
+                        continue;
+                    Evaluate216FastGate(cand, p, evalBasis, out int dOut, out int sOut);
+                    if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks)
+                        continue;
+                }
+                if (checkFullSub && cErr != 0)
+                {
+                    var cSub = Evaluate216(cand, p, evalBasis);
+                    if (cSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks)
+                        continue;
+                    if (initClean && cSub.LocalRankSumDeficientBlocks > 0)
+                        continue;
+                }
+                if (lockedExactBlocks.Length > 0 && !BlocksAreExact(cand, p, lockedExactBlocks, cRes))
+                    continue;
+
+                CountOriginalInvisibleCoverage(cand, p, cRes, invCells, out int actualContrib, out int exactCleared);
+                bool candComplete = initCover.ColdErrors == 0 && invCount == initCover.InvisibleErrors &&
+                    actualContrib == initCover.InvisibleErrors;
+
+                int cleared = CountAnnihilatedWitnesses(mw.Witnesses, cRes, p);
+                quotient ??= ParentReduction(mw, baseX, res);
+                var check = quotient.Check(cRes);
+                CountInvisibleAndColdFast(cand, p, cRes, out int invNow, out int coldNow);
+
+                var score = new NonlinearScore(cErr, invNow, coldNow, cleared, candComplete, actualContrib, exactCleared, check);
+                if (bestCand != null && !score.Improves(best, mSolve))
+                    continue;
+
+                bestCand ??= new int[cand.Length];
+                cand.CopyTo(bestCand, 0);
+                bestRes ??= new int[cRes.Length];
+                cRes.CopyTo(bestRes, 0);
+                bestUsedMask = activeNlMask;
+                best = score;
+                adaptiveKept = adaptivePivot;
+                if (cErr == 0 || (check.Quiet && candComplete && cleared >= mSolve && invNow == 0 && cErr <= initErr + 4))
+                    break;
+
+                // Add a single batch of violated constraints. Later trials use the same
+                // products and solve these rows first within the spare pivot budget.
+                if (!check.Quiet && !addedGuards && trial < 13)
+                {
+                    List<(int Cell, int Weight)[]> cuts = [];
+                    quotient.Check(cRes, cuts);
+                    foreach (var cut in cuts)
+                        system.AddGuard(cut, lockedCol48);
+                    addedGuards = cuts.Count > 0;
+                }
+            }
+
+            if (bestCand == null || bestRes == null || bestUsedMask == 0)
+            {
+                coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered, 0, 0);
+                return false;
+            }
+            if (!allowPartialCover && !best.FullCover)
+            {
+                coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered,
+                    Math.Max(0, best.Covered), Math.Max(0, best.Exact));
+                return false;
+            }
+
+            nonlinearMask = bestUsedMask;
+            beforeHelperWitnessesCleared = Math.Max(0, best.Cleared);
+
+            int[] lockedHelperAxis = ProjectLinearHelpers(bestCand, bestRes, p, evalBasis, best.Errors, nonlinearMask,
+                lockedCol48, initSub, initClean, checkFullSub, strictSingleLegHelpers, rng, out helperWindowIds);
+
+            // Independently replay the returned residual after the incremental edits.
+            if (!FieldResidual(bestCand, p).AsSpan().SequenceEqual(bestRes))
+                throw new InvalidOperationException("Nonlinear repair residual drift.");
+            CountOriginalInvisibleCoverage(bestCand, p, bestRes, invCells, out int finalActualContrib, out int finalExactCleared);
+            int finalHomQuiet = CountAnnihilatedWitnesses(homWits, bestRes, p);
+            bool finalComplete = initCover.ColdErrors == 0 && invCount == initCover.InvisibleErrors &&
+                finalActualContrib == initCover.InvisibleErrors;
+            coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered,
+                finalActualContrib, finalExactCleared, finalHomQuiet, quotient!.Check(bestRes), adaptiveTried, adaptiveKept);
+            if (!allowPartialCover && !finalComplete)
+            {
+                escapedX = baseX;
+                nonlinearMask = 0;
+                helperWindowIds = [];
+                helperAxes = [];
+                beforeHelperWitnessesCleared = 0;
+                witnessesCleared = 0;
+                outcome = NonlinearRepairOutcome.Failed;
+                return false;
+            }
+
+            helperAxes = helperWindowIds.Length > 0
+                ? SelectBlockAwareJointAxes(bestCand, p, helperWindowIds, null, rng)
+                : [];
+            for (int hi = 0; hi < lockedHelperAxis.Length; hi++)
+                if (lockedHelperAxis[hi] >= 0)
+                    helperAxes[hi] = lockedHelperAxis[hi];
+
+            escapedX = bestCand;
+            witnessesCleared = CountAnnihilatedWitnesses(mw.Witnesses, bestRes, p);
+            stillObstructed = GetJacobianObstructionWitness(bestCand, p, bestRes).Obstructed;
+            outcome = finalComplete ? NonlinearRepairOutcome.StrictFullCover : NonlinearRepairOutcome.PartialExploratory;
+            return true;
+        }
+
+        private static void CountOriginalInvisibleCoverage(int[] candX, int prime, int[] candRes, int[] origInvCells,
+            out int actualContributing, out int exactCoeffZero)
+        {
+            int nProd = candX.Length / Width;
+            actualContributing = 0;
+            exactCoeffZero = 0;
+            for (int i = 0; i < origInvCells.Length; i++)
+            {
+                int u = origInvCells[i];
+                if (Mod(candRes[u], prime) == 0)
+                    exactCoeffZero++;
+                int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
+                for (int t = 0; t < nProd; t++)
+                {
+                    int bt = Width * t;
+                    if (Mod(candX[bt + u0], prime) != 0 &&
+                        Mod(candX[bt + 16 + u1], prime) != 0 &&
+                        Mod(candX[bt + 32 + u2], prime) != 0)
+                    {
+                        actualContributing++;
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static void CountInvisibleAndColdFast(int[] x, int prime, int[] residual, out int invisibleCount, out int coldCount)
+        {
+            int nProd = x.Length / Width;
+            invisibleCount = 0;
+            coldCount = 0;
+            for (int cell = 0; cell < 4096; cell++)
+            {
+                if (Mod(residual[cell], prime) == 0)
+                    continue;
+                int i0 = cell >> 8, i1 = (cell >> 4) & 15, i2 = cell & 15;
+                int maxActive = 0;
+                for (int t = 0; t < nProd; t++)
+                {
+                    int baseT = Width * t;
+                    int cnt = (Mod(x[baseT + i0], prime) != 0 ? 1 : 0) +
+                              (Mod(x[baseT + 16 + i1], prime) != 0 ? 1 : 0) +
+                              (Mod(x[baseT + 32 + i2], prime) != 0 ? 1 : 0);
+                    if (cnt > maxActive)
+                    {
+                        maxActive = cnt;
+                        if (maxActive >= 2)
+                            break;
+                    }
+                }
+                if (maxActive <= 1)
+                {
+                    invisibleCount++;
+                    if (maxActive == 0)
+                        coldCount++;
+                }
+            }
+        }
+
+        internal static int CountAnnihilatedWitnesses((int Cell, int Weight)[][] witnesses, ReadOnlySpan<int> residual, int p)
+        {
+            if (witnesses.Length == 0 || residual.Length < 4096 || p < 2)
+                return 0;
+            int cleared = 0;
+            for (int q = 0; q < witnesses.Length; q++)
+            {
+                int dot = 0;
+                var wq = witnesses[q];
+                for (int wi = 0; wi < wq.Length; wi++)
+                    dot += wq[wi].Weight * Mod(residual[wq[wi].Cell], p);
+                if (dot % p == 0)
+                    cleared++;
+            }
+            return cleared;
+        }
+    }
+}

@@ -1,10 +1,10 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private const int SparseMode = 10, CyclicMode = 11, JacobianMode = 12;
     private const int DenseMode = 14, DyadicMode = 15;
     private const int CyclicPolicy = 512;
 
-    private sealed record Island
+    internal sealed record Island
     {
         public long Starts { get; set; }
         public long Crossovers { get; set; }
@@ -47,7 +47,8 @@ internal static unsafe partial class RankGpu
             if (i > 0 && !exchange)
             {
                 double noise = .00005 * (1 << (i % 11));
-                for (int j = 0; j < values.Length; j++) values[j] += noise * (2 * random.NextDouble() - 1);
+                for (int j = 0; j < values.Length; j++)
+                    values[j] += noise * (2 * random.NextDouble() - 1);
             }
         }
         else
@@ -62,12 +63,12 @@ internal static unsafe partial class RankGpu
     {
         int full = terms.Length / Width / 3 * 3;
         for (int term = 0; term < full; term += 3)
-        for (int copy = 1; copy <= 2; copy++)
-        for (int i = 0; i < Width; i++)
-            terms[(term + copy) * Width + i] = terms[term * Width + (i + 16 * copy) % Width];
+            for (int copy = 1; copy <= 2; copy++)
+                for (int i = 0; i < Width; i++)
+                    terms[(term + copy) * Width + i] = terms[term * Width + (i + 16 * copy) % Width];
         for (int offset = full * Width; offset < terms.Length; offset += Width)
-        for (int i = 16; i < Width; i++)
-            terms[offset + i] = terms[offset + i % 16];
+            for (int i = 16; i < Width; i++)
+                terms[offset + i] = terms[offset + i % 16];
     }
 
     private static void SeedIsland(Batch batch, int lane, Span<double> values, Island pool, bool cyclic, Random random)
@@ -96,13 +97,16 @@ internal static unsafe partial class RankGpu
             if (index > 0)
             {
                 double noise = .0005 * (1 << ((index / 2) % 9));
-                for (int i = 0; i < values.Length; i++) values[i] += noise * (random.NextDouble() * 2 - 1);
-                if (index % 4 == 2) Rebuild(values, random, random.Next(2, 11));
+                for (int i = 0; i < values.Length; i++)
+                    values[i] += noise * (random.NextDouble() * 2 - 1);
+                if (index % 4 == 2)
+                    Rebuild(values, random, random.Next(2, 11));
             }
         }
         else if (cyclic)
         {
-            for (int i = 0; i < values.Length; i++) values[i] = .9 * random.NextDouble() - .45;
+            for (int i = 0; i < values.Length; i++)
+                values[i] = .9 * random.NextDouble() - .45;
         }
         else
         {
@@ -112,25 +116,30 @@ internal static unsafe partial class RankGpu
                 for (int i = 0; i < entries; i++)
                 {
                     int pos;
-                    do pos = offset + random.Next(16); while (values[pos] != 0);
+                    do
+                        pos = offset + random.Next(16);
+                    while (values[pos] != 0);
                     values[pos] = random.Next(2) == 0 ? -.5 : .5;
                 }
             }
         }
-        if (cyclic) CyclicSeed(values);
+        if (cyclic)
+            CyclicSeed(values);
         pool.Starts++;
     }
 
     private static void RetainIslands(Batch batch, List<Candidate> candidates, Progress state)
     {
         int count = batch.Masks.Length, width = batch.IslandWidth;
-        if (width == 0) return;
+        if (width == 0)
+            return;
         void Retain(Island pool, int start, int size, int stride = 1)
         {
             pool.Visits++;
             bool restart = pool.Stale >= (stride == 1 ? 12 : 16);
             double previous = pool.Leaders.FirstOrDefault()?.Loss ?? double.PositiveInfinity;
-            if (restart) pool.Restarts++;
+            if (restart)
+                pool.Restarts++;
             Candidate[] ordered = pool.Leaders.Take(restart ? (stride == 1 ? 1 : 0) : 4)
                 .Concat(candidates.Where(c => c.Lane >= start && c.Lane < start + size && (c.Lane - start) % stride == 0))
                 .OrderBy(c => c.Loss).DistinctBy(c => Fingerprint(c.Factors)).ToArray();
@@ -138,9 +147,11 @@ internal static unsafe partial class RankGpu
             List<Candidate> selected = ordered.Take(2).ToList();
             foreach (Candidate c in ordered.Skip(2))
             {
-                if (selected.Count == 4) break;
+                if (selected.Count == 4)
+                    break;
                 double ratio = NormRatio(c.Factors);
-                if (selected.All(x => Math.Abs(NormRatio(x.Factors) - ratio) > .05 * ratio)) selected.Add(c);
+                if (selected.All(x => Math.Abs(NormRatio(x.Factors) - ratio) > .05 * ratio))
+                    selected.Add(c);
             }
             pool.Leaders = selected.Concat(ordered).Distinct().Take(4).OrderBy(c => c.Loss).ToArray();
         }

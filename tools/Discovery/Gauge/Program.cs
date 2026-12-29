@@ -11,12 +11,13 @@ if (args is ["--verify"])
 {
     using var reader = new StreamReader(new GZipStream(File.OpenRead(archive), CompressionMode.Decompress));
     int checkedCount = 0;
-    while (reader.ReadLine() is {} line)
+    while (reader.ReadLine() is { } line)
     {
         using var doc = JsonDocument.Parse(line);
         var item = doc.RootElement;
         int rank = int.Parse(item.GetProperty("case").GetString()!.Split('-')[^2]);
-        if (!Verify.Check(item.GetProperty("formula").GetRawText(), rank)) throw new Exception("Invalid hit");
+        if (!Verify.Check(item.GetProperty("formula").GetRawText(), rank))
+            throw new Exception("Invalid hit");
         checkedCount++;
     }
     Console.WriteLine($"Checked {checkedCount} serialized formulas on all 256 matrix-unit pairs.");
@@ -39,7 +40,8 @@ if (args is ["--recover", var path])
         return;
     }
     string json = hit.Serialize();
-    if (!Verify.Check(json, x.Length / 48)) throw new Exception("Independent verification failed");
+    if (!Verify.Check(json, x.Length / 48))
+        throw new Exception("Independent verification failed");
     Console.WriteLine(json);
     return;
 }
@@ -48,7 +50,7 @@ int count = args.Length == 0 ? 12 : int.Parse(args[0]);
 int attempts = args.Length < 2 ? 12 : int.Parse(args[1]);
 if (count < 1 || attempts < 1) throw new ArgumentException("Expected positive replicate and frame counts");
 Directory.CreateDirectory(output);
-if (Relations.Height([1, 1d/17, -1d/19, 2d/23], 1e-10, out bool used) != 7429 || !used)
+if (Relations.Height([1, 1d / 17, -1d / 19, 2d / 23], 1e-10, out bool used) != 7429 || !used)
     throw new Exception("Simultaneous relation test");
 var cases = Inputs.Controls(count).Concat(Inputs.Leads()).ToArray();
 if (cases.Count(c => c.Loss.HasValue) != 24) throw new Exception("Missing lead");
@@ -74,9 +76,11 @@ foreach (var input in cases)
 
     double? Accept(string method, Certificate? hit, double[]? factors)
     {
-        if (hit == null) return null;
+        if (hit == null)
+            return null;
         string json = hit.Serialize();
-        if (!Verify.Check(json, input.Rank)) throw new Exception("Independent verification failed");
+        if (!Verify.Check(json, input.Rank))
+            throw new Exception("Independent verification failed");
         hits.WriteLine($"{{\"case\":\"{input.Key}\",\"method\":\"{method}\",\"formula\":{json}}}");
         if (input.Rank < 48)
         {
@@ -89,7 +93,8 @@ foreach (var input in cases)
     var timer = Stopwatch.StartNew();
     var baseline = RankGpu.Priority(x);
     double priorityMs = timer.Elapsed.TotalMilliseconds;
-    if (baseline.Coefficients == null) baseline = RankGpu.Escalation(x);
+    if (baseline.Coefficients == null)
+        baseline = RankGpu.Escalation(x);
     double baseMs = timer.Elapsed.TotalMilliseconds;
     var baseDist = Accept("baseline", baseline.Coefficients == null ? null : Certificate.FromGrid(baseline.Coefficients), x);
     timer.Restart();
@@ -103,7 +108,8 @@ foreach (var input in cases)
     timer.Restart();
     var y = new Frames(x).Canonical(0);
     var framed = y == null ? ("miss", null) : RankGpu.Priority(y);
-    if (y != null && framed.Item2 == null) framed = RankGpu.Escalation(y);
+    if (y != null && framed.Item2 == null)
+        framed = RankGpu.Escalation(y);
     double framedMs = timer.Elapsed.TotalMilliseconds;
     var framedDist = Accept("framedBase", framed.Item2 == null ? null : Certificate.FromGrid(framed.Item2), y);
     timer.Restart();
@@ -129,13 +135,16 @@ static Outcome Search(double[] x, int attempts, bool raw = false, bool lattice =
     int best = 0, count = 0, bestLll = 0;
     for (int trial = 0; trial < attempts; trial++)
     {
-        if ((raw ? x : frames!.Canonical(trial)) is not {} y) continue;
+        if ((raw ? x : frames!.Canonical(trial)) is not { } y)
+            continue;
         count++;
         foreach (double epsilon in new[] { 1e-10, 1e-7, 1e-5, .001, .01 })
         {
             var hit = Relations.Recover(y, epsilon, out int legs, out int lll, out string method, lattice);
-            if (hit != null) return new(hit, frames?.Counts ?? "", count, epsilon, legs, lll, method, y);
-            if (legs > best) (best, bestLll) = (legs, lll);
+            if (hit != null)
+                return new(hit, frames?.Counts ?? "", count, epsilon, legs, lll, method, y);
+            if (legs > best)
+                (best, bestLll) = (legs, lll);
         }
     }
     return new(null, frames?.Counts ?? "", count, 0, best, bestLll, "miss", null);

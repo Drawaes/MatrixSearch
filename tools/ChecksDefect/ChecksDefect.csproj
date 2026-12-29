@@ -1,26 +1,3 @@
-<Project>
-  <PropertyGroup>
-    <BaseIntermediateOutputPath>../../tmp/R9Defect/checks/obj/</BaseIntermediateOutputPath>
-    <BaseOutputPath>../../tmp/R9Defect/checks/bin/</BaseOutputPath>
-  </PropertyGroup>
-  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <StartupObject>RankGpu</StartupObject>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <Optimize>true</Optimize>
-    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <OtherSource Condition="'$(OtherSource)' == ''">../../src</OtherSource>
-  </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="$(OtherSource)/**/*.cs" Exclude="$(OtherSource)/LiveDefect*.cs" />
-    <Compile Include="../../src/LiveDefect*.cs;*.cs" />
-    <EmbeddedResource Include="../../src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" />
-    <EmbeddedResource Include="../../src/RankCutStarts.txt" LogicalName="RankCutStarts.txt" />
-    <None Include="../../bin/matrix_discovery.dll" Condition="Exists('../../bin/matrix_discovery.dll')" Link="matrix_discovery.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../bin/matrix_field.dll" Condition="Exists('../../bin/matrix_field.dll')" Link="matrix_field.dll" CopyToOutputDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.Data.Sqlite" />
-  </ItemGroup>
-  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../SearchChecks.props" />
 </Project>

@@ -1,6 +1,6 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // Select independent error equations and distinct products with
         // nonzero coefficients at those coordinates. Prefer sparse columns
@@ -10,7 +10,8 @@ internal static unsafe partial class RankGpu
         {
             equations = 0;
             residual = [];
-            if (source.Errors is < 2 or > SupportLimit) return false;
+            if (source.Errors is < 2 or > SupportLimit)
+                return false;
             Span<int> cells = stackalloc int[4], edits = stackalloc int[4];
             int wanted = rng.Next(2, Math.Min(4, source.Errors) + 1);
             int rank = source.Factors.Length / Width;
@@ -28,18 +29,22 @@ internal static unsafe partial class RankGpu
                     for (int t = 0; t < rank; t++)
                     {
                         int slot = (start + t) % rank;
-                        if ((used & (1UL << slot)) != 0) continue;
+                        if ((used & (1UL << slot)) != 0)
+                            continue;
                         var term = source.Factors.AsSpan(slot * Width, Width);
-                        if (term[j] == 0 || term[k] == 0) continue;
+                        if (term[j] == 0 || term[k] == 0)
+                            continue;
                         int size = (16 - term.Slice(16 * b, 16).Count((byte)0)) *
                             (16 - term.Slice(16 * c, 16).Count((byte)0));
                         int cost = size + rng.Next(9);
-                        if (cost >= best) continue;
+                        if (cost >= best)
+                            continue;
                         chosen = slot * Width + 16 * axis + ((id >> (8 - 4 * axis)) & 15);
                         best = cost;
                     }
                 }
-                if (chosen < 0) continue;
+                if (chosen < 0)
+                    continue;
                 cells[equations] = id;
                 edits[equations++] = chosen;
                 used |= 1UL << (chosen / Width);
@@ -61,7 +66,8 @@ internal static unsafe partial class RankGpu
                         if (!Change(term, pos % Width, Mod(dst[pos] - source.Factors[pos], p), support, ref n, p))
                             throw new InvalidDataException("Invalid coordinated edit");
                     }
-                    if (n != errors) throw new InvalidDataException("Coordinated score mismatch");
+                    if (n != errors)
+                        throw new InvalidDataException("Coordinated score mismatch");
                     residual = support[..n].ToArray();
                     Array.Sort(residual);
                     return true;
@@ -77,7 +83,8 @@ internal static unsafe partial class RankGpu
         private static bool Uphill(Entry source, Span<byte> dst, int p, int ceiling, Random rng, out int[] residual)
         {
             residual = [];
-            if (source.Errors >= ceiling) return false;
+            if (source.Errors >= ceiling)
+                return false;
             Span<int> support = stackalloc int[SupportLimit];
             Span<int> ranks = stackalloc int[3];
             source.Factors.CopyTo(dst);
@@ -88,7 +95,8 @@ internal static unsafe partial class RankGpu
                 var term = dst.Slice(offset, Width);
                 int volume = (16 - term.Slice(16 * ((axis + 1) % 3), 16).Count((byte)0)) *
                     (16 - term.Slice(16 * ((axis + 2) % 3), 16).Count((byte)0));
-                if (volume > 12) continue;
+                if (volume > 12)
+                    continue;
                 int n = source.Errors;
                 source.Support.CopyTo(support);
                 if (Change(term, pos, rng.Next(1, p), support, ref n, p) &&
@@ -110,13 +118,14 @@ internal static unsafe partial class RankGpu
         // On each product at least two legs agree, so averaging the free
         // legs represents the average tensor at exactly the original rank.
         // In particular, residues of opposite sign cancel without cross terms.
-        private static bool Combine(Entry left, Entry right, Span<byte> dst, int p,
+        internal static bool Combine(Entry left, Entry right, Span<byte> dst, int p,
             out int canceled, out int[] residual)
         {
             canceled = 0;
             residual = [];
             if (left.Errors > SupportLimit || right.Errors > SupportLimit ||
-                left.Factors.Length != right.Factors.Length) return false;
+                left.Factors.Length != right.Factors.Length)
+                return false;
             int half = (p + 1) / 2;
             for (int t = 0; t < left.Factors.Length; t += Width)
             {
@@ -126,11 +135,18 @@ internal static unsafe partial class RankGpu
                     var x = left.Factors.AsSpan(a, 16);
                     var y = right.Factors.AsSpan(a, 16);
                     var z = dst.Slice(a, 16);
-                    if (x.SequenceEqual(y)) { x.CopyTo(z); continue; }
-                    if (changed) return false;
+                    if (x.SequenceEqual(y))
+                    {
+                        x.CopyTo(z);
+                        continue;
+                    }
+                    if (changed)
+                        return false;
                     changed = true;
-                    for (int k = 0; k < 16; k++) z[k] = (byte)((x[k] + y[k]) * half % p);
-                    if (!z.ContainsAnyExcept((byte)0)) return false;
+                    for (int k = 0; k < 16; k++)
+                        z[k] = (byte)((x[k] + y[k]) * half % p);
+                    if (!z.ContainsAnyExcept((byte)0))
+                        return false;
                 }
             }
             Span<int> merged = stackalloc int[2 * SupportLimit];
@@ -141,13 +157,24 @@ internal static unsafe partial class RankGpu
                 int y = j < right.Errors ? right.Support[j] : int.MaxValue;
                 int id = Math.Min(x, y) >> 8;
                 int value = 0;
-                if (x >> 8 == id) { value += x & 255; i++; }
-                if (y >> 8 == id) { value += y & 255; j++; }
+                if (x >> 8 == id)
+                {
+                    value += x & 255;
+                    i++;
+                }
+                if (y >> 8 == id)
+                {
+                    value += y & 255;
+                    j++;
+                }
                 value = value * half % p;
-                if (value == 0) canceled++;
-                else merged[n++] = (id << 8) | value;
+                if (value == 0)
+                    canceled++;
+                else
+                    merged[n++] = (id << 8) | value;
             }
-            if (canceled < 2) return false;
+            if (canceled < 2)
+                return false;
             residual = merged[..n].ToArray();
             return true;
         }

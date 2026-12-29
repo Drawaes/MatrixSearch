@@ -4,8 +4,8 @@ using System.Text.Json;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 const string output = "results/discovery-audit/Sat/";
 string[] methods = ["sat", "cp", "smt", "maxsat", "local"];
-var templates = Instances.All().Concat(Instances.Residual("six","F3Six.txt",6))
-    .Concat(Instances.Residual("two","F3Two.txt",2)).ToDictionary(t => t.Name);
+var templates = Instances.All().Concat(Instances.Residual("six", "F3Six.txt", 6))
+    .Concat(Instances.Residual("two", "F3Two.txt", 2)).ToDictionary(t => t.Name);
 if (args.Length < 2 || args[1].Length == 0 || args[1].Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
     throw new ArgumentException("run name [ms] [regex] [methods] [seed] or verify name");
 string path = output + args[1];
@@ -14,7 +14,8 @@ if (args[0] == "inspect")
     var trial = File.ReadLines(path + ".jsonl").Select(s => JsonSerializer.Deserialize<Trial>(s)!)
         .Single(t => t.Name == args[2] && t.Method == args[3]);
     int[] x = trial.Factors!.Select(c => c == '-' ? -1 : c - '0').ToArray();
-    if (Audit.Check(trial.Name, x, trial.P, true) != trial.Errors) throw new InvalidDataException();
+    if (Audit.Check(trial.Name, x, trial.P, true) != trial.Errors)
+        throw new InvalidDataException();
     Console.WriteLine("Changed slots vs reference: " + x.Zip(templates[trial.Name].Start).Count(z => z.First != z.Second));
     return;
 }
@@ -24,9 +25,11 @@ if (args[0] == "run")
     string pattern = args.Length > 3 ? args[3] : "^(?!six-|two-)";
     var selected = args.Length > 4 ? args[4].Split(',') : methods;
     int seed = args.Length > 5 ? int.Parse(args[5]) : 47;
-    if (budget <= 0 || selected.Distinct().Count() != selected.Length || selected.Except(methods.Append("repair").Append("pairs")).Any()) throw new ArgumentException();
+    if (budget <= 0 || selected.Distinct().Count() != selected.Length || selected.Except(methods.Append("repair").Append("pairs")).Any())
+        throw new ArgumentException();
     var cases = templates.Values.Where(t => System.Text.RegularExpressions.Regex.IsMatch(t.Name, pattern)).ToArray();
-    if (cases.Length == 0) throw new ArgumentException("No templates");
+    if (cases.Length == 0)
+        throw new ArgumentException("No templates");
     Directory.CreateDirectory(output);
     using var writer = new StreamWriter(path + ".jsonl");
     var jobs = from t in cases from mode in selected select (t, mode);
@@ -43,7 +46,8 @@ if (args[0] == "run")
         };
         var x = answer.Values;
         int? errors = x == null ? null : t.Verify(x);
-        if (answer.Status == "SAT" && errors != 0) throw new InvalidDataException($"False hit {t.Name} {mode}");
+        if (answer.Status == "SAT" && errors != 0)
+            throw new InvalidDataException($"False hit {t.Name} {mode}");
         string? witness = x == null ? null : new string(x.Select(v => v == -1 ? '-' : (char)('0' + v)).ToArray());
         var result = new Trial(t.Name, mode, t.P, t.Start.Length / 48, t.Mask.Count(v => v), t.Cells().Sum(r => r.Count),
             t.Verify(t.Start), budget, seed, answer.Status, errors, Math.Round(answer.Build, 3),
@@ -56,15 +60,19 @@ if (args[0] == "run")
         }
     });
 }
-else if (args[0] != "verify") throw new ArgumentException();
+else if (args[0] != "verify")
+    throw new ArgumentException();
 
 var trials = File.ReadLines(path + ".jsonl").Select(line => JsonSerializer.Deserialize<Trial>(line)!).ToArray();
 foreach (var g in trials.GroupBy(r => r.Name))
 {
     var t = templates[g.Key];
-    if (g.Select(r => r.Method).Distinct().Count() != g.Count()) throw new InvalidDataException("Duplicate row");
-    if (t.Verify(t.Start) == 0 && g.Any(r => r.Status == "UNSAT")) throw new InvalidDataException("False negative");
-    if (g.Any(r => r.Status == "UNSAT") && g.Any(r => r.Errors == 0)) throw new InvalidDataException("Contradiction");
+    if (g.Select(r => r.Method).Distinct().Count() != g.Count())
+        throw new InvalidDataException("Duplicate row");
+    if (t.Verify(t.Start) == 0 && g.Any(r => r.Status == "UNSAT"))
+        throw new InvalidDataException("False negative");
+    if (g.Any(r => r.Status == "UNSAT") && g.Any(r => r.Errors == 0))
+        throw new InvalidDataException("Contradiction");
     foreach (var r in g)
     {
         if (r.Rank * 48 != t.Start.Length || r.P != t.P || r.Slots != t.Mask.Count(v => v) ||
@@ -72,7 +80,8 @@ foreach (var g in trials.GroupBy(r => r.Name))
             throw new InvalidDataException("Template metadata mismatch");
         if (r.Status is "UNKNOWN" or "UNSAT")
         {
-            if (r.Factors != null || r.Errors != null) throw new InvalidDataException();
+            if (r.Factors != null || r.Errors != null)
+                throw new InvalidDataException();
             continue;
         }
         int[] factors = r.Factors!.Select(c => c == '-' ? -1 : c - '0').ToArray();

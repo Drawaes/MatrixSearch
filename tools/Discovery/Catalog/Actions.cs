@@ -17,7 +17,8 @@ internal sealed partial class Group
     static int[,] Unit(int n)
     {
         var a = new int[n, n];
-        for (int i = 0; i < n; i++) a[i, i] = 1;
+        for (int i = 0; i < n; i++)
+            a[i, i] = 1;
         return a;
     }
 
@@ -28,14 +29,16 @@ internal sealed partial class Group
         for (int i = 0; i < n; i++)
             for (int k = 0; k < n; k++)
                 if (a[i, k] != 0)
-                    for (int j = 0; j < n; j++) c[i, j] += a[i, k] * b[k, j];
+                    for (int j = 0; j < n; j++)
+                        c[i, j] += a[i, k] * b[k, j];
         return c;
     }
 
     static int[,] Pow(int[,] a, int n)
     {
         var b = Unit(a.GetLength(0));
-        while (n-- > 0) b = Mul(b, a);
+        while (n-- > 0)
+            b = Mul(b, a);
         return b;
     }
 
@@ -45,7 +48,8 @@ internal sealed partial class Group
     static int[,] Perm(params int[] p)
     {
         var a = new int[4, 4];
-        for (int i = 0; i < 4; i++) a[Math.Abs(p[i]) - 1, i] = Math.Sign(p[i]);
+        for (int i = 0; i < 4; i++)
+            a[Math.Abs(p[i]) - 1, i] = Math.Sign(p[i]);
         return a;
     }
 
@@ -117,7 +121,8 @@ internal sealed partial class Group
     {
         var chars = new char[a.Length];
         int i = 0;
-        foreach (int x in a) chars[i++] = (char)(x + 100);
+        foreach (int x in a)
+            chars[i++] = (char)(x + 100);
         return new(chars);
     }
 
@@ -125,7 +130,8 @@ internal sealed partial class Group
     {
         var w = new int[48];
         for (int i = 0; i < 48; i++)
-            for (int j = 0; j < 48; j++) w[i] += m[i, j] * v[j];
+            for (int j = 0; j < 48; j++)
+                w[i] += m[i, j] * v[j];
         return w;
     }
 
@@ -143,13 +149,16 @@ internal sealed partial class Group
         long[] sum = new long[4096];
         for (int k = 0; k < 4096; k++)
         {
-            if (Target[k] == 0) continue;
+            if (Target[k] == 0)
+                continue;
             int[] v = new int[48];
             v[k / 256] = v[16 + k / 16 % 16] = v[32 + k % 16] = 1;
             var p = Tensor(Apply(m, v));
-            for (int i = 0; i < sum.Length; i++) sum[i] += p[i];
+            for (int i = 0; i < sum.Length; i++)
+                sum[i] += p[i];
         }
-        if (!sum.Select(x => (int)x).SequenceEqual(Target)) throw new Exception("Target");
+        if (!sum.Select(x => (int)x).SequenceEqual(Target))
+            throw new Exception("Target");
     }
 
     static int Source(int[,] m, int leg)
@@ -161,7 +170,8 @@ internal sealed partial class Group
         bool[] seen = new bool[3];
         for (int l = 0; l < 3; l++)
         {
-            if (seen[l]) continue;
+            if (seen[l])
+                continue;
             int a = l;
             var product = Unit(16);
             do
@@ -170,7 +180,8 @@ internal sealed partial class Group
                 int b = Source(m, a);
                 var block = new int[16, 16];
                 for (int i = 0; i < 16; i++)
-                    for (int j = 0; j < 16; j++) block[i, j] = m[a * 16 + i, b * 16 + j];
+                    for (int j = 0; j < 16; j++)
+                        block[i, j] = m[a * 16 + i, b * 16 + j];
                 product = Mul(product, block);
                 a = b;
             } while (a != l);
@@ -188,12 +199,15 @@ internal sealed partial class Group
             for (int j = 0; j < gens.Length; j++)
             {
                 var a = Mul(actions[i], gens[j]);
-                if (!index.TryAdd(Key(a), Order)) continue;
+                if (!index.TryAdd(Key(a), Order))
+                    continue;
                 actions.Add(a);
                 words.Add((i == 0 ? "" : words[i]) + (char)('a' + j));
-                if (Order > expected) throw new Exception(name);
+                if (Order > expected)
+                    throw new Exception(name);
             }
-        if (Order != expected) throw new Exception(name);
+        if (Order != expected)
+            throw new Exception(name);
         products = new int[Order, Order];
         inverses = new int[Order];
         var rng = new Random(126);
@@ -203,18 +217,22 @@ internal sealed partial class Group
         {
             Verify(actions[i]);
             var p = Tensor(Apply(actions[i], probe));
-            if (images.Any(q => q.SequenceEqual(p))) throw new Exception("Projective kernel");
+            if (images.Any(q => q.SequenceEqual(p)))
+                throw new Exception("Projective kernel");
             images.Add(p);
             for (int j = 0; j < Order; j++)
             {
                 products[i, j] = index[Key(Mul(actions[i], actions[j]))];
-                if (products[i, j] == 0) inverses[i] = j;
+                if (products[i, j] == 0)
+                    inverses[i] = j;
             }
         }
         if (name == "Q8" && (products[1, 1] != products[2, 2] || products[1, 1] == 0 ||
-            products[products[2, 1], inverses[2]] != inverses[1])) throw new Exception("Q8 relations");
+            products[products[2, 1], inverses[2]] != inverses[1]))
+            throw new Exception("Q8 relations");
         int trace = actions.Sum(TensorTrace);
-        if (trace % Order != 0) throw new Exception("Reynolds trace");
+        if (trace % Order != 0)
+            throw new Exception("Reynolds trace");
         Equations = trace / Order;
     }
 }

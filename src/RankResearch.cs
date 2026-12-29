@@ -1,6 +1,6 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public Island Blocks { get; set; } = new();
         public Island Merged { get; set; } = new();
@@ -25,38 +25,72 @@ internal static unsafe partial class RankGpu
 
     private static object ResearchSummary(Progress h) => new
     {
-        blocks = h.Blocks.Report(), merged = h.Merged.Report(),
-        h.AlternativeStarts,h.EligibleStarts,h.AlternativeRefinements,h.AlternativeOvertakes,h.SuccessfulRoots,
-        pools=h.BoundPools.Select(p=>new{limit=NormLimits[p.Tier],p.Starts,p.Wins,p.Refinements,p.Returns,p.Admissions,p.Remaining,p.ProtectedRoot,roots=p.Members.Length,loss=p.Members.FirstOrDefault()?.Loss}),
-        h.Drift, h.SampleRatio, h.Throttled, h.Redirected, h.QualityWins, h.StructuralCredit,
-        h.DiscreteTrials, h.DiscreteMatches, h.BorderTrials, h.BorderGains,
+        blocks = h.Blocks.Report(),
+        merged = h.Merged.Report(),
+        h.AlternativeStarts,
+        h.EligibleStarts,
+        h.AlternativeRefinements,
+        h.AlternativeOvertakes,
+        h.SuccessfulRoots,
+        pools = h.BoundPools.Select(p => new
+        {
+            limit = NormLimits[p.Tier],
+            p.Starts,
+            p.Wins,
+            p.Refinements,
+            p.Returns,
+            p.Admissions,
+            p.Remaining,
+            p.ProtectedRoot,
+            roots = p.Members.Length,
+            loss = p.Members.FirstOrDefault()?.Loss
+        }),
+        h.Drift,
+        h.SampleRatio,
+        h.Throttled,
+        h.Redirected,
+        h.QualityWins,
+        h.StructuralCredit,
+        h.DiscreteTrials,
+        h.DiscreteMatches,
+        h.BorderTrials,
+        h.BorderGains,
         grid = GridSummary(h),
         groups = GroupSummary(h),
-        limits = new { h.LimitAttempts, h.LimitRejected, h.PeakRatio, h.SymbolicRefits,h.SymbolicWins,h.SymbolicEquationWins,h.SymbolicSkips,
-            rational = h.Symbolic is { } q ? new { q.Round, q.D, q.Cost, zeroConstantResidual = q.Cost.Squared == 0 } : null },
+        limits = new
+        {
+            h.LimitAttempts,
+            h.LimitRejected,
+            h.PeakRatio,
+            h.SymbolicRefits,
+            h.SymbolicWins,
+            h.SymbolicEquationWins,
+            h.SymbolicSkips,
+            rational = h.Symbolic is { } q ? new { q.Round, q.D, q.Cost, zeroConstantResidual = q.Cost.Squared == 0 } : null
+        },
         border = h.Border is { } b ? new { b.Round, b.First, b.Second, b.LimitLoss, b.BaseLoss } : null
     };
 
     private static void ValidateResearch(Progress h, int rank)
     {
-        if(h.AlternativeStarts<0 || h.AlternativeStarts>h.EligibleStarts || h.SuccessfulRoots.Length>64 ||
-            h.BoundPools.Any(p=>p.Remaining is <0 or >6 || p.Returns>p.Refinements ||
-                p.Remaining>0 && !p.Members.Any(c=>RootOf(c)==p.ProtectedRoot)) ||
-            !h.BoundPools.Select(p=>p.Tier).SequenceEqual(new[]{2,5,8}) || h.BoundPools.Any(p=>p.Members.Length>4 || p.Members.Any(c=>!ValidCandidate(c,rank)||!FitsScale(c.Factors)||NormRatio(c.Factors)>NormLimits[p.Tier])) ||
-            h.ModularBlocks<0 || h.ModularLifts>h.ModularMatches || h.ModularImprovements>h.ModularBlocks ||
-            h.ContinuationWins>h.ContinuationTrials || h.LocalGains>h.LocalSteps || h.ReleaseGains>h.Releases ||
-            h.TighteningGains>h.TighteningTrials || !double.IsFinite(h.TighteningCredit))
+        if (h.AlternativeStarts < 0 || h.AlternativeStarts > h.EligibleStarts || h.SuccessfulRoots.Length > 64 ||
+            h.BoundPools.Any(p => p.Remaining is < 0 or > 6 || p.Returns > p.Refinements ||
+                p.Remaining > 0 && !p.Members.Any(c => RootOf(c) == p.ProtectedRoot)) ||
+            !h.BoundPools.Select(p => p.Tier).SequenceEqual(new[] { 2, 5, 8 }) || h.BoundPools.Any(p => p.Members.Length > 4 || p.Members.Any(c => !ValidCandidate(c, rank) || !FitsScale(c.Factors) || NormRatio(c.Factors) > NormLimits[p.Tier])) ||
+            h.ModularBlocks < 0 || h.ModularLifts > h.ModularMatches || h.ModularImprovements > h.ModularBlocks ||
+            h.ContinuationWins > h.ContinuationTrials || h.LocalGains > h.LocalSteps || h.ReleaseGains > h.Releases ||
+            h.TighteningGains > h.TighteningTrials || !double.IsFinite(h.TighteningCredit))
             throw new InvalidDataException("Invalid bounded pool or recovery statistics");
-        if(!h.SeedRoutes.Select(x=>x.Name).SequenceEqual(new[]{"curve-single","curve-pair","curve-triple","curve-absorb","release-revisit"}) ||
-            h.CurveProposals<0 || h.CurveRetry<0 || h.ReleaseRevisits<0 ||
-            h.SeedRoutes.Any(x=>x.Starts<0 || x.Promising>x.Starts || x.Leader!=null && !ValidCandidate(x.Leader,rank) ||
-                x.Dispersed!=null && !ValidCandidate(x.Dispersed,rank) || !double.IsFinite(x.EstimatedMs) ||
-                x.EstimatedMs<0 || x.Measured<0 || x.Measured>x.Starts || x.LastRecord>x.Measured ||
-                x.EscapeWins>x.Escapes || x.Escapes>x.Measured || x.Traps>x.Measured))
+        if (!h.SeedRoutes.Select(x => x.Name).SequenceEqual(new[] { "curve-single", "curve-pair", "curve-triple", "curve-absorb", "release-revisit" }) ||
+            h.CurveProposals < 0 || h.CurveRetry < 0 || h.ReleaseRevisits < 0 ||
+            h.SeedRoutes.Any(x => x.Starts < 0 || x.Promising > x.Starts || x.Leader != null && !ValidCandidate(x.Leader, rank) ||
+                x.Dispersed != null && !ValidCandidate(x.Dispersed, rank) || !double.IsFinite(x.EstimatedMs) ||
+                x.EstimatedMs < 0 || x.Measured < 0 || x.Measured > x.Starts || x.LastRecord > x.Measured ||
+                x.EscapeWins > x.Escapes || x.Escapes > x.Measured || x.Traps > x.Measured))
             throw new InvalidDataException("Invalid continuation seed records");
-        ValidateGrids(h,rank);
-        ValidateGroups(h,rank);
-        ValidateSymbolic(h,rank);
+        ValidateGrids(h, rank);
+        ValidateGroups(h, rank);
+        ValidateSymbolic(h, rank);
         if (!ValidIsland(h.Blocks, rank, 16) || !ValidIsland(h.Merged, rank, 17) ||
             h.Drift is < 0 or > 6 || h.Samples is < 0 or >= 16 ||
             !double.IsFinite(h.SampleRatio) || h.SampleRatio < 0 || !double.IsFinite(h.SampleLoss) || h.SampleLoss < 0 ||
@@ -79,7 +113,8 @@ internal static unsafe partial class RankGpu
             Candidate parent = pool.Leaders[rng.Next(pool.Leaders.Length)];
             parent.Factors.CopyTo(values);
             batch.Parents[lane] = parent;
-            if (index % 3 == 2) Rebuild(values, rng, rng.Next(2, 8));
+            if (index % 3 == 2)
+                Rebuild(values, rng, rng.Next(2, 8));
         }
         else if (index % 12 != 9)
         {
@@ -105,30 +140,35 @@ internal static unsafe partial class RankGpu
             else
             {
                 // Cover the eight 2x2x2 block products, including non-contiguous partitions.
-                int[] a = [0,1,2,3], b = [0,1,2,3], c = [0,1,2,3];
-                rng.Shuffle(a); rng.Shuffle(b); rng.Shuffle(c);
+                int[] a = [0, 1, 2, 3], b = [0, 1, 2, 3], c = [0, 1, 2, 3];
+                rng.Shuffle(a);
+                rng.Shuffle(b);
+                rng.Shuffle(c);
                 for (int t = 0; t < rank; t++)
-                for (int u = 0; u < 2; u++)
-                for (int v = 0; v < 2; v++)
-                {
-                    int pos = t * Width, label = order[t];
-                    int i = label >> 2 & 1, j = label >> 1 & 1, k = label & 1;
-                    values[pos + a[2*i+u]*4 + b[2*j+v]] = rng.NextDouble() - .5;
-                    values[pos + 16 + b[2*j+u]*4 + c[2*k+v]] = rng.NextDouble() - .5;
-                    values[pos + 32 + c[2*k+u]*4 + a[2*i+v]] = rng.NextDouble() - .5;
-                }
+                    for (int u = 0; u < 2; u++)
+                        for (int v = 0; v < 2; v++)
+                        {
+                            int pos = t * Width, label = order[t];
+                            int i = label >> 2 & 1, j = label >> 1 & 1, k = label & 1;
+                            values[pos + a[2 * i + u] * 4 + b[2 * j + v]] = rng.NextDouble() - .5;
+                            values[pos + 16 + b[2 * j + u] * 4 + c[2 * k + v]] = rng.NextDouble() - .5;
+                            values[pos + 32 + c[2 * k + u] * 4 + a[2 * i + v]] = rng.NextDouble() - .5;
+                        }
             }
         }
-        for (int i = 0; i < values.Length; i++) values[i] += .001 * (rng.NextDouble() - .5);
+        for (int i = 0; i < values.Length; i++)
+            values[i] += .001 * (rng.NextDouble() - .5);
     }
 
     private static void ObserveDrift(Progress h, Candidate best)
     {
-        if (++h.Samples < 16) return;
+        if (++h.Samples < 16)
+            return;
         h.Samples = 0;
         double ratio = NormRatio(best.Factors);
         string? root = best.Trace?.Root.Id;
-        if (h.SampleRoot != root || ratio < 512 || FitsScale(best.Factors)) h.Drift = 0;
+        if (h.SampleRoot != root || ratio < 512 || FitsScale(best.Factors))
+            h.Drift = 0;
         else if (h.SampleRatio > 0 && ratio > h.SampleRatio * 1.00001 && best.Loss < h.SampleLoss)
             h.Drift = Math.Min(6, h.Drift + 1);
         else if (ratio < h.SampleRatio * .999 || best.Loss < h.SampleLoss)
@@ -145,13 +185,16 @@ internal static unsafe partial class RankGpu
         for (int pos = 0; pos < c.Factors.Length; pos += 16)
         {
             double peak = 0;
-            for (int j = 0; j < 16; j++) peak = Math.Max(peak, Math.Abs(c.Factors[pos+j]));
-            if (!(peak > 0)) return double.PositiveInfinity;
+            for (int j = 0; j < 16; j++)
+                peak = Math.Max(peak, Math.Abs(c.Factors[pos + j]));
+            if (!(peak > 0))
+                return double.PositiveInfinity;
             for (int j = 0; j < 16; j++)
             {
-                double x = c.Factors[pos+j] / peak;
+                double x = c.Factors[pos + j] / peak;
                 double d = Math.Abs(x - Math.Round(x * 8) / 8);
-                for (int q = 3; q <= 6; q += 3) d = Math.Min(d, Math.Abs(x - Math.Round(x * q) / q));
+                for (int q = 3; q <= 6; q += 3)
+                    d = Math.Min(d, Math.Abs(x - Math.Round(x * q) / q));
                 distance += d;
             }
         }
@@ -166,10 +209,12 @@ internal static unsafe partial class RankGpu
         ObserveDrift(h, after[0]);
         Candidate? a = before.FirstOrDefault(c => FitsScale(c.Factors));
         Candidate? b = after.FirstOrDefault(c => FitsScale(c.Factors));
-        if (a == null || b == null) return 0;
+        if (a == null || b == null)
+            return 0;
         double prior = QualityCost(QualityLeader(before, a)!);
         double next = QualityCost(QualityLeader(after, b)!);
-        if (!(prior > next && double.IsFinite(prior))) return 0;
+        if (!(prior > next && double.IsFinite(prior)))
+            return 0;
         h.QualityWins++;
         return .5 * (1 - next / prior);
     }
@@ -178,9 +223,11 @@ internal static unsafe partial class RankGpu
     {
         if (h.Visits % (h.Throttled ? 8 : 16) == 0 && NormRatio(ranked[0].Factors) > 512)
             ProbeBorder(ranked[0], h, round, candidates);
-        if (h.Visits % 8 != 0 && ranked[0].Loss > Near) return null;
+        if (h.Visits % 8 != 0 && ranked[0].Loss > Near)
+            return null;
         Candidate? bound = ranked.FirstOrDefault(c => FitsScale(c.Factors));
-        if (bound == null) return null;
+        if (bound == null)
+            return null;
         Candidate parent = (h.DiscreteTrials % 3) switch
         {
             0 => QualityLeader(ranked, bound)!,

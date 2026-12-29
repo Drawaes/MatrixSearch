@@ -22,10 +22,12 @@ internal sealed partial class Group
             var (mask, gens) = item;
             var members = Members(mask);
             if (Members((1 << Order) - 1).All(g =>
-                members.Sum(i => 1 << products[products[g, i], inverses[g]]) >= mask)) yield return item;
+                members.Sum(i => 1 << products[products[g, i], inverses[g]]) >= mask))
+                yield return item;
             foreach (int next in Enumerable.Range(1, Order - 1))
             {
-                if ((mask & (1 << next)) != 0) continue;
+                if ((mask & (1 << next)) != 0)
+                    continue;
                 int[] more = [.. gens, next];
                 int m = 1;
                 var list = new List<int> { 0 };
@@ -33,11 +35,13 @@ internal sealed partial class Group
                     foreach (int a in more)
                     {
                         int k = products[a, list[i]];
-                        if ((m & (1 << k)) != 0) continue;
+                        if ((m & (1 << k)) != 0)
+                            continue;
                         m |= 1 << k;
                         list.Add(k);
                     }
-                if (seen.Add(m)) queue.Enqueue((m, more));
+                if (seen.Add(m))
+                    queue.Enqueue((m, more));
             }
         }
     }
@@ -55,9 +59,12 @@ internal sealed partial class Group
                 int a = gens[j], b = list[i], k = products[a, b];
                 int s = (pattern >> (2 * j)) & 3;
                 s |= (BitOperations.PopCount((uint)s) % 2) << 2;
-                for (int l = 0; l < 3; l++) s ^= ((signs[b] >> Source(actions[a], l)) & 1) << l;
-                if (signs[k] == -1) list.Add(k);
-                else if (signs[k] != s) return null;
+                for (int l = 0; l < 3; l++)
+                    s ^= ((signs[b] >> Source(actions[a], l)) & 1) << l;
+                if (signs[k] == -1)
+                    list.Add(k);
+                else if (signs[k] != s)
+                    return null;
                 signs[k] = s;
             }
         return signs;
@@ -79,9 +86,11 @@ internal sealed partial class Group
             int covered = 0;
             for (int i = 0; i < Order; i++)
             {
-                if ((covered & (1 << i)) != 0) continue;
+                if ((covered & (1 << i)) != 0)
+                    continue;
                 reps.Add(i);
-                foreach (int a in h) covered |= 1 << products[i, a];
+                foreach (int a in h)
+                    covered |= 1 << products[i, a];
             }
             int lifts = 0, zero = 0, collisions = 0;
             List<int> ids = [];
@@ -89,27 +98,34 @@ internal sealed partial class Group
             for (int p = 0; p < (1 << (2 * gens.Length)); p++)
             {
                 var signs = Lift(gens, p);
-                if (signs == null) continue;
+                if (signs == null)
+                    continue;
                 lifts++;
                 var sum = new int[48, 48];
                 foreach (int a in h)
                     for (int i = 0; i < 48; i++)
                         for (int j = 0; j < 48; j++)
                             sum[i, j] += ((signs[a] >> (i / 16) & 1) == 0 ? 1 : -1) * actions[a][i, j];
-                if (Trace(sum) % h.Length != 0) throw new Exception("Dimension");
+                if (Trace(sum) % h.Length != 0)
+                    throw new Exception("Dimension");
                 if (Enumerable.Range(0, 3).Any(l => !Enumerable.Range(l * 16, 16)
-                    .Any(i => Enumerable.Range(0, 48).Any(j => sum[i, j] != 0)))) { zero++; continue; }
+                    .Any(i => Enumerable.Range(0, 48).Any(j => sum[i, j] != 0))))
+                { zero++; continue; }
                 int before = ids.Count;
                 for (int trial = 0; trial < 5; trial++)
                 {
                     var w = Apply(sum, Enumerable.Range(0, 48).Select(_ => rng.Next(-23, 24)).ToArray());
                     var v = Tensor(w);
-                    if (v.All(x => x == 0)) continue;
+                    if (v.All(x => x == 0))
+                        continue;
                     int stabilizer = 0;
                     for (int i = 0; i < Order; i++)
-                        if (Tensor(Apply(actions[i], w)).SequenceEqual(v)) stabilizer |= 1 << i;
-                    if ((stabilizer & mask) != mask) throw new Exception("Lift");
-                    if (stabilizer != mask) continue;
+                        if (Tensor(Apply(actions[i], w)).SequenceEqual(v))
+                            stabilizer |= 1 << i;
+                    if ((stabilizer & mask) != mask)
+                        throw new Exception("Lift");
+                    if (stabilizer != mask)
+                        continue;
                     ids.Add(Types.Count);
                     Types.Add(new(Types.Count, reps.Count, Trace(sum) / h.Length, [.. reps], sum, signs, w));
                     break;
@@ -121,21 +137,25 @@ internal sealed partial class Group
                     bool found = false;
                     for (int i = 0; i < Order && !found; i++)
                     {
-                        if (signs[i] >= 0) continue;
+                        if (signs[i] >= 0)
+                            continue;
                         var transformed = Mul(actions[i], sum);
                         foreach (int s in new[] { 0, 3, 5, 6 })
                         {
                             bool equal = true;
                             for (int row = 0; row < 48; row++)
                                 for (int col = 0; col < 48; col++)
-                                    if (sum[row, col] != (((s >> (row / 16) & 1) == 0) ? 1 : -1) * transformed[row, col]) equal = false;
-                            if (!equal) continue;
+                                    if (sum[row, col] != (((s >> (row / 16) & 1) == 0) ? 1 : -1) * transformed[row, col])
+                                        equal = false;
+                            if (!equal)
+                                continue;
                             extra.Add([p, i, s]);
                             found = true;
                             break;
                         }
                     }
-                    if (!found) throw new Exception("No collision certificate");
+                    if (!found)
+                        throw new Exception("No collision certificate");
                     collisions++;
                 }
             }
@@ -150,7 +170,8 @@ internal sealed partial class Group
             {
                 if (i == counts.Length)
                 {
-                    if (left == 0) layouts.Add([.. counts]);
+                    if (left == 0)
+                        layouts.Add([.. counts]);
                     return;
                 }
                 for (int n = left / Sizes[i]; n >= 0; n--)
@@ -163,8 +184,10 @@ internal sealed partial class Group
             long[] ways = new long[rank + 1];
             ways[0] = 1;
             foreach (int s in Sizes)
-                for (int a = s; a <= rank; a++) ways[a] += ways[a - s];
-            if (ways[rank] != layouts.Count || layouts.Count == 0) throw new Exception("Layouts");
+                for (int a = s; a <= rank; a++)
+                    ways[a] += ways[a - s];
+            if (ways[rank] != layouts.Count || layouts.Count == 0)
+                throw new Exception("Layouts");
         }
         var json = new
         {
@@ -189,15 +212,20 @@ internal sealed partial class Group
         for (int j = 0; j < 48; j++)
         {
             var col = new double[48 * o.Size];
-            for (int i = 0; i < col.Length; i++) col[i] = blocks[i / 48][i % 48, j];
+            for (int i = 0; i < col.Length; i++)
+                col[i] = blocks[i / 48][i % 48, j];
             for (int pass = 0; pass < 2; pass++)
-                foreach (var q in columns) Fit.Add(col, q, -Fit.Dot(col, q));
+                foreach (var q in columns)
+                    Fit.Add(col, q, -Fit.Dot(col, q));
             double norm = Math.Sqrt(Fit.Dot(col, col));
-            if (norm < 1e-9) continue;
-            for (int i = 0; i < col.Length; i++) col[i] /= norm;
+            if (norm < 1e-9)
+                continue;
+            for (int i = 0; i < col.Length; i++)
+                col[i] /= norm;
             columns.Add(col);
         }
-        if (columns.Count != o.Dim) throw new Exception("Basis");
+        if (columns.Count != o.Dim)
+            throw new Exception("Basis");
         return [.. columns];
     }
 }
@@ -218,7 +246,8 @@ internal sealed partial class Group
             for (int i = 0; i < Layouts[rank][layout][s]; i++)
                 ids.Add(choices[rng.Next(choices.Length)].Id);
         }
-        if (ids.Sum(i => Types[i].Size) != rank) throw new Exception("Rank");
+        if (ids.Sum(i => Types[i].Size) != rank)
+            throw new Exception("Rank");
         return new Fit(this, [.. ids], Bases);
     }
 
@@ -241,7 +270,8 @@ internal sealed partial class Group
                             val += actions[a][row, k] * f[offset + i * 48 + k];
                         int leg = Source(actions[type.Reps[j]], row / 16);
                         double other = f[offset + j * 48 + row] * (((signs >> leg) & 1) == 0 ? 1 : -1);
-                        if (!(Math.Abs(val - other) < 1e-8)) throw new Exception("Equivariance");
+                        if (!(Math.Abs(val - other) < 1e-8))
+                            throw new Exception("Equivariance");
                     }
                 }
             offset += 48 * type.Size;

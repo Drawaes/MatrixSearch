@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../MatrixSearch.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <None Include="../../fixtures/partial.json" Link="fixtures/partial.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../fixtures/field/clean_lower40_45.json" Link="clean_lower40_45.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../fixtures/checks/nonlinear-controls.json" Link="nonlinear-controls.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

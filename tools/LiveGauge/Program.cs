@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 // Run from the repository root. The discovery harness supplies blinded doubles,
 // the priority baseline and an independent BigInteger matrix-unit verifier.
-LiveGauge.CheckRelations();
+CheckRelations();
 var cases = Inputs.Controls(12).ToList();
 cases.AddRange(cases.Where(c => c.Group == "delete")
     .Select(c => c with { Group = "deleteTwo", X = c.X[..^48] }).ToArray());
@@ -12,7 +12,8 @@ foreach (var value in new[] { 0d, double.NaN, double.PositiveInfinity, double.Ne
 {
     var invalid = cases[0].X.ToArray();
     invalid.AsSpan(16, 16).Fill(value);
-    if (LiveGauge.Recover(invalid) != null) throw new Exception("Accepted invalid leg");
+    if (LiveGauge.Recover(invalid) != null)
+        throw new Exception("Accepted invalid leg");
 }
 if (LiveGauge.Recover(cases[0].X[..^1]) != null) throw new Exception("Accepted invalid length");
 
@@ -23,13 +24,14 @@ foreach (var group in cases.GroupBy(c => c.Group))
     foreach (var input in group)
     {
         bool blinded = input.Group is "dense" or "orthogonal" or "cond10" or "cond100" or "cond10000" or "familyDense";
-        if (blinded && RankGpu.Priority(input.X).Coefficients != null)
+        if (blinded && (RankGpu.Reconstruct(input.X) ?? RankGpu.Complete(input.X)) != null)
             throw new Exception($"Baseline already solved {input.Key}");
         var x = input.X.ToArray();
         long start = Stopwatch.GetTimestamp();
         var result = LiveGauge.Recover(x);
         times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-        if (!x.SequenceEqual(input.X)) throw new Exception($"Input changed for {input.Key}");
+        if (!x.SequenceEqual(input.X))
+            throw new Exception($"Input changed for {input.Key}");
         if (result == null)
         {
             if (input.Rank == 48 && input.Group is not ("corrupt" or "random"))
@@ -48,17 +50,14 @@ foreach (var group in cases.GroupBy(c => c.Group))
     Console.WriteLine($"{group.Key}: {hits}/{times.Count} verified, median {median:F2} ms, max {times[^1]:F2} ms");
 }
 
-internal static partial class LiveGauge
+static void CheckRelations()
 {
-    internal static void CheckRelations()
-    {
-        if (Lattice([1, 1d / 17, -1d / 19, 2d / 23], 1e-10) != 7429)
-            throw new Exception("Incorrect simultaneous denominator");
+    if (LiveGauge.Lattice([1, 1d / 17, -1d / 19, 2d / 23], 1e-10) != 7429)
+        throw new Exception("Incorrect simultaneous denominator");
 
-        // Noisy multiples of 1/316. Independent convergents exceed the height limit.
-        double[] ratios = [1, .34493212852756405, .4145547773212692, .46835480934725426, .6487298000214645];
-        int budget = 1;
-        if (Height(ratios, 1e-5, ref budget) != 316 || budget != 0 || Height(ratios, 1e-5, ref budget) != 0)
-            throw new Exception("Lattice fallback or budget failed");
-    }
+    // Noisy multiples of 1/316. Independent convergents exceed the height limit.
+    double[] ratios = [1, .34493212852756405, .4145547773212692, .46835480934725426, .6487298000214645];
+    int budget = 1;
+    if (LiveGauge.Height(ratios, 1e-5, ref budget) != 316 || budget != 0 || LiveGauge.Height(ratios, 1e-5, ref budget) != 0)
+        throw new Exception("Lattice fallback or budget failed");
 }

@@ -16,9 +16,11 @@ public sealed class OrbitSearch : FieldSearch
 
     private static IEnumerable<int[]> Permute(int[] rest)
     {
-        if (rest.Length == 0) yield return [];
+        if (rest.Length == 0)
+            yield return [];
         foreach (int i in rest)
-            foreach (var next in Permute(rest.Where(j => j != i).ToArray())) yield return [i, .. next];
+            foreach (var next in Permute(rest.Where(j => j != i).ToArray()))
+                yield return [i, .. next];
     }
     private static IEnumerable<int[][]> Elements(string group)
     {
@@ -34,12 +36,14 @@ public sealed class OrbitSearch : FieldSearch
         else if (group == "A4")
         {
             foreach (int[] g in Permute([0, 1, 2, 3]))
-                if (g.Select((v, i) => g.Take(i).Count(w => w > v)).Sum() % 2 == 0) yield return [g, g, g];
+                if (g.Select((v, i) => g.Take(i).Count(w => w > v)).Sum() % 2 == 0)
+                    yield return [g, g, g];
         }
         else
         {
             foreach (int[] g in Permute([0, 1, 2]))
-                foreach (int[] h in new int[][] { [0, 1, 2, 3], [1, 0, 3, 2] }) yield return [[.. g, 3], [.. g, 3], h];
+                foreach (int[] h in new int[][] { [0, 1, 2, 3], [1, 0, 3, 2] })
+                    yield return [[.. g, 3], [.. g, 3], h];
         }
     }
 
@@ -65,12 +69,15 @@ public sealed class OrbitSearch : FieldSearch
             List<int[][]> choices = stabilizers[size] = [];
             for (int mask = 1; mask < (1 << maps.Length); mask += 2)
             {
-                if (System.Numerics.BitOperations.PopCount((uint)mask) * size != maps.Length) continue;
+                if (System.Numerics.BitOperations.PopCount((uint)mask) * size != maps.Length)
+                    continue;
                 int[] sub = Enumerable.Range(0, maps.Length).Where(i => (mask & (1 << i)) != 0).ToArray();
-                if (sub.Any(i => sub.Any(j => !sub.Contains(composition[i][j])))) continue;
+                if (sub.Any(i => sub.Any(j => !sub.Contains(composition[i][j]))))
+                    continue;
                 int[] labels = Enumerable.Range(0, 48).Select(i => sub.Min(j => maps[j][i])).ToArray();
                 var images = maps.Select(g => g.Select(i => labels[i]).ToArray()).DistinctBy(v => string.Join(',', v)).ToArray();
-                if (images.Length == size) choices.Add(images);
+                if (images.Length == size)
+                    choices.Add(images);
             }
             Check(choices.Count > 0, "No subgroup of the requested index");
         }
@@ -85,7 +92,8 @@ public sealed class OrbitSearch : FieldSearch
             for (int a = 0; a < 2; a++)
             {
                 int scale = term.AsSpan(16 * a, 16).IndexOfAnyExcept(0);
-                if (scale < 0) return [];
+                if (scale < 0)
+                    return [];
                 int value = term[16 * a + scale], inverse = field.Inverse(value);
                 for (int j = 0; j < 16; j++)
                 {
@@ -119,12 +127,17 @@ public sealed class OrbitSearch : FieldSearch
                     {
                         var indices = unique.Where(i => i / 16 == a).ToArray();
                         rng.Shuffle(indices);
-                        foreach (int i in indices.Take(2 + attempt / 8)) values[i] = rng.Next(1, p);
+                        foreach (int i in indices.Take(2 + attempt / 8))
+                            values[i] = rng.Next(1, p);
                     }
                 }
-                else foreach (int i in unique) if (rng.NextDouble() >= .55) values[i] = rng.Next(1, p);
+                else
+                    foreach (int i in unique)
+                        if (rng.NextDouble() >= .55)
+                            values[i] = rng.Next(1, p);
                 var block = labels.Select(i => values[i]).ToArray();
-                if (!Full(block) || Signatures(block, maps[0]).Count != size) continue;
+                if (!Full(block) || Signatures(block, maps[0]).Count != size)
+                    continue;
                 block.CopyTo(x, offset);
                 break;
             }
@@ -145,7 +158,8 @@ public sealed class OrbitSearch : FieldSearch
             for (int j = 0; j < 16; j++)
             {
                 int b = x[t + 16 * ((a + 1) % 3) + j];
-                if (b == 0) continue;
+                if (b == 0)
+                    continue;
                 for (int k = 0; k < 16; k++)
                 {
                     int h = Tensor.Index(a, index % 16, j, k);
@@ -158,7 +172,8 @@ public sealed class OrbitSearch : FieldSearch
 
     private void Shift(int[] x, Variable item, int amount)
     {
-        foreach (int h in item.Entries) x[h] = field.Reduce(x[h] + amount);
+        foreach (int h in item.Entries)
+            x[h] = field.Reduce(x[h] + amount);
     }
 
     private int[] Mode(int[] x, Variable[] vars, int a, int[]? planted = null)
@@ -168,20 +183,25 @@ public sealed class OrbitSearch : FieldSearch
         if (planted != null)
         {
             var desired = Tensor.Defect(planted, field);
-            for (int i = 0; i < rhs.Length; i++) rhs[i] = field.Reduce(rhs[i] - desired[i]);
+            for (int i = 0; i < rhs.Length; i++)
+                rhs[i] = field.Reduce(rhs[i] - desired[i]);
         }
         var rows = Zeros(4096, active.Length + 1);
-        for (int h = 0; h < 4096; h++) rows[h][^1] = rhs[h];
+        for (int h = 0; h < 4096; h++)
+            rows[h][^1] = rhs[h];
         for (int j = 0; j < active.Length; j++)
         {
             var delta = Direction(x, active[j]);
-            for (int h = 0; h < 4096; h++) rows[h][j] = delta[h];
+            for (int h = 0; h < 4096; h++)
+                rows[h][j] = delta[h];
         }
         int[] Apply(FieldSolver.Solution solution)
         {
             int[] y = [.. x];
-            for (int j = 0; j < active.Length; j++) Shift(y, active[j], solution.Delta[j]);
-            if (planted == null) Check(Errors(y) == solution.Errors, "Tied solve replay");
+            for (int j = 0; j < active.Length; j++)
+                Shift(y, active[j], solution.Delta[j]);
+            if (planted == null)
+                Check(Errors(y) == solution.Errors, "Tied solve replay");
             return y;
         }
         var step = FieldSolver.Solve(field, rows, active.Length, rng);
@@ -192,15 +212,19 @@ public sealed class OrbitSearch : FieldSearch
             return proposal;
         }
         int score = Count(rhs);
-        if (step.Errors == 0) return proposal;
+        if (step.Errors == 0)
+            return proposal;
         int[] best = x;
-        if (step.Errors < score && Admissible(proposal)) (best, score) = (proposal, step.Errors);
+        if (step.Errors < score && Admissible(proposal))
+            (best, score) = (proposal, step.Errors);
         if (gpu > 0)
             foreach (var candidate in FieldSolver.Shortlist(field, rows, active.Length, gpu, rng))
             {
-                if (candidate.Errors >= score) break;
+                if (candidate.Errors >= score)
+                    break;
                 var y = Apply(candidate);
-                if (candidate.Errors == 0 || Admissible(y)) return y;
+                if (candidate.Errors == 0 || Admissible(y))
+                    return y;
             }
         return best;
     }
@@ -218,17 +242,21 @@ public sealed class OrbitSearch : FieldSearch
             {
                 int[] votes = new int[p], delta = Direction(x, variable);
                 for (int h = 0; h < 4096; h++)
-                    if (delta[h] != 0) votes[error[h] * field.Inverse(delta[h]) % p]++;
+                    if (delta[h] != 0)
+                        votes[error[h] * field.Inverse(delta[h]) % p]++;
                 int step = Array.IndexOf(votes, votes.Max());
-                if (step == 0) continue;
+                if (step == 0)
+                    continue;
                 Shift(x, variable, step);
                 if (votes[step] - votes[0] == Count(error))
                 {
                     Check(Errors(x) == 0, "Tied exact sweep");
                     return;
                 }
-                if (!Full(x) || RankSums(x).Min() < 65) Shift(x, variable, -step);
-                else field.AddMultiple(error, delta, -step);
+                if (!Full(x) || RankSums(x).Min() < 65)
+                    Shift(x, variable, -step);
+                else
+                    field.AddMultiple(error, delta, -step);
             }
             if (!Independent(x))
             {
@@ -266,12 +294,14 @@ public sealed class OrbitSearch : FieldSearch
             for (int attempt = 0; attempt < 40; attempt++)
             {
                 var (x, vars) = Draw(trial % 2 == 1 && attempt < 24);
-                if (!Admissible(x)) continue;
+                if (!Admissible(x))
+                    continue;
                 if (best == null)
                     foreach (int axis in Axes)
                     {
                         var damaged = x.ToArray();
-                        for (int i = 0; i < 47; i++) Array.Clear(damaged, 48 * i + 16 * axis, 16);
+                        for (int i = 0; i < 47; i++)
+                            Array.Clear(damaged, 48 * i + 16 * axis, 16);
                         Mode(damaged, vars, axis, x);
                     }
                 for (int i = 0; i < sweeps; i++)
@@ -280,13 +310,16 @@ public sealed class OrbitSearch : FieldSearch
                     foreach (int axis in Order(3))
                     {
                         x = Mode(x, vars, axis);
-                        if (Errors(x) == 0) break;
+                        if (Errors(x) == 0)
+                            break;
                     }
-                    if (Errors(x) != 0) Improve(x, vars);
+                    if (Errors(x) != 0)
+                        Improve(x, vars);
                     int score = Errors(x);
                     if (score < record)
                     {
-                        if (score == 0) Pad(x, 0);
+                        if (score == 0)
+                            Pad(x, 0);
                         else
                         {
                             var keys = Signatures(x, maps[0]);
@@ -296,12 +329,15 @@ public sealed class OrbitSearch : FieldSearch
                         record = score;
                         variables = vars.Length;
                     }
-                    if (score == 0) break;
+                    if (score == 0)
+                        break;
                     if (score >= before && i + 1 < sweeps)
                     {
                         int[] y = [.. x];
-                        foreach (int j in Order(vars.Length).Take(3)) Shift(y, vars[j], rng.Next(1, p));
-                        if (Admissible(y)) { x = y; escapes++; }
+                        foreach (int j in Order(vars.Length).Take(3))
+                            Shift(y, vars[j], rng.Next(1, p));
+                        if (Admissible(y))
+                        { x = y; escapes++; }
                     }
                 }
                 break;

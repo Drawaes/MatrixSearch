@@ -12,7 +12,8 @@ foreach (bool complex in new[] { false, true })
     {
         // A shared-index shear by i/3 has an inverse on the missing C leg.
         if (imaginary != null)
-            for (int j = 0; j < 4; j++) imaginary[a + j] = real[a + 4 + j] / 3;
+            for (int j = 0; j < 4; j++)
+                imaginary[a + j] = real[a + 4 + j] / 3;
         Array.Clear(real, a + 32, 16);
     }
     var recovered = LiveQR.Refine(real, imaginary, 0, 0);
@@ -23,7 +24,8 @@ foreach (bool complex in new[] { false, true })
         double[] r = real[..(rank * 48)];
         double[]? im = imaginary?[..r.Length];
         var rng = new Random(rank);
-        for (int i = 0; i < r.Length; i++) r[i] += 0.01 * (rng.NextDouble() - 0.5);
+        for (int i = 0; i < r.Length; i++)
+            r[i] += 0.01 * (rng.NextDouble() - 0.5);
         double[] copy = r.ToArray();
         var session = new LiveQR.Session(r, im, 0);
         var projected = session.Advance(0);
@@ -80,12 +82,14 @@ static double Error(double[] real, double[] imaginary)
 
 static void Check(bool valid, string operation)
 {
-    if (!valid) throw new InvalidOperationException(operation);
+    if (!valid)
+        throw new InvalidOperationException(operation);
 }
 
 static void Reject<T>(Action test) where T : Exception
 {
-    try { test(); }
+    try
+    { test(); }
     catch (T) { return; }
     throw new InvalidOperationException($"Expected {typeof(T).Name}");
 }

@@ -20,27 +20,35 @@ internal static class RankSecondLeg
             {
                 Move q = j < 2 ? m : n;
                 int term = (j & 1) == 0 ? q.Left : q.Right;
-                if (i == 1 && term / 48 == chosen[0] / 48) continue;
+                if (i == 1 && term / 48 == chosen[0] / 48)
+                    continue;
                 int edited = (q.Axis + 1 - (j & 1)) % 3;
                 for (int a = 0; a < 3; a++)
                 {
-                    if (a == edited) continue;
+                    if (a == edited)
+                        continue;
                     int off = term + 16 * a;
                     int support = 0;
                     for (int k = 0; k < 16; k++)
-                        if (x[off + k] != 0) support |= 1 << k;
-                    if (support == 0) continue;
+                        if (x[off + k] != 0)
+                            support |= 1 << k;
+                    if (support == 0)
+                        continue;
                     for (int k = 0; k < 16; k++)
                     {
                         int bit = 1 << k;
-                        if ((active[a] & bit) == 0 || support == bit || locks[off + k] != 0) continue;
-                        if (rng.Next(++count) == 0) chosen[i] = off + k;
+                        if ((active[a] & bit) == 0 || support == bit || locks[off + k] != 0)
+                            continue;
+                        if (rng.Next(++count) == 0)
+                            chosen[i] = off + k;
                     }
                 }
             }
-            if (count == 0) return false;
+            if (count == 0)
+                return false;
         }
-        foreach (int z in chosen) x[z] = (byte)((x[z] + rng.Next(1, p)) % p);
+        foreach (int z in chosen)
+            x[z] = (byte)((x[z] + rng.Next(1, p)) % p);
         return true;
     }
 
@@ -54,16 +62,20 @@ internal static class RankSecondLeg
             for (int j = t; j < t + 48; j += 16)
             {
                 int pivot = j;
-                while (pivot < j + 16 && parent[pivot] == 0) pivot++;
-                if (pivot == j + 16) continue;
+                while (pivot < j + 16 && parent[pivot] == 0)
+                    pivot++;
+                if (pivot == j + 16)
+                    continue;
                 for (int k = j; k < j + 16; k++)
                 {
-                    if ((parent[pivot] * candidate[k] - candidate[pivot] * parent[k]) % p == 0) continue;
+                    if ((parent[pivot] * candidate[k] - candidate[pivot] * parent[k]) % p == 0)
+                        continue;
                     changed++;
                     break;
                 }
             }
-            if (changed >= 2 && ++count >= 2) return true;
+            if (changed >= 2 && ++count >= 2)
+                return true;
         }
         return false;
     }

@@ -21,11 +21,13 @@ static partial class Audit
                     for (int j = 0; j < 16; j++)
                     {
                         var bc = w * y[s + 32 + k] * y[s + 16 + j];
-                        for (int i = 0; i < 16; i++) acc[256 * i + 16 * j + k] += bc * y[s + i];
+                        for (int i = 0; i < 16; i++)
+                            acc[256 * i + 16 * j + k] += bc * y[s + i];
                     }
         }
         BigInteger den = BigInteger.One << (3 * bits);
-        if (arc.Pole == 0) Add(0, 1, 1);
+        if (arc.Pole == 0)
+            Add(0, 1, 1);
         else if (n == 0)
         {
             Add(-2, 1, 1);
@@ -41,7 +43,8 @@ static partial class Audit
         }
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++)
-                for (int k = 0; k < 4; k++) acc[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] -= den;
+                for (int k = 0; k < 4; k++)
+                    acc[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] -= den;
         BigInteger sq = acc.Aggregate(BigInteger.Zero, (z, v) => z + v * v);
         den *= den;
         var gcd = BigInteger.GreatestCommonDivisor(sq, den);
@@ -72,7 +75,8 @@ static partial class Audit
         {
             var loss = ExactLoss(arc, n, name);
             Check(Abs(loss - Loss(n)) < 1e-10, "grid check");
-            if (n != 0) Check(Abs(loss - Pow(Error(Evaluate(arc.At(n / 256d)), Target), 2)) < 1e-10, "direct check");
+            if (n != 0)
+                Check(Abs(loss - Pow(Error(Evaluate(arc.At(n / 256d)), Target), 2)) < 1e-10, "direct check");
             Console.WriteLine($"{name} {n}/256 loss={loss:G12} ratio={loss / original:G8}");
         }
     }

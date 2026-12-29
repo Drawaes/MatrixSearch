@@ -1,12 +1,12 @@
 #:property PublishAot=false
 #:project ../../MatrixMath/MatrixMath.csproj
-using System.Numerics;
 using System.Text.Json;
 using MatrixMath;
 
 static void Check(bool ok, string message)
 {
-    if (!ok) throw new InvalidDataException(message);
+    if (!ok)
+        throw new InvalidDataException(message);
 }
 
 int[][] pairs =
@@ -55,13 +55,19 @@ var blockLabels = new string[216];
                     terms[t][leg][ca[2]] != 0 || terms[t][leg][ca[3]] != 0)
                     legs++;
             }
-            if (legs == 3) a3++;
-            else if (legs == 2) a2++;
-            else if (legs == 1) a1++;
-            else a0++;
+            if (legs == 3)
+                a3++;
+            else if (legs == 2)
+                a2++;
+            else if (legs == 1)
+                a1++;
+            else
+                a0++;
         }
-        if (a3 < 7) { defCount++; totDef += 7 - a3; }
-        if (a3 < minAct) { minAct = a3; worstB = b; w3 = a3; w2 = a2; w1 = a1; w0 = a0; }
+        if (a3 < 7)
+        { defCount++; totDef += 7 - a3; }
+        if (a3 < minAct)
+        { minAct = a3; worstB = b; w3 = a3; w2 = a2; w1 = a1; w0 = a0; }
     }
     return (minAct, defCount, totDef, worstB, w3, w2, w1, w0);
 }
@@ -87,13 +93,19 @@ var blockLabels = new string[216];
                     Mod(flat[off + ca[2]], p) != 0 || Mod(flat[off + ca[3]], p) != 0)
                     legs++;
             }
-            if (legs == 3) a3++;
-            else if (legs == 2) a2++;
-            else if (legs == 1) a1++;
-            else a0++;
+            if (legs == 3)
+                a3++;
+            else if (legs == 2)
+                a2++;
+            else if (legs == 1)
+                a1++;
+            else
+                a0++;
         }
-        if (a3 < 7) { defCount++; totDef += 7 - a3; }
-        if (a3 < minAct) { minAct = a3; worstB = b; w3 = a3; w2 = a2; w1 = a1; w0 = a0; }
+        if (a3 < 7)
+        { defCount++; totDef += 7 - a3; }
+        if (a3 < minAct)
+        { minAct = a3; worstB = b; w3 = a3; w2 = a2; w1 = a1; w0 = a0; }
     }
     return (minAct, defCount, totDef, worstB, w3, w2, w1, w0);
 }
@@ -107,7 +119,9 @@ static int Mod(int v, int p)
 static int Inv(int v, int p)
 {
     v = Mod(v, p);
-    for (int x = 1; x < p; x++) if (v * x % p == 1) return x;
+    for (int x = 1; x < p; x++)
+    if (v * x % p == 1)
+        return x;
     throw new DivideByZeroException();
 }
 
@@ -163,7 +177,8 @@ static int Inv(int v, int p)
                         anyNz = true;
                     }
                 }
-                if (!activeOnAll3 && anyNz) outsideNzCols++;
+                if (!activeOnAll3 && anyNz)
+                    outsideNzCols++;
             }
     }
 
@@ -189,17 +204,23 @@ static int Inv(int v, int p)
         for (int col = 0; col < numCols && rk < rows; col++)
         {
             int piv = rk;
-            while (piv < rows && m[piv * stride + col] == 0) piv++;
-            if (piv == rows) continue;
+            while (piv < rows && m[piv * stride + col] == 0)
+                piv++;
+            if (piv == rows)
+                continue;
             if (piv != rk)
-                for (int j = col; j < numCols; j++) (m[rk * stride + j], m[piv * stride + j]) = (m[piv * stride + j], m[rk * stride + j]);
+                for (int j = col; j < numCols; j++)
+                    (m[rk * stride + j], m[piv * stride + j]) = (m[piv * stride + j], m[rk * stride + j]);
             int inv = Inv(m[rk * stride + col], mod);
-            for (int j = col; j < numCols; j++) m[rk * stride + j] = m[rk * stride + j] * inv % mod;
+            for (int j = col; j < numCols; j++)
+                m[rk * stride + j] = m[rk * stride + j] * inv % mod;
             for (int i = rk + 1; i < rows; i++)
             {
                 int f = m[i * stride + col];
-                if (f == 0) continue;
-                for (int j = col; j < numCols; j++) m[i * stride + j] = Mod(m[i * stride + j] - f * m[rk * stride + j], mod);
+                if (f == 0)
+                    continue;
+                for (int j = col; j < numCols; j++)
+                    m[i * stride + j] = Mod(m[i * stride + j] - f * m[rk * stride + j], mod);
             }
             rk++;
         }
@@ -209,23 +230,30 @@ static int Inv(int v, int p)
 
 static int RankSmallMod(int[] src, int rows, int cols, int p)
 {
-    if (cols == 0) return 0;
+    if (cols == 0)
+        return 0;
     int[] m = (int[])src.Clone();
     int rk = 0;
     for (int c = 0; c < cols && rk < rows; c++)
     {
         int piv = rk;
-        while (piv < rows && m[piv * cols + c] == 0) piv++;
-        if (piv == rows) continue;
+        while (piv < rows && m[piv * cols + c] == 0)
+            piv++;
+        if (piv == rows)
+            continue;
         if (piv != rk)
-            for (int j = c; j < cols; j++) (m[rk * cols + j], m[piv * cols + j]) = (m[piv * cols + j], m[rk * cols + j]);
+            for (int j = c; j < cols; j++)
+                (m[rk * cols + j], m[piv * cols + j]) = (m[piv * cols + j], m[rk * cols + j]);
         int inv = Inv(m[rk * cols + c], p);
-        for (int j = c; j < cols; j++) m[rk * cols + j] = m[rk * cols + j] * inv % p;
+        for (int j = c; j < cols; j++)
+            m[rk * cols + j] = m[rk * cols + j] * inv % p;
         for (int i = rk + 1; i < rows; i++)
         {
             int f = m[i * cols + c];
-            if (f == 0) continue;
-            for (int j = c; j < cols; j++) m[i * cols + j] = Mod(m[i * cols + j] - f * m[rk * cols + j], p);
+            if (f == 0)
+                continue;
+            for (int j = c; j < cols; j++)
+                m[i * cols + j] = Mod(m[i * cols + j] - f * m[rk * cols + j], p);
         }
         rk++;
     }
@@ -264,7 +292,8 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                     Mod(flat[off + ca[2]], p) == 0 && Mod(flat[off + ca[3]], p) == 0)
                 { ok = false; break; }
             }
-            if (ok) actProds[ac++] = t;
+            if (ok)
+                actProds[ac++] = t;
         }
 
         int bMinS = 4, bMinP = ac, bMinSig = 2 * ac;
@@ -275,13 +304,16 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
             for (int idx = 0; idx < ac; idx++)
             {
                 int off = 48 * actProds[idx] + 16 * leg;
-                for (int r = 0; r < 4; r++) legMat[r * ac + idx] = Mod(flat[off + ca[r]], p);
+                for (int r = 0; r < 4; r++)
+                    legMat[r * ac + idx] = Mod(flat[off + ca[r]], p);
                 int det2 = (legMat[idx] * legMat[3 * ac + idx] - legMat[ac + idx] * legMat[2 * ac + idx]) % p;
                 sig += det2 == 0 ? 1 : 2;
             }
-            if (sig < bMinSig) bMinSig = sig;
+            if (sig < bMinSig)
+                bMinSig = sig;
             int sr = RankSmallMod(legMat, 4, ac, p);
-            if (sr < bMinS) bMinS = sr;
+            if (sr < bMinS)
+                bMinS = sr;
 
             int bAx = (leg + 1) % 3, cAx = (leg + 2) % 3;
             var cb = bc[bAx];
@@ -295,19 +327,28 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                         pairMat[(4 * j + k) * ac + idx] = Mod(flat[offB + cb[j]], p) * Mod(flat[offC + cc[k]], p) % p;
             }
             int pr = RankSmallMod(pairMat, 16, ac, p);
-            if (pr < bMinP) bMinP = pr;
+            if (pr < bMinP)
+                bMinP = pr;
         }
         blockMinSpan[b] = bMinS;
         blockMinPaired[b] = Math.Min(7, bMinP);
         blockMinRankSum[b] = Math.Min(8, bMinSig);
-        if (bMinS < 4) spanDef++;
-        if (bMinP < 7) pairedDef++;
-        if (bMinSig < 8) rankSumDef++;
-        if (bMinS == 4 && bMinP < 7) pairedOnly++;
-        if (bMinS < 4 && bMinP >= 7) spanOnly++;
-        if (bMinS < minSpan) minSpan = bMinS;
-        if (bMinP < minPaired) minPaired = bMinP;
-        if (bMinSig < minRankSum) minRankSum = bMinSig;
+        if (bMinS < 4)
+            spanDef++;
+        if (bMinP < 7)
+            pairedDef++;
+        if (bMinSig < 8)
+            rankSumDef++;
+        if (bMinS == 4 && bMinP < 7)
+            pairedOnly++;
+        if (bMinS < 4 && bMinP >= 7)
+            spanOnly++;
+        if (bMinS < minSpan)
+            minSpan = bMinS;
+        if (bMinP < minPaired)
+            minPaired = bMinP;
+        if (bMinSig < minRankSum)
+            minRankSum = bMinSig;
 
         int bErr = 0;
         foreach (int u0 in bc[0])
@@ -321,11 +362,14 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                         int t = actProds[idx];
                         got = (got + Mod(flat[48 * t + u0], p) * Mod(flat[48 * t + 16 + u1], p) % p * Mod(flat[48 * t + 32 + u2], p)) % p;
                     }
-                    if (Mod(want - got, p) != 0) bErr++;
+                    if (Mod(want - got, p) != 0)
+                        bErr++;
                 }
         blockErrs[b] = bErr;
-        if (bErr == 0) exact++;
-        else blockInexactFlag[b] = 1;
+        if (bErr == 0)
+            exact++;
+        else
+            blockInexactFlag[b] = 1;
         int structLb = Math.Max(2 * (4 - bMinS), Math.Max(7 - Math.Min(7, bMinP), 8 - Math.Min(8, bMinSig)));
         int singleLb = Math.Max(blockInexactFlag[b], structLb);
         Check(bErr >= singleLb, $"Strengthened single-block floor violated on block {b}");
@@ -348,8 +392,10 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                             sumActual += blockErrs[b];
                         }
                 Check(sumActual >= sumLb && sumLb >= sumStruct, "Strengthened 27-partition floor violated");
-                if (sumLb > bestPartFloor) bestPartFloor = sumLb;
-                if (sumStruct > bestStructFloor) bestStructFloor = sumStruct;
+                if (sumLb > bestPartFloor)
+                    bestPartFloor = sumLb;
+                if (sumStruct > bestStructFloor)
+                    bestStructFloor = sumStruct;
             }
     return (spanDef, pairedDef, rankSumDef, pairedOnly, spanOnly, exact, minSpan, minPaired, minRankSum, bestPartFloor, bestStructFloor);
 }
@@ -370,7 +416,8 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
         int i0 = u >> 8, i1 = (u >> 4) & 15, i2 = u & 15;
         Rational want = (i0 & 3) == (i1 >> 2) && (i1 & 3) == (i2 >> 2) && (i2 & 3) == (i0 >> 2) ? 1 : 0;
         Rational got = default;
-        for (int t = 0; t < 48; t++) got += terms48[t][0][i0] * terms48[t][1][i1] * terms48[t][2][i2];
+        for (int t = 0; t < 48; t++)
+            got += terms48[t][0][i0] * terms48[t][1][i1] * terms48[t][2][i2];
         Check(got == want, $"rank48 exact entry mismatch at {u}");
     }
     var qAudit = AuditRational(terms48);
@@ -490,7 +537,8 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
                     int got = 0;
                     for (int t = 0; t < pos; t++)
                         got = (got + sharp[48 * t + u0] * sharp[48 * t + 16 + u1] * sharp[48 * t + 32 + u2]) % 7;
-                    if (Mod(want - got, 7) != 0) errB0++;
+                    if (Mod(want - got, 7) != 0)
+                        errB0++;
                 }
         Check(errB0 == 2 * (4 - d), $"Theorem 1(2) double-I_4 sharpness failed at d={d}");
     }
@@ -505,14 +553,18 @@ int[][] disjointPairSplits = [[0, 5], [1, 4], [2, 3]];
         rankSumWitness[48 * r + 32 + b0[2][r]] = 1;
     }
     rankSumWitness[48 * 4 + b0[0][0]] = 1;
-    rankSumWitness[48 * 4 + 16 + b0[1][0]] = 1; rankSumWitness[48 * 4 + 16 + b0[1][3]] = 1;
+    rankSumWitness[48 * 4 + 16 + b0[1][0]] = 1;
+    rankSumWitness[48 * 4 + 16 + b0[1][3]] = 1;
     rankSumWitness[48 * 4 + 32 + b0[2][1]] = 1;
     rankSumWitness[48 * 5 + b0[0][1]] = 1;
     rankSumWitness[48 * 5 + 16 + b0[1][2]] = 1;
-    rankSumWitness[48 * 5 + 32 + b0[2][0]] = 1; rankSumWitness[48 * 5 + 32 + b0[2][3]] = 1;
+    rankSumWitness[48 * 5 + 32 + b0[2][0]] = 1;
+    rankSumWitness[48 * 5 + 32 + b0[2][3]] = 1;
     rankSumWitness[48 * 6 + b0[0][2]] = 1;
-    rankSumWitness[48 * 6 + 16 + b0[1][1]] = 1; rankSumWitness[48 * 6 + 16 + b0[1][2]] = 1;
-    rankSumWitness[48 * 6 + 32 + b0[2][1]] = 1; rankSumWitness[48 * 6 + 32 + b0[2][2]] = 1;
+    rankSumWitness[48 * 6 + 16 + b0[1][1]] = 1;
+    rankSumWitness[48 * 6 + 16 + b0[1][2]] = 1;
+    rankSumWitness[48 * 6 + 32 + b0[2][1]] = 1;
+    rankSumWitness[48 * 6 + 32 + b0[2][2]] = 1;
 
     foreach (int p in new[] { 2, 3, 5, 7, 11, 13 })
     {
@@ -616,7 +668,8 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
                 for (int ib = 0; ib < 16; ib++)
                 {
                     int bv = Mod(flat[48 * t + 16 * bAx + ib], p);
-                    if (bv == 0) continue;
+                    if (bv == 0)
+                        continue;
                     for (int ic = 0; ic < 16; ic++)
                         pairMat[(16 * ib + ic) * rank + t] = bv * Mod(flat[48 * t + 16 * cAx + ic], p) % p;
                 }
@@ -643,11 +696,13 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
                         for (int jb = 0; jb < 16; jb++)
                         {
                             int bv = Mod(flat[48 * t + 16 * b + jb], p);
-                            if (bv == 0) continue;
+                            if (bv == 0)
+                                continue;
                             for (int kc = 0; kc < 16; kc++)
                             {
                                 int cv = Mod(flat[48 * t + 16 * c + kc], p);
-                                if (cv == 0) continue;
+                                if (cv == 0)
+                                    continue;
                                 int cell = (ia << shA) | (jb << shB) | (kc << shC);
                                 jT[rowJ + cell] = (jT[rowJ + cell] + bv * cv) % p;
                             }
@@ -661,17 +716,23 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
             for (int col = 0; col < 4096 && rkJ < colsJ; col++)
             {
                 int piv = rkJ;
-                while (piv < colsJ && jT[piv * 4096 + col] == 0) piv++;
-                if (piv == colsJ) continue;
+                while (piv < colsJ && jT[piv * 4096 + col] == 0)
+                    piv++;
+                if (piv == colsJ)
+                    continue;
                 if (piv != rkJ)
-                    for (int j = col; j < 4096; j++) (jT[rkJ * 4096 + j], jT[piv * 4096 + j]) = (jT[piv * 4096 + j], jT[rkJ * 4096 + j]);
+                    for (int j = col; j < 4096; j++)
+                        (jT[rkJ * 4096 + j], jT[piv * 4096 + j]) = (jT[piv * 4096 + j], jT[rkJ * 4096 + j]);
                 int invP = Inv(jT[rkJ * 4096 + col], p);
-                for (int j = col; j < 4096; j++) jT[rkJ * 4096 + j] = jT[rkJ * 4096 + j] * invP % p;
+                for (int j = col; j < 4096; j++)
+                    jT[rkJ * 4096 + j] = jT[rkJ * 4096 + j] * invP % p;
                 for (int i = 0; i < colsJ; i++)
                 {
-                    if (i == rkJ || jT[i * 4096 + col] == 0) continue;
+                    if (i == rkJ || jT[i * 4096 + col] == 0)
+                        continue;
                     int f = jT[i * 4096 + col];
-                    for (int j = col; j < 4096; j++) jT[i * 4096 + j] = Mod(jT[i * 4096 + j] - f * jT[rkJ * 4096 + j], p);
+                    for (int j = col; j < 4096; j++)
+                        jT[i * 4096 + j] = Mod(jT[i * 4096 + j] - f * jT[rkJ * 4096 + j], p);
                 }
                 pivCol[rkJ++] = col;
                 isPiv[col] = true;
@@ -688,7 +749,8 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
                 int acc = 0;
                 for (int u = 0; u < 4096; u++)
                 {
-                    if (wVec[u] == 0) continue;
+                    if (wVec[u] == 0)
+                        continue;
                     int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
                     bool isTgt = (u0 & 3) == (u1 >> 2) && (u1 & 3) == (u2 >> 2) && (u2 & 3) == (u0 >> 2);
                     int got = 0;
@@ -712,7 +774,8 @@ if (File.Exists("fixtures/field/clean_lower40_45.json"))
                 for (int kc = 0; kc < 16; kc++)
                 {
                     int cv = Mod(flat[48 * t + 32 + kc], p);
-                    if (cv == 0) continue;
+                    if (cv == 0)
+                        continue;
                     int cell = (ca << 8) | (cb << 4) | kc;
                     quadSum = (quadSum + wVec[cell] * (da * db % p) * cv) % p;
                 }
@@ -739,13 +802,16 @@ if (args is ["--checkpoint", var cpPath])
 {
     int[] UnapplyFrameLocal(ReadOnlySpan<int> y, int[]? basisInv, int p)
     {
-        if (basisInv is not { Length: 48 }) return y.ToArray();
+        if (basisInv is not { Length: 48 })
+            return y.ToArray();
         bool id = true;
         for (int a = 0; a < 3 && id; a++)
             for (int i = 0; i < 4 && id; i++)
                 for (int j = 0; j < 4 && id; j++)
-                    if (basisInv[16 * a + 4 * i + j] != (i == j ? 1 : 0)) id = false;
-        if (id) return y.ToArray();
+                    if (basisInv[16 * a + 4 * i + j] != (i == j ? 1 : 0))
+                        id = false;
+        if (id)
+            return y.ToArray();
 
         int[] hFwd = new int[48];
         for (int a = 0; a < 3; a++)
@@ -753,23 +819,30 @@ if (args is ["--checkpoint", var cpPath])
             int[] aug = new int[32];
             for (int i = 0; i < 4; i++)
             {
-                for (int j = 0; j < 4; j++) aug[8 * i + j] = Mod(basisInv[16 * a + 4 * i + j], p);
+                for (int j = 0; j < 4; j++)
+                    aug[8 * i + j] = Mod(basisInv[16 * a + 4 * i + j], p);
                 aug[8 * i + 4 + i] = 1;
             }
             for (int col = 0; col < 4; col++)
             {
                 int piv = col;
-                while (piv < 4 && aug[8 * piv + col] == 0) piv++;
-                if (piv == 4) return y.ToArray();
+                while (piv < 4 && aug[8 * piv + col] == 0)
+                    piv++;
+                if (piv == 4)
+                    return y.ToArray();
                 if (piv != col)
-                    for (int j = col; j < 8; j++) (aug[8 * col + j], aug[8 * piv + j]) = (aug[8 * piv + j], aug[8 * col + j]);
+                    for (int j = col; j < 8; j++)
+                        (aug[8 * col + j], aug[8 * piv + j]) = (aug[8 * piv + j], aug[8 * col + j]);
                 int inv = Inv(aug[8 * col + col], p);
-                for (int j = col; j < 8; j++) aug[8 * col + j] = aug[8 * col + j] * inv % p;
+                for (int j = col; j < 8; j++)
+                    aug[8 * col + j] = aug[8 * col + j] * inv % p;
                 for (int i = 0; i < 4; i++)
                 {
-                    if (i == col || aug[8 * i + col] == 0) continue;
+                    if (i == col || aug[8 * i + col] == 0)
+                        continue;
                     int f = aug[8 * i + col];
-                    for (int j = col; j < 8; j++) aug[8 * i + j] = Mod(aug[8 * i + j] - f * aug[8 * col + j], p);
+                    for (int j = col; j < 8; j++)
+                        aug[8 * i + j] = Mod(aug[8 * i + j] - f * aug[8 * col + j], p);
                 }
             }
             for (int i = 0; i < 4; i++)
@@ -787,14 +860,16 @@ if (args is ["--checkpoint", var cpPath])
                     for (int j = 0; j < 4; j++)
                     {
                         int s = 0;
-                        for (int k = 0; k < 4; k++) s += basisInv[lBase + 4 * i + k] * y[mBase + 4 * k + j];
+                        for (int k = 0; k < 4; k++)
+                            s += basisInv[lBase + 4 * i + k] * y[mBase + 4 * k + j];
                         tmp[4 * i + j] = Mod(s, p);
                     }
                 for (int i = 0; i < 4; i++)
                     for (int j = 0; j < 4; j++)
                     {
                         int s = 0;
-                        for (int k = 0; k < 4; k++) s += tmp[4 * i + k] * hFwd[rBase + 4 * k + j];
+                        for (int k = 0; k < 4; k++)
+                            s += tmp[4 * i + k] * hFwd[rBase + 4 * k + j];
                         orig[mBase + 4 * i + j] = Mod(s, p);
                     }
             }
@@ -814,19 +889,24 @@ if (args is ["--checkpoint", var cpPath])
             for (int t = 0; t < n; t++)
             {
                 int v0 = Mod(flat[48 * t + u0], p);
-                if (v0 == 0) continue;
+                if (v0 == 0)
+                    continue;
                 int v1 = Mod(flat[48 * t + 16 + u1], p);
-                if (v1 == 0) continue;
+                if (v1 == 0)
+                    continue;
                 int v2 = Mod(flat[48 * t + 32 + u2], p);
-                if (v2 == 0) continue;
+                if (v2 == 0)
+                    continue;
                 got = (got + v0 * v1 % p * v2) % p;
             }
             int want = isTarget ? 1 : 0;
             if (got != want)
             {
                 errors++;
-                if (isTarget) holes++;
-                else offTarget++;
+                if (isTarget)
+                    holes++;
+                else
+                    offTarget++;
             }
             if (got != 0)
             {
@@ -881,16 +961,20 @@ if (args is ["--checkpoint", var cpPath])
             {
                 totalFeas++;
                 var fa = AuditMod(arr, p);
-                if (fa.DeficientCount == 0) feasPassedAll216Act++;
+                if (fa.DeficientCount == 0)
+                    feasPassedAll216Act++;
             }
             int[] origArr = UnapplyFrameLocal(arr, basisInv, p);
             byte[] keyBytes = new byte[2 + arr.Length + origArr.Length];
             keyBytes[0] = (byte)p;
             keyBytes[1] = (byte)rank;
-            for (int i = 0; i < arr.Length; i++) keyBytes[2 + i] = (byte)Mod(arr[i], p);
-            for (int i = 0; i < origArr.Length; i++) keyBytes[2 + arr.Length + i] = (byte)Mod(origArr[i], p);
+            for (int i = 0; i < arr.Length; i++)
+                keyBytes[2 + i] = (byte)Mod(arr[i], p);
+            for (int i = 0; i < origArr.Length; i++)
+                keyBytes[2 + arr.Length + i] = (byte)Mod(origArr[i], p);
             string hKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(keyBytes));
-            if (!seenHashes.Add(hKey)) continue;
+            if (!seenHashes.Add(hKey))
+                continue;
 
             distinctRecords++;
             var actWork = AuditMod(arr, p);
@@ -905,23 +989,28 @@ if (args is ["--checkpoint", var cpPath])
             int dualPaired = Math.Max(strWork.PairedDefCount, strOrig.PairedDefCount);
             int dualRankSum = Math.Max(strWork.RankSumDefCount, strOrig.RankSumDefCount);
             bool isLower = rank <= 46;
-            if (isLower) lowerDistinct++;
+            if (isLower)
+                lowerDistinct++;
             if (dualAct == 0)
             {
                 distinctDualAct0++;
-                if (isLower) lowerDualAct0++;
+                if (isLower)
+                    lowerDualAct0++;
                 if (dualSpan == 0)
                 {
                     distinctDualSpan0++;
-                    if (isLower) lowerDualSpan0++;
+                    if (isLower)
+                        lowerDualSpan0++;
                     if (dualPaired == 0)
                     {
                         distinctDualPaired0++;
-                        if (isLower) lowerDualPaired0++;
+                        if (isLower)
+                            lowerDualPaired0++;
                         if (dualRankSum == 0)
                         {
                             distinctDualRankSum0++;
-                            if (isLower) lowerDualRankSum0++;
+                            if (isLower)
+                                lowerDualRankSum0++;
                         }
                     }
                 }

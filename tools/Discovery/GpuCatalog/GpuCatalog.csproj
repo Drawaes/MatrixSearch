@@ -1,9 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DiscoveryLibrary Condition="$([MSBuild]::IsOSPlatform('Windows'))">matrix_discovery.dll</DiscoveryLibrary>
+    <DiscoveryLibrary Condition="$([MSBuild]::IsOSPlatform('Linux'))">libmatrix_discovery.so</DiscoveryLibrary>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Catalog/Actions.cs;../Catalog/Orbits.cs;../Catalog/Fit.cs" />
-    <None Include="../../../results/discovery-audit/Gpu/bin/matrix_discovery.dll" Link="matrix_discovery.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../results/discovery-audit/Gpu/bin/$(DiscoveryLibrary)"
+          Condition="'$(DiscoveryLibrary)' != '' and Exists('../../../results/discovery-audit/Gpu/bin/$(DiscoveryLibrary)')"
+          Link="$(DiscoveryLibrary)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

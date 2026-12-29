@@ -1,8 +1,3 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-  </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="../../src/LiveEquivalence.cs;../../src/RankBinary.cs;../../src/LivePairCircuit.cs" />
-  </ItemGroup>
+  <Import Project="../ManagedChecks.props" />
 </Project>

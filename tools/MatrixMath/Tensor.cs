@@ -27,17 +27,21 @@ public static class Tensor
             for (int j = 0; j < 16; j++)
             {
                 double uv = scale * a[i] * b[j];
-                if (uv == 0) continue;
-                for (int k = 0; k < 16; k++) tensor[256 * i + 16 * j + k] += uv * c[k];
+                if (uv == 0)
+                    continue;
+                for (int k = 0; k < 16; k++)
+                    tensor[256 * i + 16 * j + k] += uv * c[k];
             }
     }
 
     /// <summary>Evaluates the sum of products minus the target over the reals.</summary>
     public static double[] Residual(double[] factors)
     {
-        if (factors.Length % 48 != 0) throw new ArgumentException("Expected consecutive triples");
+        if (factors.Length % 48 != 0)
+            throw new ArgumentException("Expected consecutive triples");
         double[] result = new double[4096];
-        foreach (int h in Target) result[h] = -1;
+        foreach (int h in Target)
+            result[h] = -1;
         for (int i = 0; i < factors.Length; i += 48)
             Add(result, factors.AsSpan(i), factors.AsSpan(i + 16), factors.AsSpan(i + 32));
         return result;
@@ -46,18 +50,23 @@ public static class Tensor
     /// <summary>Evaluates the target minus the sum of products in a prime field.</summary>
     public static int[] Defect(int[] x, PrimeField field)
     {
-        if (x.Length % 48 != 0) throw new ArgumentException("Expected consecutive triples");
+        if (x.Length % 48 != 0)
+            throw new ArgumentException("Expected consecutive triples");
         int[] result = new int[4096];
-        foreach (int h in Target) result[h] = 1;
+        foreach (int h in Target)
+            result[h] = 1;
         for (int t = 0; t < x.Length; t += 48)
             for (int i = 0; i < 16; i++)
                 for (int j = 0; j < 16; j++)
                 {
                     int ab = x[t + i] * x[t + 16 + j];
-                    if (ab == 0) continue;
-                    for (int k = 0; k < 16; k++) result[256 * i + 16 * j + k] -= ab * x[t + 32 + k];
+                    if (ab == 0)
+                        continue;
+                    for (int k = 0; k < 16; k++)
+                        result[256 * i + 16 * j + k] -= ab * x[t + 32 + k];
                 }
-        for (int i = 0; i < result.Length; i++) result[i] = field.Reduce(result[i]);
+        for (int i = 0; i < result.Length; i++)
+            result[i] = field.Reduce(result[i]);
         return result;
     }
 }

@@ -1,5 +1,5 @@
-using System.Runtime.Intrinsics;
 using System.Numerics;
+using System.Runtime.Intrinsics;
 
 internal sealed class Fit
 {
@@ -7,9 +7,11 @@ internal sealed class Fit
     {
         Vector<double> sum = default;
         int i = 0, n = Vector<double>.Count;
-        for (; i <= a.Length - n; i += n) sum += new Vector<double>(a, i) * new Vector<double>(b, i);
+        for (; i <= a.Length - n; i += n)
+            sum += new Vector<double>(a, i) * new Vector<double>(b, i);
         double s = Vector.Sum(sum);
-        for (; i < a.Length; i++) s += a[i] * b[i];
+        for (; i < a.Length; i++)
+            s += a[i] * b[i];
         return s;
     }
 
@@ -18,7 +20,8 @@ internal sealed class Fit
         int i = 0, n = Vector<double>.Count;
         for (; i <= a.Length - n; i += n)
             (new Vector<double>(a, i) + new Vector<double>(b, i) * scale).CopyTo(a, i);
-        for (; i < a.Length; i++) a[i] += scale * b[i];
+        for (; i < a.Length; i++)
+            a[i] += scale * b[i];
     }
 
     readonly (int I, double W)[][] map;
@@ -48,14 +51,16 @@ internal sealed class Fit
     {
         Array.Clear(factors);
         for (int i = 0; i < x.Length; i++)
-            foreach (var (k, w) in map[i]) factors[k] += x[i] * w;
+            foreach (var (k, w) in map[i])
+                factors[k] += x[i] * w;
         return factors;
     }
 
     internal double[] Start(Random rng)
     {
         var x = new double[Count];
-        for (int i = 0; i < Count; i++) x[i] = (rng.NextDouble() - .5) * Math.Sqrt(factors.Length * .75 / Count);
+        for (int i = 0; i < Count; i++)
+            x[i] = (rng.NextDouble() - .5) * Math.Sqrt(factors.Length * .75 / Count);
         return x;
     }
 
@@ -64,7 +69,8 @@ internal sealed class Fit
     {
         Calls++;
         var f = Expand(x);
-        for (int i = 0; i < 4096; i++) error[i] = -Target[i];
+        for (int i = 0; i < 4096; i++)
+            error[i] = -Target[i];
         ref double v = ref f[0], e = ref error[0];
         for (int k = 0; k < f.Length; k += 48)
         {
@@ -108,7 +114,8 @@ internal sealed class Fit
         for (int i = 0; i < x.Length; i++)
         {
             double val = 0;
-            foreach (var (k, z) in map[i]) val += z * adjoint[k];
+            foreach (var (k, z) in map[i])
+                val += z * adjoint[k];
             grad[i] = val;
         }
         return .5 * Dot(error, error);
@@ -127,7 +134,8 @@ internal sealed class Fit
         Add(t, d, -2 * h);
         double numeric = (plus - Evaluate(t, grad)) / (2 * h);
         double err = Math.Abs(numeric - analytic) / (1 + Math.Abs(analytic));
-        if (!(err < 1e-6)) throw new Exception("Gradient");
+        if (!(err < 1e-6))
+            throw new Exception("Gradient");
         return err;
     }
 
@@ -148,22 +156,29 @@ internal sealed class Fit
                 alpha[i] = rho[i] * Dot(s[i], p);
                 Add(p, y[i], -alpha[i]);
             }
-            for (int j = 0; j < Count; j++) p[j] *= scale;
-            for (int i = 0; i < used; i++) Add(p, s[i], alpha[i] - rho[i] * Dot(y[i], p));
+            for (int j = 0; j < Count; j++)
+                p[j] *= scale;
+            for (int i = 0; i < used; i++)
+                Add(p, s[i], alpha[i] - rho[i] * Dot(y[i], p));
             double slope = Dot(g, p);
-            if (!(slope > 0)) break;
+            if (!(slope > 0))
+                break;
             double step = 1, next;
             while (true)
             {
                 x.CopyTo(t, 0);
                 Add(t, p, -step);
                 next = Evaluate(t, z);
-                if (next <= value - .0001 * step * slope) break;
+                if (next <= value - .0001 * step * slope)
+                    break;
                 step *= .5;
-                if (step < 1e-14) return (Math.Sqrt(initial / 32), Math.Sqrt(value / 32), steps);
+                if (step < 1e-14)
+                    return (Math.Sqrt(initial / 32), Math.Sqrt(value / 32), steps);
             }
-            if (value - next <= 1e-14 * value) break;
-            for (int j = 0; j < Count; j++) { p[j] = t[j] - x[j]; g[j] = z[j] - g[j]; }
+            if (value - next <= 1e-14 * value)
+                break;
+            for (int j = 0; j < Count; j++)
+            { p[j] = t[j] - x[j]; g[j] = z[j] - g[j]; }
             double sy = Dot(p, g), yy = Dot(g, g);
             if (sy > 1e-12 * Math.Sqrt(Dot(p, p) * yy))
             {
@@ -203,7 +218,8 @@ internal sealed class Fit
                 for (int t = f.Length - 48; t >= 0; t -= 48)
                 {
                     double ab = f[t + a] * f[t + 16 + b];
-                    for (int i = 0; i < 16; i++) output[i] += ab * f[t + 32 + i];
+                    for (int i = 0; i < 16; i++)
+                        output[i] += ab * f[t + 32 + i];
                 }
                 for (int i = 0; i < 4; i++)
                     for (int k = 0; k < 4; k++)

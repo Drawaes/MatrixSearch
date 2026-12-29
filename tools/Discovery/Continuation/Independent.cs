@@ -16,7 +16,8 @@ internal static class Independent
                     loss += residual * residual;
                 }
         double error = Math.Sqrt((double)loss) / 8;
-        if (Math.Abs(error - reported) > 1e-10) throw new InvalidDataException("Numerical error mismatch");
+        if (Math.Abs(error - reported) > 1e-10)
+            throw new InvalidDataException("Numerical error mismatch");
         Console.WriteLine($"Decimal check, {x.Length / 48} products, relative error {error:R}");
     }
 
@@ -25,7 +26,8 @@ internal static class Independent
     internal static void Check(Hit h, Trial c)
     {
         var x = h.Numerators;
-        if (x.Length != c.Rank * 48 || h.Denominator <= 0) throw new InvalidDataException();
+        if (x.Length != c.Rank * 48 || h.Denominator <= 0)
+            throw new InvalidDataException();
         BigInteger cube = BigInteger.Pow(h.Denominator, 3);
         for (int a = 0; a < 16; a++)
             for (int b = 0; b < 16; b++)
@@ -43,7 +45,8 @@ internal static class Independent
                     long expected = c.Family == "plant" && c.Rank < 48
                         ? c.Goal[256 * a + 16 * b + 4 * (k % 4) + k / 4]
                         : a % 4 == b / 4 && k / 4 == a / 4 && k % 4 == b % 4 ? 64 : 0;
-                    if (64 * output[k] != cube * expected) throw new InvalidDataException("Verification failed");
+                    if (64 * output[k] != cube * expected)
+                        throw new InvalidDataException("Verification failed");
                 }
             }
     }

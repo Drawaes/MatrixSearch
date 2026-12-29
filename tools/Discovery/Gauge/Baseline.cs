@@ -7,14 +7,17 @@ internal static unsafe partial class RankGpu
 
     internal static (string Method, int[]? Coefficients) Priority(double[] x)
     {
-        if (Reconstruct(x) is {} direct) return ("direct", direct);
-        if (Complete(x) is {} completed) return ("complete", completed);
+        if (Reconstruct(x) is { } direct)
+            return ("direct", direct);
+        if (Complete(x) is { } completed)
+            return ("complete", completed);
         return ("miss", null);
     }
 
     internal static (string Method, int[]? Coefficients) Escalation(double[] x)
     {
-        if (Escalate(x, new Progress()) is {} extra) return ("escalate", extra);
+        if (Escalate(x, new Progress()) is { } extra)
+            return ("escalate", extra);
         return ("miss", null);
     }
 
@@ -29,7 +32,8 @@ internal static unsafe partial class RankGpu
         {
             int numerator = (int)Math.Round(value * denominator);
             double error = Math.Abs(value - numerator / (double)denominator);
-            if (error >= distance) continue;
+            if (error >= distance)
+                continue;
             best = numerator * (Scale / denominator);
             distance = error;
         }
@@ -45,7 +49,8 @@ internal static unsafe partial class RankGpu
             BigInteger value = 0;
             for (int offset = 0; offset < factors.Length; offset += Width)
                 value += (BigInteger)factors[offset + index / 256] * factors[offset + 16 + index / 16 % 16] * factors[offset + 32 + index % 16];
-            if (value != scale * target[index]) return false;
+            if (value != scale * target[index])
+                return false;
         }
         return true;
     }
@@ -64,10 +69,13 @@ internal static unsafe partial class RankGpu
                     int carry = normalize - 1;
                     for (int leg = 0; leg < 3; leg++)
                     {
-                        if (leg == carry) continue;
+                        if (leg == carry)
+                            continue;
                         double peak = 0;
-                        for (int index = 0; index < 16; index++) peak = Math.Max(peak, Math.Abs(factors[offset + leg * 16 + index]));
-                        if (!(peak > 0)) return null;
+                        for (int index = 0; index < 16; index++)
+                            peak = Math.Max(peak, Math.Abs(factors[offset + leg * 16 + index]));
+                        if (!(peak > 0))
+                            return null;
                         multipliers[leg] = 1 / peak;
                         multipliers[carry] *= peak;
                     }
@@ -79,14 +87,16 @@ internal static unsafe partial class RankGpu
                     {
                         int position = offset + leg * 16 + index;
                         double value = factors[position] * multipliers[leg];
-                        if (!double.IsFinite(value) || Math.Abs(value) > 64) { valid = false; break; }
+                        if (!double.IsFinite(value) || Math.Abs(value) > 64)
+                        { valid = false; break; }
                         rounded[position] = RoundFraction(value);
                         nonzero |= rounded[position] != 0;
                     }
                     valid &= nonzero;
                 }
             }
-            if (valid && Exact(rounded)) return rounded;
+            if (valid && Exact(rounded))
+                return rounded;
         }
         return null;
     }
@@ -101,7 +111,8 @@ internal static class Formulas
         int[] target = new int[dimension * dimension * dimension];
         for (int row = 0; row < side; row++)
             for (int inner = 0; inner < side; inner++)
-                for (int column = 0; column < side; column++) target[(row * side + inner) * dimension * dimension + (inner * side + column) * dimension + column * side + row] = 1;
+                for (int column = 0; column < side; column++)
+                    target[(row * side + inner) * dimension * dimension + (inner * side + column) * dimension + column * side + row] = 1;
         return target;
     }
 }

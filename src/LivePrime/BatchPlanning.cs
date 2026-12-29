@@ -1,0 +1,310 @@
+internal static partial class RankGpu
+{
+    sealed partial class LiveState
+    {
+        private sealed record PrimeSlotPlan(
+            PrimeLane Lane,
+            int[] BaseFactors,
+            int[] AnchorFactors,
+            int[] BaselineSupport,
+            int Axis,
+            int StepSeed,
+            long Visit,
+            bool Burst,
+            bool FinishBurst,
+            bool FreshReseed,
+            long NextReseeds,
+            bool UseAnchor,
+            bool PerturbAnchor,
+            bool AnchorKnownFeasible,
+            bool CleanGuard,
+            bool IsContinuation,
+            long ExpectedGeneration);
+
+        private sealed record PrimeBatchPlan(
+            int Rank,
+            int Seed,
+            int Trials,
+            long ExpectedPrimeDispatches,
+            long NextPrimeDispatches,
+            PrimeSlotPlan[] Slots);
+
+        private sealed record PreparedPrimeBatch(
+            PrimeBatchPlan Plan,
+            int[][] Inputs,
+            ModePrepared[] Preps,
+            int TotalOff,
+            int TotalTerms);
+
+        private readonly Task<PreparedPrimeBatch>?[] stagedPrime = new Task<PreparedPrimeBatch>?[2];
+        private readonly HashSet<PrimeLane> lastPlannedPrimeLanes = [];
+        private readonly HashSet<PrimeLane> cleanAnchoredInSession = [];
+
+        private PrimeBatchPlan PlanPrimeJobsReadOnly(int rank, int seed, int batchCount, int trials)
+        {
+            int available = Skip47 ? PrimeLanes.Count(l => l.Rank >= 40 && l.Rank <= Math.Min(rank, 46)) : PrimeLanes.Count;
+            int count = Math.Clamp(batchCount, 1, Math.Max(1, available));
+            HashSet<PrimeLane>? picked = count > 1 ? new(count) : null;
+            var slots = new PrimeSlotPlan[count];
+            long startDispatches = PrimeDispatches;
+            long simDispatches = startDispatches;
+            Span<int> simRankOffsets = stackalloc int[8];
+            simRankOffsets.Clear();
+
+            for (int s = 0; s < count; s++)
+            {
+                int stepSeed = s == 0 ? seed : unchecked(seed + s * 1000000007) & int.MaxValue;
+                var lane = ChoosePrimeAt(rank, picked, ref simDispatches, lastPlannedPrimeLanes, simRankOffsets);
+                picked?.Add(lane);
+                int r = lane.Rank;
+                long visit = lane.Visits;
+                bool burst = lane.PendingBurst > 0;
+                bool finishBurst = burst && lane.PendingBurst == 1;
+                int axis = (int)((visit + visit / 6) % 3);
+                int[] anchor = lane.Current;
+                bool anchorKnownFeasible = false;
+                bool fresh = false, useAnchor = false, perturb = false, cleanGuard = false;
+                long nextReseeds = lane.Reseeds;
+
+                if (!burst)
+                {
+                    long cycle = visit / 6;
+                    bool cleanAboveCeil = lane.HasActiveProtectedClean && lane.CleanBestErrors > BlockErrorCeiling(r);
+                    switch (cycle % 8)
+                    {
+                        case 2 or 3 when lane.CrossBest.Length == r * Width:
+                            anchor = lane.CrossBest;
+                            anchorKnownFeasible = true;
+                            break;
+                        case 4 when r <= 41 && cleanAboveCeil:
+                        case 5 when cleanAboveCeil:
+                        case 6 when lane.HasActiveProtectedClean:
+                            if (visit % 3 == 0 || cleanAnchoredInSession.Contains(lane))
+                            {
+                                bool useCleanAlt = lane.CleanAlt.Length == r * Width && lane.CleanExploreBudget > 0 && (((cycle / 8) & 3) == 3);
+                                anchor = useCleanAlt ? lane.CleanAlt : lane.CleanBest;
+                                anchorKnownFeasible = true;
+                                cleanGuard = true;
+                            }
+                            else if (lane.FeasibleBest.Length == r * Width)
+                            {
+                                anchor = lane.FeasibleBest;
+                                anchorKnownFeasible = true;
+                            }
+                            else
+                            {
+                                anchor = lane.Best;
+                            }
+                            break;
+                        case 4 when lane.RepairBest.Length == r * Width:
+                            anchor = lane.RepairBest;
+                            anchorKnownFeasible = true;
+                            break;
+                        case 5 or 6 when lane.BlockBest.Length == r * Width && !lane.BlockBest.AsSpan().SequenceEqual(lane.FeasibleBest):
+                            anchor = lane.BlockBest;
+                            anchorKnownFeasible = true;
+                            break;
+                        case 7 when lane.ParetoFrontier.Count > 0:
+                            anchor = lane.ParetoFrontier[(int)((cycle / 8) % lane.ParetoFrontier.Count)].Factors;
+                            anchorKnownFeasible = true;
+                            break;
+                        default:
+                            if (lane.FeasibleBest.Length == r * Width)
+                            {
+                                anchor = lane.FeasibleBest;
+                                anchorKnownFeasible = true;
+                            }
+                            else
+                            {
+                                anchor = lane.Best;
+                            }
+                            break;
+                    }
+                    fresh = !cleanGuard && visit - Math.Max(lane.LastGain, lane.LastReseed) >= 48;
+                    if (fresh)
+                    {
+                        nextReseeds = lane.Reseeds + 1;
+                    }
+                    else if (visit % 6 == 0 && (cleanGuard || visit - lane.LastReseed >= 12))
+                    {
+                        useAnchor = true;
+                    }
+                    if (!fresh && visit % 6 == 3 && (cleanGuard || visit - lane.LastReseed >= 12))
+                    {
+                        perturb = true;
+                    }
+                    if (cleanGuard && (useAnchor || perturb))
+                        cleanAnchoredInSession.Add(lane);
+                }
+
+                bool isContinuation = !burst && !fresh && !useAnchor && !perturb;
+                slots[s] = new PrimeSlotPlan(
+                    lane,
+                    lane.Current,
+                    anchor,
+                    lane.BaselineSupport,
+                    axis,
+                    stepSeed,
+                    visit,
+                    burst,
+                    finishBurst,
+                    fresh,
+                    nextReseeds,
+                    useAnchor,
+                    perturb,
+                    anchorKnownFeasible && useAnchor && !perturb,
+                    cleanGuard,
+                    isContinuation,
+                    lane.CurrentGeneration);
+            }
+
+            lastPlannedPrimeLanes.Clear();
+            for (int s = 0; s < count; s++)
+                lastPlannedPrimeLanes.Add(slots[s].Lane);
+
+            return new PrimeBatchPlan(rank, seed, trials, startDispatches, simDispatches, slots);
+        }
+
+        private static PreparedPrimeBatch BuildPreparedPrimeBatch(PrimeBatchPlan plan)
+        {
+            var slots = plan.Slots;
+            int count = slots.Length, trials = plan.Trials;
+            var inputs = new int[count][];
+            var preps = new ModePrepared[count];
+
+            void BuildSlot(int s)
+            {
+                var sl = slots[s];
+                int r = sl.Lane.Rank, p = sl.Lane.P;
+                int[] x = sl.BaseFactors;
+                bool knownFeasible = false;
+                if (!sl.Burst)
+                {
+                    if (sl.FreshReseed)
+                    {
+                        x = TraceStart(r, p, new Random(sl.StepSeed), sl.NextReseeds % 4 != 0);
+                    }
+                    else if (sl.UseAnchor)
+                    {
+                        x = sl.AnchorFactors;
+                        knownFeasible = sl.AnchorKnownFeasible;
+                    }
+                    if (sl.PerturbAnchor)
+                    {
+                        if (sl.CleanGuard)
+                        {
+                            // Keep 6 ms PrimeBatchStep staging non-blocking; PostProcessModeSystemTop applies bounded
+                            // zero-delta 0/0/0/0-preserving GPU fibre plateau steps directly from CUDA top-k columns.
+                            x = sl.AnchorFactors;
+                            knownFeasible = true;
+                        }
+                        else
+                        {
+                            var rng = new Random(sl.StepSeed);
+                            long cycle = sl.Visit / 6;
+                            x = sl.AnchorFactors.ToArray();
+                            if ((cycle & 1) == 0 && sl.BaselineSupport.Length > 0)
+                            {
+                                int[] resA = FieldResidual(x, p);
+                                var activeInh = sl.BaselineSupport.Where(u => resA[u] != 0).ToArray();
+                                if (activeInh.Length > 0)
+                                {
+                                    int cell = activeInh[rng.Next(activeInh.Length)];
+                                    int bLeg = (sl.Axis + 1) % 3, cLeg = (sl.Axis + 2) % 3;
+                                    int ib = (cell >> (8 - 4 * bLeg)) & 15, ic = (cell >> (8 - 4 * cLeg)) & 15;
+                                    int injectCount = 1 + (int)(cycle / 2 % 2);
+                                    for (int q = 0; q < injectCount; q++)
+                                    {
+                                        int t = rng.Next(r);
+                                        int pb = Width * t + 16 * bLeg + ib, pc = Width * t + 16 * cLeg + ic;
+                                        if (x[pb] == 0)
+                                            x[pb] = rng.Next(1, p);
+                                        if (x[pc] == 0)
+                                            x[pc] = rng.Next(1, p);
+                                    }
+                                }
+                            }
+                            for (int j = 0; j < 1 + cycle % 3; j++)
+                            {
+                                int i = rng.Next(x.Length);
+                                x[i] = (x[i] + rng.Next(1, p)) % p;
+                            }
+                            if (!HasProducts(x))
+                                x = sl.AnchorFactors;
+                        }
+                    }
+                }
+                inputs[s] = x;
+                preps[s] = PrepareModeSystem(x, p, sl.Axis, sl.StepSeed, trials, knownFeasible, sl.CleanGuard, sl.Lane.BasisInv);
+            }
+
+            if (count == 1)
+                BuildSlot(0);
+            else
+                Parallel.For(0, count, BuildSlot);
+
+            int totalOff = 0, totalTerms = 0;
+            for (int s = 0; s < count; s++)
+            {
+                totalOff += preps[s].Rank + 1;
+                totalTerms += preps[s].Terms.Length;
+            }
+            return new PreparedPrimeBatch(plan, inputs, preps, totalOff, totalTerms);
+        }
+
+        internal void StagePrimeBatch(int slot, int rank, int seed, int batchCount = 16, int trials = 2048)
+        {
+            if ((uint)slot >= 2 || stagedPrime[slot] != null || PrimeLanes.Count == 0)
+                return;
+            var plan = PlanPrimeJobsReadOnly(rank, seed, batchCount, trials);
+            stagedPrime[slot] = Task.Run(() => BuildPreparedPrimeBatch(plan));
+        }
+
+        internal (int[]? Hit, double Ms, double Reward) ConsumeOrRunPrimeBatch(int slot, int rank, int seed,
+            int batchCount = 16, int trials = 2048, Action? beforeLaunch = null)
+        {
+            CollectPrimeWorkers(finish: false);
+            if (TakeWorkerProof() is { } workerHit)
+                return (workerHit, 0, 0);
+            if ((uint)slot < 2 && stagedPrime[slot] is { } task)
+            {
+                stagedPrime[slot] = null;
+                var prepared = task.GetAwaiter().GetResult();
+                if (prepared.Plan.Rank == rank && prepared.Plan.Trials == trials)
+                {
+                    prepared = ValidateOrRefreshPrefetchedContinuations(prepared);
+                    return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
+                }
+            }
+            return PrimeBatchStep(rank, seed, batchCount, trials, beforeLaunch);
+        }
+
+        private PreparedPrimeBatch ValidateOrRefreshPrefetchedContinuations(PreparedPrimeBatch prepared)
+        {
+            var slots = prepared.Plan.Slots;
+            bool anyStale = false;
+            for (int s = 0; s < slots.Length; s++)
+            {
+                var sl = slots[s];
+                if (sl.IsContinuation && sl.Lane.CurrentGeneration != sl.ExpectedGeneration)
+                {
+                    int[] freshX = sl.Lane.Current;
+                    prepared.Inputs[s] = freshX;
+                    prepared.Preps[s] = PrepareModeSystem(freshX, sl.Lane.P, sl.Axis, sl.StepSeed,
+                        prepared.Plan.Trials, inputKnownFeasible: false, sl.CleanGuard, sl.Lane.BasisInv);
+                    PrimeStalePrefetchRebuilt++;
+                    anyStale = true;
+                }
+            }
+            if (!anyStale)
+                return prepared;
+            int totalOff = 0, totalTerms = 0;
+            for (int s = 0; s < slots.Length; s++)
+            {
+                totalOff += prepared.Preps[s].Rank + 1;
+                totalTerms += prepared.Preps[s].Terms.Length;
+            }
+            return prepared with { TotalOff = totalOff, TotalTerms = totalTerms };
+        }
+    }
+}

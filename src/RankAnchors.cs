@@ -1,7 +1,7 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed record Position(ulong Id, long[] Next);
-    private sealed partial class Progress
+    internal sealed record Position(ulong Id, long[] Next);
+    internal sealed partial class Progress
     {
         public ulong[] SpecificIds { get; set; } = [];
         public Position[] Positions { get; set; } = [];
@@ -15,7 +15,8 @@ internal static unsafe partial class RankGpu
     private static ulong CoordinateId(RepairPoint p)
     {
         ulong key = 14695981039346656037UL;
-        foreach (int v in p.Values) key = unchecked((key ^ (uint)v) * 1099511628211UL);
+        foreach (int v in p.Values)
+            key = unchecked((key ^ (uint)v) * 1099511628211UL);
         return key ^ (uint)p.D;
     }
     private static double SquaredLoss(RepairPoint p) => p.Cost.Squared / Math.Pow(p.D, 6);
@@ -39,7 +40,8 @@ internal static unsafe partial class RankGpu
 
     private static void ImportAnchors(Progress h)
     {
-        if (h.AnchorsImported || h.RepairPool.Length == 0) return;
+        if (h.AnchorsImported || h.RepairPool.Length == 0)
+            return;
         h.AnchorsImported = true;
         foreach (var p in h.RepairPool)
             OfferBase(h, p, GridResidual(p.Values, p.D), true);
@@ -51,7 +53,9 @@ internal static unsafe partial class RankGpu
     {
         if (h.PriorityPoint is { } urgent && route > 0)
         {
-            h.PriorityVisits++; h.PriorityPoint = null; return urgent;
+            h.PriorityVisits++;
+            h.PriorityPoint = null;
+            return urgent;
         }
         if (route == 0)
         {
@@ -60,24 +64,32 @@ internal static unsafe partial class RankGpu
         }
         if (h.GuidedVisits % 8 == 4 && h.Frontier.Length > 0)
         {
-            foreach (var entry in h.Frontier) ApplyAudit(h, entry);
+            foreach (var entry in h.Frontier)
+                ApplyAudit(h, entry);
             int releases = h.Frontier.Min(x => Profile(x).Minimum);
             return DiverseParent(h, h.Frontier.Where(x => Profile(x).Minimum == releases).ToArray());
         }
-        if (h.GuidedVisits % 4 == 0) return h.Bases[0].Point;
-        if (h.GuidedVisits % 8 == 2 && ObjectiveParent(h, rng) is { } alternative) return alternative;
-        if (h.Coordinates.Length > 0 && h.GuidedVisits % 4 == 1) return h.Coordinates[rng.Next(h.Coordinates.Length)].Point;
+        if (h.GuidedVisits % 4 == 0)
+            return h.Bases[0].Point;
+        if (h.GuidedVisits % 8 == 2 && ObjectiveParent(h, rng) is { } alternative)
+            return alternative;
+        if (h.Coordinates.Length > 0 && h.GuidedVisits % 4 == 1)
+            return h.Coordinates[rng.Next(h.Coordinates.Length)].Point;
         int index = rng.Next(h.Bases.Length), rival = rng.Next(h.Bases.Length);
         RepairPoint a = h.Bases[index].Point, b = h.Bases[rival].Point;
         if (PoolFor(b).Cover < PoolFor(a).Cover || PoolFor(b).Cover == PoolFor(a).Cover && b.Energy < a.Energy)
-        { h.CompatibilityWins++; return b; }
+        {
+            h.CompatibilityWins++;
+            return b;
+        }
         return a;
     }
 
     private static void SwitchCursor(Progress h, RepairPoint p)
     {
         ulong id = CoordinateId(p);
-        if (h.GroupBaseRound >= 0 && h.GroupBaseKey == id) return;
+        if (h.GroupBaseRound >= 0 && h.GroupBaseKey == id)
+            return;
         var saved = h.Positions.FirstOrDefault(x => x.Id == id);
         if (h.GroupBaseRound >= 0)
         {
@@ -85,8 +97,10 @@ internal static unsafe partial class RankGpu
             h.Positions = h.Positions.Where(x => x.Id != id && x.Id != old.Id).Append(old).TakeLast(128).ToArray();
             h.BaseChanges++;
         }
-        if (saved != null) h.CursorRestores++;
-        h.GroupBaseKey = id; h.GroupBaseRound = p.Round;
+        if (saved != null)
+            h.CursorRestores++;
+        h.GroupBaseKey = id;
+        h.GroupBaseRound = p.Round;
         h.GroupLanes = h.GroupLanes.Select((l, i) => l with { Cursor = saved?.Next.ElementAtOrDefault(i) ?? 0 }).ToArray();
     }
 }

@@ -3,7 +3,8 @@ using System.Text.Json;
 
 static void Require(bool condition, string message)
 {
-    if (!condition) throw new InvalidDataException(message);
+    if (!condition)
+        throw new InvalidDataException(message);
 }
 
 // Replay all coefficients independently of LiveBorder and LiveFamily.
@@ -17,7 +18,8 @@ static (double Norm, double Error) Measure(double[] x)
         for (int l = t; l < t + 48; l += 16)
         {
             double square = 0;
-            for (int j = l; j < l + 16; j++) square += x[j] * x[j];
+            for (int j = l; j < l + 16; j++)
+                square += x[j] * x[j];
             Require(square > 0 && double.IsFinite(square), "Invalid leg");
             w *= square;
         }
@@ -35,8 +37,8 @@ static double[] Reframe(double[] x)
 {
     var y = new double[x.Length];
     for (int t = 0; t < x.Length; t += 48)
-    for (int i = 0; i < 48; i++)
-        y[x.Length - 48 - t + i] = x[t + i] * (i < 16 ? -4 : i < 32 ? .5 : -.5);
+        for (int i = 0; i < 48; i++)
+            y[x.Length - 48 - t + i] = x[t + i] * (i < 16 ? -4 : i < 32 ? .5 : -.5);
     return y;
 }
 
@@ -80,7 +82,8 @@ LiveCrossing.Result Check(double[] a, double[] b, double target, bool real)
         Require(r.NullRatioA < .5 && r.NullRatioB < .5, "Poor null direction");
         Require(error < 1.1 * Math.Max(first.Error, second.Error), "Poor correction");
         times.Add(watch.Elapsed.TotalMilliseconds);
-        if (r.Winner!.StartsWith("exchange", StringComparison.Ordinal)) exchangeWins++;
+        if (r.Winner!.StartsWith("exchange", StringComparison.Ordinal))
+            exchangeWins++;
     }
     return r;
 }
@@ -135,8 +138,10 @@ foreach (string path in args)
         Require(points.Length >= 10, "Expected ten cap leaders per rank");
         var low = Check(points[2], Reframe(points[1]), 192, true);
         Require(Measure(low.Improved!).Error > Measure(points[2]).Error, "Expected higher error at lower norm");
-        if (rank == 46) Reject(points[4], points[5], 896);
-        else Check(points[4], points[5], 896, true);
+        if (rank == 46)
+            Reject(points[4], points[5], 896);
+        else
+            Check(points[4], points[5], 896, true);
         Check(points[7], points[8], 2560, true);
         Check(points[9], points[8], 3584, true);
         Check(points[9], points[8], 4096, true);

@@ -1,5 +1,3 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <Compile Include="../../src/RankLiveUsage.cs" />
-  </ItemGroup>
+  <Import Project="../ManagedChecks.props" />
 </Project>

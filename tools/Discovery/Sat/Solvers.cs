@@ -1,7 +1,7 @@
-using Google.OrTools.Sat;
-using Microsoft.Z3;
 using System.Diagnostics;
 using System.Globalization;
+using Google.OrTools.Sat;
+using Microsoft.Z3;
 
 record Answer(string Status, int[]? Values, double Build, double Solve, long Sweeps = 0, int Attempts = 0, int Solved = 0);
 
@@ -35,14 +35,17 @@ static class Solvers
                     x[i] = m.NewIntVarFromDomain(Google.OrTools.Util.Domain.FromValues([-1, 1]), "");
                 }
             }
-            if (active.Count > 0) m.AddBoolOr(active);
-            if (!t.Optional && leg[0] / 16 % 3 < 2) m.Add(x[leg[0]] == 1);
+            if (active.Count > 0)
+                m.AddBoolOr(active);
+            if (!t.Optional && leg[0] / 16 % 3 < 2)
+                m.Add(x[leg[0]] == 1);
         }
         var rows = t.Cells();
         for (int u = 0; u < rows.Length; u++)
         {
             var row = rows[u];
-            if (row.Count == 0 && t.Target[u] == 0) continue;
+            if (row.Count == 0 && t.Target[u] == 0)
+                continue;
             if (t.P == 2)
             {
                 var products = new List<ILiteral>();
@@ -54,7 +57,8 @@ static class Solvers
                     m.AddBoolOr(abc.Select(i => i.Not())).OnlyEnforceIf(v.Not());
                     products.Add(v);
                 }
-                if (t.Target[u] == 0) products.Add(m.TrueLiteral());
+                if (t.Target[u] == 0)
+                    products.Add(m.TrueLiteral());
                 m.AddBoolXor(products);
             }
             else
@@ -67,8 +71,10 @@ static class Solvers
                     products.Add(v);
                 }
                 var sum = LinearExpr.Sum(products);
-                if (t.P == 0) m.Add(sum == t.Target[u]);
-                else m.Add(sum == t.Target[u] + t.P * m.NewIntVar(-row.Count, row.Count, ""));
+                if (t.P == 0)
+                    m.Add(sum == t.Target[u]);
+                else
+                    m.Add(sum == t.Target[u] + t.P * m.NewIntVar(-row.Count, row.Count, ""));
             }
         }
         var solver = new CpSolver
@@ -80,9 +86,12 @@ static class Solvers
         watch.Restart();
         var status = solver.Solve(m);
         double ms = watch.Elapsed.TotalMilliseconds;
-        if (status == CpSolverStatus.ModelInvalid) throw new InvalidDataException(m.Validate());
-        if (status == CpSolverStatus.Infeasible) return new("UNSAT", null, build, ms);
-        if (status == CpSolverStatus.Unknown) return new("UNKNOWN", null, build, ms);
+        if (status == CpSolverStatus.ModelInvalid)
+            throw new InvalidDataException(m.Validate());
+        if (status == CpSolverStatus.Infeasible)
+            return new("UNSAT", null, build, ms);
+        if (status == CpSolverStatus.Unknown)
+            return new("UNKNOWN", null, build, ms);
         return new("SAT", x.Select(v => v == null ? 0 : (int)solver.Value(v)).ToArray(), build, ms);
     }
 
@@ -90,14 +99,16 @@ static class Solvers
     // Use a separate 3-state automaton for ternary residues.
     static BoolExpr BooleanSum(Context z, (BoolExpr Active, BoolExpr Neg)[] products, int rhs, int p)
     {
-        if (p == 2) return products.Aggregate(z.MkBool(rhs == 0), (a, v) => z.MkXor(a, v.Active));
+        if (p == 2)
+            return products.Aggregate(z.MkBool(rhs == 0), (a, v) => z.MkXor(a, v.Active));
         if (p == 3)
         {
             BoolExpr[] state = [z.MkTrue(), z.MkFalse(), z.MkFalse()];
             foreach (var (on, neg) in products)
             {
                 // Add -1 or +1 modulo three, keeping the state for absent products.
-                state = Enumerable.Range(0, 3).Select(j => {
+                state = Enumerable.Range(0, 3).Select(j =>
+                {
                     var next = (BoolExpr)z.MkITE(neg, state[(j + 1) % 3], state[(j + 2) % 3]);
                     return on.IsTrue ? next : (BoolExpr)z.MkITE(on, next, state[j]);
                 }).ToArray();
@@ -116,14 +127,18 @@ static class Solvers
                 var ab = z.MkXor(a, b);
                 var s = z.MkXor(ab, carry);
                 carry = z.MkOr(z.MkAnd(a, b), z.MkAnd(ab, carry));
-                if (i == bits.Count) bits.Add(s);
-                else bits[i] = s;
+                if (i == bits.Count)
+                    bits.Add(s);
+                else
+                    bits[i] = s;
             }
             // Add a high bit only when the partial sum can reach it.
-            if ((1 << n) <= 2 * products.Length) bits.Add(carry);
+            if ((1 << n) <= 2 * products.Length)
+                bits.Add(carry);
         }
         int target = products.Length + rhs;
-        if (target < 0 || target > 2 * products.Length) return z.MkFalse();
+        if (target < 0 || target > 2 * products.Length)
+            return z.MkFalse();
         return z.MkAnd(bits.Select((v, i) => (target >> i & 1) == 1 ? v : z.MkNot(v)));
     }
 
@@ -157,14 +172,17 @@ static class Solvers
                 on[i] = t.Optional ? z.MkBoolConst(z.MkSymbol(2 * i)) : z.MkTrue();
                 neg[i] = t.P == 2 || (!t.Optional && leg[0] == i && i / 16 % 3 < 2)
                     ? z.MkFalse() : z.MkBoolConst(z.MkSymbol(2 * i + 1));
-                if (t.Optional && t.P != 2) hard.Add(z.MkImplies(neg[i], on[i]));
+                if (t.Optional && t.P != 2)
+                    hard.Add(z.MkImplies(neg[i], on[i]));
             }
-            if (t.Optional) hard.Add(z.MkOr(leg.Select(i => on[i])));
+            if (t.Optional)
+                hard.Add(z.MkOr(leg.Select(i => on[i])));
         }
         var rows = t.Cells();
         for (int i = 0; i < rows.Length; ++i)
         {
-            if (rows[i].Count == 0 && t.Target[i] == 0) continue;
+            if (rows[i].Count == 0 && t.Target[i] == 0)
+                continue;
             var products = rows[i].Select(q =>
                 (t.Optional ? z.MkAnd(on[q.A], on[q.B], on[q.C]) : z.MkTrue(),
                  t.P == 2 ? z.MkFalse() : z.MkXor(z.MkXor(neg[q.A], neg[q.B]), neg[q.C]))).ToArray();
@@ -181,11 +199,13 @@ static class Solvers
             using var opt = z.MkOptimize();
             opt.Parameters = param;
             opt.Assert(hard.ToArray());
-            foreach (var g in goals) opt.AssertSoft(g, 1, "cells");
+            foreach (var g in goals)
+                opt.AssertSoft(g, 1, "cells");
             build = watch.Elapsed.TotalMilliseconds;
             watch.Restart();
             result = opt.Check();
-            if (result == Status.SATISFIABLE) model = opt.Model;
+            if (result == Status.SATISFIABLE)
+                model = opt.Model;
         }
         else
         {
@@ -196,14 +216,17 @@ static class Solvers
             build = watch.Elapsed.TotalMilliseconds;
             watch.Restart();
             result = solver.Check();
-            if (result == Status.SATISFIABLE) model = solver.Model;
+            if (result == Status.SATISFIABLE)
+                model = solver.Model;
         }
         double ms = watch.Elapsed.TotalMilliseconds;
-        if (model == null) return new(result == Status.UNSATISFIABLE ? "UNSAT" : "UNKNOWN", null, build, ms);
+        if (model == null)
+            return new(result == Status.UNSATISFIABLE ? "UNSAT" : "UNKNOWN", null, build, ms);
         bool Read(BoolExpr e) => model.Evaluate(e, true).IsTrue;
         var x = new int[t.Mask.Length];
         foreach (var leg in t.Legs)
-        foreach (int i in leg) x[i] = !Read(on[i]) ? 0 : Read(neg[i]) ? -1 : 1;
+            foreach (int i in leg)
+                x[i] = !Read(on[i]) ? 0 : Read(neg[i]) ? -1 : 1;
         model.Dispose();
         return new(mode == "maxsat" ? "OPT" : "SAT", x, build, ms);
     }

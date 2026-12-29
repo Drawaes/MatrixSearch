@@ -4,14 +4,16 @@ using static Reference;
 
 static void Require(bool condition, string detail)
 {
-    if (!condition) throw new Exception(detail);
+    if (!condition)
+        throw new Exception(detail);
 }
 
 static double[] Synthetic(int rank)
 {
     var random = new Random(705 + rank);
     var x = new double[48 * rank];
-    for (int i = 0; i < x.Length; i++) x[i] = (random.NextDouble() - .5) * .8;
+    for (int i = 0; i < x.Length; i++)
+        x[i] = (random.NextDouble() - .5) * .8;
     x[48] = -0.0;
     return x;
 }
@@ -56,16 +58,19 @@ static void Batch(double[] seed, int lanes, int steps, bool match)
             if ((mask >> (i / 48) & 1) == 0)
                 Require(BitConverter.DoubleToInt64Bits(seed[i]) == BitConverter.DoubleToInt64Bits(y[i]),
                     $"Frozen change at lane {lane}, index {i}");
-        if (target > 0) maxNorm = Math.Max(maxNorm, Math.Abs(Norm(y) - target));
+        if (target > 0)
+            maxNorm = Math.Max(maxNorm, Math.Abs(Norm(y) - target));
         var start = seed.ToArray();
         Retract(start, target, mask);
         double before = Loss(start), after = Loss(y);
         Require(after <= before + 1e-10 * (1 + before), $"Regression {lane} {before:G12} -> {after:G12}");
-        if (after < before * (1 - 1e-10)) wins++;
+        if (after < before * (1 - 1e-10))
+            wins++;
         if (match && lane < 6 && mask != 0)
         {
             var expected = seed.ToArray();
-            for (int j = 0; j < steps; ++j) expected = Step(expected, target, mask);
+            for (int j = 0; j < steps; ++j)
+                expected = Step(expected, target, mask);
             double diff = y.Zip(expected, (a, b) => Math.Abs(a - b)).Max();
             maxDiff = Math.Max(maxDiff, diff);
             double cpuLoss = Loss(expected);
@@ -89,9 +94,9 @@ static void Boundaries()
 {
     var exact = new double[64 * 48];
     for (int t = 0; t < 64; t++)
-        exact[48*t + t/4] = exact[48*t + 16 + t%16] = exact[48*t + 32 + 4*(t%4) + t/16] = 1;
+        exact[48 * t + t / 4] = exact[48 * t + 16 + t % 16] = exact[48 * t + 32 + 4 * (t % 4) + t / 16] = 1;
     Require(Loss(exact) == 0, "Invalid exact fixture");
-    double[] x = [..exact, ..exact, ..exact, ..exact];
+    double[] x = [.. exact, .. exact, .. exact, .. exact];
     x[^1] = 1.1;
     double[] norms = [8, 1, 0, 0];
     ulong[] masks = [ulong.MaxValue, 1, 0, 1UL << 63];
@@ -127,12 +132,15 @@ using var doc = JsonDocument.Parse(file);
 int tested = 0;
 foreach (var leader in doc.RootElement.GetProperty("Live").GetProperty("Leaders").EnumerateArray())
 {
-    if (leader.ValueKind != JsonValueKind.Object || leader.GetProperty("Rank").GetInt32() is not (46 or 47)) continue;
+    if (leader.ValueKind != JsonValueKind.Object || leader.GetProperty("Rank").GetInt32() is not (46 or 47))
+        continue;
     var seed = leader.GetProperty("Factors").Deserialize<double[]>()!;
     double loss = Loss(seed);
     Require(Math.Abs(loss - leader.GetProperty("Loss").GetDouble()) < 1e-9, "Checkpoint loss mismatch");
     Console.WriteLine($"Leader loss {loss:G10}");
-    if (tested++ % 2 == 0) Batch(seed, 128, 2, false);
-    else Batch(seed, 256, 3, false);
+    if (tested++ % 2 == 0)
+        Batch(seed, 128, 2, false);
+    else
+        Batch(seed, 256, 3, false);
 }
 Require(tested > 0, "Missing rank 46/47 leaders");

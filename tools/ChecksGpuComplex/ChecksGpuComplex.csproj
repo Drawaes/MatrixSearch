@@ -1,20 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <UseSharedCompilation>false</UseSharedCompilation>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(LiveChecks)' != 'true'">
-    <Compile Include="*.cs;../../src/LiveGpuComplex*.cs;../../src/LiveQR.cs;../../src/LiveComplex*.cs;../../src/LiveComplex/*.cs;../../src/LiveGauge.cs;../../src/LiveGauge/*.cs" />
-  </ItemGroup>
-  <PropertyGroup Condition="'$(LiveChecks)' == 'true'">
-    <StartupObject>RankGpu</StartupObject>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(LiveChecks)' == 'true'">
-    <Compile Include="Live/*.cs;../../src/**/*.cs" />
-    <PackageReference Include="Microsoft.Data.Sqlite" />
-    <EmbeddedResource Include="../../src/Rank*.json;../../src/Rank*.csv;../../src/Rank*.br;../../src/Rank*.txt;../../src/Rank*.bin">
-      <LogicalName>%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
+  <Import Project="../SearchChecks.props" />
+  <ItemGroup>
+    <Compile Remove="Live/*.cs" Condition="'$(LiveChecks)' != 'true'" />
+    <Compile Remove="*.cs" Condition="'$(LiveChecks)' == 'true'" />
   </ItemGroup>
 </Project>

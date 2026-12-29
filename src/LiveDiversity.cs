@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
         public sealed record DiversityChoice(long Vertex, int Rank, string Profile, long Uses, long Observations,
             double Distance, long Supports, int FlipPairs, long Exits, bool NoReturn);
@@ -18,14 +18,18 @@ internal static unsafe partial class RankGpu
 
         public object DiversitySummary() => new
         {
-            DiversityStarts, DiversityScored, DiversityNew, DiversityNoReturn, DiversityFallbacks,
+            DiversityStarts,
+            DiversityScored,
+            DiversityNew,
+            DiversityNoReturn,
+            DiversityFallbacks,
             ranks = DiversityRanks.Select((starts, i) => new { rank = 47 + i, starts }),
             last = DiversityLast
         };
 
         // Initialize retains the five obstructed seed classes before importing
         // walk results. Resolve never evicts a reduced representative.
-        private byte[][] EndpointProfiles()
+        internal byte[][] EndpointProfiles()
         {
             return Nodes.Where(n => n.Rank == 47 && n.Obstructed).Take(5).Select(n =>
             {
@@ -39,7 +43,7 @@ internal static unsafe partial class RankGpu
         // Vertices are append-only. Cache every 256th rank-index key, never
         // the factors. A random ordinal then costs at most one page scan,
         // regardless of gaps between successive ids of the same rank.
-        private readonly Dictionary<int, List<long>> rankPages = [];
+        internal readonly Dictionary<int, List<long>> rankPages = [];
 
         private static IEnumerable<long> Ordinals(Random random, long count)
         {
@@ -48,14 +52,16 @@ internal static unsafe partial class RankGpu
             for (long i = Math.Max(0, count - SampleSize); i < count; i++)
             {
                 long draw = random.NextInt64(i + 1);
-                if (!taken.Add(draw)) taken.Add(i);
+                if (!taken.Add(draw))
+                    taken.Add(i);
             }
             return taken;
         }
 
-        private IEnumerable<long> DiversitySample(Random random, int rank)
+        internal IEnumerable<long> DiversitySample(Random random, int rank)
         {
-            if (!rankPages.TryGetValue(rank, out var pages)) rankPages[rank] = pages = [];
+            if (!rankPages.TryGetValue(rank, out var pages))
+                rankPages[rank] = pages = [];
             using var seek = Query("""
                 SELECT id FROM vertices INDEXED BY rankindex
                 WHERE r=$p0 AND id>$p1 ORDER BY id LIMIT 1 OFFSET $p2
@@ -77,16 +83,19 @@ internal static unsafe partial class RankGpu
 
         private int DiversityRank(Random random, int[] ranks, Func<int, double>? rate)
         {
-            if (ranks.Length == 0) throw new InvalidOperationException("Missing diverse graph starts");
+            if (ranks.Length == 0)
+                throw new InvalidOperationException("Missing diverse graph starts");
             // Reserve every fourth selection for a rotating rank. With no
             // evidence, spread the remaining starts evenly across ranks.
-            if (DiversityStarts % 4 == 0) return ranks[DiversityStarts / 4 % ranks.Length];
+            if (DiversityStarts % 4 == 0)
+                return ranks[DiversityStarts / 4 % ranks.Length];
             if (rate != null)
             {
                 double total = ranks.Sum(rate);
                 double draw = random.NextDouble() * total;
                 foreach (int rank in ranks)
-                    if ((draw -= rate(rank)) < 0) return rank;
+                    if ((draw -= rate(rank)) < 0)
+                        return rank;
             }
             return ranks.MinBy(r => DiversityRanks[r - 47] + random.NextDouble());
         }
@@ -102,12 +111,13 @@ internal static unsafe partial class RankGpu
                     ulong diff = terms[i] ^ terms[j];
                     int same = ((diff & 65535) == 0 ? 1 : 0) + ((diff & 0xffff0000UL) == 0 ? 1 : 0)
                         + ((diff >> 32) == 0 ? 1 : 0);
-                    if (same == 1) pairs++;
+                    if (same == 1)
+                        pairs++;
                 }
             return pairs;
         }
 
-        private static double[] DiversityScores(IReadOnlyList<DiversityChoice> choices)
+        internal static double[] DiversityScores(IReadOnlyList<DiversityChoice> choices)
         {
             // All candidates share a rank. Normalize each signal separately
             // so a compressed range of distances can still affect selection.
@@ -116,8 +126,10 @@ internal static unsafe partial class RankGpu
             {
                 var values = choices.Select(feature).ToArray();
                 double low = values.Min(), range = values.Max() - low;
-                if (range == 0) return;
-                for (int i = 0; i < scores.Length; i++) scores[i] += weight * (values[i] - low) / range;
+                if (range == 0)
+                    return;
+                for (int i = 0; i < scores.Length; i++)
+                    scores[i] += weight * (values[i] - low) / range;
             }
             Add(4, c => 1 / Math.Sqrt(1.0 + c.Uses));
             Add(2, c => 1 / Math.Sqrt(1.0 + c.Observations));
@@ -133,7 +145,7 @@ internal static unsafe partial class RankGpu
         // even if every sampled profile has already returned.
         private static int Priority(DiversityChoice c) => (c.Observations == 0 ? 1 : 0) + (c.NoReturn ? 1 : 0);
 
-        private static int ChooseDiverse(IReadOnlyList<DiversityChoice> choices, Random random)
+        internal static int ChooseDiverse(IReadOnlyList<DiversityChoice> choices, Random random)
         {
             double[] scores = DiversityScores(choices);
             return Enumerable.Range(0, scores.Length)
@@ -142,7 +154,8 @@ internal static unsafe partial class RankGpu
 
         public (int Id, int[] Factors) DiverseStart(int seed, Func<int, double>? rate = null)
         {
-            if (db != null) InitializeWide();
+            if (db != null)
+                InitializeWide();
             var random = new Random(seed);
             int[] ranks = Enumerable.Range(47, 8)
                 .Where(r => db != null ? Archived[r] > 0 : Nodes.Any(n => n.Rank == r)).ToArray();
@@ -156,18 +169,21 @@ internal static unsafe partial class RankGpu
             void Consider(ulong[] terms, long vertex, long supports, long exits, bool returned,
                 long uses = 0, long observations = 0)
             {
-                if (terms.Length != rank) throw new InvalidDataException("Mismatched diversity rank");
+                if (terms.Length != rank)
+                    throw new InvalidDataException("Mismatched diversity rank");
                 Span<byte> values = stackalloc byte[LiveSpan.Size];
                 string profile = LiveSpan.Describe(terms, values);
                 double distance = double.PositiveInfinity;
                 foreach (var endpoint in diversityEndpoints)
                     distance = Math.Min(distance, LiveSpan.Distance(values, endpoint));
-                if (diversityEndpoints.Length == 0) distance = 0;
+                if (diversityEndpoints.Length == 0)
+                    distance = 0;
                 if (frequency != null)
                 {
                     frequency.Parameters[0].Value = profile;
                     using var row = frequency.ExecuteReader();
-                    if (row.Read()) (uses, observations) = (row.GetInt64(0), row.GetInt64(1));
+                    if (row.Read())
+                        (uses, observations) = (row.GetInt64(0), row.GetInt64(1));
                 }
                 var choice = new DiversityChoice(vertex, terms.Length, profile, uses, observations,
                     distance, supports, FlipPairs(terms), exits, terms.Length > 47 && !returned && exits == 0);
@@ -196,7 +212,8 @@ internal static unsafe partial class RankGpu
                 {
                     candidate.Parameters[0].Value = id;
                     using var row = candidate.ExecuteReader();
-                    if (!row.Read()) throw new InvalidDataException("Missing diversity candidate");
+                    if (!row.Read())
+                        throw new InvalidDataException("Missing diversity candidate");
                     byte[] bytes = (byte[])row[1];
                     if (bytes.Length != row.GetInt32(0) * sizeof(ulong))
                         throw new InvalidDataException("Invalid diversity vertex rank");
@@ -225,7 +242,8 @@ internal static unsafe partial class RankGpu
             var selected = Nodes[choice];
             if (db != null)
             {
-                if (best.Observations == 0 && TrackSpan(best.Profile, selected.Key)) DiversityNew++;
+                if (best.Observations == 0 && TrackSpan(best.Profile, selected.Key))
+                    DiversityNew++;
                 using var charge = Query("UPDATE span_bank SET uses=uses+1 WHERE profile=$p0", best.Profile);
                 charge.ExecuteNonQuery();
             }
@@ -235,8 +253,10 @@ internal static unsafe partial class RankGpu
             Selections++;
             DiversityStarts++;
             DiversityRanks[selected.Rank - 47]++;
-            if (best.NoReturn) DiversityNoReturn++;
-            if (Priority(best) == 0) DiversityFallbacks++;
+            if (best.NoReturn)
+                DiversityNoReturn++;
+            if (Priority(best) == 0)
+                DiversityFallbacks++;
             DiversityLast = best;
             return (choice, selected.Expand());
         }

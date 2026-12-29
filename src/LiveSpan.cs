@@ -4,12 +4,12 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // A novelty key for the three binary spaces span{X_t tensor Y_t}.
     // All measurements are dimensions of linear images of a space. Changing
     // its generating set (including redundant products) cannot affect them.
-    private sealed class LiveSpan
+    internal sealed class LiveSpan
     {
         private const int Points = 15;
         private const int Lines = 35;
@@ -22,17 +22,20 @@ internal static unsafe partial class RankGpu
 
         public static string Describe(ulong[] sortedTerms, Span<byte> data)
         {
-            if (data.Length != Size) throw new ArgumentException("Wrong profile size", nameof(data));
+            if (data.Length != Size)
+                throw new ArgumentException("Wrong profile size", nameof(data));
             ArgumentNullException.ThrowIfNull(sortedTerms);
             int count = sortedTerms.Length;
-            if (count is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(sortedTerms));
+            if (count is < 1 or > 64)
+                throw new ArgumentOutOfRangeException(nameof(sortedTerms));
             Span<ushort> legs = stackalloc ushort[3 * count];
             Span<ulong> supports = stackalloc ulong[3 * 16];
             supports.Clear();
             for (int t = 0; t < count; t++)
             {
                 ulong word = sortedTerms[t];
-                if ((word >> 48) != 0) throw new ArgumentException("Expected three binary 4x4 matrices", nameof(sortedTerms));
+                if ((word >> 48) != 0)
+                    throw new ArgumentException("Expected three binary 4x4 matrices", nameof(sortedTerms));
                 for (int a = 0; a < 3; a++)
                 {
                     uint x = (uint)(word >> (16 * a)) & 65535;
@@ -82,7 +85,8 @@ internal static unsafe partial class RankGpu
             int best = int.MaxValue;
             for (int i = 0; i < 3; i++)
                 for (int j = 0; j < 3; j++)
-                    if (i != j) best = Math.Min(best, costs[i] + costs[3 + j] + costs[6 + (3 - i - j)]);
+                    if (i != j)
+                        best = Math.Min(best, costs[i] + costs[3 + j] + costs[6 + (3 - i - j)]);
             return best / (15.0 * Axis);
         }
 
@@ -104,7 +108,8 @@ internal static unsafe partial class RankGpu
                     }
                     sum = (int)Vector256.Sum(partials);
                 }
-                for (; i < Axis; i++) sum += Math.Abs(x[i] - y[i]);
+                for (; i < Axis; i++)
+                    sum += Math.Abs(x[i] - y[i]);
                 return sum;
             }
             int next = block == Side ? Axis : 0;
@@ -116,8 +121,10 @@ internal static unsafe partial class RankGpu
         {
             var first = blocks[..size];
             var second = blocks.Slice(size, size);
-            if (first.SequenceCompareTo(second) <= 0) return;
-            for (int i = 0; i < size; i++) (first[i], second[i]) = (second[i], first[i]);
+            if (first.SequenceCompareTo(second) <= 0)
+                return;
+            for (int i = 0; i < size; i++)
+                (first[i], second[i]) = (second[i], first[i]);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -145,7 +152,8 @@ internal static unsafe partial class RankGpu
             byte rank = 0;
             foreach (ulong a in x)
                 foreach (ulong b in y)
-                    if (Insert(basis, a & b) && ++rank == count) return rank;
+                    if (Insert(basis, a & b) && ++rank == count)
+                        return rank;
             return rank;
         }
 
@@ -177,7 +185,8 @@ internal static unsafe partial class RankGpu
                 for (int v = u + 1; v <= Points; v++)
                 {
                     int w = u ^ v;
-                    if (w <= v) continue;
+                    if (w <= v)
+                        continue;
                     int x = ranks[u], y = ranks[v], z = ranks[w];
                     int lo = Math.Min(x, Math.Min(y, z));
                     int hi = Math.Max(x, Math.Max(y, z));
@@ -215,7 +224,8 @@ internal static unsafe partial class RankGpu
                         // Spread four bits into four 16-bit lanes and form
                         // the 64 coordinates of (v^T X_t) tensor Y_t.
                         ulong lanes = (row * 0x0000200040008001UL) & 0x0001000100010001UL;
-                        if (Insert(basis, lanes * y[t])) rank++;
+                        if (Insert(basis, lanes * y[t]))
+                            rank++;
                     }
                     ranks[v] = rank;
                 }

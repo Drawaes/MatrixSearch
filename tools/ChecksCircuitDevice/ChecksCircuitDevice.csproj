@@ -1,11 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <UseSharedCompilation>false</UseSharedCompilation>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-  </PropertyGroup>
+  <Import Project="../SearchChecks.props" />
   <ItemGroup>
-    <Compile Include="Program.cs;Enumeration.cs;../../src/LiveCircuitDevice.cs;../../src/LiveCircuitSupports.cs;../../src/ExactSupports.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <EmbeddedResource Include="../../proofs/binary-circuit-3-4.json" LogicalName="witness.json" />
   </ItemGroup>

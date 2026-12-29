@@ -39,10 +39,12 @@ internal sealed partial class Group
             foreach (var w in images)
             {
                 var p = Tensor(w);
-                if (distinct.Any(q => p.SequenceEqual(q))) continue;
+                if (distinct.Any(q => p.SequenceEqual(q)))
+                    continue;
                 distinct.Add(p);
                 int k = pool.FindIndex(q => q.SequenceEqual(p));
-                if (k < 0) throw new Exception($"Anchor action {Name}");
+                if (k < 0)
+                    throw new Exception($"Anchor action {Name}");
                 pool.RemoveAt(k);
                 square.RemoveAt(k);
             }
@@ -52,16 +54,19 @@ internal sealed partial class Group
                 foreach (var w in images)
                 {
                     var projected = Apply(type.Sum, w);
-                    if (!w.Select(t => t * (Order / type.Size)).SequenceEqual(projected)) continue;
+                    if (!w.Select(t => t * (Order / type.Size)).SequenceEqual(projected))
+                        continue;
                     var data = type.Reps.SelectMany(j => Apply(actions[j], w)).ToArray();
                     var x = Bases[type.Id].Select(col => col.Sum(z => z.W * data[z.I])).ToArray();
                     orbits.Add((type, x));
                     found = true;
                     break;
                 }
-                if (found) break;
+                if (found)
+                    break;
             }
-            if (!found) throw new Exception("Anchor sector");
+            if (!found)
+                throw new Exception("Anchor sector");
         }
         return orbits;
     }

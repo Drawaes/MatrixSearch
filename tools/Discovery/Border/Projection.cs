@@ -16,12 +16,14 @@ static partial class Audit
                 {
                     double v = Dot(q[i], q[j]);
                     upper[i, j] += v;
-                    for (int k = 0; k < 256; k++) q[j][k] -= v * q[i][k];
+                    for (int k = 0; k < 256; k++)
+                        q[j][k] -= v * q[i][k];
                 }
             double len = Norm(q[j]);
             Check(len > 1e-12 * Norm(rows[j]), "dependent projection rows");
             upper[j, j] = len;
-            for (int k = 0; k < 256; k++) q[j][k] /= len;
+            for (int k = 0; k < 256; k++)
+                q[j][k] /= len;
         }
         var b = Indices(r).Select(_ => new double[16]).ToArray();
         for (int leg = 0; leg < 16; leg++)
@@ -29,8 +31,10 @@ static partial class Audit
             {
                 double v = 0;
                 for (int i = 0; i < 16; i++)
-                    for (int k = 0; k < 16; k++) v += q[j][16 * i + k] * Target[256 * i + 16 * leg + k];
-                for (int i = j + 1; i < r; i++) v -= upper[j, i] * b[i][leg];
+                    for (int k = 0; k < 16; k++)
+                        v += q[j][16 * i + k] * Target[256 * i + 16 * leg + k];
+                for (int i = j + 1; i < r; i++)
+                    v -= upper[j, i] * b[i][leg];
                 b[j][leg] = v / upper[j, j];
             }
         return b;
@@ -45,7 +49,8 @@ static partial class Audit
     {
         double[] f = last.F.ToArray();
         var b = ProjectB(Pairs(f));
-        for (int j = 0; j < b.Length; j++) b[j].CopyTo(f, 48 * j + 16);
+        for (int j = 0; j < b.Length; j++)
+            b[j].CopyTo(f, 48 * j + 16);
         return new(0, [f]);
     }
 
@@ -66,7 +71,8 @@ static partial class Audit
             }
         var solved = ProjectB(rows);
         for (int j = 0; j < solved.Length; j++)
-            if (!Triple.Contains(j)) solved[j].CopyTo(c, j * 48 + 16);
+            if (!Triple.Contains(j))
+                solved[j].CopyTo(c, j * 48 + 16);
         for (int k = 0; k < 16; k++)
         {
             long sum = 0;

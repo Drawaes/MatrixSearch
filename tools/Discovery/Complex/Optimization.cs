@@ -13,18 +13,21 @@ sealed class Optimization
             // Change the units of each pair of free legs. Normalization inside
             // Evaluate turns this into a fixed diagonal preconditioner.
             var seed = x.ToArray();
-            if (!qr!.Solve(seed)) throw new ArithmeticException("Preconditioner QR");
+            if (!qr!.Solve(seed))
+                throw new ArithmeticException("Preconditioner QR");
             for (int a = 0; a < x.Length; a += 48)
             {
                 double length = Math.Max(1, Norm(seed, a + 32));
-                for (int i = a; i < a + 32; i++) x[i] *= length;
+                for (int i = a; i < a + 32; i++)
+                    x[i] *= length;
             }
         }
         var e = new Z[4096];
         double Cost(Z[] f, Z[] gradient)
         {
             Evaluations++;
-            if (qr != null) return qr.Evaluate(f, gradient);
+            if (qr != null)
+                return qr.Evaluate(f, gradient);
             double loss = Residual(f, e);
             Adjoint(f, e, gradient, true);
             return loss;
@@ -37,12 +40,14 @@ sealed class Optimization
         double[] rho = new double[memory], alpha = new double[memory];
         int count = 0;
         double value = Cost(x, g), gamma = 1;
-        if (!double.IsFinite(value)) throw new ArithmeticException("Initial loss");
+        if (!double.IsFinite(value))
+            throw new ArithmeticException("Initial loss");
         if (qr != null && Evaluations == 1)
         {
             Z[] seed = x.ToArray();
             Balance(seed, true);
-            if (!qr.Solve(seed)) throw new ArithmeticException("Initial QR");
+            if (!qr.Solve(seed))
+                throw new ArithmeticException("Initial QR");
             ProjectedStart = Math.Sqrt(2 * Residual(seed, e)) / 8;
         }
         for (int step = 0; step < steps && value > 1e-26; step++)
@@ -55,21 +60,25 @@ sealed class Optimization
                 alpha[j] = rho[j] * Dot(p, s[j]);
                 Axpy(p, y[j], -alpha[j]);
             }
-            for (int i = 0; i < n; i++) p[i] *= gamma;
+            for (int i = 0; i < n; i++)
+                p[i] *= gamma;
             for (int i = begin; i < count; i++)
             {
                 int j = i % memory;
                 Axpy(p, s[j], alpha[j] - rho[j] * Dot(y[j], p));
             }
             double slope = Dot(p, g);
-            if (!(slope > 0)) break;
+            if (!(slope > 0))
+                break;
             double scale = Math.Min(1, 1 / Math.Sqrt(Dot(p, p)));
             bool accepted = false;
             for (int line = 0; line < 60; line++, scale *= 0.5)
             {
-                for (int i = 0; i < n; i++) trial[i] = x[i] - scale * p[i];
+                for (int i = 0; i < n; i++)
+                    trial[i] = x[i] - scale * p[i];
                 double next = Cost(trial, h);
-                if (!(next < value && next <= value - 1e-4 * scale * slope)) continue;
+                if (!(next < value && next <= value - 1e-4 * scale * slope))
+                    continue;
                 int j = count % memory;
                 double sy = 0, yy = 0;
                 for (int i = 0; i < n; i++)
@@ -96,12 +105,14 @@ sealed class Optimization
                 accepted = true;
                 break;
             }
-            if (!accepted) break;
+            if (!accepted)
+                break;
         }
         if (qr != null)
         {
             Balance(x, true);
-            if (!qr.Solve(x)) throw new ArithmeticException("Final QR");
+            if (!qr.Solve(x))
+                throw new ArithmeticException("Final QR");
         }
     }
 
@@ -127,26 +138,32 @@ sealed class Optimization
                 }
             Adjoint(x, e, g, true);
             Array.Clear(d);
-            for (int i = 0; i < n; i++) p[i] = g[i] / diag[i];
+            for (int i = 0; i < n; i++)
+                p[i] = g[i] / diag[i];
             double rr = Dot(p, g), initial = rr;
             for (int k = 0; k < inner && rr > 1e-12 * initial; k++)
             {
                 Jacobian(x, p, jp);
                 Adjoint(x, jp, h, true);
                 Products++;
-                for (int i = 0; i < n; i++) h[i] += Lambda * diag[i] * p[i];
+                for (int i = 0; i < n; i++)
+                    h[i] += Lambda * diag[i] * p[i];
                 double alpha = rr / Dot(p, h);
                 Axpy(d, p, alpha);
                 Axpy(g, h, -alpha);
                 double next = 0;
-                for (int i = 0; i < n; i++) next += Sq(g[i]) / diag[i];
-                for (int i = 0; i < n; i++) p[i] = g[i] / diag[i] + (next / rr) * p[i];
+                for (int i = 0; i < n; i++)
+                    next += Sq(g[i]) / diag[i];
+                for (int i = 0; i < n; i++)
+                    p[i] = g[i] / diag[i] + (next / rr) * p[i];
                 rr = next;
             }
             Jacobian(x, d, jp);
             double predicted = Dot(jp, e) - 0.5 * Dot(jp, jp);
-            if (!(predicted > 0)) break;
-            for (int i = 0; i < n; i++) trial[i] = x[i] - d[i];
+            if (!(predicted > 0))
+                break;
+            for (int i = 0; i < n; i++)
+                trial[i] = x[i] - d[i];
             double cost = Residual(trial, jp);
             Evaluations++;
             double ratio = (f - cost) / predicted;
@@ -157,8 +174,10 @@ sealed class Optimization
                 f = cost;
                 Accepted++;
             }
-            if (ratio > 0.75) Lambda = Math.Max(1e-14, Lambda * 0.4);
-            else if (!(ratio > 0.25)) Lambda *= 4;
+            if (ratio > 0.75)
+                Lambda = Math.Max(1e-14, Lambda * 0.4);
+            else if (!(ratio > 0.25))
+                Lambda *= 4;
         }
     }
 }

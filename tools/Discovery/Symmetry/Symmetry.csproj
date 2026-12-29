@@ -1,6 +1,1 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <RestorePackagesPath>$(MSBuildProjectDirectory)/obj/packages</RestorePackagesPath>
-    <NuGetAudit>false</NuGetAudit>
-  </PropertyGroup>
-</Project>
+<Project Sdk="Microsoft.NET.Sdk" />

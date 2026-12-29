@@ -34,17 +34,25 @@ internal static class BinaryLift
             {
                 int a = t + (u >> 8), b = t + 16 + (u >> 4 & 15), c = t + 32 + (u & 15);
                 d -= x[a] * x[b] * x[c];
-                if ((x[b] & x[c]) != 0) row[a >> 6] |= 1UL << (a & 63);
-                if ((x[a] & x[c]) != 0) row[b >> 6] |= 1UL << (b & 63);
-                if ((x[a] & x[b]) != 0) row[c >> 6] |= 1UL << (c & 63);
+                if ((x[b] & x[c]) != 0)
+                    row[a >> 6] |= 1UL << (a & 63);
+                if ((x[a] & x[c]) != 0)
+                    row[b >> 6] |= 1UL << (b & 63);
+                if ((x[a] & x[b]) != 0)
+                    row[c >> 6] |= 1UL << (c & 63);
             }
-            if ((d & 1) != 0) throw new InvalidDataException("Inexact binary candidate");
+            if ((d & 1) != 0)
+                throw new InvalidDataException("Inexact binary candidate");
             d = (d >> 1) & 1;
             Array.Clear(used);
             int w = 0;
             while (w < words)
             {
-                if (row[w] == 0) { w++; continue; }
+                if (row[w] == 0)
+                {
+                    w++;
+                    continue;
+                }
                 int lead = 64 * w + BitOperations.TrailingZeroCount(row[w]);
                 if (basis[lead] is not { } pivot)
                 {
@@ -56,12 +64,14 @@ internal static class BinaryLift
                     d = 0;
                     break;
                 }
-                for (int j = w; j < words; j++) row[j] ^= pivot[j];
+                for (int j = w; j < words; j++)
+                    row[j] ^= pivot[j];
                 int origin = source[lead];
                 used[origin >> 6] ^= 1UL << (origin & 63);
                 d ^= rhs[lead];
             }
-            if (d == 0) continue;
+            if (d == 0)
+                continue;
             failures++;
             if (failures <= 8)
             {
@@ -69,10 +79,12 @@ internal static class BinaryLift
                 List<int> cells = [u];
                 for (int i = u - 1; i >= 0; i--)
                 {
-                    if ((used[i >> 6] & (1UL << (i & 63))) == 0) continue;
+                    if ((used[i >> 6] & (1UL << (i & 63))) == 0)
+                        continue;
                     cells.Add(i);
                     var previous = dependencies[i];
-                    for (int j = 0; j < previous.Length; j++) used[j] ^= previous[j];
+                    for (int j = 0; j < previous.Length; j++)
+                        used[j] ^= previous[j];
                 }
                 if (certificate.Length == 0 || cells.Count < certificate.Length)
                 {
@@ -82,15 +94,19 @@ internal static class BinaryLift
             }
         }
 
-        if (failures != 0) return new(null, certificate, failures);
+        if (failures != 0)
+            return new(null, certificate, failures);
         int[] result = (int[])x.Clone();
         ulong[] high = new ulong[words];
         for (int i = x.Length - 1; i >= 0; i--)
         {
-            if (basis[i] is not { } pivot) continue;
+            if (basis[i] is not { } pivot)
+                continue;
             int parity = rhs[i];
-            for (int w = i >> 6; w < words; w++) parity ^= BitOperations.PopCount(high[w] & pivot[w]);
-            if ((parity & 1) == 0) continue;
+            for (int w = i >> 6; w < words; w++)
+                parity ^= BitOperations.PopCount(high[w] & pivot[w]);
+            if ((parity & 1) == 0)
+                continue;
             high[i >> 6] |= 1UL << (i & 63);
             result[i] += 2;
         }

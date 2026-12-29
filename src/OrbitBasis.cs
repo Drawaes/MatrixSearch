@@ -26,7 +26,8 @@ internal static class OrbitBasis
             }
             int[][] matrix = rows.Select(index => Vectors[index]).ToArray();
             if (matrix.Sum(row => row.Count(value => value != 0)) > 8 &&
-                matrix.Any(left => matrix.Any(right => left != right && Dot(left, right) != 0))) return;
+                matrix.Any(left => matrix.Any(right => left != right && Dot(left, right) != 0)))
+                return;
             int[][] dual = new int[4][];
             for (int row = 0; row < 4; row++)
             {
@@ -42,10 +43,12 @@ internal static class OrbitBasis
                 }
             }
             int divisor = Dot(matrix[0], dual[0]);
-            if (Math.Abs(divisor) is not (1 or 2 or 4 or 8 or 16)) return;
+            if (Math.Abs(divisor) is not (1 or 2 or 4 or 8 or 16))
+                return;
             for (int row = 0; row < 4; row++)
-            for (int column = 0; column < 4; column++)
-                if (Dot(matrix[row], dual[column]) != (row == column ? divisor : 0)) throw new InvalidOperationException("Invalid dual basis");
+                for (int column = 0; column < 4; column++)
+                    if (Dot(matrix[row], dual[column]) != (row == column ? divisor : 0))
+                        throw new InvalidOperationException("Invalid dual basis");
             bases.Add(new((int[])rows.Clone(), dual, divisor));
         }
         Extend(0, 0);
@@ -59,7 +62,8 @@ internal static class OrbitBasis
     {
         int sum = 0;
         for (int row = 0; row < 4; row++)
-        for (int column = 0; column < 4; column++) sum += left[row] * matrix[4 * row + column] * right[column];
+            for (int column = 0; column < 4; column++)
+                sum += left[row] * matrix[4 * row + column] * right[column];
         return sum;
     }
 
@@ -69,7 +73,8 @@ internal static class OrbitBasis
         for (int index = 0; index < 16; index++)
         {
             int value = Entry(Vectors[left.Rows[index / 4]], factor, right.Dual[index % 4]);
-            if (value % right.Determinant != 0) throw new InvalidOperationException("Basis exceeds dyadic grid");
+            if (value % right.Determinant != 0)
+                throw new InvalidOperationException("Basis exceeds dyadic grid");
             result[index] = value / right.Determinant;
         }
         return result;
@@ -81,23 +86,28 @@ internal static class OrbitBasis
         int[] best = new int[3];
         int minimum = int.MaxValue;
         for (int left = -6; left <= 6; left++)
-        for (int right = -6; right <= 6; right++)
-        {
-            int[] shifts = [left, right, -left - right];
-            int cost = 0;
-            for (int leg = 0; leg < 3 && cost < minimum; leg++)
-            foreach (int value in term.Factor(leg))
+            for (int right = -6; right <= 6; right++)
             {
-                int adjusted = Math.Abs(Shift(value, shifts[leg]));
-                if (adjusted > 1024 || adjusted % 64 != 0 || Shift(adjusted, -shifts[leg]) != Math.Abs(value))
+                int[] shifts = [left, right, -left - right];
+                int cost = 0;
+                for (int leg = 0; leg < 3 && cost < minimum; leg++)
+                    foreach (int value in term.Factor(leg))
+                    {
+                        int adjusted = Math.Abs(Shift(value, shifts[leg]));
+                        if (adjusted > 1024 || adjusted % 64 != 0 || Shift(adjusted, -shifts[leg]) != Math.Abs(value))
+                        {
+                            cost = int.MaxValue;
+                            break;
+                        }
+                        if (adjusted != 0 && adjusted != 512)
+                            cost++;
+                    }
+                if (cost < minimum)
                 {
-                    cost = int.MaxValue;
-                    break;
+                    minimum = cost;
+                    best = shifts;
                 }
-                if (adjusted != 0 && adjusted != 512) cost++;
             }
-            if (cost < minimum) { minimum = cost; best = shifts; }
-        }
         int[] Scaled(int leg) => term.Factor(leg).Select(value => Shift(value, best[leg])).ToArray();
         return new(Scaled(0), Scaled(1), Scaled(2));
     }
@@ -111,9 +121,10 @@ internal static class OrbitBasis
             Span<int> subtotals = stackalloc int[40];
             subtotals.Clear();
             for (int index = 0; index < Vectors.Length; index++)
-            foreach (int[] dual in Library[column].Dual)
-            foreach (DyadicTerm term in terms)
-                if (Entry(Vectors[index], term.Factor(leg), dual) != 0) subtotals[index]++;
+                foreach (int[] dual in Library[column].Dual)
+                    foreach (DyadicTerm term in terms)
+                        if (Entry(Vectors[index], term.Factor(leg), dual) != 0)
+                            subtotals[index]++;
             for (int row = 0; row < count; row++)
             {
                 int[] indices = Library[row].Rows;
@@ -142,23 +153,26 @@ internal static class OrbitBasis
         int best = int.MaxValue;
         Basis[] winner = [];
         for (int start = 0; start < count; start++)
-        for (int middle = 0; middle < count; middle++)
-        {
-            int prefix = first[start * count + middle];
-            if (prefix + lowerSecond[middle] + lowerThird[start] >= best) continue;
-            scored += count;
-            for (int end = 0; end < count; end++)
+            for (int middle = 0; middle < count; middle++)
             {
-                int cost = prefix + second[middle * count + end] + third[end * count + start];
-                if (cost >= best) continue;
-                best = cost;
-                winner = [Library[start], Library[middle], Library[end]];
+                int prefix = first[start * count + middle];
+                if (prefix + lowerSecond[middle] + lowerThird[start] >= best)
+                    continue;
+                scored += count;
+                for (int end = 0; end < count; end++)
+                {
+                    int cost = prefix + second[middle * count + end] + third[end * count + start];
+                    if (cost >= best)
+                        continue;
+                    best = cost;
+                    winner = [Library[start], Library[middle], Library[end]];
+                }
             }
-        }
         DyadicTerm[] terms = input.Select(term => Normalize(new(Transform(term.U, winner[0], winner[1]),
             Transform(term.V, winner[1], winner[2]), Transform(term.W, winner[2], winner[0])))).ToArray();
         DyadicRules.Check(terms, 4);
-        if (DyadicGpu.Pack(terms).Count(value => value != 0) != best) throw new InvalidOperationException("Incorrect basis score");
+        if (DyadicGpu.Pack(terms).Count(value => value != 0) != best)
+            throw new InvalidOperationException("Incorrect basis score");
         return new(terms, winner.Select(basis => basis.Rows.Select(index => Vectors[index]).ToArray()).ToArray(), count, scored, best);
     }
 }

@@ -55,6 +55,15 @@ dotnet run --file Build.cs
 
 The [build app](Build.cs) compiles the managed search and research tools with .NET 11. On Windows and Linux it also builds the SAT worker and CUDA libraries, using Visual Studio C++ or the system GCC with CUDA 13.4. The GPU architecture is read from the driver, with `sm_120` as the fallback, and a [Dockerfile](docker/linux-cuda.Dockerfile) provides the Linux toolchain for x64 and arm64. Append `-- --managed-only` to skip CUDA. See the [build and run guide](docs/running.md) for prerequisites and a short test, or the [live portfolio](docs/rank-search.md#live-portfolio) for long runs and recovery.
 
+For the managed development build and CPU tests, run these commands at the repository root.
+
+```sh
+dotnet run --file Build.cs -- --managed-only
+dotnet test tests/MatrixSearch.Tests -c Release
+```
+
+The [development guide](docs/running.md#managed-checks-and-benchmarks) covers the full solution, the solver checks and the CPU benchmarks.
+
 The repository includes [reference formulas](fixtures/), [proofs and verifiers](proofs/) and selected replay cases. Campaign databases, checkpoints and generated reports stay local under `results/`, `output/` and `tmp/`. The [research log](docs/research-log.md) records the outcomes and limitations of the runs.
 
 ## Further reading
@@ -65,3 +74,7 @@ The repository includes [reference formulas](fixtures/), [proofs and verifiers](
 - [Rank-47 certificates, finite-field searches and open questions](tools/Rank47/README.md)
 - [Discovery experiments](tools/Discovery/README.md)
 - [Related experiments](docs/running.md#related-experiments) and [sources](docs/running.md#sources)
+
+## License
+
+You can use the original MatrixSearch code under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option. The SPDX expression is `MIT OR Apache-2.0`. Third-party dependencies and [upstream repositories](docs/running.md#sources) retain their own licenses.

@@ -1,5 +1,5 @@
-global using Z = System.Numerics.Complex;
 global using static Tensor;
+global using Z = System.Numerics.Complex;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -94,7 +94,8 @@ static class Tensor
                     Z z = Inner(x, a + 32, e, k, 16);
                     g[u] += Z.Conjugate(x[v]) * z;
                     g[v] += Z.Conjugate(x[u]) * z;
-                    if (full) Add(g, a + 32, e, k, 16, Z.Conjugate(x[u] * x[v]));
+                    if (full)
+                        Add(g, a + 32, e, k, 16, Z.Conjugate(x[u] * x[v]));
                 }
     }
 
@@ -133,7 +134,8 @@ sealed class Projection(int rank, double ridge)
             for (int i = 0; i < 16; i++)
                 for (int j = 0; j < 16; j++)
                     h[t * rows + 16 * i + j] = x[48 * t + i] * x[48 * t + 16 + j];
-            if (ridge != 0) h[t * rows + 256 + t] = Math.Sqrt(ridge);
+            if (ridge != 0)
+                h[t * rows + 256 + t] = Math.Sqrt(ridge);
         }
         for (int i = 0; i < 256; i++)
             for (int k = 0; k < 16; k++)
@@ -145,9 +147,11 @@ sealed class Projection(int rank, double ridge)
             Z z = h[p];
             int start = t & ~1;
             Z saved = start == t ? 0 : h[p - 1];
-            if (start != t) h[p - 1] = 0;
+            if (start != t)
+                h[p - 1] = 0;
             double norm = Math.Sqrt(Inner(h, a + start, h, a + start, rows - start).Real);
-            if (!(norm > 1e-14)) return false;
+            if (!(norm > 1e-14))
+                return false;
             double mag = Z.Abs(z);
             Z diag = mag == 0 ? -norm : z * (-norm / mag);
             h[p] = z - diag;
@@ -158,14 +162,16 @@ sealed class Projection(int rank, double ridge)
                 Z s = beta * Inner(h, a + start, h, b, rows - start);
                 Add(h, b, h, a + start, rows - start, s);
             }
-            if (start != t) h[p - 1] = saved;
+            if (start != t)
+                h[p - 1] = saved;
             h[p] = diag;
         }
         for (int t = rank - 1; t >= 0; t--)
             for (int k = 0; k < 16; k++)
             {
                 Z s = h[(rank + k) * rows + t];
-                for (int j = t + 1; j < rank; j++) s -= h[j * rows + t] * x[48 * j + 32 + k];
+                for (int j = t + 1; j < rank; j++)
+                    s -= h[j * rows + t] * x[48 * j + 32 + k];
                 x[48 * t + 32 + k] = s / h[t * rows + t];
             }
         return true;
@@ -179,9 +185,11 @@ sealed class Projection(int rank, double ridge)
             for (int b = a; b < a + 32; b += 16)
             {
                 scale[b] = 1 / Norm(x, b);
-                for (int i = b; i < b + 16; i++) f[i] = x[i] * scale[b];
+                for (int i = b; i < b + 16; i++)
+                    f[i] = x[i] * scale[b];
             }
-        if (!Solve(f)) return double.PositiveInfinity;
+        if (!Solve(f))
+            return double.PositiveInfinity;
         double loss = Residual(f, e);
         Adjoint(f, e, g, false);
         for (int a = 0; a < x.Length; a += 48)
@@ -189,7 +197,8 @@ sealed class Projection(int rank, double ridge)
             for (int b = a; b < a + 32; b += 16)
             {
                 double radial = Inner(f, b, g, b, 16).Real;
-                for (int i = b; i < b + 16; i++) g[i] = (g[i] - radial * f[i]) * scale[b];
+                for (int i = b; i < b + 16; i++)
+                    g[i] = (g[i] - radial * f[i]) * scale[b];
             }
             loss += 0.5 * ridge * Inner(f, a + 32, f, a + 32, 16).Real;
         }

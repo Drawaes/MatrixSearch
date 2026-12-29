@@ -1,0 +1,296 @@
+internal static partial class RankGpu
+{
+    sealed partial class LiveState
+    {
+        private object ScheduleSummary() => new
+        {
+            ScheduleRound,
+            Skip47,
+            LabRecords,
+            AlternateRecords,
+            lowerGpu = Skip47 ? LowerGpu.Summary() : null,
+            Defect.JointMultiFullTested,
+            Defect.JointMultiFullQuiet,
+            Defect.JointMultiNewSpill,
+            Defect.JointMultiRatioMismatch,
+            Defect.JointMultiAdaptiveTried,
+            Defect.JointMultiAdaptiveKept,
+            Sat46,
+            SatLower,
+            SatRoutes,
+            LoopSatAttempts,
+            ExtraRequests,
+            PartialRequests,
+            PrimeDispatches,
+            SignedDispatches,
+            CleanCpuPolishQueued,
+            CleanCpuPolishRuns,
+            CleanCpuPolishGains,
+            PrimeStalePrefetchRebuilt,
+            PrimeStaleContinuations,
+            partialTargets = Defect.Targets.Select(t => new { t.Id, t.P, t.Visits, t.Solves, t.Leader.Errors }),
+            Defect.JointTried,
+            Defect.Joint47,
+            Defect.JointPrimeSelected,
+            Defect.JointPoolSelected,
+            Defect.JointEscapes,
+            Defect.JointScreened,
+            Defect.JointExactWindows,
+            Defect.JointExactViable,
+            Defect.JointExactFirstPassViable,
+            Defect.JointExactRawFirstPassViable,
+            Defect.JointExactSeededFirstPassViable,
+            Defect.JointExactDispatchedFirstPassViable,
+            Defect.JointExactRotatedPassViable,
+            Defect.JointExactLuTried,
+            Defect.JointExactLuConsistent,
+            Defect.JointExactLuClosures,
+            Defect.JointExactLuDrops,
+            Defect.JointExactExchanged,
+            Defect.JointExactFallback,
+            Defect.JointOnePassBlocked,
+            Defect.JointWitnessEscapes,
+            Defect.JointMultiNonlinearTried,
+            Defect.JointMultiNonlinearApplied,
+            Defect.JointMultiNonlinearStrictCovered,
+            Defect.JointMultiNonlinearPartialExploratory,
+            Defect.JointMultiNonlinearStillObstructed,
+            Defect.JointMultiActualInvisibleCovered,
+            Defect.JointMultiExactInvisibleCleared,
+            Defect.JointMultiHomogeneousQuiet,
+            Defect.JointMultiWitnessesBeforeHelper,
+            Defect.JointMultiWitnessesCleared,
+            Defect.JointMultiWitnessesAfterGpu,
+            Defect.JointMultiPostGpuObstructionTested,
+            Defect.JointMultiPostGpuUnobstructed,
+            Defect.JointAboveCeilingBeforeCuda,
+            Defect.JointAboveCeilingAfterCuda,
+            Defect.JointReturnedBelowCeiling,
+            Defect.JointPrepRecoveries,
+            Defect.JointParentErrorDrops,
+            Defect.JointRetainedArchiveGains,
+            Defect.RankJointJobs,
+            Defect.RankJointParentDrops,
+            Defect.RankJointRetainedGains,
+            Defect.JointExploratoryWindows,
+            Defect.JointBlockRecruitTried,
+            Defect.JointBlockRecruitAccepted,
+            Defect.JointBlockRecruitGains,
+            Defect.JointBlockRecruitPassGains,
+            Defect.JointBlockRecruitErrorGains,
+            Defect.JointBlockRecruitParentErrorDrops,
+            Defect.JointMultiBlockRecruitTried,
+            Defect.JointMultiBlockRecruitGains,
+            Defect.JointMultiBlockConfirmedGains,
+            Defect.JointMultiBlockPairedClearedGains,
+            Defect.JointAll216ClearedGains,
+            Defect.JointSolves,
+            Defect.JointGains,
+            Defect.JointStructGains,
+            Defect.JointMs,
+            TiedVisits,
+            tied = TiedLanes.Select(l => new { l.P, l.Rank, l.Origin, l.Errors, l.Visits, l.Gains, l.Reseeds, l.KernelMs }),
+            LoopVisits,
+            LoopBatches,
+            LoopBusy,
+            loops = Loops.Select(l => new
+            {
+                l.P,
+                l.Rank,
+                l.Name,
+                l.Sectors,
+                l.BestSectors,
+                l.TensorBestSectors,
+                l.FeasibleTensorBestSectors,
+                l.Errors,
+                l.TensorErrors,
+                l.MinTensor,
+                spanMinTensor = l.SpanMinTensor > 4096 ? (int?)null : l.SpanMinTensor,
+                feasibleMinTensor = l.FeasibleMinTensor > 4096 ? (int?)null : l.FeasibleMinTensor,
+                l.TensorBestLoop,
+                l.Visits,
+                l.Gains,
+                l.LoopSatGains,
+                l.TensorSatGains,
+                l.Restarts,
+                l.Revisits,
+                l.Escapes,
+                l.Warm,
+                cpuWallMs = l.Ms
+            }),
+            signedLanes = SignedLanes.Select(l => new
+            {
+                l.P,
+                l.Rank,
+                l.Origin,
+                l.Visits,
+                l.Gains,
+                l.FeasibleGains,
+                l.Reseeds,
+                l.Errors,
+                feasibleErrors = l.FeasibleErrors > 4096 ? (int?)null : l.FeasibleErrors,
+                l.KernelMs
+            }),
+            primeLanes = PrimeLanes.Select(PrimeLaneSummary),
+            alternateErrors = Alternate.Select(c => c == null ? (double?)null : Math.Sqrt(c.Loss) / 8),
+            scaled = Scaled.Summary(),
+            release = ReleaseSummary(),
+            adaptive = Allocation.Summary(Engines),
+            pipeline = Defect.PipelineSummary(),
+            Restarts,
+            ComplexGauges,
+            NormRejects,
+            BoundedWins,
+            Mod4Obstructed,
+            engines = EngineSummary(),
+            sat = Primes.Select((p, i) => new
+            {
+                p,
+                completed = Repairs[i],
+                trapRequests = TrapRepairs[i],
+                ties = RepairTies[i],
+                bestErrors = RepairBest[i] > 4096 ? (int?)null : RepairBest[i]
+            }),
+            leaders = Leaders.Select((c, i) => new
+            {
+                rank = 47 - i / Caps.Length,
+                cap = Caps[i % Caps.Length],
+                relative = c == null ? (double?)null : Math.Sqrt(c.Loss) / 8,
+                norm = c == null ? (double?)null : NormRatio(c.Factors)
+            })
+        };
+
+        private IEnumerable<object> EngineSummary()
+        {
+            double totalMs = Math.Max(1e-9, Device.Sum());
+            for (int i = 0; i < Engines.Length; i++)
+            {
+                double kernelMs = Device[2 * i] + Device[2 * i + 1];
+                yield return new
+                {
+                    name = Engines[i],
+                    targetPercent = Allocation.Targets[i],
+                    kernelMs,
+                    wallMs = Wall[i],
+                    actualPercent = 100 * kernelMs / totalMs,
+                    batches = new[] { Batches[i * 2], Batches[i * 2 + 1] }
+                };
+            }
+        }
+
+        private static object PrimeLaneSummary(PrimeLane lane)
+        {
+            bool hasBest = lane.Best.Length > 0;
+            bool hasFeasible = lane.FeasibleBest.Length > 0;
+            bool hasBlock = lane.BlockBest.Length > 0;
+            bool hasExactBlock = lane.ExactBlockBest.Length > 0;
+            bool hasClean = lane.CleanBest.Length > 0;
+
+            // Raw and feasible records often describe the same decomposition.
+            int[] rankSums = hasBest ? MatrixRankSums(lane.Best, lane.P) : [];
+            int[] feasibleRankSums = !hasFeasible ? [] :
+                lane.FeasibleBest.AsSpan().SequenceEqual(lane.Best) ? rankSums : MatrixRankSums(lane.FeasibleBest, lane.P);
+
+            return new
+            {
+                lane.P,
+                lane.Rank,
+                lane.Origin,
+                priorityFrontier = lane.IsPriorityFrontier,
+                lane.Visits,
+                lane.SatRequests,
+                lane.JointVisits,
+                lane.RecentJointVisits,
+                lane.RecentJointGains,
+                lane.StagnantJointStreak,
+                lane.RecruitParentCursor,
+                lane.Gains,
+                lane.FeasibleGains,
+                lane.CrossRankGains,
+                lane.TargetRecoveryGains,
+                lane.BlockGains,
+                lane.ExactBlockGains,
+                lane.CleanGains,
+                lane.CleanExploreBudget,
+                lane.CleanAboveCeilingOffers,
+                lane.CleanBelowCeilingReturns,
+                lane.BlockRecruitVisits,
+                lane.BlockRecruitGains,
+                lane.MultiBlockRecruitVisits,
+                lane.MultiBlockRecruitGains,
+                lane.Restarts,
+                lane.Reseeds,
+                lane.OrbitErrors,
+                lane.BasisErrors,
+                lane.Errors,
+                baselineErrors = lane.BaselineErrors > 0 ? (int?)lane.BaselineErrors : null,
+                baselineMinCrossRank = lane.BaselineMinCrossRank > 0 ? (int?)lane.BaselineMinCrossRank : null,
+                baselineTargetHoles = lane.BaselineTargetHoles >= 64 ? (int?)null : lane.BaselineTargetHoles,
+                feasibleErrors = lane.FeasibleErrors > 4096 ? (int?)null : lane.FeasibleErrors,
+                feasibleCrossFloor = hasFeasible ? (int?)lane.FeasibleCrossFloor : null,
+                feasibleInherited = lane.FeasibleInherited > 4096 ? (int?)null : lane.FeasibleInherited,
+                feasibleTargetHoles = lane.FeasibleTargetHoles >= 64 || lane.BaselineTargetHoles < 0 ? (int?)null : lane.FeasibleTargetHoles,
+                feasibleInvisibleErrors = lane.FeasibleInvisibleErrors > 4096 ? (int?)null : lane.FeasibleInvisibleErrors,
+                feasibleNonlinearCover = lane.FeasibleNonlinearCover >= 99 ? (int?)null : lane.FeasibleNonlinearCover,
+                feasibleDeficientBlocks = lane.FeasibleDeficientBlocks > 216 ? (int?)null : lane.FeasibleDeficientBlocks,
+                feasibleBlockDeficit = lane.FeasibleBlockDeficit > 1500 ? (int?)null : lane.FeasibleBlockDeficit,
+                feasibleMinBlockActive = hasFeasible ? (int?)lane.FeasibleMinBlockActive : null,
+                feasibleSpanDeficient = lane.FeasibleSpanDeficient > 216 ? (int?)null : lane.FeasibleSpanDeficient,
+                feasiblePairedDeficient = lane.FeasiblePairedDeficient > 216 ? (int?)null : lane.FeasiblePairedDeficient,
+                feasibleLocalRankSumDeficient = lane.FeasibleLocalRankSumDeficient > 216 ? (int?)null : lane.FeasibleLocalRankSumDeficient,
+                feasibleExactBlocks = hasFeasible ? (int?)lane.FeasibleExactBlocks : null,
+                minRepairBound = lane.MinRepairBound >= 48 ? (int?)null : lane.MinRepairBound,
+                repairErrors = lane.RepairErrors > 4096 ? (int?)null : lane.RepairErrors,
+                crossBestMinRank = lane.CrossBest.Length > 0 ? (int?)lane.CrossBestMinRank : null,
+                crossBestInherited = lane.CrossBestInherited > 4096 ? (int?)null : lane.CrossBestInherited,
+                crossBestTargetHoles = lane.CrossBestTargetHoles >= 64 ? (int?)null : lane.CrossBestTargetHoles,
+                crossBestErrors = lane.CrossBestErrors > 4096 ? (int?)null : lane.CrossBestErrors,
+                blockBestDeficient = hasBlock ? (int?)lane.BlockBestDeficient : null,
+                blockBestDeficit = hasBlock ? (int?)lane.BlockBestDeficit : null,
+                blockBestMinActive = hasBlock ? (int?)lane.BlockBestMinActive : null,
+                blockBestSpanDeficient = hasBlock ? (int?)lane.BlockBestSpanDeficient : null,
+                blockBestPairedDeficient = hasBlock ? (int?)lane.BlockBestPairedDeficient : null,
+                blockBestLocalRankSumDeficient = hasBlock ? (int?)lane.BlockBestLocalRankSumDeficient : null,
+                blockBestExactBlocks = hasBlock ? (int?)lane.BlockBestExactBlocks : null,
+                blockBestErrors = lane.BlockBestErrors > 4096 ? (int?)null : lane.BlockBestErrors,
+                exactBlockBestCount = hasExactBlock ? (int?)lane.ExactBlockBestCount : null,
+                exactBlockBestDeficient = hasExactBlock ? (int?)lane.ExactBlockBestDeficient : null,
+                exactBlockBestSpanDeficient = hasExactBlock ? (int?)lane.ExactBlockBestSpanDeficient : null,
+                exactBlockBestPairedDeficient = hasExactBlock ? (int?)lane.ExactBlockBestPairedDeficient : null,
+                exactBlockBestLocalRankSumDeficient = hasExactBlock ? (int?)lane.ExactBlockBestLocalRankSumDeficient : null,
+                exactBlockBestErrors = lane.ExactBlockBestErrors > 4096 ? (int?)null : lane.ExactBlockBestErrors,
+                cleanBestErrors = hasClean ? (int?)lane.CleanBestErrors : null,
+                cleanBestExactBlocks = hasClean ? (int?)lane.CleanBestExactBlocks : null,
+                cleanBestNonlinearCover = hasClean ? (int?)lane.CleanBestNonlinearCover : null,
+                cleanBestInvisibleErrors = hasClean ? (int?)lane.CleanBestInvisibleErrors : null,
+                cleanBestNormalWeight = hasClean && lane.CleanBestNormalWeight < 4097 ? (int?)lane.CleanBestNormalWeight : null,
+                cleanAltErrors = lane.CleanAlt.Length > 0 ? (int?)lane.CleanAltErrors : null,
+                paretoCount = lane.ParetoFrontier.Count,
+                pareto = lane.ParetoFrontier.Select(pt => new
+                {
+                    pt.Errors,
+                    pt.MinCrossRank,
+                    pt.RepairBound,
+                    pt.DeficientBlocks,
+                    pt.BlockDeficit,
+                    pt.SpanDeficientBlocks,
+                    pt.PairedDeficientBlocks,
+                    pt.LocalRankSumDeficientBlocks,
+                    pt.ExactBlocks,
+                    pt.TargetHoles
+                }),
+                widthTested = lane.WidthTested,
+                widthExcluded = lane.WidthExcluded,
+                lane.Absorptions,
+                lane.PendingBurst,
+                spans = hasBest ? LegSpans(lane.Best, lane.P) : [],
+                paired = hasBest ? PairedRanks(lane.Best, lane.P) : [],
+                rankSums,
+                feasibleRankSums,
+                feasibleCrossRanks = !hasFeasible ? [] :
+                    lane.FeasibleCrossRanks.Length == 3 ? lane.FeasibleCrossRanks : CrossFlatteningRanks(lane.FeasibleBest, lane.P),
+                lane.KernelMs
+            };
+        }
+    }
+}

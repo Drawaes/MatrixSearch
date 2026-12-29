@@ -1,12 +1,3 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <StartupObject>RankGpu</StartupObject>
-    <Optimize>true</Optimize>
-  </PropertyGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="../../src/RankCore.json" LogicalName="RankCore.json" />
-    <Compile Include="../../src/**/*.cs" />
-    <PackageReference Include="Microsoft.Data.Sqlite" />
-  </ItemGroup>
+  <Import Project="../SearchChecks.props" />
 </Project>

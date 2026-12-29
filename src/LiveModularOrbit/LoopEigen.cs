@@ -1,6 +1,6 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         internal sealed partial class LoopPlan
         {
@@ -15,13 +15,16 @@ internal static unsafe partial class RankGpu
                     int j = Math.Abs(g[i]) - 1;
                     if (Math.Sign(g[i]) * g[j] != i + 1)
                         throw new InvalidDataException("Expected a vertex involution");
-                    if (j < i || j == i && Math.Sign(g[i]) != sign) continue;
+                    if (j < i || j == i && Math.Sign(g[i]) != sign)
+                        continue;
                     int[] v = new int[4];
                     v[i] = 1;
-                    if (j != i) v[j] = sign * Math.Sign(g[i]);
+                    if (j != i)
+                        v[j] = sign * Math.Sign(g[i]);
                     basis.Add(v);
                 }
-                if (basis.Count != 2) throw new InvalidDataException("Wrong eigenspace dimension");
+                if (basis.Count != 2)
+                    throw new InvalidDataException("Wrong eigenspace dimension");
                 return [.. basis];
             }
 
@@ -32,7 +35,8 @@ internal static unsafe partial class RankGpu
                 int det;
                 do
                 {
-                    for (int k = 0; k < 4; k++) z[left + k] = rng.Next(p);
+                    for (int k = 0; k < 4; k++)
+                        z[left + k] = rng.Next(p);
                     det = Mod(z[left] * z[left + 3] - z[left + 1] * z[left + 2], p);
                 } while (det == 0);
                 for (int k = 0; k < 4; k++)

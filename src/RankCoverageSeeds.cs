@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Target missing monomials by filling their absent factors in a single product.
     // Compare with random edits at the same cost on the same CUDA schedule.
@@ -20,10 +20,13 @@ internal static unsafe partial class RankGpu
                 {
                     int leg = term + axis * 16;
                     int pos = leg + ((cell >> (8 - 4 * axis)) & 15);
-                    if (trial[pos] != 0) continue;
+                    if (trial[pos] != 0)
+                        continue;
                     int donor = rng.Next(16);
-                    for (int j = 0; j < 16 && trial[leg + donor] == 0; j++) donor = (donor + 1) % 16;
-                    if (trial[leg + donor] == 0) continue;
+                    for (int j = 0; j < 16 && trial[leg + donor] == 0; j++)
+                        donor = (donor + 1) % 16;
+                    if (trial[leg + donor] == 0)
+                        continue;
                     trial[pos] = trial[leg + donor];
                     changes++;
                 }
@@ -41,7 +44,8 @@ internal static unsafe partial class RankGpu
     private static void TestCoverageSeeds()
     {
         var source = new byte[2256];
-        for (int i = 1; i < source.Length; i += 16) source[i] = 1;
+        for (int i = 1; i < source.Length; i += 16)
+            source[i] = 1;
         foreach (int p in new[] { 3, 5 })
         {
             var starts = new byte[2256 * 64];
@@ -54,11 +58,13 @@ internal static unsafe partial class RankGpu
                 for (int h = 0; h < 2256; h += 48)
                 {
                     int off = i * 2256 + h;
-                    if (starts[off] * starts[off + 16] * starts[off + 32] != 0) count++;
+                    if (starts[off] * starts[off + 16] * starts[off + 32] != 0)
+                        count++;
                     if (starts[off + 1] != 1 || starts[off + 17] != 1 || starts[off + 33] != 1)
                         throw new Exception("Coverage donor changed");
                 }
-                if (count == 0 || count > 4) throw new Exception("Coverage product count");
+                if (count == 0 || count > 4)
+                    throw new Exception("Coverage product count");
             }
         }
     }

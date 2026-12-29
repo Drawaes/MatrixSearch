@@ -35,8 +35,10 @@ partial class Search
                     foreach (var k in circuits)
                     {
                         var (r, y) = End(del, target, k, p == 101 ? 2 : 3, rank == 1128 ? m : null);
-                        if (y != null) Save($"reference-hit-{p}-{l}-{examples}", y);
-                        Require(!r.Hit); examples++;
+                        if (y != null)
+                            Save($"reference-hit-{p}-{l}-{examples}", y);
+                        Require(!r.Hit);
+                        examples++;
                     }
                 }
             }
@@ -59,8 +61,13 @@ partial class Search
     {
         var sw = Stopwatch.StartNew();
         int full = 0, dependent = 0, hits = 0, solves = 0, scans = 0, rewrites = 0;
-        var units = new HashSet<string>(); var rewritesByDefect = new int[17]; var distinct = new HashSet<string>(); var nontrivial = 0; var changes = new int[7];
-        var sizes = new int[7]; var hist = new int[17];
+        var units = new HashSet<string>();
+        var rewritesByDefect = new int[17];
+        var distinct = new HashSet<string>();
+        var nontrivial = 0;
+        var changes = new int[7];
+        var sizes = new int[7];
+        var hist = new int[17];
         var target = Target();
         foreach (var seed in seeds)
         {
@@ -68,34 +75,45 @@ partial class Search
             for (int i = 0; i < 3; i++, x = Turn(x))
             {
                 var m = x.Select(Pair).ToArray();
-                if (Rank(m, 256) < x.Length) { dependent++; continue; }
+                if (Rank(m, 256) < x.Length)
+                { dependent++; continue; }
                 full++;
                 units.Add(string.Join(";", m.Select(Line).Order(StringComparer.Ordinal)));
                 var (span, c) = Project(x, target);
-                int d = span.Length - x.Length; hist[d]++;
+                int d = span.Length - x.Length;
+                hist[d]++;
                 if (d == 0)
                 {
-                    Solve(m, target); solves++;
-                    if (p != 2) Save($"exact-{name}-{p}-{full}", Solve(m, target));
+                    Solve(m, target);
+                    solves++;
+                    if (p != 2)
+                        Save($"exact-{name}-{p}-{full}", Solve(m, target));
                 }
-                if (d == 1) foreach (var k in Circuits(c))
-                {
-                    var (r, y) = End(x, target, k, p == 101 ? 2 : 3); scans++;
-                    if (r.Hit) { Save($"hit-{name}-{p}-{full}-{hits}", y!); hits++; }
-                }
+                if (d == 1)
+                    foreach (var k in Circuits(c))
+                    {
+                        var (r, y) = End(x, target, k, p == 101 ? 2 : 3);
+                        scans++;
+                        if (r.Hit)
+                        { Save($"hit-{name}-{p}-{full}-{hits}", y!); hits++; }
+                    }
                 var boxes = Boxes(x).ToArray();
-                if (boxes.Length == 0) continue;
+                if (boxes.Length == 0)
+                    continue;
                 var eval = Evaluate(x);
                 foreach (var ids in boxes)
                 {
                     sizes[ids.Length]++;
                     foreach (var v in Alternatives(x, ids))
                     {
-                        var y = Rewrite(x, ids, v, eval); rewrites++; rewritesByDefect[d]++;
+                        var y = Rewrite(x, ids, v, eval);
+                        rewrites++;
+                        rewritesByDefect[d]++;
                         var cf = Coords(Tagged(ids.Select(j => Pair(x[j])).ToArray()), v);
                         int support = cf.Count(z => z != 0);
                         changes[support]++;
-                        if (support >= 3) nontrivial++;
+                        if (support >= 3)
+                            nontrivial++;
                         distinct.Add(string.Join(";", y.Select(Pair).Select(Line).Order(StringComparer.Ordinal)));
                         Require(Project(y, target).span.Length == span.Length);
                     }
@@ -108,7 +126,8 @@ partial class Search
     {
         if (p == 2)
         {
-            var x = Binary(); Require(Diff(Evaluate(x), Target()) == 0);
+            var x = Binary();
+            Require(Diff(Evaluate(x), Target()) == 0);
             Sample("binary", [x]);
             for (int l = 0; l < 3; l++, x = Turn(x))
             {

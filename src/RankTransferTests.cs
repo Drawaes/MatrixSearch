@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static void TestTransfers(int[] control, int d)
     {
@@ -6,14 +6,16 @@ internal static unsafe partial class RankGpu
         foreach (int count in new[] { 2, 3, 4, 8, 14 })
         {
             var r = new double[4096];
-            for (int j = 0; j < count; j++) r[j * 273] = j % 2 == 0 ? 1 : -1;
+            for (int j = 0; j < count; j++)
+                r[j * 273] = j % 2 == 0 ? 1 : -1;
             var fit = FitResidual((double[])r.Clone(), count, count);
             if (fit.Products.Length != count * Width || fit.Share < .999999 ||
                 Math.Abs(fit.Single - 1.0 / count) > 1e-9)
                 throw new InvalidOperationException("Incorrect joint missing-product fit");
             for (int t = 0; t < fit.Products.Length; t += Width)
                 AccumulateTerm(r, fit.Products.AsSpan(t, Width), -1);
-            if (Inner(r, r) > 1e-12) throw new InvalidOperationException("Residual reconstruction mismatch");
+            if (Inner(r, r) > 1e-12)
+                throw new InvalidOperationException("Residual reconstruction mismatch");
         }
         Progress lower = new(), upper = new();
         var dropped = DropProducts(control, d, 44, rng, false);
@@ -34,23 +36,33 @@ internal static unsafe partial class RankGpu
         var member = new LocalMember(seed, 1, 1, [0, 1]);
         ProtectFit(upper, member);
         ProtectFit(upper, member);
-        if (upper.Protected.Length != 1 || snap.Protected.Length != 0) throw new InvalidOperationException("Protected duplicate");
+        if (upper.Protected.Length != 1 || snap.Protected.Length != 0)
+            throw new InvalidOperationException("Protected duplicate");
         double ms = 0;
-        for (int i = 0; i < 3; i++) GrowProtected(upper, rng, i + 3, ref ms);
-        if (upper.Protected.Length != 0 || upper.ProtectedVisits != 3) throw new InvalidOperationException("Early retirement");
+        for (int i = 0; i < 3; i++)
+            GrowProtected(upper, rng, i + 3, ref ms);
+        if (upper.Protected.Length != 0 || upper.ProtectedVisits != 3)
+            throw new InvalidOperationException("Early retirement");
         ValidateGrids(upper, 47);
         ValidateGroups(upper, 47);
         // The same shared direction occurs in two permuted numerical leaders.
         double[] units = UnitTerms(x)!;
         Array.Copy(units, 0, units, Width, Width);
-        for (int i = Width + 32; i < 2 * Width; i++) units[i] *= -1;
+        for (int i = Width + 32; i < 2 * Width; i++)
+            units[i] *= -1;
         double[] peer = [.. units[Width..], .. units[..Width]];
         bool found = false;
         for (int i = 0; i < 32; i++)
-            if (FindRelation(units, [peer], rng) is { Cancels: true, Support: 2 }) { found = true; break; }
-        if (!found) throw new InvalidOperationException("No repeated cancellation detected");
+            if (FindRelation(units, [peer], rng) is { Cancels: true, Support: 2 })
+            {
+                found = true;
+                break;
+            }
+        if (!found)
+            throw new InvalidOperationException("No repeated cancellation detected");
         GuidedReconstruction(upper, [seed], 6, rng, ref ms);
-        if (upper.GuidedLegChecks != 1) throw new InvalidOperationException("Missing exact leg reconstruction");
+        if (upper.GuidedLegChecks != 1)
+            throw new InvalidOperationException("Missing exact leg reconstruction");
         ValidateGrids(upper, 47);
         var test = new Progress();
         var a = new RepairPoint(1, wide, new(2, 7, 7), 1, 1);

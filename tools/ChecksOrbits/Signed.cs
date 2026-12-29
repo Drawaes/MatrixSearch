@@ -1,19 +1,18 @@
 using System.Text.Json;
+using static RankGpu;
+using static RankGpu.LiveModularOrbit;
 
-internal static unsafe partial class RankGpu
+internal static partial class OrbitChecks
 {
-    internal static void CheckSignedOrbits(string path, int trials) => LiveModularOrbit.Signed(path, trials);
-
-    private sealed partial class LiveModularOrbit
+    internal static void Signed(string path, int trials)
     {
-        internal static void Signed(string path, int trials)
-        {
-            if (trials < 1) throw new ArgumentOutOfRangeException(nameof(trials));
-            var library = JsonSerializer.Deserialize<OrbitLibrary>(File.ReadAllBytes("src/RankOrbitSeeds.json"))!;
-            // Check every stabilizer projection, including masks that did
-            // not occur in the original seed. Keep the free-orbit trials
-            // below comparable to the archived CPU experiment.
-            foreach (int p in new[] { 7, 11, 13 })
+        if (trials < 1)
+            throw new ArgumentOutOfRangeException(nameof(trials));
+        var library = JsonSerializer.Deserialize<OrbitLibrary>(File.ReadAllBytes("src/RankOrbitSeeds.json"))!;
+        // Check every stabilizer projection, including masks that did
+        // not occur in the original seed. Keep the free-orbit trials
+        // below comparable to the archived CPU experiment.
+        foreach (int p in new[] { 7, 11, 13 })
             foreach (string name in new[] { "H4", "H8", "H16" })
             {
                 var field = SignedField(name, p, library);
@@ -26,12 +25,12 @@ internal static unsafe partial class RankGpu
                     field.Check(field.Draw(id, rng));
                 }
             }
-            using var output = new FileStream(path, FileMode.CreateNew);
-            using var writer = new Utf8JsonWriter(output);
-            writer.WriteStartArray();
-            var small = new Workspace();
-            var joint = new Workspace(23);
-            foreach (int p in new[] { 7, 11, 13 })
+        using var output = new FileStream(path, FileMode.CreateNew);
+        using var writer = new Utf8JsonWriter(output);
+        writer.WriteStartArray();
+        var small = new Workspace();
+        var joint = new Workspace(23);
+        foreach (int p in new[] { 7, 11, 13 })
             foreach (var (name, r) in new[] { ("H2", 46), ("H4", 44), ("H8", 40),
                 ("A4", 45), ("Cycle", 45), ("SkewS3", 42) })
             {
@@ -53,23 +52,30 @@ internal static unsafe partial class RankGpu
                     // remaining representative legs in one field system.
                     var solve = new Search(field, blocks, rng, joint);
                     solve.Start();
-                    for (int i = 0; i < 6 && solve.Errors > 0; i++) solve.Batch();
+                    for (int i = 0; i < 6 && solve.Errors > 0; i++)
+                        solve.Batch();
                     int[] x = solve.Verify(r);
                     Require(Replay(x, p) == solve.Errors && solve.Errors <= before[t], "Joint orbit replay");
                     scores[t] = solve.Errors;
-                    if (solve.Errors >= best) continue;
+                    if (solve.Errors >= best)
+                        continue;
                     winner = x;
                     best = solve.Errors;
                 }
                 JsonSerializer.Serialize(writer, new
                 {
-                    P = p, Rank = winner!.Length / 48, Origin = name, requested = r, before, scores,
-                    Errors = best, Factors = Array.ConvertAll(winner, v => checked((byte)v))
+                    P = p,
+                    Rank = winner!.Length / 48,
+                    Origin = name,
+                    requested = r,
+                    before,
+                    scores,
+                    Errors = best,
+                    Factors = Array.ConvertAll(winner, v => checked((byte)v))
                 });
                 writer.Flush();
                 Console.WriteLine($"F{p} {name} rank {r}, minimum {before.Min()} to {best}");
             }
-            writer.WriteEndArray();
-        }
+        writer.WriteEndArray();
     }
 }

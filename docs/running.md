@@ -8,7 +8,7 @@ Run the [C# build app](../Build.cs) from the repository root with the .NET 11 SD
 dotnet run --file Build.cs
 ```
 
-Projects and [solutions](../Directory.Solution.props) default to Release. Each project writes to its own `bin/` directory. Launch MatrixSearch with `dotnet bin/MatrixSearch.dll`. An explicit `dotnet build MatrixSearch.csproj -c Debug` writes to `bin/Debug/`. Runtime-specific builds keep their own subdirectory, such as `tools/LiveSat/bin/win-x64/`.
+Projects and [solutions](../Directory.Solution.props) default to Release. Each project writes to its own `bin/` directory. Launch MatrixSearch with `dotnet bin/MatrixSearch.dll`. An explicit `dotnet build MatrixSearch.csproj -c Debug` writes to `bin/Debug/`. The local check projects select the host runtime and keep their executables in `bin/`. The SAT worker project also has a runtime-specific build directory, such as `tools/LiveSat/bin/win-x64/`.
 
 The command builds MatrixSearch and the [research libraries](../tools/Rank47/Corrections/README.md#c-research-tools) in Release mode, and on Windows and Linux the SAT worker and 15 CUDA libraries. On macOS the build ends after the managed projects. The CPU tools and certificate checks need no GPU.
 
@@ -23,7 +23,58 @@ docker run --rm --gpus all -v "$PWD:/src" -w /src matrixsearch dotnet bin/Matrix
 ```
 
 - For a build without CUDA, run `dotnet run --file Build.cs -- --managed-only`.
+- `Build.cs` caches SHA-256 input stamps in `bin/LiveSat/.build-stamp` and `bin/.cuda-stamp`, skipping `LiveSat` and any CUDA module whose `.cu` source, transitively included `.cuh`/`.h` headers, architecture and compiler flags have not changed. Append `-- --rebuild` to force a clean native recompile, or `-- --native-only` to build only missing or outdated `LiveSat` and CUDA modules without recompiling `MatrixSearch.dll`.
+- When launched from a source checkout, GPU commands and `LiveSatClient` automatically run `Build.cs` (`--native-only` or `--live-sat-only`) before the first batch if any required `matrix_*` module or `LiveSat` worker is missing or out of date. Set `MATRIX_SKIP_AUTO_BUILD=1` to disable automatic native rebuilds.
 - To select a different GPU architecture, append `-- --arch sm_90` to the build command, replacing `sm_90` with your target.
+- The build runs up to four CUDA compilers concurrently, allowing one per logical CPU and 2 GiB of memory. Set `MATRIX_CUDA_JOBS=1` for serial compilation or choose a different positive limit.
+- To build the [discovery experiments](../tools/Discovery/README.md#cuda-commands) separately, run `dotnet run --file Build.cs -- --discovery`.
+
+Run `dotnet bin/MatrixSearch.dll --help` for the command list and `dotnet bin/MatrixSearch.dll rank-gpu --help` for search options. Use the repository root as the working directory so the solver can find the reference inputs under `fixtures/`.
+
+Keep `bin/tables/` beside `MatrixSearch.dll`. The solver verifies each of the seven external tables against its expected SHA-256 digest on first use. On Windows and Linux, `Build.cs` publishes the matching SAT worker in `bin/LiveSat/`. Copy the whole build directory when moving the application to another machine with the same OS and architecture. A standalone `dotnet publish MatrixSearch.csproj` includes the managed application, tables and both license files. Use `Build.cs` to include the SAT worker and native CUDA libraries.
+
+### Managed checks and benchmarks
+
+Build the solution from the repository root to compile the application, CPU benchmarks, xUnit tests and check projects. The check projects reference the production assembly. The [Windows and Linux workflow](../.github/workflows/ci.yml) runs the managed tests with hardware intrinsics enabled and disabled, then exercises solver and certificate checks on CPU.
+
+```sh
+dotnet run --file Build.cs -- --managed-only
+dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+dotnet test tests/MatrixSearch.Tests -c Release --no-build
+dotnet tools/ChecksDefect/bin/ChecksDefect.dll --lower-cpu
+dotnet tools/ChecksQuotient/bin/ChecksQuotient.dll --allocation
+dotnet run --project tools/ChecksSat -c Release --no-build
+```
+
+Build the standalone [rank experiments](../tools/Rank47/Rank47.slnx) or [discovery tools](../tools/Discovery/Discovery.slnx) with `dotnet build tools/Rank47/Rank47.slnx` or `dotnet build tools/Discovery/Discovery.slnx`. Some experiment commands require local archives or native libraries. CI builds both solutions on Windows and Linux. The Linux job also checks C# formatting and compiles each file-based app with the code style analyzers enabled.
+
+Set `DOTNET_EnableHWIntrinsic=0` in the test process environment to exercise the scalar paths. Clear it before benchmarking the native instruction set.
+
+The [BenchmarkDotNet suite](../benchmarks/MatrixSearch.Benchmarks/) measures field residuals, feasibility checks, partial ancestor matches, repair preparation, symmetry packing, QR refinement and rational reconstruction. Run it in Release mode on an idle machine. The short job provides a quick check. Omit `--job short` for a longer measurement. Compare the runtime, instruction set, elapsed time and allocated bytes per operation in `BenchmarkDotNet.Artifacts/results/`.
+
+```sh
+dotnet run --project benchmarks/MatrixSearch.Benchmarks -c Release -- --filter '*' --job short
+```
+
+The short job measured these per-operation costs on a Ryzen 9 9950X running .NET 11.0.0 on Windows x64 with AVX-512. These six benchmarks use 46 products modulo 7. The residual benchmark writes into an existing buffer. The local checks reuse that residual. The ancestor benchmark restores the original basis and checks both frames.
+
+| Operation | Mean | Standard deviation | Managed allocation |
+|---|---:|---:|---:|
+| Evaluate 4,096 residual entries | 2.58 µs | 0.05 µs | 0 B |
+| Check global feasibility | 39.8 µs | 1.43 µs | 0 B |
+| Match partial ancestors | 19.4 µs | 1.13 µs | 0 B |
+| Check 216 local restrictions | 258 µs | 3.07 µs | 0 B |
+| Prepare 16 fibres | 6.12 µs | 0.11 µs | 6,712 B |
+| Absorb and refill a dependent column | 323 µs | 2.07 µs | 8,856 B |
+
+Each mean uses three measured iterations after three warmups. Input sparsity, CPU instruction support and system load affect these costs.
+
+To profile a live search, read `pid` from its `status.json` and attach `dotnet-trace` to that process. The trace covers the managed search process. Each SAT worker has its own process and request deadline. When a profiler launches the search, the worker starts without waiting for the parent's diagnostic port to resume it.
+
+```powershell
+$searchId = (Get-Content -Raw results/live-new/status.json | ConvertFrom-Json).pid
+dotnet-trace collect --process-id $searchId --profile dotnet-sampled-thread-time,gc-verbose --duration 00:00:01:00
+```
 
 ### CPU proof checks
 
@@ -81,7 +132,7 @@ dotnet bin/MatrixSearch.dll rank-campaign --core --days 3 --output results/three
 
 The supervisor stores the deadline and worker state in `campaign.json`. It retries failed workers up to its failure limit. Use `--recover` for a pending campaign, or `--resume --keep-deadline` for a stopped or failed campaign with time remaining. The optional `--on-logon` flag registers Windows sign-in recovery. See [supervised runs](rank-search.md#supervised-multi-day-runs) for the recovery commands.
 
-To request a stop, create a file named `stop` in the run directory. Remove it before resuming. Copy a stopped run as a complete directory, including both checkpoints when available, `starts.sqlite`, `source.json` when present, and `records/`.
+To request a stop, create a file named `stop` in the run directory. Remove it before resuming. Copy a stopped run as a complete directory. Keep `checkpoint.json`, `checkpoint.previous.json` when available, `starts.sqlite`, `source.json` when present, and `records/` together. On resume, the worker can recover from the previous checkpoint if the current file is missing or damaged.
 
 ### Interpret the output
 

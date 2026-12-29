@@ -2,9 +2,9 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public sealed record SupportStep(int Axis, ulong Mask, int Pivot, bool Collapse = false);
         public sealed class SupportStats
@@ -35,7 +35,7 @@ internal static unsafe partial class RankGpu
         // sum K*mask and XOR the old free leg of p into the other members.
         // For a kernel vector the replacement vanishes. Reconstruct both
         // factors during replay without depending on support enumeration.
-        private static ulong[] ApplySupport(ulong[] terms, SupportStep step)
+        internal static ulong[] ApplySupport(ulong[] terms, SupportStep step)
         {
             var (axis, mask, pivot, collapse) = step;
             if ((uint)axis >= 3 || (uint)pivot >= terms.Length || (mask >> terms.Length) != 0 ||
@@ -57,23 +57,27 @@ internal static unsafe partial class RankGpu
             ulong left = 0, right = 0;
             for (int i = 0; i < 16; i++)
             {
-                if (rows[i] == 0) continue;
-                if (right != 0 && rows[i] != right) throw new InvalidDataException("Support rank exceeds one");
+                if (rows[i] == 0)
+                    continue;
+                if (right != 0 && rows[i] != right)
+                    throw new InvalidDataException("Support rank exceeds one");
                 left |= 1UL << i;
                 right = rows[i];
             }
-            if (collapse != (left == 0)) throw new InvalidDataException("Support rank mismatch");
+            if (collapse != (left == 0))
+                throw new InvalidDataException("Support rank mismatch");
             result[pivot] = collapse ? 0 : free | (left << b) | (right << c);
             int n = 0;
             foreach (ulong x in result)
-                if ((x & Leg(axis)) != 0) result[n++] = x;
+                if ((x & Leg(axis)) != 0)
+                    result[n++] = x;
             return n == terms.Length ? result : result[..n];
         }
 
         // Search different orientations after each exchange. Check every
         // trial for a kernel in all three pair matrices before choosing a
         // continuation, including candidates off the selected path.
-        private (ulong[] Terms, SupportStep[] Path) SearchSupports(ulong[] root, Random random,
+        internal (ulong[] Terms, SupportStep[] Path) SearchSupports(ulong[] root, Random random,
             Action<ulong[], SupportStep[]> drop)
         {
             var search = new DependencySearch(2);
@@ -101,10 +105,13 @@ internal static unsafe partial class RankGpu
                 while (seen.Add(Identity(lower)))
                 {
                     drop(lower, proof);
-                    if (previous == 49 && lower.Length == 48) SupportSearch.Drops49To48++;
-                    if (lower.Length <= 47) break;
+                    if (previous == 49 && lower.Length == 48)
+                        SupportSearch.Drops49To48++;
+                    if (lower.Length <= 47)
+                        break;
                     var analysis = search.Analyze(RankBinary.Expand(lower), false);
-                    if (analysis.Relations.Count == 0) break;
+                    if (analysis.Relations.Count == 0)
+                        break;
                     SupportSearch.Dependencies++;
                     var relation = analysis.Relations[0];
                     ulong mask = RelationMask(relation);
@@ -124,8 +131,10 @@ internal static unsafe partial class RankGpu
                 for (int axis = 0; axis < 3; axis++)
                 {
                     var masks = ExactSupports.Find(terms, axis);
-                    if (terms.Length == 49) SupportSearch.Masks49 += masks.Length;
-                    else SupportSearch.MasksAbove49 += masks.Length;
+                    if (terms.Length == 49)
+                        SupportSearch.Masks49 += masks.Length;
+                    else
+                        SupportSearch.MasksAbove49 += masks.Length;
                     foreach (ulong mask in masks)
                         for (ulong bits = mask; bits != 0; bits &= bits - 1)
                             choices.Add(new(axis, mask, BitOperations.TrailingZeroCount(bits)));
@@ -143,7 +152,8 @@ internal static unsafe partial class RankGpu
                         Descend(terms.Length, trial, [.. path, step]);
                         continue;
                     }
-                    if (!seen.Add(Identity(trial))) continue;
+                    if (!seen.Add(Identity(trial)))
+                        continue;
                     var analysis = search.Analyze(RankBinary.Expand(trial), false);
                     foreach (var relation in analysis.Relations)
                     {
@@ -158,9 +168,11 @@ internal static unsafe partial class RankGpu
                     }
                     int score = 4 * BitOperations.PopCount(step.Mask) - analysis.Distance +
                         (path.Count != 0 && path[^1].Axis != step.Axis ? 3 : 0);
-                    if (score > high) (high, best, next) = (score, step, trial);
+                    if (score > high)
+                        (high, best, next) = (score, step, trial);
                 }
-                if (best == null || next == null) break;
+                if (best == null || next == null)
+                    break;
                 terms = next;
                 path.Add(best);
             }
@@ -170,10 +182,12 @@ internal static unsafe partial class RankGpu
         private void RecordSupportDrop(SquareStart proof, ulong[] terms)
         {
             int[] f = RankBinary.Expand(terms);
-            if (!ReplaySupportPath(proof).SequenceEqual(terms)) throw new InvalidDataException("Support drop replay");
+            if (!ReplaySupportPath(proof).SequenceEqual(terms))
+                throw new InvalidDataException("Support drop replay");
             Verify(f, 2, 1);
             SupportSearch.Drops++;
-            if (terms.Length == 49) SupportSearch.Returns49++;
+            if (terms.Length == 49)
+                SupportSearch.Returns49++;
             if (terms.Length < 49)
             {
                 SupportSearch.Below49++;
@@ -183,9 +197,11 @@ internal static unsafe partial class RankGpu
                     var sample = new Parent(Array.ConvertAll(f, x => (byte)x), 0, null);
                     KeepIndependentReturns([sample], new SourceStats(), _ => SupportSearch.Accepted48++, block: false);
                 }
-                else Inspect(Pack(f), 2, 1, -1, observed: []);
+                else
+                    Inspect(Pack(f), 2, 1, -1, observed: []);
             }
-            while (SupportDrops.Count >= 16) SupportDrops.Dequeue();
+            while (SupportDrops.Count >= 16)
+                SupportDrops.Dequeue();
             SupportDrops.Enqueue(proof);
         }
 
@@ -206,7 +222,8 @@ internal static unsafe partial class RankGpu
                 var ascent = SearchSupports(raised, random, (t, path) =>
                 {
                     RecordSupportDrop(start with { After = path }, t);
-                    if (t.Length != 49 || t.Order().SequenceEqual(terms.Order())) return;
+                    if (t.Length != 49 || t.Order().SequenceEqual(terms.Order()))
+                        return;
                     SupportSearch.Distinct49++;
                     returned ??= (t, path);
                 });
@@ -226,7 +243,8 @@ internal static unsafe partial class RankGpu
                     raised = ascent.Terms;
                 }
             }
-            if (!ReplaySupportPath(start).SequenceEqual(raised)) throw new InvalidDataException("Support start replay");
+            if (!ReplaySupportPath(start).SequenceEqual(raised))
+                throw new InvalidDataException("Support start replay");
             Verify(RankBinary.Expand(raised), 2, 1);
             int exchanges = (start.Before?.Count(s => !s.Collapse) ?? 0) + (start.After?.Length ?? 0);
             if (exchanges != 0)
@@ -234,7 +252,8 @@ internal static unsafe partial class RankGpu
                 SupportSearch.VerifiedStarts++;
                 SupportSearch.Exchanges += exchanges;
                 SupportSearch.Exchanges49 += exchanges49;
-                if (exchanges49 != 0) SupportSearch.Starts49++;
+                if (exchanges49 != 0)
+                    SupportSearch.Starts49++;
             }
             SupportSearch.CpuMs += Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             return start;

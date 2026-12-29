@@ -1,11 +1,11 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public sealed record Alignment(int I, int J, int Axis, int Second, int Witness);
         public sealed record SquareStart(int Seed, bool Uniform, Alignment[] Moves,
             SupportStep[]? Before = null, SupportStep[]? After = null, Alignment[]? Warm = null);
-        private readonly record struct SquarePlan(int Exchanges, int Ceiling, bool Delay)
+        internal readonly record struct SquarePlan(int Exchanges, int Ceiling, bool Delay)
         {
             // Cross both depths and both policies with each ceiling over
             // twelve fresh batches, independently of the route's pool turns.
@@ -15,7 +15,7 @@ internal static unsafe partial class RankGpu
             public string Name => $"Strassen{Exchanges}{(Delay ? "Delayed" : "Standard")}";
         }
 
-        private static ulong Leg(int axis) => 65535UL << (16 * axis);
+        internal static ulong Leg(int axis) => 65535UL << (16 * axis);
 
         // Replace x,y by (A+D)BC, D(E+B)F, DB(C+F). The first new
         // product shares its changed leg with a third surviving product.
@@ -25,16 +25,18 @@ internal static unsafe partial class RankGpu
             return (x ^ (y & ma), y ^ (x & mb), (y & ma) | (x & mb) | ((x ^ y) & mc));
         }
 
-        private static bool PairMerge(ulong x, ulong y)
+        internal static bool PairMerge(ulong x, ulong y)
         {
             ulong d = x ^ y;
             int common = (d & Leg(0)) == 0 ? 1 : 0;
-            if ((d & Leg(1)) == 0) common++;
-            if ((d & Leg(2)) == 0) common++;
+            if ((d & Leg(1)) == 0)
+                common++;
+            if ((d & Leg(2)) == 0)
+                common++;
             return common >= 2;
         }
 
-        private static Alignment ChooseAlignment(ulong[] terms, Random random, Alignment? first)
+        internal static Alignment ChooseAlignment(ulong[] terms, Random random, Alignment? first)
         {
             // Enumerate real alignments rather than accepting a random
             // unaligned split after a fixed number of failed trials.
@@ -44,42 +46,59 @@ internal static unsafe partial class RankGpu
             {
                 ulong mask = Leg(a);
                 for (int i = 0; i < terms.Length; i++)
-                for (int j = 0; j < terms.Length; j++)
-                {
-                    ulong delta = (terms[i] ^ terms[j]) & mask;
-                    if (delta == 0 || ((terms[i] ^ terms[j]) & Leg((a + 1) % 3)) == 0 ||
-                        ((terms[i] ^ terms[j]) & Leg((a + 2) % 3)) == 0) continue;
-                    int witness = 0;
-                    while (witness < terms.Length && (terms[witness] & mask) != delta) witness++;
-                    if (witness == terms.Length) continue;
-                    for (int b = 0; b < 3; b++)
+                    for (int j = 0; j < terms.Length; j++)
                     {
-                        if (b == a) continue;
-                        var (x, y, z) = ExpandedPair(terms[i], terms[j], a, b);
-                        // Prefer links between different outer products and
-                        // a second exchange touching the first neighborhood.
-                        int score = i / 7 == j / 7 ? 0 : 1;
-                        if (first != null && (i == first.I || i == first.J || i == 49 ||
-                            j == first.I || j == first.J || j == 49 || witness == first.I ||
-                            witness == first.J || witness == 49)) score += 2;
-                        if (score < best) continue;
-                        bool clean = true;
-                        for (int k = 0; k < terms.Length; k++)
+                        ulong delta = (terms[i] ^ terms[j]) & mask;
+                        if (delta == 0 || ((terms[i] ^ terms[j]) & Leg((a + 1) % 3)) == 0 ||
+                            ((terms[i] ^ terms[j]) & Leg((a + 2) % 3)) == 0)
+                            continue;
+                        int witness = 0;
+                        while (witness < terms.Length && (terms[witness] & mask) != delta)
+                            witness++;
+                        if (witness == terms.Length)
+                            continue;
+                        for (int b = 0; b < 3; b++)
                         {
-                            if (k == i || k == j) continue;
-                            ulong t = terms[k];
-                            if (PairMerge(x, t) || PairMerge(y, t) || PairMerge(z, t)) { clean = false; break; }
+                            if (b == a)
+                                continue;
+                            var (x, y, z) = ExpandedPair(terms[i], terms[j], a, b);
+                            // Prefer links between different outer products and
+                            // a second exchange touching the first neighborhood.
+                            int score = i / 7 == j / 7 ? 0 : 1;
+                            if (first != null && (i == first.I || i == first.J || i == 49 ||
+                                j == first.I || j == first.J || j == 49 || witness == first.I ||
+                                witness == first.J || witness == 49))
+                                score += 2;
+                            if (score < best)
+                                continue;
+                            bool clean = true;
+                            for (int k = 0; k < terms.Length; k++)
+                            {
+                                if (k == i || k == j)
+                                    continue;
+                                ulong t = terms[k];
+                                if (PairMerge(x, t) || PairMerge(y, t) || PairMerge(z, t))
+                                {
+                                    clean = false;
+                                    break;
+                                }
+                            }
+                            if (!clean)
+                                continue;
+                            if (score > best)
+                            {
+                                best = score;
+                                ties = 0;
+                            }
+                            if (random.Next(++ties) == 0)
+                                choice = new(i, j, a, b, witness);
                         }
-                        if (!clean) continue;
-                        if (score > best) { best = score; ties = 0; }
-                        if (random.Next(++ties) == 0) choice = new(i, j, a, b, witness);
                     }
-                }
             }
             return choice ?? throw new InvalidDataException("No aligned Strassen exchange");
         }
 
-        private static ulong[] ApplyAlignment(ulong[] terms, Alignment move)
+        internal static ulong[] ApplyAlignment(ulong[] terms, Alignment move)
         {
             var (i, j, a, b, k) = move;
             if ((uint)i >= terms.Length || (uint)j >= terms.Length || (uint)k >= terms.Length ||
@@ -96,23 +115,29 @@ internal static unsafe partial class RankGpu
         private static ulong[] SquareRoot(int seed, bool uniform) =>
             RankBinary.Pack(Array.ConvertAll(Square(new Random(seed), uniform), x => x & 1));
 
-        private static ulong[] ReplaySupportPath(SquareStart start)
+        internal static ulong[] ReplaySupportPath(SquareStart start)
         {
             var terms = SquareRoot(start.Seed, start.Uniform);
-            foreach (var split in start.Warm ?? []) terms = ApplyAlignment(terms, split);
-            foreach (var step in start.Before ?? []) terms = ApplySupport(terms, step);
-            if (start.Moves.Length != 0 && terms.Length != 49) throw new InvalidDataException("Invalid prelaunch rank");
-            foreach (var move in start.Moves) terms = ApplyAlignment(terms, move);
-            foreach (var step in start.After ?? []) terms = ApplySupport(terms, step);
+            foreach (var split in start.Warm ?? [])
+                terms = ApplyAlignment(terms, split);
+            foreach (var step in start.Before ?? [])
+                terms = ApplySupport(terms, step);
+            if (start.Moves.Length != 0 && terms.Length != 49)
+                throw new InvalidDataException("Invalid prelaunch rank");
+            foreach (var move in start.Moves)
+                terms = ApplyAlignment(terms, move);
+            foreach (var step in start.After ?? [])
+                terms = ApplySupport(terms, step);
             return terms;
         }
 
-        private static int[] ReplaySquare(SquareStart start)
+        internal static int[] ReplaySquare(SquareStart start)
         {
             if (start.Moves.Length is < 1 or > 2 || start.Warm?.Length > 2)
                 throw new InvalidDataException("Invalid Strassen exchange count");
             var terms = ReplaySupportPath(start);
-            if (terms.Length != 49 + start.Moves.Length) throw new InvalidDataException("Invalid Strassen launch rank");
+            if (terms.Length != 49 + start.Moves.Length)
+                throw new InvalidDataException("Invalid Strassen launch rank");
             return RankBinary.Expand(terms);
         }
 
@@ -128,7 +153,7 @@ internal static unsafe partial class RankGpu
             return root with { Moves = moves };
         }
 
-        private int[][] PrepareSquares(int count, Random random, SquarePlan plan, out SquareStart[] starts)
+        internal int[][] PrepareSquares(int count, Random random, SquarePlan plan, out SquareStart[] starts)
         {
             int size = Math.Min(count, 16);
             starts = new SquareStart[size];

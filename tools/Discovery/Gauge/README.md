@@ -4,14 +4,13 @@ This .NET 11 CPU tool recovers rational 4×4 matrix multiplication formulas from
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = '2'
-dotnet restore tools/Discovery/Gauge --source "$HOME/.nuget/packages/mathnet.numerics/5.0.0"
-dotnet build tools/Discovery/Gauge --no-restore -m:1 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+dotnet build tools/Discovery/Gauge -m:1 -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
 $app = 'tools/Discovery/Gauge/bin/Gauge.dll'
 dotnet $app 12 12
 dotnet $app --verify
 ```
 
-The arguments set replicates per group and frame attempts per search. Both default to 12. The benchmark replaces `runs.csv` and `verified.jsonl.gz` under `results/discovery-audit/Gauge`. Verification replays each archived formula on all 256 matrix-unit pairs using integer arithmetic. The project restores MathNet.Numerics 5.0.0 into its own `obj/packages`. Omit `--source` to use configured feeds when the cache is unavailable.
+The arguments set replicates per group and frame attempts per search. Both default to 12. The benchmark replaces `runs.csv` and `verified.jsonl.gz` under `results/discovery-audit/Gauge`. Verification replays each archived formula on all 256 matrix-unit pairs using integer arithmetic.
 
 For one input, run `dotnet $app --recover candidate.json`. Supply a numeric array or an object with a `Factors` array. Each term has 48 consecutive entries for row-major U, V and W in trace order, so output coefficients use W transposed. All legs must be nonzero. This command tries 12 direct frames and up to 12 product frames. It prints a verified formula as JSON or exits with code 1 on a miss.
 

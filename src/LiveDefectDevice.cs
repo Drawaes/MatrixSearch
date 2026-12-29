@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         [LibraryImport("matrix_discovery", EntryPoint = "discover_defect3")]
-        private static partial int DiscoverDefect3(int p, int rank, int count, byte* input,
+        internal static unsafe partial int DiscoverDefect3(int p, int rank, int count, byte* input,
             int* output, out float kernelMs, out float uploadMs);
 
         [LibraryImport("matrix_discovery", EntryPoint = "defect_host_alloc")]
@@ -24,7 +24,7 @@ internal static unsafe partial class RankGpu
 
         // One buffer is being filled, one is being scored, and one can be
         // undergoing CPU selection. The scheduler transfers exclusive ownership.
-        private sealed class ProposalBuffer
+        internal sealed class ProposalBuffer
         {
             private byte[] managed = [];
             private HostPages? pages;
@@ -45,13 +45,14 @@ internal static unsafe partial class RankGpu
                 Seen = new(Comparer);
             }
 
-            internal Span<byte> Input => pages == null ? managed :
+            internal unsafe Span<byte> Input => pages == null ? managed :
                 new Span<byte>((void*)pages.DangerousGetHandle(), capacity);
 
             internal void EnsureCapacity(int count)
             {
                 int bytes = count * 47 * Width;
-                if (capacity >= bytes) return;
+                if (capacity >= bytes)
+                    return;
                 managed = GC.AllocateUninitializedArray<byte>(bytes);
                 Hashes = new int[count];
                 Islands = new int[count];
@@ -68,11 +69,14 @@ internal static unsafe partial class RankGpu
             // the pinned region directly and the selector reads those bytes.
             internal bool Pin(int used)
             {
-                if (attempted) return pages != null;
+                if (attempted)
+                    return pages != null;
                 attempted = true;
                 int rc = HostAlloc(out nint address, (nuint)capacity);
-                if (rc == 2) return false; // cudaErrorMemoryAllocation
-                if (rc != 0) throw new InvalidOperationException($"Defect host allocation failed ({rc})");
+                if (rc == 2)
+                    return false; // cudaErrorMemoryAllocation
+                if (rc != 0)
+                    throw new InvalidOperationException($"Defect host allocation failed ({rc})");
                 pages = new(address);
                 managed.AsSpan(0, used).CopyTo(Input);
                 managed = [];
@@ -80,10 +84,10 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private long uploadBytes, pinnedBatches, pageableBatches;
+        internal long uploadBytes, pinnedBatches, pageableBatches;
         private double uploadMs, scoreWallMs, kernelMs;
 
-        private float ScoreDevice(Population s, int count)
+        internal unsafe float ScoreDevice(Population s, int count)
         {
             long start = Stopwatch.GetTimestamp();
             int bytes = count * s.Rank * Width;
@@ -93,9 +97,12 @@ internal static unsafe partial class RankGpu
             {
                 int rc = DiscoverDefect3(s.P, s.Rank, count, x, z, out float ms, out float transfer);
                 GC.KeepAlive(foreground);
-                if (rc != 0) throw new InvalidOperationException($"Discovery GPU error {rc}");
-                if (pinned) pinnedBatches++;
-                else pageableBatches++;
+                if (rc != 0)
+                    throw new InvalidOperationException($"Discovery GPU error {rc}");
+                if (pinned)
+                    pinnedBatches++;
+                else
+                    pageableBatches++;
                 uploadBytes += bytes;
                 uploadMs += transfer;
                 kernelMs += ms;

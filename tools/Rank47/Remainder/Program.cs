@@ -43,9 +43,11 @@ internal static partial class Program
         for (int u = 0; u < x.Length; u += 3)
             for (int mask = 1; mask < 8; mask++)
             {
-                if (int.PopCount(mask) != degree) continue;
+                if (int.PopCount(mask) != degree)
+                    continue;
                 var term = Modes.Select(k => ((mask >> k & 1) == 0 ? x : d)[u + k]).ToArray();
-                if (term.All(v => Norm(v) > 0)) rows.AddRange(term);
+                if (term.All(v => Norm(v) > 0))
+                    rows.AddRange(term);
             }
         return rows.ToArray();
     }
@@ -86,7 +88,8 @@ internal static partial class Program
         double Cos(int i, int j, int k) => Dot(G(i, k), G(j, k));
         var w = raw.Chunk(3).Select(t => Norm(t[0]) * Norm(t[1]) * Norm(t[2])).ToArray();
         var x = g[18..117];
-        for (int i = 6; i <= 38; i++) x[Big(i, 0)] = Scale(G(i, 0), w[i] / n);
+        for (int i = 6; i <= 38; i++)
+            x[Big(i, 0)] = Scale(G(i, 0), w[i] / n);
         double[][] delta = Enumerable.Range(0, 36).Select(_ => new double[16]).ToArray();
         Block[] blocks = new Block[3];
         double mass = Groups.Sum(t => w[t.d] + w[t.r] + w[t.t]) / 9;
@@ -116,7 +119,8 @@ internal static partial class Program
 
                 var leg = Scale(G(j, free), w[j] * ja * js / mass);
                 var absorbed = Add(leg, G(d, free), w[d] * coef * Cos(i, d, shared) / mass);
-                foreach (int k in Modes) x[Big(i, k)] = G(i, k);
+                foreach (int k in Modes)
+                    x[Big(i, k)] = G(i, k);
                 x[Big(i, free)] = Add(Scale(G(i, free), w[i] / n), absorbed, mass / n);
                 return leg;
             }
@@ -133,7 +137,8 @@ internal static partial class Program
         var total = Add(Add(folded, Sum(m.S)), linear);
         double closure = Norm(Add(Add(total, high), Sum(raw), -1));
         Console.WriteLine($"{n,6:F0} {mass,9:F4} {max,10:G6} {Norm(folded):F7} {Norm(linear):F7} {Norm(high):G7} {Norm(Add(total, Target(), -1)):G7} {closure:G4}");
-        if (!(closure < 1e-8) || terms.Length != 63) throw new Exception("Fold check failed");
+        if (!(closure < 1e-8) || terms.Length != 63)
+            throw new Exception("Fold check failed");
         File.WriteAllText($"finite-{n:F0}.json", JsonSerializer.Serialize(new { n, mass, z, delta, terms }) + "\n");
         return m;
     }
@@ -141,14 +146,17 @@ internal static partial class Program
     static void Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        if (args.Length is not (2 or 4)) throw new ArgumentException("Expected lower directory, OpenBLAS directory and optionally frame path and iteration count");
+        if (args.Length is not (2 or 4))
+            throw new ArgumentException("Expected lower directory, OpenBLAS directory and optionally frame path and iteration count");
         Environment.SetEnvironmentVariable("OPENBLAS_NUM_THREADS", "2");
         Environment.SetEnvironmentVariable("OMP_NUM_THREADS", "2");
         var lib = NativeLibrary.Load(Path.GetFullPath(Directory.GetFiles(args[1], "*blas*.dll").Single()));
         NativeLibrary.SetDllImportResolver(typeof(Program).Assembly, (name, _, _) => name == "open" ? lib : 0);
         Console.WriteLine("     N mean_mass  max_delta   folded    linear    higher    linear_gap closure");
         var m = Directory.GetFiles(args[0], "point-*.json").OrderBy(f => int.Parse(Path.GetFileNameWithoutExtension(f)[6..])).Select(Read).ToArray().Last();
-        if (args.Length == 2) Solve(m);
-        else Refine(m, args[2], int.Parse(args[3]));
+        if (args.Length == 2)
+            Solve(m);
+        else
+            Refine(m, args[2], int.Parse(args[3]));
     }
 }

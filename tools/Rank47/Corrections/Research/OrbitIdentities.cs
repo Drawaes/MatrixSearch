@@ -22,7 +22,8 @@ public static class OrbitIdentities
             for (int i = 0; i < 4; i++)
             {
                 rows[i] = new int[4];
-                for (int j = 0; j < 4; j++) rows[i][j] = f.Reduce(a[4 * i + j]);
+                for (int j = 0; j < 4; j++)
+                    rows[i][j] = f.Reduce(a[4 * i + j]);
             }
             return f.Pivots(rows, 4).Length;
         }
@@ -30,7 +31,8 @@ public static class OrbitIdentities
         for (int i = 0; i < 4; i++)
         {
             Sparse row = [];
-            for (int j = 0; j < 4; j++) row.Increment(j, a[4 * i + j]);
+            for (int j = 0; j < 4; j++)
+                row.Increment(j, a[4 * i + j]);
             e.Insert(row);
         }
         return e.Rank;
@@ -63,7 +65,8 @@ public static class OrbitIdentities
     private static int[] Compose(int[] x, int[] y)
     {
         int[] r = new int[48];
-        for (int i = 0; i < 48; i++) r[i] = Sign(y[i]) * x[Math.Abs(y[i]) - 1];
+        for (int i = 0; i < 48; i++)
+            r[i] = Sign(y[i]) * x[Math.Abs(y[i]) - 1];
         return r;
     }
 
@@ -77,7 +80,8 @@ public static class OrbitIdentities
     private static int[] Apply(int[] g, int[] t)
     {
         int[] v = new int[48];
-        for (int i = 0; i < 48; i++) v[Math.Abs(g[i]) - 1] = t[i] * Sign(g[i]);
+        for (int i = 0; i < 48; i++)
+            v[Math.Abs(g[i]) - 1] = t[i] * Sign(g[i]);
         return v;
     }
 
@@ -112,7 +116,8 @@ public static class OrbitIdentities
                         for (int j = 0; j < 16; j++)
                             if (y[j] != 0)
                                 for (int k = 0; k < 16; k++)
-                                    if (z[k] != 0) tensor[256 * i + 16 * j + k] += x[i] * y[j] * z[k];
+                                    if (z[k] != 0)
+                                        tensor[256 * i + 16 * j + k] += x[i] * y[j] * z[k];
                 for (int a = 0; a < 3; a++)
                 {
                     sums[a] += MatrixRank(x);
@@ -149,7 +154,8 @@ public static class OrbitIdentities
         {
             var g = BuildGenerator(maps[id]);
             int cur = group.Count;
-            for (int k = 0; k < cur; k++) group.Add(Compose(g, group[k]));
+            for (int k = 0; k < cur; k++)
+                group.Add(Compose(g, group[k]));
             var classes = group.Select(NormalizeGroupElement).ToHashSet();
             Check(classes.Count == group.Count, "Duplicate projective element");
             foreach (var x in group)
@@ -164,7 +170,8 @@ public static class OrbitIdentities
                     int u = elem[i0], v = elem[16 + j0], w = elem[32 + k0];
                     int dest = 256 * (Math.Abs(u) - 1) + 16 * (Math.Abs(v) - 17) + (Math.Abs(w) - 33);
                     Check(target.Contains(dest) && Sign(u) * Sign(v) * Sign(w) > 0, "Target invariance");
-                    if (dest == h) s++;
+                    if (dest == h)
+                        s++;
                 }
                 stab[s] = stab.GetValueOrDefault(s) + 1;
             }
@@ -190,7 +197,8 @@ public static class OrbitIdentities
                         if (t[16 + j] != 0)
                             for (int k = 0; k < 16; k++)
                                 tensor[256 * i + 16 * j + k] += t[i] * t[16 + j] * t[32 + k];
-        foreach (int h in Tensor.Target) tensor[h] -= 4096;
+        foreach (int h in Tensor.Target)
+            tensor[h] -= 4096;
         Check(tensor.All(v => v == 0), "Sixteenths tensor");
         for (int a = 0; a < 3; a++)
         {
@@ -217,7 +225,8 @@ public static class OrbitIdentities
             {
                 var g = BuildGenerator(maps[gens[j]]);
                 int cur = group.Count;
-                for (int k = 0; k < cur; k++) group.Add(Compose(g, group[k]));
+                for (int k = 0; k < cur; k++)
+                    group.Add(Compose(g, group[k]));
             }
             Check(group.Count == (1 << n) && group.Select(NormalizeGroupElement).Distinct().Count() == group.Count, "2-group order");
             HashSet<string> seen = [];
@@ -227,7 +236,8 @@ public static class OrbitIdentities
             foreach (var t in terms)
             {
                 string tKey = string.Join(',', t);
-                if (seen.Contains(tKey)) continue;
+                if (seen.Contains(tKey))
+                    continue;
                 var ims = group.Select(g => Apply(g, t)).ToArray();
                 var orb = ims.Select(NormProduct).Select(p => string.Join(',', p)).ToHashSet();
                 Check(orb.IsSubsetOf(allKeys), "Orbit left Sixteenths");
@@ -235,18 +245,22 @@ public static class OrbitIdentities
                 List<string> fixes = [];
                 for (int k = 1; k < ims.Length; k++)
                 {
-                    if (!NormProduct(ims[k]).SequenceEqual(t)) continue;
+                    if (!NormProduct(ims[k]).SequenceEqual(t))
+                        continue;
                     var gk = group[k];
                     Check(Compose(gk, gk).SequenceEqual(identity), "Expected involution stabilizer");
                     for (int leg = 0; leg < 48; leg += 16)
                     {
                         int tr = 0;
-                        for (int j = leg; j < leg + 16; j++) if (Math.Abs(gk[j]) == j + 1) tr += Sign(gk[j]);
+                        for (int j = leg; j < leg + 16; j++)
+                            if (Math.Abs(gk[j]) == j + 1)
+                                tr += Sign(gk[j]);
                         Check(tr == 0, "Expected trace-zero involution");
                     }
                     int mask = 0;
                     for (int j = 0; j < 3; j++)
-                        if (!ims[k].AsSpan(16 * j, 16).SequenceEqual(t.AsSpan(16 * j, 16))) mask |= 1 << j;
+                        if (!ims[k].AsSpan(16 * j, 16).SequenceEqual(t.AsSpan(16 * j, 16)))
+                            mask |= 1 << j;
                     fixes.Add($"({k},{mask})");
                 }
                 string label = $"size={orb.Count}[{string.Join(';', fixes)}]";
@@ -276,12 +290,16 @@ public static class OrbitIdentities
                     Enumerable.Range(0, rank).Sum(t => MatrixRank(x.AsSpan(48 * t + 16 * a, 16), p))).ToArray();
                 int floor = Math.Max(0, 64 - legSums.Min());
                 Check(errors == expectedErr && errors == scores.Min() && errors >= floor, "Matrix-rank error lower bound");
-                if (errors == floor) tight++;
+                if (errors == floor)
+                    tight++;
                 foreach (int e in scores)
                 {
-                    if (e < 64 - rank) below++;
-                    else if (e == 64 - rank) equal++;
-                    else above++;
+                    if (e < 64 - rank)
+                        below++;
+                    else if (e == 64 - rank)
+                        equal++;
+                    else
+                        above++;
                 }
             }
             Console.WriteLine($"{name} below/equal/above 64-R: {below}/{equal}/{above}, winners at matrix-rank floor: {tight}/{total}");

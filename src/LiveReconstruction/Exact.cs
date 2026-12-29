@@ -55,21 +55,23 @@ internal static partial class LiveReconstruction
         var factors = new Number[rank * 48];
         int pos = 0;
         foreach (var term in terms.EnumerateArray())
-        foreach (string name in new[] { "U", "V", "W" })
-        {
-            var vector = term.GetProperty(name);
-            if (vector.GetArrayLength() != 16) throw new InvalidDataException("Invalid formula vector");
-            foreach (var entry in vector.EnumerateArray())
+            foreach (string name in new[] { "U", "V", "W" })
             {
-                string[] parts = entry.GetString()!.Split('/');
-                BigInteger d = 1;
-                if (parts.Length > 2 || !BigInteger.TryParse(parts[0], CultureInfo.InvariantCulture, out var n) ||
-                    parts.Length == 2 && !BigInteger.TryParse(parts[1], CultureInfo.InvariantCulture, out d) || d.Sign <= 0)
-                    throw new InvalidDataException("Invalid rational coefficient");
-                factors[pos++] = Number.Create(n, 0, d);
+                var vector = term.GetProperty(name);
+                if (vector.GetArrayLength() != 16)
+                    throw new InvalidDataException("Invalid formula vector");
+                foreach (var entry in vector.EnumerateArray())
+                {
+                    string[] parts = entry.GetString()!.Split('/');
+                    BigInteger d = 1;
+                    if (parts.Length > 2 || !BigInteger.TryParse(parts[0], CultureInfo.InvariantCulture, out var n) ||
+                        parts.Length == 2 && !BigInteger.TryParse(parts[1], CultureInfo.InvariantCulture, out d) || d.Sign <= 0)
+                        throw new InvalidDataException("Invalid rational coefficient");
+                    factors[pos++] = Number.Create(n, 0, d);
+                }
             }
-        }
-        if (!Exact(factors, 0)) throw new InvalidDataException("Invalid exact identity");
+        if (!Exact(factors, 0))
+            throw new InvalidDataException("Invalid exact identity");
         return Array.ConvertAll(factors, x => (double)x.Value.A / (double)x.Den);
     }
 
@@ -89,12 +91,15 @@ internal static partial class LiveReconstruction
                 bool nonzero = false;
                 for (int i = k; i < k + 16; i++)
                 {
-                    if (f[i].Den.Sign <= 0 || d == 0 && !f[i].Value.B.IsZero) return false;
+                    if (f[i].Den.Sign <= 0 || d == 0 && !f[i].Value.B.IsZero)
+                        return false;
                     nonzero |= f[i].Value != default;
                     q = Lcm(q, f[i].Den);
                 }
-                if (!nonzero) return false;
-                for (int i = k; i < k + 16; i++) numerators[i] = f[i].Value.Scale(q / f[i].Den);
+                if (!nonzero)
+                    return false;
+                for (int i = k; i < k + 16; i++)
+                    numerators[i] = f[i].Value.Scale(q / f[i].Den);
                 divisor *= q;
             }
             divisors[t / 48] = divisor;
@@ -121,7 +126,8 @@ internal static partial class LiveReconstruction
             real += term.A;
             extension += term.B;
         }
-        if (extension != 0 || real != common * BigInteger.Pow(1 + 32 + 1024 + 32768, 3)) return false;
+        if (extension != 0 || real != common * BigInteger.Pow(1 + 32 + 1024 + 32768, 3))
+            return false;
 
         var tensor = new Pair[4096];
         for (int t = 0; t < f.Length; t += 48)
@@ -129,16 +135,19 @@ internal static partial class LiveReconstruction
             BigInteger scale = common / divisors[t / 48];
             for (int a = 0; a < 16; a++)
             {
-                if (numerators[t + a] == default) continue;
+                if (numerators[t + a] == default)
+                    continue;
                 Pair u = numerators[t + a].Scale(scale);
                 for (int b = 0; b < 16; b++)
                 {
-                    if (numerators[t + 16 + b] == default) continue;
+                    if (numerators[t + 16 + b] == default)
+                        continue;
                     Pair uv = u.Times(numerators[t + 16 + b], d);
                     for (int c = 0; c < 16; c++)
                     {
                         Pair w = numerators[t + 32 + c];
-                        if (w == default) continue;
+                        if (w == default)
+                            continue;
                         Pair add = uv.Times(w, d);
                         ref Pair sum = ref tensor[256 * a + 16 * b + c];
                         sum = new(sum.A + add.A, sum.B + add.B);
@@ -150,7 +159,8 @@ internal static partial class LiveReconstruction
         {
             int a = i >> 8, b = i >> 4 & 15, c = i & 15;
             bool one = a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4;
-            if (!tensor[i].B.IsZero || tensor[i].A != (one ? common : BigInteger.Zero)) return false;
+            if (!tensor[i].B.IsZero || tensor[i].A != (one ? common : BigInteger.Zero))
+                return false;
         }
         return true;
     }
@@ -160,8 +170,10 @@ internal static partial class LiveReconstruction
 
     private static string? Certificate(Number[] f, int d, string route)
     {
-        if (!Exact(f, d)) return null;
-        if (f.All(z => z.Value.B.IsZero)) d = 0;
+        if (!Exact(f, d))
+            return null;
+        if (f.All(z => z.Value.B.IsZero))
+            d = 0;
         string field = d switch
         {
             0 => "Q",
@@ -171,12 +183,15 @@ internal static partial class LiveReconstruction
 
         object Leg(int start)
         {
-            if (d == 0) return Array.ConvertAll(f[start..(start + 16)], z => z.Fraction(z.Value.A));
+            if (d == 0)
+                return Array.ConvertAll(f[start..(start + 16)], z => z.Fraction(z.Value.A));
             return Array.ConvertAll(f[start..(start + 16)], z => new[] { z.Fraction(z.Value.A), z.Fraction(z.Value.B) });
         }
         var terms = Enumerable.Range(0, f.Length / 48).Select(t => new
         {
-            U = Leg(48 * t), V = Leg(48 * t + 16), W = Leg(48 * t + 32)
+            U = Leg(48 * t),
+            V = Leg(48 * t + 16),
+            W = Leg(48 * t + 32)
         }).ToArray();
         string origin = $"Exact reconstruction over {field} from {route}";
         return d == 0

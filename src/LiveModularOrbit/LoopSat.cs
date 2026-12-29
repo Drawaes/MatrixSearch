@@ -1,6 +1,6 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         internal sealed record CoupledHit(int[] Z, int LoopErrors, int[] Expanded, int TensorErrors);
 
@@ -25,6 +25,7 @@ internal static unsafe partial class RankGpu
                     Array.Copy(z, b * 24 + row, initial, b * 8, 4);
                     Array.Copy(z, b * 24 + col, initial, b * 8 + 4, 4);
                 }
+                var matrix = new int[4096];
                 for (int k = 0; k < 16; k++)
                 {
                     for (int b = 0; b < ids.Length; b++)
@@ -33,35 +34,39 @@ internal static unsafe partial class RankGpu
                             y[b * 24 + row + j] = j == k / 4 ? 1 : 0;
                             y[b * 24 + col + j] = j == k % 4 ? 1 : 0;
                         }
-                    var m = Matrix(y);
-                    for (int h = 0; h < 4096; h++) frame[128 + 16 * h + k] = (byte)m[h];
+                    FillMatrix(y, matrix);
+                    for (int h = 0; h < 4096; h++)
+                        frame[128 + 16 * h + k] = (byte)matrix[h];
                 }
                 // Check the exact model before sending it. An incorrect
                 // coefficient table could otherwise look like infeasibility.
-                var current = Matrix(z);
+                FillMatrix(z, matrix);
                 int before = 0;
                 for (int h = 0; h < 4096; h++)
                 {
                     int sum = 0, a = 8 * owner[h / 64], b = 8 * owner[h % 64] + 4;
                     for (int k = 0; k < 16; k++)
                         sum += frame[128 + 16 * h + k] * initial[a + k / 4] * initial[b + k % 4];
-                    if (sum % p != current[h]) throw new InvalidDataException("Incorrect bilinear loop equation");
-                    if (current[h] != Target(h)) before++;
+                    if (sum % p != matrix[h])
+                        throw new InvalidDataException("Incorrect bilinear loop equation");
+                    if (matrix[h] != Target(h))
+                        before++;
                 }
                 var result = client.Repair(initial, p, seed, budget, frame);
-                if (result.AsSpan().SequenceEqual(initial)) return null;
+                if (result.AsSpan().SequenceEqual(initial))
+                    return null;
                 for (int b = 0; b < ids.Length; b++)
                 {
                     Array.Copy(result, b * 8, y, b * 24 + row, 4);
                     Array.Copy(result, b * 8 + 4, y, b * 24 + col, 4);
                 }
-                var afterMat = Matrix(y);
-                CheckDiagonal(afterMat);
-                int after = afterMat.Where((v, i) => v != Target(i)).Count();
+                FillMatrix(y, matrix);
+                CheckDiagonal(matrix);
+                int after = CountErrors(matrix);
                 if (after >= before)
                     throw new IOException("LiveSat loop solution did not reduce loop errors");
                 var expanded = Expand(y);
-                int tensor = FieldResidual(expanded, p).Count(x => x != 0);
+                int tensor = CountFieldErrors(expanded, p);
                 if ((after == 0) != (tensor == 0) || !HasProducts(expanded))
                     throw new IOException("LiveSat loop solution failed full replay");
                 return new(y, after, expanded, tensor);
@@ -69,16 +74,18 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public Dictionary<string, int> LoopSatAttempts { get; set; } = [];
 
         internal static string LoopCandidateKey(string name, int rank, int p, ReadOnlySpan<int> sectors, ReadOnlySpan<int> z)
         {
             ulong hash = 14695981039346656037UL;
-            foreach (int s in sectors) hash = unchecked((hash ^ (uint)s) * 1099511628211UL);
+            foreach (int s in sectors)
+                hash = unchecked((hash ^ (uint)s) * 1099511628211UL);
             hash = unchecked((hash ^ 0xFFUL) * 1099511628211UL);
-            foreach (int v in z) hash = unchecked((hash ^ (uint)v) * 1099511628211UL);
+            foreach (int v in z)
+                hash = unchecked((hash ^ (uint)v) * 1099511628211UL);
             return $"{name}/R{rank}/F{p}/{hash:X16}";
         }
 
@@ -110,7 +117,8 @@ internal static unsafe partial class RankGpu
                 }
             }
             var chosen = targets.OrderBy(t => t.Pair).ThenBy(t => Math.Min(t.LoopErr, t.TensorErr)).FirstOrDefault();
-            if (chosen.Lane == null) return false;
+            if (chosen.Lane == null)
+                return false;
             if (!LoopSatAttempts.ContainsKey(chosen.Key) && LoopSatAttempts.Count >= 2048)
                 LoopSatAttempts.Remove(LoopSatAttempts.Keys.First());
             LoopSatAttempts[chosen.Key] = chosen.Pair + 1;

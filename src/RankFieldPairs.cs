@@ -1,16 +1,25 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private static bool SingleFieldProduct(int[] residual, int p)
+    private static bool HasSingleFieldResidual(ReadOnlySpan<int> factors, int p)
     {
-        int pivot = Array.FindIndex(residual, value => value != 0);
-        if (pivot < 0) return false;
+        Span<int> residual = stackalloc int[4096];
+        FieldResidual(factors, p, residual);
+        return SingleFieldProduct(residual, p);
+    }
+
+    private static bool SingleFieldProduct(ReadOnlySpan<int> residual, int p)
+    {
+        int pivot = residual.IndexOfAnyExcept(0);
+        if (pivot < 0)
+            return false;
         int square = residual[pivot] * residual[pivot] % p;
         for (int index = 0; index < residual.Length; index++)
         {
             int a = residual[(pivot & 255) | (index & 3840)];
             int b = residual[(pivot & 3855) | (index & 240)];
             int c = residual[(pivot & 4080) | (index & 15)];
-            if (a * b * c % p != residual[index] * square % p) return false;
+            if (a * b * c % p != residual[index] * square % p)
+                return false;
         }
         return true;
     }
@@ -21,12 +30,15 @@ internal static unsafe partial class RankGpu
     {
         int pivot = -1, count = 0;
         for (int i = 0; i < residual.Length; i++)
-            if (residual[i] != 0 && random.Next(++count) == 0) pivot = i;
-        if (pivot < 0) return false;
+            if (residual[i] != 0 && random.Next(++count) == 0)
+                pivot = i;
+        if (pivot < 0)
+            return false;
         int rank = factors.Length / Width;
         int[] weights = new int[rank * 256];
         Span<int> slice = stackalloc int[256], forbidden = stackalloc int[rank], inverse = stackalloc int[p];
-        for (int i = 1; i < p; i++) inverse[i] = Reciprocal(i, p);
+        for (int i = 1; i < p; i++)
+            inverse[i] = Reciprocal(i, p);
         int best = int.MaxValue, ties = 0, left = -1, right = -1, dx = 0, dy = 0;
         for (int leg = 0; leg < 3; leg++)
         {
@@ -35,9 +47,11 @@ internal static unsafe partial class RankGpu
             for (int i = 0; i < 256; i++)
             {
                 int address = (coord << shift) | (leg switch { 0 => i, 1 => (i & 15) << 8 | i >> 4, _ => i << 4 });
-                if (address == pivot) hit = i;
+                if (address == pivot)
+                    hit = i;
                 slice[i] = residual[address];
-                if (slice[i] != 0) before++;
+                if (slice[i] != 0)
+                    before++;
             }
             for (int t = 0; t < rank; t++)
             {
@@ -51,21 +65,28 @@ internal static unsafe partial class RankGpu
             for (int y = 0; y < rank; y++)
             {
                 int wy = weights[y * 256 + hit];
-                if (wy == 0) continue;
+                if (wy == 0)
+                    continue;
                 for (int x = 0; x < rank; x++)
                 {
                     int wx = weights[x * 256 + hit];
-                    if (x == y || wx != 0 && x > y) continue;
+                    if (x == y || wx != 0 && x > y)
+                        continue;
                     for (int u = 1; u < p; u++)
                     {
                         int v = Mod((residual[pivot] - wx * u) * inverse[wy], p);
-                        if (v == 0 || u == forbidden[x] || v == forbidden[y]) continue;
+                        if (v == 0 || u == forbidden[x] || v == forbidden[y])
+                            continue;
                         int change = -before;
                         for (int i = 0; i < 256 && change <= best; i++)
-                            if ((slice[i] - u * weights[x * 256 + i] - v * weights[y * 256 + i]) % p != 0) change++;
-                        if (change > best) continue;
-                        if (change < best) ties = 0;
-                        if (random.Next(++ties) != 0) continue;
+                            if ((slice[i] - u * weights[x * 256 + i] - v * weights[y * 256 + i]) % p != 0)
+                                change++;
+                        if (change > best)
+                            continue;
+                        if (change < best)
+                            ties = 0;
+                        if (random.Next(++ties) != 0)
+                            continue;
                         best = change;
                         left = x * Width + entry;
                         right = y * Width + entry;
@@ -75,7 +96,8 @@ internal static unsafe partial class RankGpu
                 }
             }
         }
-        if (left < 0) return FieldCross(factors, residual, p, pivot, random);
+        if (left < 0)
+            return FieldCross(factors, residual, p, pivot, random);
         factors[left] = (factors[left] + dx) % p;
         factors[right] = (factors[right] + dy) % p;
         return true;
@@ -94,7 +116,8 @@ internal static unsafe partial class RankGpu
             for (int t = 0; t < factors.Length; t += Width)
             {
                 int fixedValue = factors[t + c + z];
-                if (fixedValue == 0 || factors[t + a + x] != 0 || factors[t + b + y] != 0) continue;
+                if (fixedValue == 0 || factors[t + a + x] != 0 || factors[t + b + y] != 0)
+                    continue;
                 for (int u = 1; u < p; u++)
                 {
                     int v = residual[pivot] * Reciprocal(u * fixedValue % p, p) % p;
@@ -102,21 +125,26 @@ internal static unsafe partial class RankGpu
                     for (int k = 0; k < 16; k++)
                     {
                         int w = factors[t + c + k];
-                        if (w == 0) continue;
+                        if (w == 0)
+                            continue;
                         for (int i = 0; i < 16; i++)
                         {
                             int old = residual[(x << sa) | (i << sb) | (k << sc)];
                             int delta = u * (i == y ? v : factors[t + b + i]) * w;
                             change += ((old - delta) % p == 0 ? 0 : 1) - (old == 0 ? 0 : 1);
-                            if (i == x) continue;
+                            if (i == x)
+                                continue;
                             old = residual[(i << sa) | (y << sb) | (k << sc)];
                             delta = factors[t + a + i] * v * w;
                             change += ((old - delta) % p == 0 ? 0 : 1) - (old == 0 ? 0 : 1);
                         }
                     }
-                    if (change > best) continue;
-                    if (change < best) ties = 0;
-                    if (random.Next(++ties) != 0) continue;
+                    if (change > best)
+                        continue;
+                    if (change < best)
+                        ties = 0;
+                    if (random.Next(++ties) != 0)
+                        continue;
                     best = change;
                     left = t + a + x;
                     right = t + b + y;
@@ -125,7 +153,8 @@ internal static unsafe partial class RankGpu
                 }
             }
         }
-        if (left < 0) return false;
+        if (left < 0)
+            return false;
         factors[left] = dx;
         factors[right] = dy;
         return true;
@@ -138,7 +167,7 @@ internal static unsafe partial class RankGpu
             state.Errors = errors;
             state.Best = (int[])current.Clone();
         }
-        if (errors > 0 && errors <= state.AlternateErrors && !SingleFieldProduct(FieldResidual(current, state.Modulus), state.Modulus))
+        if (errors > 0 && errors <= state.AlternateErrors && !HasSingleFieldResidual(current, state.Modulus))
         {
             state.AlternateErrors = errors;
             state.Alternate = (int[])current.Clone();

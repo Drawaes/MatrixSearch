@@ -1,15 +1,15 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private sealed record CircuitPool(ulong[][] Axes, int Cover);
     private static readonly ConditionalWeakTable<RepairPoint, CircuitPool> Circuits = new();
-    private sealed record Route(long Visits = 0, long Proposed = 0, long Screened = 0, long Fits = 0, long Gains = 0,
+    internal sealed record Route(long Visits = 0, long Proposed = 0, long Screened = 0, long Fits = 0, long Gains = 0,
         double Ms = 0, double? Best = null, long Competitive = 0, double Reward = 0, double RewardMs = 0, long Descendants = 0,
         long LocalGains = 0, long LocalRecords = 0, long Escapes = 0, long EscapeTrials = 0, double FollowupMs = 0,
         long Promising = 0);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public Route[] Routes { get; set; } = [new(), new(), new(), new()];
         public long CompatibilityWins { get; set; }
@@ -28,8 +28,10 @@ internal static unsafe partial class RankGpu
             for (int j = 0; j < 80; j++)
             {
                 ulong mask = 0;
-                foreach (int t in Circuit(point.Values, r, l, random, true)) mask |= 1UL << t;
-                if (mask != 0) supports.Add(mask);
+                foreach (int t in Circuit(point.Values, r, l, random, true))
+                    mask |= 1UL << t;
+                if (mask != 0)
+                    supports.Add(mask);
             }
             axes[l] = supports.OrderBy(BitOperations.PopCount).Take(48).ToArray();
         }
@@ -44,7 +46,8 @@ internal static unsafe partial class RankGpu
     private static int[] ThreeWay(RepairPoint p, int k, int count, Random rng)
     {
         var axes = PoolFor(p).Axes;
-        if (axes.Any(x => x.Length == 0)) return [];
+        if (axes.Any(x => x.Length == 0))
+            return [];
         int rank = p.Values.Length / Width;
         HashSet<ulong> seen = [];
         List<int> result = new(count * k);
@@ -60,14 +63,22 @@ internal static unsafe partial class RankGpu
                     for (int u = 1; u < 8; u++)
                     {
                         ulong next = list[rng.Next(list.Length)];
-                        if (BitOperations.PopCount(next | bits) < BitOperations.PopCount(best | bits)) best = next;
+                        if (BitOperations.PopCount(next | bits) < BitOperations.PopCount(best | bits))
+                            best = next;
                     }
                 bits |= best;
             }
-            if (BitOperations.PopCount(bits) > k) continue;
-            while (BitOperations.PopCount(bits) < k) bits |= 1UL << rng.Next(rank);
-            if (!seen.Add(bits)) continue;
-            while (bits != 0) { result.Add(BitOperations.TrailingZeroCount(bits)); bits &= bits - 1; }
+            if (BitOperations.PopCount(bits) > k)
+                continue;
+            while (BitOperations.PopCount(bits) < k)
+                bits |= 1UL << rng.Next(rank);
+            if (!seen.Add(bits))
+                continue;
+            while (bits != 0)
+            {
+                result.Add(BitOperations.TrailingZeroCount(bits));
+                bits &= bits - 1;
+            }
         }
         return result.ToArray();
     }
@@ -81,15 +92,23 @@ internal static unsafe partial class RankGpu
         for (int trial = 0; trial < 3 * count && seen.Count < count; trial++)
         {
             ulong mask = supports[rng.Next(supports.Length)];
-            if (BitOperations.PopCount(mask) > size) continue;
+            if (BitOperations.PopCount(mask) > size)
+                continue;
             for (int j = 0; j < 6; j++)
             {
                 ulong candidate = mask | supports[rng.Next(supports.Length)];
-                if (BitOperations.PopCount(candidate) <= size) mask = candidate;
+                if (BitOperations.PopCount(candidate) <= size)
+                    mask = candidate;
             }
-            while (BitOperations.PopCount(mask) < size) mask |= 1UL << rng.Next(rank);
-            if (!seen.Add(mask)) continue;
-            while (mask != 0) { groups.Add(BitOperations.TrailingZeroCount(mask)); mask &= mask - 1; }
+            while (BitOperations.PopCount(mask) < size)
+                mask |= 1UL << rng.Next(rank);
+            if (!seen.Add(mask))
+                continue;
+            while (mask != 0)
+            {
+                groups.Add(BitOperations.TrailingZeroCount(mask));
+                mask &= mask - 1;
+            }
         }
         return groups.ToArray();
     }
@@ -97,10 +116,14 @@ internal static unsafe partial class RankGpu
     private static int PickRoute(Progress h)
     {
         int cycle = (int)(h.GroupVisits % 10);
-        if (cycle is 0 or 5) return 0;
-        if (cycle == 1 && h.GroupVisits % 20 == 1) return 1;
-        if (cycle is 2 or 6 or 8) return 2;
-        if (cycle is 3 or 7 or 9) return 3;
+        if (cycle is 0 or 5)
+            return 0;
+        if (cycle == 1 && h.GroupVisits % 20 == 1)
+            return 1;
+        if (cycle is 2 or 6 or 8)
+            return 2;
+        if (cycle is 3 or 7 or 9)
+            return 3;
         // Keep the comparison lanes even if one method dominates.
         return Enumerable.Range(0, 4).MaxBy(i =>
         {
@@ -127,6 +150,8 @@ internal static unsafe partial class RankGpu
             Best = loss is double v && (r.Best == null || v < r.Best) ? v : r.Best,
             Ms = r.Ms + System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds
         };
-        var routes = (Route[])h.Routes.Clone(); routes[route] = updated; h.Routes = routes;
+        var routes = (Route[])h.Routes.Clone();
+        routes[route] = updated;
+        h.Routes = routes;
     }
 }

@@ -4,7 +4,8 @@ using State = LiveArc.State;
 
 static void Check(bool condition, string message)
 {
-    if (!condition) throw new InvalidDataException(message);
+    if (!condition)
+        throw new InvalidDataException(message);
 }
 
 static double Dot(double[] x, double[] y) => x.Zip(y, (a, b) => a * b).Sum();
@@ -55,7 +56,8 @@ State Dispatch(State prior, double[] anchor, double[]? neighbor, int seed, strin
             var predictor = prior.Point.Zip(prior.Tangent, (a, b) => a + step * b).ToArray();
             Check(LiveBorder.FamilyError(s.Point) <= LiveBorder.FamilyError(predictor) + 1e-11, "corrector regression");
         }
-        else Check(prior.Point.SequenceEqual(s.Point) && Dot(prior.Tangent, s.Tangent) > 1 - 1e-12, "failed step moved");
+        else
+            Check(prior.Point.SequenceEqual(s.Point) && Dot(prior.Tangent, s.Tangent) > 1 - 1e-12, "failed step moved");
     }
     double error = LiveQR.Replay(s.Point, new double[anchor.Length]);
     Check(error <= Math.Max(1e-10, 3 * LiveBorder.FamilyError(anchor)), "residual replay");
@@ -97,11 +99,13 @@ foreach (int sign in new[] { -1, 1 })
     var direct = Dispatch(s, anchor, neighbor, 0, "direct");
     Check(JsonSerializer.Serialize(resumed) == JsonSerializer.Serialize(direct), "restart divergence");
     s = resumed;
-    for (int i = 0; i < 3; i++) s = Dispatch(s, anchor, null, i, "fold");
+    for (int i = 0; i < 3; i++)
+        s = Dispatch(s, anchor, null, i, "fold");
     Check(s.Turns == 1 && s.Slope > 0 && s.Point[5] * sign > 0 && s.Tangent[5] * sign > 0, "fold crossing");
     Check(Math.Abs(LiveBorder.FamilyError(s.Point) - LiveBorder.FamilyError(anchor)) < 1e-11, "fold residual");
     var reverse = Restart(s);
-    for (int i = 0; i < reverse.Tangent.Length; i++) reverse.Tangent[i] *= -1;
+    for (int i = 0; i < reverse.Tangent.Length; i++)
+        reverse.Tangent[i] *= -1;
     var back = Dispatch(reverse, anchor, neighbor, 0, "backward");
     Check(back.Accepted > reverse.Accepted && (back.Point[5] - s.Point[5]) * sign < 0, "backward step");
 }

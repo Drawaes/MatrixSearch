@@ -12,21 +12,26 @@ internal static class Replay
         w[0] = 1;
         for (int k = 0; k <= n; k++)
         {
-            if (k == sample) continue;
-            for (int j = n; j >= 1; j--) w[j] = w[j - 1] - k * w[j];
+            if (k == sample)
+                continue;
+            for (int j = n; j >= 1; j--)
+                w[j] = w[j - 1] - k * w[j];
             w[0] *= -k;
         }
         // Lagrange basis times n!, leaving all coefficients integral.
         int choose = 1;
-        for (int j = 1; j <= sample; j++) choose = choose * (n + 1 - j) / j;
+        for (int j = 1; j <= sample; j++)
+            choose = choose * (n + 1 - j) / j;
         return w.Select(x => (n - sample) % 2 == 0 ? choose * x : -choose * x).ToArray();
     }
 
     internal static bool Check(JsonNode root, int d)
     {
-        if (root["Side"]!.GetValue<int>() != 4 || root["Field"]!.GetValue<string>() != "Q") return false;
+        if (root["Side"]!.GetValue<int>() != 4 || root["Field"]!.GetValue<string>() != "Q")
+            return false;
         if (d > 0 && (root["Kind"]!.GetValue<string>() != "FormalBorder" ||
-            root["TargetOrder"]!.GetValue<int>() != d || root["Degree"]!.GetValue<int>() != d)) return false;
+            root["TargetOrder"]!.GetValue<int>() != d || root["Degree"]!.GetValue<int>() != d))
+            return false;
         var terms = root["Terms"]!.AsArray();
         var x = new (BigInteger P, BigInteger Q)[terms.Count * 48 * (1 + d)];
         BigInteger den = 1;
@@ -35,17 +40,20 @@ internal static class Replay
             foreach (string leg in new[] { "U", "V", "W" })
             {
                 var data = term![leg]!.AsArray();
-                if (d > 0 && data.Count != d + 1) return false;
+                if (d > 0 && data.Count != d + 1)
+                    return false;
                 for (int i = 0; i <= d; i++)
                 {
                     var row = d == 0 ? data : data[i]!.AsArray();
-                    if (row.Count != 16) return false;
+                    if (row.Count != 16)
+                        return false;
                     foreach (var item in row)
                     {
                         string[] parts = item!.GetValue<string>().Split('/');
                         var p = BigInteger.Parse(parts[0], CultureInfo.InvariantCulture);
                         var q = parts.Length == 1 ? 1 : BigInteger.Parse(parts[1], CultureInfo.InvariantCulture);
-                        if (q <= 0 || BigInteger.GreatestCommonDivisor(p, q) != 1) return false;
+                        if (q <= 0 || BigInteger.GreatestCommonDivisor(p, q) != 1)
+                            return false;
                         den = den / BigInteger.GreatestCommonDivisor(den, q) * q;
                         x[index++] = (p, q);
                     }
@@ -57,7 +65,8 @@ internal static class Replay
         BigInteger factor = den * den * den;
         for (int sample = 0; sample <= n; sample++)
         {
-            if (sample > 0) factor *= sample;
+            if (sample > 0)
+                factor *= sample;
             long[] w = Weights(n, sample);
             var values = new BigInteger[terms.Count * 48];
             for (int leg = 0; leg < terms.Count * 3; leg++)
@@ -75,7 +84,8 @@ internal static class Replay
                         BigInteger sum = 0;
                         for (int t = 0; t < values.Length; t += 48)
                             sum += values[t + i] * values[t + 16 + j] * values[t + 32 + k % 4 * 4 + k / 4];
-                        for (int a = 0; a <= d; a++) coeff[a, i * 256 + j * 16 + k] += w[a] * sum;
+                        for (int a = 0; a <= d; a++)
+                            coeff[a, i * 256 + j * 16 + k] += w[a] * sum;
                     }
         }
         for (int a = 0; a <= d; a++)
@@ -83,7 +93,8 @@ internal static class Replay
             {
                 int i = h / 256, j = h / 16 % 16, k = h % 16;
                 bool one = a == d && i % 4 == j / 4 && k == i / 4 * 4 + j % 4;
-                if (coeff[a, h] != (one ? factor : 0)) return false;
+                if (coeff[a, h] != (one ? factor : 0))
+                    return false;
             }
         return true;
     }

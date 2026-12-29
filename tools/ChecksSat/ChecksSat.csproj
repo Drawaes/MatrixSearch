@@ -1,6 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Run the checks and the referenced worker with the same native solver assets. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+  </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../LiveSat/BinaryReduction.cs" />
-    <Compile Include="../../src/LiveSatClient.cs;../../src/RankBinary.cs;../../src/LiveEquivalence.cs;../LiveSat/BinaryLift.cs;../Discovery/Sat/Audit.cs" />
+    <ProjectReference Include="../../MatrixSearch.csproj" />
+    <ProjectReference Include="../LiveSat/LiveSat.csproj" />
+    <Content Include="../../fixtures/binary47.json;../Discovery/Sat/F3Two.txt"
+             Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

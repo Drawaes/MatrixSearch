@@ -36,7 +36,8 @@ public sealed partial class Deformations
                             row.Increment(h, origin.GetValueOrDefault(16 * t + h));
                         e.Insert(row);
                     }
-                    if (e.Rank == 2) blocks.Add([i, j, k]);
+                    if (e.Rank == 2)
+                        blocks.Add([i, j, k]);
                 }
         Check(blocks.Count == 16 && blocks.SelectMany(b => b).Distinct().Count() == 48, "Expected 16 disjoint U-triples");
         return blocks;
@@ -55,7 +56,8 @@ public sealed partial class Deformations
                 {
                     var dTest = origin.GetValueOrDefault(16 * i + a) * origin.GetValueOrDefault(16 * j + b) -
                                 origin.GetValueOrDefault(16 * i + b) * origin.GetValueOrDefault(16 * j + a);
-                    if (!dTest.IsZero) { c0 = a; c1 = b; det = dTest; }
+                    if (!dTest.IsZero)
+                    { c0 = a; c1 = b; det = dTest; }
                 }
             Check(!det.IsZero, "Degenerate U-triple basis");
             var ui0 = origin.GetValueOrDefault(16 * i + c0);
@@ -110,7 +112,8 @@ public sealed partial class Deformations
                 slot++;
             }
             Sparse jacCheck = [];
-            foreach (var (col, coeff) in row) jacCheck.Accumulate(jacobian[col], coeff);
+            foreach (var (col, coeff) in row)
+                jacCheck.Accumulate(jacobian[col], coeff);
             Check(jacCheck.Count == 0, "Curve tangent left Jacobian kernel");
             pathTangents.Add((path.Fixed, path.Index, row));
         }
@@ -118,14 +121,17 @@ public sealed partial class Deformations
         static int Dim(IEnumerable<Sparse> rows)
         {
             Elimination e = new();
-            foreach (var r in rows) e.Insert(r);
+            foreach (var r in rows)
+                e.Insert(r);
             return e.Rank;
         }
         static IEnumerable<Sparse> ProjectedU(IEnumerable<Sparse> rows) =>
             rows.Select(r =>
             {
                 Sparse p = [];
-                foreach (var (k, v) in r) if (k < 768) p[k] = v;
+                foreach (var (k, v) in r)
+                    if (k < 768)
+                        p[k] = v;
                 return p;
             });
 
@@ -164,7 +170,8 @@ public sealed partial class Deformations
                 int col = pairs.Count;
                 pairs.Add((i, j));
                 var q = Quadratic(directions[i], directions[j]);
-                if (i != j) q.Accumulate(Quadratic(directions[j], directions[i]), 1);
+                if (i != j)
+                    q.Accumulate(Quadratic(directions[j], directions[i]), 1);
                 if (quadElim.Insert(q, col) is { } dep)
                 {
                     Check(kernel is null, "Multiple quadratic kernel vectors");
@@ -180,8 +187,10 @@ public sealed partial class Deformations
             for (int k = 0; k < pairs.Count; k++)
                 if (ker.TryGetValue(k, out var val))
                 {
-                    if (pairs[k].I == i) row[pairs[k].J] = val;
-                    if (pairs[k].J == i) row[pairs[k].I] = val;
+                    if (pairs[k].I == i)
+                        row[pairs[k].J] = val;
+                    if (pairs[k].J == i)
+                        row[pairs[k].I] = val;
                 }
             symRank.Insert(row);
         }
@@ -193,7 +202,8 @@ public sealed partial class Deformations
         Check(pathTangents.All(p => CoplanarityDifferential(p.Row, blocks).Count == 0),
             "Exported fixed-axis curve broke U-triple coplanarity at first order");
         Elimination phi = new();
-        foreach (var dir in directions) phi.Insert(CoplanarityDifferential(dir, blocks));
+        foreach (var dir in directions)
+            phi.Insert(CoplanarityDifferential(dir, blocks));
         Console.WriteLine($"First-order U-coplanarity-breaking rank {phi.Rank}/10 (kernel dim {10 - phi.Rank}, exported in kernel 28/28)");
         Check(phi.Rank == 5, "Coplanarity-breaking differential rank");
 
@@ -208,36 +218,43 @@ public sealed partial class Deformations
         HashSet<int> cols32 = [];
         foreach (int a in axes)
             foreach (int t in active32)
-                for (int h = 0; h < 16; h++) cols32.Add(768 * a + 16 * t + h);
+                for (int h = 0; h < 16; h++)
+                    cols32.Add(768 * a + 16 * t + h);
 
         // Intersect the 141-dimensional gauge space with coordinates supported purely on the 32-product orbit.
         int[] order = Enumerable.Range(0, 2304).Where(c => !cols32.Contains(c)).Concat(cols32.Order()).ToArray();
         int cut = 2304 - cols32.Count;
         int[] toPerm = new int[2304];
-        for (int i = 0; i < 2304; i++) toPerm[order[i]] = i;
+        for (int i = 0; i < 2304; i++)
+            toPerm[order[i]] = i;
         Elimination permGauge = new();
         List<Sparse> subGauges = [];
         foreach (var g in gaugeRows)
         {
             Sparse mapped = [];
-            foreach (var (k, v) in g) mapped[toPerm[k]] = v;
+            foreach (var (k, v) in g)
+                mapped[toPerm[k]] = v;
             var (rem, _) = permGauge.Reduce(mapped);
-            if (rem.Count == 0) continue;
+            if (rem.Count == 0)
+                continue;
             int minKey = rem.Keys.Min();
             permGauge.Insert(rem);
             if (minKey >= cut)
             {
                 Sparse restored = [];
-                foreach (var (k, v) in rem) restored[order[k]] = v;
+                foreach (var (k, v) in rem)
+                    restored[order[k]] = v;
                 subGauges.Add(restored);
             }
         }
         Elimination subGaugeElim = new();
-        foreach (var sg in subGauges) subGaugeElim.Insert(sg);
+        foreach (var sg in subGauges)
+            subGaugeElim.Insert(sg);
         HashSet<int> pins32 = [.. subGaugeElim.Pins];
         Elimination jac32 = new();
         foreach (int c in cols32.Order())
-            if (!pins32.Contains(c)) jac32.Insert(jacobian[c], c);
+            if (!pins32.Contains(c))
+                jac32.Insert(jacobian[c], c);
         int free32 = cols32.Count - pins32.Count - jac32.Rank;
         Console.WriteLine($"32-product H32 sub-tensor: frozen terms {48 - active32.Count}, restricted gauges {pins32.Count}, Jacobian rank {jac32.Rank}, intrinsic {free32}");
         Check(pins32.Count == 64 && jac32.Rank == 1467 && free32 == 5, "32-product sub-tensor dimensions");
@@ -262,7 +279,8 @@ public sealed partial class Deformations
                 {
                     int[,] weights = new int[n, n];
                     if (val == p)
-                        for (int k = 0; k < n; k++) weights[k, n - 1 - k] = 1;
+                        for (int k = 0; k < n; k++)
+                            weights[k, n - 1 - k] = 1;
                     else
                     {
                         weights[0, 0] = 1;
@@ -274,12 +292,15 @@ public sealed partial class Deformations
                     while (order < n)
                     {
                         int sum = 0;
-                        for (int k = 0; k < n; k++) sum += weights[order, k] * path.Den[k];
+                        for (int k = 0; k < n; k++)
+                            sum += weights[order, k] * path.Den[k];
                         den = field.Reduce(sum);
-                        if (den != 0) break;
+                        if (den != 0)
+                            break;
                         order++;
                     }
-                    if (den == 0) { poles++; continue; }
+                    if (den == 0)
+                    { poles++; continue; }
                     int inv = field.Inverse(den);
                     int[] flat = new int[48 * 48];
                     bool pole = false;
@@ -298,32 +319,45 @@ public sealed partial class Deformations
                                 for (int k = 0; k < n; k++)
                                 {
                                     int w = weights[h, k];
-                                    if (w == 0) continue;
-                                    for (int i = 0; i < 16; i++) leg[i] += w * path.Num[k][aa][t][i];
+                                    if (w == 0)
+                                        continue;
+                                    for (int i = 0; i < 16; i++)
+                                        leg[i] += w * path.Num[k][aa][t][i];
                                 }
                                 bool any = false;
-                                for (int i = 0; i < 16; i++) { leg[i] = field.Reduce(leg[i]); any |= leg[i] != 0; }
-                                if (any) break;
+                                for (int i = 0; i < 16; i++)
+                                { leg[i] = field.Reduce(leg[i]); any |= leg[i] != 0; }
+                                if (any)
+                                    break;
                             }
-                            if (h == n) { valOrd = 1; break; }
-                            for (int i = 0; i < 16; i++) flat[48 * t + 16 * legAx + i] = leg[i] * inv % p;
+                            if (h == n)
+                            { valOrd = 1; break; }
+                            for (int i = 0; i < 16; i++)
+                                flat[48 * t + 16 * legAx + i] = leg[i] * inv % p;
                             valOrd += h;
                         }
-                        if (valOrd < 0) { pole = true; break; }
-                        if (valOrd > 0) flat.AsSpan(48 * t, 48).Clear();
+                        if (valOrd < 0)
+                        { pole = true; break; }
+                        if (valOrd > 0)
+                            flat.AsSpan(48 * t, 48).Clear();
                     }
-                    if (pole) { poles++; continue; }
+                    if (pole)
+                    { poles++; continue; }
                     reg++;
                     Check(Tensor.Defect(flat, field).All(v => v == 0), "Moving-U specialization replay");
                     int[][] ptU = Enumerable.Range(0, 48).Select(t => flat.AsSpan(48 * t, 16).ToArray()).ToArray();
-                    if (Enumerable.Range(0, 48).Any(t => !ptU[t].SequenceEqual(refU[t]))) movedU++;
-                    if (blocks.Any(b => RankRows(b.Select(i => ptU[i])) != 2)) broken++;
-                    if (blocks.Any(b => RankRows(b.Select(i => refU[i]).Concat(b.Select(i => ptU[i]))) > 2)) movedSpans++;
+                    if (Enumerable.Range(0, 48).Any(t => !ptU[t].SequenceEqual(refU[t])))
+                        movedU++;
+                    if (blocks.Any(b => RankRows(b.Select(i => ptU[i])) != 2))
+                        broken++;
+                    if (blocks.Any(b => RankRows(b.Select(i => refU[i]).Concat(b.Select(i => ptU[i]))) > 2))
+                        movedSpans++;
                     for (int bi = 0; bi < blocks.Count; bi++)
                         for (int bj = bi + 1; bj < blocks.Count; bj++)
                         {
                             var active = blocks[bi].Concat(blocks[bj]).Select(i => ptU[i]).Where(r => r.Any(v => v != 0)).ToArray();
-                            if (active.Length == 6 && RankRows(active) < 4) drops++;
+                            if (active.Length == 6 && RankRows(active) < 4)
+                                drops++;
                         }
                 }
             }
@@ -335,20 +369,24 @@ public sealed partial class Deformations
     private static Rational[] Trim(IReadOnlyList<Rational> poly)
     {
         int n = poly.Count;
-        while (n > 0 && poly[n - 1].IsZero) n--;
+        while (n > 0 && poly[n - 1].IsZero)
+            n--;
         var res = new Rational[n];
-        for (int i = 0; i < n; i++) res[i] = poly[i];
+        for (int i = 0; i < n; i++)
+            res[i] = poly[i];
         return res;
     }
 
     private static Rational[] MulPoly(Rational[] x, Rational[] y)
     {
-        if (x.Length == 0 || y.Length == 0) return [];
+        if (x.Length == 0 || y.Length == 0)
+            return [];
         var res = new Rational[x.Length + y.Length - 1];
         for (int i = 0; i < x.Length; i++)
             if (!x[i].IsZero)
                 for (int j = 0; j < y.Length; j++)
-                    if (!y[j].IsZero) res[i + j] += x[i] * y[j];
+                    if (!y[j].IsZero)
+                        res[i + j] += x[i] * y[j];
         return Trim(res);
     }
 
@@ -356,15 +394,18 @@ public sealed partial class Deformations
     {
         Check(b.Length > 0, "Polynomial division by zero");
         var rem = a.ToList();
-        while (rem.Count > 0 && rem[^1].IsZero) rem.RemoveAt(rem.Count - 1);
+        while (rem.Count > 0 && rem[^1].IsZero)
+            rem.RemoveAt(rem.Count - 1);
         var outQ = new Rational[Math.Max(0, rem.Count + 1 - b.Length)];
         while (rem.Count >= b.Length)
         {
             int pos = rem.Count - b.Length;
             var factor = rem[^1] / b[^1];
             outQ[pos] = factor;
-            for (int j = 0; j < b.Length; j++) rem[pos + j] -= factor * b[j];
-            while (rem.Count > 0 && rem[^1].IsZero) rem.RemoveAt(rem.Count - 1);
+            for (int j = 0; j < b.Length; j++)
+                rem[pos + j] -= factor * b[j];
+            while (rem.Count > 0 && rem[^1].IsZero)
+                rem.RemoveAt(rem.Count - 1);
         }
         return (Trim(outQ), [.. rem]);
     }
@@ -375,10 +416,13 @@ public sealed partial class Deformations
         foreach (var p in polys)
         {
             var x = Trim(p);
-            while (x.Length > 0) (g, x) = (x, DivPoly(g, x).Remainder);
-            if (g.Length == 1) return [1];
+            while (x.Length > 0)
+                (g, x) = (x, DivPoly(g, x).Remainder);
+            if (g.Length == 1)
+                return [1];
         }
-        if (g.Length == 0) return [];
+        if (g.Length == 0)
+            return [];
         var lead = g[^1];
         return g.Select(c => c / lead).ToArray();
     }
@@ -388,7 +432,8 @@ public sealed partial class Deformations
         while (g.Length > 1)
         {
             var overlap = GcdPoly([g, den]);
-            if (overlap.Length == 1) break;
+            if (overlap.Length == 1)
+                break;
             var (q, r) = DivPoly(g, overlap);
             Check(r.Length == 0, "Exact GCD division");
             g = q;
@@ -400,7 +445,8 @@ public sealed partial class Deformations
     {
         var g = GcdPoly(blade.Values);
         Check(g.Length > 0, "Empty exterior blade");
-        if (g.Length == 1) return blade;
+        if (g.Length == 1)
+            return blade;
         Dictionary<ushort, Rational[]> reduced = [];
         foreach (var (mask, poly) in blade)
         {
@@ -418,7 +464,8 @@ public sealed partial class Deformations
         foreach (var (mi, a) in u)
             foreach (var (mj, b) in v)
             {
-                if ((mi & mj) != 0) continue;
+                if ((mi & mj) != 0)
+                    continue;
                 int inv = 0;
                 uint rem = mj;
                 while (rem != 0)
@@ -429,19 +476,23 @@ public sealed partial class Deformations
                 }
                 int sign = (inv & 1) == 0 ? 1 : -1;
                 ushort key = (ushort)(mi | mj);
-                if (!acc.TryGetValue(key, out var row)) acc[key] = row = [];
+                if (!acc.TryGetValue(key, out var row))
+                    acc[key] = row = [];
                 int need = a.Length + b.Length - 1;
-                while (row.Count < need) row.Add(default);
+                while (row.Count < need)
+                    row.Add(default);
                 for (int k = 0; k < a.Length; k++)
                     if (!a[k].IsZero)
                         for (int h = 0; h < b.Length; h++)
-                            if (!b[h].IsZero) row[k + h] += sign * a[k] * b[h];
+                            if (!b[h].IsZero)
+                                row[k + h] += sign * a[k] * b[h];
             }
         Dictionary<ushort, Rational[]> result = [];
         foreach (var (key, row) in acc)
         {
             var trimmed = Trim(row);
-            if (trimmed.Length > 0) result[key] = trimmed;
+            if (trimmed.Length > 0)
+                result[key] = trimmed;
         }
         return result;
     }
@@ -486,7 +537,8 @@ public sealed partial class Deformations
                 for (int j = 0; j < 16; j++)
                 {
                     var poly = Trim(path.Num.Select(m => (Rational)m[0][t][j]).ToArray());
-                    if (poly.Length > 0) line[(ushort)(1 << j)] = poly;
+                    if (poly.Length > 0)
+                        line[(ushort)(1 << j)] = poly;
                 }
                 return PrimitiveBlade(line);
             }).ToArray();
@@ -503,7 +555,8 @@ public sealed partial class Deformations
                 planes.Add(PrimitiveBlade(uv));
                 var minors = new[] { uv, Wedge(u, w), Wedge(v, w) };
                 var g = GcdPoly(minors.SelectMany(m => m.Values));
-                if (AwayFrom(g, pole).Length > 1) lower++;
+                if (AwayFrom(g, pole).Length > 1)
+                    lower++;
             }
 
             int finite = 0, away = 0, infinity = 0;
@@ -516,9 +569,11 @@ public sealed partial class Deformations
                     if (g.Length > 1)
                     {
                         finite++;
-                        if (AwayFrom(g, pole).Length > 1) away++;
+                        if (AwayFrom(g, pole).Length > 1)
+                            away++;
                     }
-                    if (BladeDegree(minors) < BladeDegree(planes[i]) + BladeDegree(planes[j])) infinity++;
+                    if (BladeDegree(minors) < BladeDegree(planes[i]) + BladeDegree(planes[j]))
+                        infinity++;
                 }
             Console.WriteLine($"Fixed {"UVW"[path.Fixed]} index {path.Index}: finite={finite} regular={away} infinity={infinity} pole_inf={infOrder}");
             Check(infOrder > 0 && lower == 0 && away == 0, "Regular U-plane intersection detected");

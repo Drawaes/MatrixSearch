@@ -2,15 +2,15 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
-        private const int BeamWidth = 6, BeamSlice = 4, BeamDelay = 2, BeamInterval = 12;
-        private const int BeamSample = 24, BeamPairBudget = 32;
-        private sealed record BeamNode(ulong[] Terms, PairCircuit.Move[] Steps, string[] Profiles,
+        internal const int BeamWidth = 6, BeamSlice = 4, BeamDelay = 2, BeamInterval = 12;
+        internal const int BeamSample = 24, BeamPairBudget = 32;
+        internal sealed record BeamNode(ulong[] Terms, PairCircuit.Move[] Steps, string[] Profiles,
             int LastChange, double Score, int Pairs = 0, int Triples = 0, int Quads = 0);
-        private sealed record BeamState
+        internal sealed record BeamState
         {
             public long Root { get; set; }
             public long Runs { get; set; }
@@ -62,10 +62,10 @@ internal static unsafe partial class RankGpu
             public double WorkerMs { get; set; }
         }
 
-        private sealed record BeamInput(BeamState State, ulong[] Root, ulong[] Masks, List<ulong[]> Known);
-        private sealed record BeamResult(BeamState State, BeamNode[] Exits);
-        private BeamState? beam;
-        private Task<BeamResult>? beamTask;
+        internal sealed record BeamInput(BeamState State, ulong[] Root, ulong[] Masks, List<ulong[]> Known);
+        internal sealed record BeamResult(BeamState State, BeamNode[] Exits);
+        internal BeamState? beam;
+        internal Task<BeamResult>? beamTask;
         private long nextBeam;
 
         public object BeamSummary()
@@ -73,22 +73,66 @@ internal static unsafe partial class RankGpu
             var s = beam ?? new BeamState();
             return new
             {
-                width = BeamWidth, slice = BeamSlice, delay = BeamDelay, active = beamTask != null,
-                sample = BeamSample, pairBudget = BeamPairBudget, s.Destinations, s.Candidates,
-                s.SaturatedCandidates, s.UncoveredStarts, s.FewStarts, s.SaturatedStarts,
-                s.PairAttempts, s.PairedMoves, s.PairedWitnesses,
-                s.TripleAttempts, s.TripleMoves, s.TripleWitnesses, s.QuadAttempts, s.QuadMoves, s.QuadWitnesses,
-                page = BeamPage, quarantine = BeamQuarantine, quotas = new { zero = 5, few = 2, unrestricted = 1 },
-                s.QueueCursor, s.Scanned, s.Selections, s.FirstStarts, s.ZeroQuotaHits, s.FewQuotaHits,
-                s.RemoteCandidates, s.RemoteStarts, s.NoKnownSeedReturnStarts, s.LastRemoteStart,
-                s.UnrestrictedStarts, s.FallbackStarts, s.Quarantines, s.ReleasedStarts, s.IdleSelections,
-                s.Root, s.Depth, frontier = s.Frontier.Length, s.Runs, s.Slices, s.Exchanges,
-                s.Ascents, s.Reductions, s.PeakRank, s.Penalized, s.KnownReturns, s.At8, s.At16, s.At32,
-                s.Witnesses, s.Endpoints, s.WorkerMs
+                width = BeamWidth,
+                slice = BeamSlice,
+                delay = BeamDelay,
+                active = beamTask != null,
+                sample = BeamSample,
+                pairBudget = BeamPairBudget,
+                s.Destinations,
+                s.Candidates,
+                s.SaturatedCandidates,
+                s.UncoveredStarts,
+                s.FewStarts,
+                s.SaturatedStarts,
+                s.PairAttempts,
+                s.PairedMoves,
+                s.PairedWitnesses,
+                s.TripleAttempts,
+                s.TripleMoves,
+                s.TripleWitnesses,
+                s.QuadAttempts,
+                s.QuadMoves,
+                s.QuadWitnesses,
+                page = BeamPage,
+                quarantine = BeamQuarantine,
+                quotas = new { zero = 5, few = 2, unrestricted = 1 },
+                s.QueueCursor,
+                s.Scanned,
+                s.Selections,
+                s.FirstStarts,
+                s.ZeroQuotaHits,
+                s.FewQuotaHits,
+                s.RemoteCandidates,
+                s.RemoteStarts,
+                s.NoKnownSeedReturnStarts,
+                s.LastRemoteStart,
+                s.UnrestrictedStarts,
+                s.FallbackStarts,
+                s.Quarantines,
+                s.ReleasedStarts,
+                s.IdleSelections,
+                s.Root,
+                s.Depth,
+                frontier = s.Frontier.Length,
+                s.Runs,
+                s.Slices,
+                s.Exchanges,
+                s.Ascents,
+                s.Reductions,
+                s.PeakRank,
+                s.Penalized,
+                s.KnownReturns,
+                s.At8,
+                s.At16,
+                s.At32,
+                s.Witnesses,
+                s.Endpoints,
+                s.WorkerMs
             };
         }
 
-        private void OpenBeam()
+        internal void OpenBeam()
         {
             using var setup = Query("""
                 CREATE TABLE IF NOT EXISTS beam_checkpoint(id INTEGER PRIMARY KEY, state TEXT NOT NULL);
@@ -114,14 +158,15 @@ internal static unsafe partial class RankGpu
                 """);
             using var rows = tables.ExecuteReader();
             List<string> sources = [];
-            while (rows.Read()) sources.Add(rows.GetString(0));
+            while (rows.Read())
+                sources.Add(rows.GetString(0));
             return sources.ToArray();
         }
 
-        private string BeamDestinations() => string.Join(" UNION ", BeamLedgers().Select(table =>
+        internal string BeamDestinations() => string.Join(" UNION ", BeamLedgers().Select(table =>
             $"SELECT b FROM (SELECT DISTINCT b FROM {table} WHERE a=$p0 ORDER BY b LIMIT 5)")) + " LIMIT 5";
 
-        private BeamInput? PrepareBeam(long round)
+        internal BeamInput? PrepareBeam(long round)
         {
             var state = beam! with { };
             ulong[] masks = [];
@@ -129,7 +174,8 @@ internal static unsafe partial class RankGpu
             if (state.Depth == 0)
             {
                 var rng = new Random(unchecked((int)(round + 1640531527 * state.Runs)));
-                if (Scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='exact_roots')") == 0) return null;
+                if (Scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='exact_roots')") == 0)
+                    return null;
                 string destinations = BeamDestinations();
                 state.Root = BeamParent(rng, state, destinations);
                 if (state.Root == 0)
@@ -155,7 +201,8 @@ internal static unsafe partial class RankGpu
                     known.Add(RankBinary.Pack(n.Expand()));
                 using var exits = Query($"SELECT f FROM vertices WHERE id IN ({destinations})", state.Root);
                 using var reader = exits.ExecuteReader();
-                while (reader.Read()) known.Add(MemoryMarshal.Cast<byte, ulong>((byte[])reader[0]).ToArray());
+                while (reader.Read())
+                    known.Add(MemoryMarshal.Cast<byte, ulong>((byte[])reader[0]).ToArray());
             }
             using var get = Query("SELECT f FROM vertices WHERE id=$p0 AND r=48", state.Root);
             if (get.ExecuteScalar() is not byte[] bytes || bytes.Length != 48 * sizeof(ulong))
@@ -165,7 +212,7 @@ internal static unsafe partial class RankGpu
             return new(state, root, masks, known);
         }
 
-        private double SaveBeam(BeamResult result, Queue<LiveWalk.Hit> pending)
+        internal double SaveBeam(BeamResult result, Queue<LiveWalk.Hit> pending)
         {
             long before = NewEndpoints;
             var state = result.State;
@@ -177,9 +224,12 @@ internal static unsafe partial class RankGpu
                     state.Root, to, state.Depth, JsonSerializer.Serialize(exit.Steps));
                 int inserted = save.ExecuteNonQuery();
                 state.Witnesses += inserted;
-                if (exit.Pairs > 0) state.PairedWitnesses += inserted;
-                if (exit.Triples > 0) state.TripleWitnesses += inserted;
-                if (exit.Quads > 0) state.QuadWitnesses += inserted;
+                if (exit.Pairs > 0)
+                    state.PairedWitnesses += inserted;
+                if (exit.Triples > 0)
+                    state.TripleWitnesses += inserted;
+                if (exit.Quads > 0)
+                    state.QuadWitnesses += inserted;
             }
             if (beam!.Depth == 0)
                 CommitBeamStart(state);
@@ -209,7 +259,8 @@ internal static unsafe partial class RankGpu
         public (double Wall, double Reward) BeamTick(long round, bool finish, Queue<LiveWalk.Hit> pending)
         {
             if (db == null || (beamTask == null && (finish || round < nextBeam)) ||
-                (!finish && beamTask is { IsCompleted: false })) return default;
+                (!finish && beamTask is { IsCompleted: false }))
+                return default;
             long start = Stopwatch.GetTimestamp();
             double reward = 0;
             if (beamTask != null)
@@ -220,8 +271,10 @@ internal static unsafe partial class RankGpu
             if (!finish && round >= nextBeam)
             {
                 nextBeam = round + BeamInterval;
-                if (beam == null) OpenBeam();
-                if (PrepareBeam(round) is { } input) beamTask = Task.Run(() => AdvanceBeam(input));
+                if (beam == null)
+                    OpenBeam();
+                if (PrepareBeam(round) is { } input)
+                    beamTask = Task.Run(() => AdvanceBeam(input));
             }
             return (Stopwatch.GetElapsedTime(start).TotalMilliseconds, reward);
         }

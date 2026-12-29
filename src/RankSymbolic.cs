@@ -1,23 +1,23 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // (product(C+tD)-product(C-tD))/(2t) has constant term
     // with one derivative per summand, plus t² D0 D1 D2.
     // Store rational C,D and the ordinary terms separately from finite identities.
     private const int SymbolicLimit = 1000000;
-    private readonly record struct LimitCost(int Missing, int Extra, double Squared)
+    internal readonly record struct LimitCost(int Missing, int Extra, double Squared)
     {
         internal double Energy(int d) => TargetWeight * Missing + Extra + .25 * Squared / Math.Pow(d, 6);
     }
-    private sealed record RationalLimit(int Round, int D, int[] Rest, int[] Center, int[] Direction, LimitCost Cost);
-    private sealed partial class Progress
+    internal sealed record RationalLimit(int Round, int D, int[] Rest, int[] Center, int[] Direction, LimitCost Cost);
+    internal sealed partial class Progress
     {
         public RationalLimit? Symbolic { get; set; }
         public long LimitAttempts { get; set; }
         public long LimitRejected { get; set; }
         public long SymbolicRefits { get; set; }
-        public long SymbolicEquationWins {get;set;}
-        public long SymbolicSkips {get;set;}
-        public long SymbolicDry {get;set;}
+        public long SymbolicEquationWins { get; set; }
+        public long SymbolicSkips { get; set; }
+        public long SymbolicDry { get; set; }
         public long SymbolicWins { get; set; }
         public double PeakRatio { get; set; }
     }
@@ -43,15 +43,21 @@ internal static unsafe partial class RankGpu
                 for (int j = 0; j < 16; j++)
                 {
                     long pair = (long)terms[t + i] * terms[t + 16 + j];
-                    if (pair == 0) continue;
-                    for (int k = 0; k < 16; k++) r[256 * i + 16 * j + k] -= pair * terms[t + 32 + k];
+                    if (pair == 0)
+                        continue;
+                    for (int k = 0; k < 16; k++)
+                        r[256 * i + 16 * j + k] -= pair * terms[t + 32 + k];
                 }
         int missing = 0, extra = 0;
         double squared = 0;
         for (int n = 0; n < r.Length; n++)
         {
-            if (r[n] == 0) continue;
-            if (RequiredCells[n] != 0) missing++; else extra++;
+            if (r[n] == 0)
+                continue;
+            if (RequiredCells[n] != 0)
+                missing++;
+            else
+                extra++;
             squared += (double)r[n] * r[n];
         }
         return new(missing, extra, squared);
@@ -61,8 +67,10 @@ internal static unsafe partial class RankGpu
     {
         if (h.SymbolicRefits < 0 || h.SymbolicWins < 0 || h.SymbolicWins > h.SymbolicRefits ||
             h.LimitAttempts < 0 || h.LimitRejected < 0 || h.LimitRejected > h.LimitAttempts ||
-            !double.IsFinite(h.PeakRatio) || h.PeakRatio < 0) throw new InvalidDataException("Invalid limit statistics");
-        if (h.Symbolic is not { } b) return;
+            !double.IsFinite(h.PeakRatio) || h.PeakRatio < 0)
+            throw new InvalidDataException("Invalid limit statistics");
+        if (h.Symbolic is not { } b)
+            return;
         if (!Grids.Contains(b.D) || b.Center.Length != Width || b.Direction.Length != Width ||
             b.Rest.Length != (rank - 2) * Width || !HasProducts(b.Center) || !HasProducts(b.Rest) ||
             b.Center.Any(v => Math.Abs((long)v) > b.D) || b.Direction.Any(v => Math.Abs((long)v) > SymbolicLimit * b.D) ||
@@ -75,7 +83,8 @@ internal static unsafe partial class RankGpu
     {
         h.LimitAttempts++;
         double[] peak = new double[3];
-        for (int i = 0; i < Width; i++) peak[i / 16] = Math.Max(peak[i / 16], Math.Abs(family.Center[i]));
+        for (int i = 0; i < Width; i++)
+            peak[i / 16] = Math.Max(peak[i / 16], Math.Abs(family.Center[i]));
         if (peak.Any(x => !(x > 0)) || CanonicalGridInput(family.Rest, SymbolicLimit) is not { } other)
         {
             h.LimitRejected++;
@@ -86,25 +95,42 @@ internal static unsafe partial class RankGpu
         {
             c[i] = family.Center[i] / peak[i / 16];
             delta[i] = family.Direction[i] * peak[(i / 16 + 1) % 3] * peak[(i / 16 + 2) % 3];
-            if (!double.IsFinite(delta[i]) || Math.Abs(delta[i]) > SymbolicLimit) { h.LimitRejected++; return; }
+            if (!double.IsFinite(delta[i]) || Math.Abs(delta[i]) > SymbolicLimit)
+            {
+                h.LimitRejected++;
+                return;
+            }
         }
-        bool dry=h.SymbolicDry>=32;
-        bool gained=false;
+        bool dry = h.SymbolicDry >= 32;
+        bool gained = false;
         foreach (int d in Grids)
         {
-            if(dry && h.LimitAttempts%8!=0 && d!=Grids[h.LimitAttempts%Grids.Length] && d!=h.Symbolic?.D){h.SymbolicSkips++;continue;}
+            if (dry && h.LimitAttempts % 8 != 0 && d != Grids[h.LimitAttempts % Grids.Length] && d != h.Symbolic?.D)
+            {
+                h.SymbolicSkips++;
+                continue;
+            }
             RationalLimit trial = new(family.Round, d, RoundGrid(other, d), RoundGrid(c, d),
                 Array.ConvertAll(delta, v => (int)Math.Round(v * d)), default);
             var cost = ScoreLimit(trial);
             var fitted = PolishLimit(trial);
             h.SymbolicRefits++;
-            if(fitted.Cost.Missing+fitted.Cost.Extra<cost.Missing+cost.Extra){h.SymbolicEquationWins++;gained=true;}
-            if (fitted.Cost.Energy(d) < cost.Energy(d)) { h.SymbolicWins++; trial = fitted; }
-            else trial = trial with { Cost = cost };
+            if (fitted.Cost.Missing + fitted.Cost.Extra < cost.Missing + cost.Extra)
+            {
+                h.SymbolicEquationWins++;
+                gained = true;
+            }
+            if (fitted.Cost.Energy(d) < cost.Energy(d))
+            {
+                h.SymbolicWins++;
+                trial = fitted;
+            }
+            else
+                trial = trial with { Cost = cost };
             if (h.Symbolic == null || trial.Cost.Energy(d) < h.Symbolic.Cost.Energy(h.Symbolic.D))
                 h.Symbolic = trial;
         }
-        h.SymbolicDry=gained?0:h.SymbolicDry+1;
+        h.SymbolicDry = gained ? 0 : h.SymbolicDry + 1;
     }
 
     // With the center fixed, the three derivative vectors and the W vectors
@@ -119,7 +145,9 @@ internal static unsafe partial class RankGpu
                 for (int j = 0; j < 16; j++)
                 {
                     long w = (long)terms[t + i] * terms[t + 16 + j];
-                    if (w != 0) for (int k = 0; k < 16; k++) r[256 * i + 16 * j + k] -= w * terms[t + 32 + k];
+                    if (w != 0)
+                        for (int k = 0; k < 16; k++)
+                            r[256 * i + 16 * j + k] -= w * terms[t + 32 + k];
                 }
         int bound = SymbolicLimit * b.D;
         for (int sweep = 0; sweep < 3; sweep++)
@@ -138,19 +166,24 @@ internal static unsafe partial class RankGpu
                             dot += r[cell] * w * CellWeight(cell);
                             norm += (long)w * w * CellWeight(cell);
                         }
-                    if (norm == 0) continue;
+                    if (norm == 0)
+                        continue;
                     int next = (int)Math.Clamp(terms[site] + Math.Round((double)dot / norm), -bound, bound);
                     int delta = next - terms[site];
-                    if (delta == 0) continue;
+                    if (delta == 0)
+                        continue;
                     terms[site] = next;
                     for (int i = 0; i < 16; i++)
-                        for (int j = 0; j < 16; j++) r[SliceIndex(leg, k, i, j)] -= (long)delta * terms[a + i] * terms[c + j];
+                        for (int j = 0; j < 16; j++)
+                            r[SliceIndex(leg, k, i, j)] -= (long)delta * terms[a + i] * terms[c + j];
                 }
             }
         int[] direction = new int[Width];
-        for (int l = 0; l < 3; l++) Array.Copy(terms, b.Rest.Length + l * Width + 16 * l, direction, 16 * l, 16);
+        for (int l = 0; l < 3; l++)
+            Array.Copy(terms, b.Rest.Length + l * Width + 16 * l, direction, 16 * l, 16);
         var fitted = b with { Rest = terms[..b.Rest.Length], Direction = direction };
-        if (!HasProducts(fitted.Rest)) fitted = b;
+        if (!HasProducts(fitted.Rest))
+            fitted = b;
         return fitted with { Cost = ScoreLimit(fitted) };
     }
 }

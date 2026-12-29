@@ -42,7 +42,8 @@ using (var controls = File.CreateText(Path.Combine(dir, "controls.csv")))
         Fit.Add(x, fit.Start(rng), .03);
         var (initial, final, steps) = fit.Optimize(x, 250);
         double check = Fit.Verify(fit.Expand(x), fit.Target);
-        if (!(check < .01 * initial && Math.Abs(check - final) < 1e-10)) throw new Exception($"Plant {group.Name} {initial} {check}");
+        if (!(check < .01 * initial && Math.Abs(check - final) < 1e-10))
+            throw new Exception($"Plant {group.Name} {initial} {check}");
         controls.WriteLine($"{group.Name},{rank},{derivative:G8},{initial:G8},{check:G8},{steps}");
     }
     var school = new Fit(groups[^1], new int[64], groups[^1].Bases);
@@ -52,13 +53,16 @@ using (var controls = File.CreateText(Path.Combine(dir, "controls.csv")))
         int i = n / 16, j = n / 4 % 4, k = n % 4;
         coeff[48 * n + 4 * i + j] = coeff[48 * n + 16 + 4 * j + k] = coeff[48 * n + 32 + 4 * k + i] = 1;
     }
-    if (Fit.Verify(coeff) != 0) throw new Exception("Schoolbook");
+    if (Fit.Verify(coeff) != 0)
+        throw new Exception("Schoolbook");
     coeff[0] = 0;
-    if (Fit.Verify(coeff) != .125) throw new Exception("Corruption");
+    if (Fit.Verify(coeff) != .125)
+        throw new Exception("Corruption");
     coeff[0] = 1;
     Fit.Add(coeff, school.Start(new Random(1234)), .03);
     var recovery = school.Optimize(coeff, 300);
-    if (!(Fit.Verify(coeff) < 1e-5 && Fit.Verify(coeff.Select(q => Math.Round(q)).ToArray()) == 0)) throw new Exception($"Recovery {recovery} {Fit.Verify(coeff)}");
+    if (!(Fit.Verify(coeff) < 1e-5 && Fit.Verify(coeff.Select(q => Math.Round(q)).ToArray()) == 0))
+        throw new Exception($"Recovery {recovery} {Fit.Verify(coeff)}");
     controls.WriteLine($"School,64,,{recovery.Initial:G8},{Fit.Verify(coeff):G8},{recovery.Steps}");
 }
 Console.WriteLine("Controls passed.");
@@ -71,7 +75,8 @@ Result Run(int gi, int rank, int layout, int seed, int limit, Fit? prepared = nu
     var (initial, final, steps) = fit.Optimize(x, limit);
     var f = fit.Expand(x);
     double check = Fit.Verify(f);
-    if (!(Math.Abs(check - final) < 1e-9 && final <= initial)) throw new Exception("Objective");
+    if (!(Math.Abs(check - final) < 1e-9 && final <= initial))
+        throw new Exception("Objective");
     group.VerifyFit(fit.Ids, f);
     double norm = 0, peak = 0;
     for (int t = 0; t < f.Length; t += 48)
@@ -80,13 +85,15 @@ Result Run(int gi, int rank, int layout, int seed, int limit, Fit? prepared = nu
         for (int l = 0; l < 3; l++)
         {
             double sq = 0;
-            for (int i = t + l * 16; i < t + l * 16 + 16; i++) sq += f[i] * f[i];
+            for (int i = t + l * 16; i < t + l * 16 + 16; i++)
+                sq += f[i] * f[i];
             product *= sq;
         }
         norm += Math.Sqrt(product);
         peak = Math.Max(peak, Math.Sqrt(product));
     }
-    if (check < 1e-8) Console.WriteLine($"Inspect {group.Name} {rank} {layout} {seed} {check:G8}");
+    if (check < 1e-8)
+        Console.WriteLine($"Inspect {group.Name} {rank} {layout} {seed} {check:G8}");
     return new(group.Name, rank, layout, seed, fit.Count, steps, fit.Calls, initial, check, norm / 8, peak,
         sw.Elapsed.TotalMilliseconds, fit.Ids, f);
 }
@@ -103,11 +110,13 @@ using (var csv = File.CreateText(Path.Combine(dir, "pilot.csv")))
         Parallel.For(0, n, threads, i =>
         {
             var r = Run(gi, rank, i, gi * 1000000 + rank * 10000 + i, pilot);
-            if (r.Relative < 1e-8) r.Save(dir, "hit");
+            if (r.Relative < 1e-8)
+                r.Save(dir, "hit");
             results[i] = r with { Factors = [] };
         });
         rows.AddRange(results);
-        foreach (var r in results) csv.WriteLine(r.Line());
+        foreach (var r in results)
+            csv.WriteLine(r.Line());
         csv.Flush();
         Console.WriteLine($"{groups[gi].Name} {rank} {n} pilot best {results.Min(r => r.Relative):F6} elapsed {watch.Elapsed.TotalSeconds:F1}s");
     }
@@ -126,13 +135,15 @@ using (var csv = File.CreateText(Path.Combine(dir, "deep.csv")))
         {
             int layout = i % 2 == 0 ? 0 : sorted[i / 2 % sorted.Length].Layout;
             int seed = i % 2 == 0 ? 30000000 + gi * 1000000 + rank * 10000 + i : sorted[i / 2 % sorted.Length].Seed;
-            if (i % 2 == 1 && i / 2 >= sorted.Length) seed += 60000000 + i;
+            if (i % 2 == 1 && i / 2 >= sorted.Length)
+                seed += 60000000 + i;
             results[i] = Run(gi, rank, layout, seed, deep);
         });
         foreach (var r in results)
         {
             csv.WriteLine(r.Line());
-            if (r.Relative < 1e-8) r.Save(dir, "hit");
+            if (r.Relative < 1e-8)
+                r.Save(dir, "hit");
         }
         csv.Flush();
         var best = results.MinBy(r => r.Relative)!;
@@ -150,7 +161,8 @@ using (var test = File.CreateText(Path.Combine(dir, "anchors.csv")))
     for (int gi = 0; gi < groups.Length; gi++)
     {
         var group = groups[gi];
-        if (group.Name is not ("Split" or "Skew" or "SplitS3" or "SkewS3" or "Cycle")) continue;
+        if (group.Name is not ("Split" or "Skew" or "SplitS3" or "SkewS3" or "Cycle"))
+            continue;
         var anchor = group.Anchor();
         (Fit fit, double[] x) Assemble(int[] removed)
         {
@@ -161,25 +173,30 @@ using (var test = File.CreateText(Path.Combine(dir, "anchors.csv")))
         var (pos, u) = Assemble([]);
         var exact = pos.Expand(u).Select(x => Math.Round(x)).ToArray();
         group.VerifyFit(pos.Ids, exact);
-        if (Fit.Verify(exact) != 0) throw new Exception("Anchor");
+        if (Fit.Verify(exact) != 0)
+            throw new Exception("Anchor");
         File.WriteAllText(Path.Combine(dir, $"anchor-{group.Name}.json"),
             System.Text.Json.JsonSerializer.Serialize(new { pos.Ids, Factors = exact.Select(q => (int)q) }));
         Fit.Add(u, pos.Start(new Random(184)), .03);
         var recovered = pos.Optimize(u, 1200);
         var rounded = pos.Expand(u).Select(q => Math.Round(q)).ToArray();
-        if (Fit.Verify(rounded) != 0 || !(Fit.Verify(pos.Expand(u)) < 1e-5)) throw new Exception($"Anchor recovery {group.Name} {recovered}");
+        if (Fit.Verify(rounded) != 0 || !(Fit.Verify(pos.Expand(u)) < 1e-5))
+            throw new Exception($"Anchor recovery {group.Name} {recovered}");
         test.WriteLine($"{group.Name},{string.Join('/', anchor.Select(z => z.Type.Size))},{string.Join('/', pos.Ids)},{recovered.Initial:G10},{recovered.Relative:G10},{recovered.Steps},{Fit.Verify(rounded)}");
         foreach (int rank in new[] { 46, 47 })
         {
             var cuts = new List<int[]>();
             void Choose(int first, int left, int[] selected)
             {
-                if (left == 0) { cuts.Add(selected); return; }
+                if (left == 0)
+                { cuts.Add(selected); return; }
                 for (int i = first; i < anchor.Count; i++)
-                    if (anchor[i].Type.Size <= left) Choose(i + 1, left - anchor[i].Type.Size, [.. selected, i]);
+                    if (anchor[i].Type.Size <= left)
+                        Choose(i + 1, left - anchor[i].Type.Size, [.. selected, i]);
             }
             Choose(0, 49 - rank, []);
-            if (cuts.Count == 0) continue;
+            if (cuts.Count == 0)
+                continue;
             var results = new Result[2 * cuts.Count];
             Parallel.For(0, cuts.Count, threads, i =>
             {
@@ -193,7 +210,8 @@ using (var test = File.CreateText(Path.Combine(dir, "anchors.csv")))
                 Fit.Add(x, restricted, .03);
                 int layout = group.Layouts[rank].FindIndex(counts =>
                     group.Sizes.Select(s => fit.Ids.Count(t => group.Types[t].Size == s)).SequenceEqual(counts));
-                if (layout < 0) throw new Exception("Deletion layout");
+                if (layout < 0)
+                    throw new Exception("Deletion layout");
                 int limit = Math.Min(deep, 1200);
                 results[2 * i] = Run(gi, rank, layout, seed, limit, fit, x);
                 results[2 * i + 1] = Run(groups.Length - 1, rank, 0, seed, limit, start: start);
@@ -201,7 +219,8 @@ using (var test = File.CreateText(Path.Combine(dir, "anchors.csv")))
             foreach (int i in Enumerable.Range(0, results.Length))
             {
                 csv.WriteLine($"{group.Name},{string.Join('/', cuts[i / 2])},{results[i].Line()}");
-                if (results[i].Relative < 1e-8) results[i].Save(dir, "hit");
+                if (results[i].Relative < 1e-8)
+                    results[i].Save(dir, "hit");
             }
             csv.Flush();
             foreach (var arm in results.GroupBy(r => r.Group))

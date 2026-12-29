@@ -17,15 +17,18 @@ internal static class LiveArc
     private static double Dot(double[] x, double[] y)
     {
         double sum = 0;
-        for (int i = 0; i < x.Length; i++) sum += x[i] * y[i];
+        for (int i = 0; i < x.Length; i++)
+            sum += x[i] * y[i];
         return sum;
     }
 
     private static bool Normalize(double[] v)
     {
         double length = Math.Sqrt(Dot(v, v));
-        if (!(length > 1e-12 && double.IsFinite(length))) return false;
-        for (int i = 0; i < v.Length; i++) v[i] /= length;
+        if (!(length > 1e-12 && double.IsFinite(length)))
+            return false;
+        for (int i = 0; i < v.Length; i++)
+            v[i] /= length;
         return true;
     }
 
@@ -42,7 +45,8 @@ internal static class LiveArc
             for (int i = 0; i < 48; i++)
             {
                 radial[i / 16] += x[t + i] * v[t + i];
-                if (i < 16) length2 += x[t + i] * x[t + i];
+                if (i < 16)
+                    length2 += x[t + i] * x[t + i];
             }
             double sum = radial[0] + radial[1] + radial[2];
             rate += Math.Sqrt(length2) * sum;
@@ -59,23 +63,27 @@ internal static class LiveArc
             var v = neighbor.ToArray();
             if (RankGaugeFit.Balance(v, 0))
             {
-                for (int i = 0; i < x.Length; i++) v[i] = x[i] - v[i];
+                for (int i = 0; i < x.Length; i++)
+                    v[i] = x[i] - v[i];
                 if (Dot(v, v) < .25 * Dot(x, x) && Normalize(v))
                 {
                     Gauge(x, v);
-                    if (Normalize(v)) return v;
+                    if (Normalize(v))
+                        return v;
                 }
             }
         }
         var radial = x.ToArray();
         Normalize(radial);
-        if ((seed & 1) == 0) Reverse(radial);
+        if ((seed & 1) == 0)
+            Reverse(radial);
         return radial;
     }
 
     private static void Reverse(double[] v)
     {
-        for (int i = 0; i < v.Length; i++) v[i] = -v[i];
+        for (int i = 0; i < v.Length; i++)
+            v[i] = -v[i];
     }
 
     public static State Advance(State prior, double[] anchor, double[]? neighbor, int seed)
@@ -91,7 +99,8 @@ internal static class LiveArc
             // Roundoff in the equal-length gauge can put a boundary anchor
             // a few ulps above the cap.
             if (LiveFamily.Norm(x) > 4096)
-                for (int i = 0; i < x.Length; i++) x[i] *= 1 - 1e-14;
+                for (int i = 0; i < x.Length; i++)
+                    x[i] *= 1 - 1e-14;
         }
         if (!(LiveFamily.Norm(x) is > 0 and <= 4096))
             throw new ArgumentException("Invalid arc point.");
@@ -100,25 +109,33 @@ internal static class LiveArc
         var tangent = resume ? prior.Tangent.ToArray() : solver.Transport(x, Start(x, neighbor, seed))
             ?? throw new ArithmeticException("Degenerate initial tangent.");
         int slope = Gauge(x, tangent);
-        if (!Normalize(tangent)) throw new ArgumentException("Invalid tangent.", nameof(prior));
+        if (!Normalize(tangent))
+            throw new ArgumentException("Invalid tangent.", nameof(prior));
         double size = Math.Sqrt(Dot(x, x));
         double step = prior.Step > 0 ? Math.Clamp(prior.Step, .00001 * size, .03 * size) : .008 * size;
         State next = new()
         {
-            Point = x, Tangent = tangent, Slope = slope == 0 ? prior.Slope : slope,
-            Attempts = prior.Attempts, Accepted = prior.Accepted, Turns = prior.Turns, Step = step
+            Point = x,
+            Tangent = tangent,
+            Slope = slope == 0 ? prior.Slope : slope,
+            Attempts = prior.Attempts,
+            Accepted = prior.Accepted,
+            Turns = prior.Turns,
+            Step = step
         };
         double limit = Math.Max(1e-11, Math.Min(1.45 * LiveBorder.FamilyError(x), 3 * LiveBorder.FamilyError(anchor)));
         var y = new double[x.Length];
         for (int attempt = 0; attempt < 3; attempt++)
         {
             next.Attempts++;
-            for (int i = 0; i < x.Length; i++) y[i] = x[i] + step * tangent[i];
+            for (int i = 0; i < x.Length; i++)
+                y[i] = x[i] + step * tangent[i];
             if (!resume && attempt == 0 && slope > 0 && LiveFamily.Norm(y) > 4096)
             {
                 Reverse(tangent);
                 next.Slope = -slope;
-                for (int i = 0; i < x.Length; i++) y[i] = x[i] + step * tangent[i];
+                for (int i = 0; i < x.Length; i++)
+                    y[i] = x[i] + step * tangent[i];
             }
             double error = solver.Correct(y, x, tangent, step);
             double distance2 = 0;
@@ -132,8 +149,10 @@ internal static class LiveArc
                 solver.Transport(y, tangent) is { } updated)
             {
                 int direction = Gauge(y, updated);
-                if (direction != 0 && next.Slope * direction < 0) next.Turns++;
-                if (direction != 0) next.Slope = direction;
+                if (direction != 0 && next.Slope * direction < 0)
+                    next.Turns++;
+                if (direction != 0)
+                    next.Slope = direction;
                 next.Point = y;
                 next.Tangent = updated;
                 next.Accepted++;
@@ -142,7 +161,8 @@ internal static class LiveArc
                 break;
             }
             next.Step = Math.Max(.00001 * size, step * .4);
-            if (step == next.Step) break;
+            if (step == next.Step)
+                break;
             step = next.Step;
         }
         return next;
@@ -161,7 +181,8 @@ internal static class LiveArc
             for (int t = 0; t < n; t += 48)
             {
                 double length2 = 0;
-                for (int i = t; i < t + 16; i++) length2 += x[i] * x[i];
+                for (int i = t; i < t + 16; i++)
+                    length2 += x[i] * x[i];
                 double length = Math.Sqrt(length2);
                 for (int i = t; i < t + 48; i++)
                 {
@@ -177,7 +198,8 @@ internal static class LiveArc
         private void Project(double[] v)
         {
             double a = Dot(v, border);
-            for (int i = 0; i < n; i++) v[i] -= a * border[i];
+            for (int i = 0; i < n; i++)
+                v[i] -= a * border[i];
         }
 
         // Eliminate the multiplier in [J'J + mu I, b; b', 0] with b = D tangent.
@@ -202,11 +224,13 @@ internal static class LiveArc
                     rhs[i] -= alpha * (normal[i] + damping * direction[i]);
                 }
                 double next = Dot(rhs, rhs);
-                for (int i = 0; i < n; i++) direction[i] = rhs[i] + next / rr * direction[i];
+                for (int i = 0; i < n; i++)
+                    direction[i] = rhs[i] + next / rr * direction[i];
                 rr = next;
             }
             Project(delta);
-            for (int i = 0; i < n; i++) delta[i] *= scale[i];
+            for (int i = 0; i < n; i++)
+                delta[i] *= scale[i];
         }
 
         // Minimize ||J v|| with previous' v fixed, then normalize. Only
@@ -215,14 +239,19 @@ internal static class LiveArc
         {
             var v = previous.ToArray();
             Gauge(x, v);
-            if (!Normalize(v) || !Prepare(x, v)) return null;
-            for (int i = 0; i < n; i++) delta[i] = v[i] / scale[i];
+            if (!Normalize(v) || !Prepare(x, v))
+                return null;
+            for (int i = 0; i < n; i++)
+                delta[i] = v[i] / scale[i];
             Apply(delta);
             Solve(144);
-            for (int i = 0; i < n; i++) v[i] -= delta[i];
+            for (int i = 0; i < n; i++)
+                v[i] -= delta[i];
             Gauge(x, v);
-            if (!Normalize(v)) return null;
-            if (Dot(v, previous) < 0) Reverse(v);
+            if (!Normalize(v))
+                return null;
+            if (Dot(v, previous) < 0)
+                Reverse(v);
             return v;
         }
 
@@ -232,30 +261,37 @@ internal static class LiveArc
         {
             for (int pass = 0; pass < 8; pass++)
             {
-                if (!RankGaugeFit.Balance(y, 0)) return false;
+                if (!RankGaugeFit.Balance(y, 0))
+                    return false;
                 double gap = step;
-                for (int i = 0; i < x.Length; i++) gap -= tangent[i] * (y[i] - x[i]);
-                if (Math.Abs(gap) <= 1e-12 * Math.Max(1, step)) return true;
-                for (int i = 0; i < x.Length; i++) y[i] += gap * tangent[i];
+                for (int i = 0; i < x.Length; i++)
+                    gap -= tangent[i] * (y[i] - x[i]);
+                if (Math.Abs(gap) <= 1e-12 * Math.Max(1, step))
+                    return true;
+                for (int i = 0; i < x.Length; i++)
+                    y[i] += gap * tangent[i];
             }
             return false;
         }
 
         public double Correct(double[] y, double[] x, double[] tangent, double step)
         {
-            if (!Retract(y, x, tangent, step)) return double.PositiveInfinity;
+            if (!Retract(y, x, tangent, step))
+                return double.PositiveInfinity;
             double error = LiveBorder.FamilyError(y);
             for (int pass = 0; pass < 3; pass++)
             {
-                if (!Prepare(y, tangent)) return double.PositiveInfinity;
+                if (!Prepare(y, tangent))
+                    return double.PositiveInfinity;
                 Array.Clear(delta);
                 for (int t = 0; t < n; t += 48)
-                for (int i = t + 32; i < t + 48; i++) delta[i] = y[i] / scale[i];
+                    for (int i = t + 32; i < t + 48; i++)
+                        delta[i] = y[i] / scale[i];
                 Apply(delta);
                 for (int i = 0; i < 4; i++)
-                for (int j = 0; j < 4; j++)
-                for (int k = 0; k < 4; k++)
-                    image[256 * (4 * i + j) + 16 * (4 * j + k) + 4 * k + i] -= 1;
+                    for (int j = 0; j < 4; j++)
+                        for (int k = 0; k < 4; k++)
+                            image[256 * (4 * i + j) + 16 * (4 * j + k) + 4 * k + i] -= 1;
                 Solve(128);
                 bool improved = false;
                 // Approximate decompositions have a nonzero residual even at
@@ -263,16 +299,20 @@ internal static class LiveArc
                 double radius = Math.Min(1, .1 * step / Math.Sqrt(Dot(delta, delta)));
                 for (double fraction = 1; fraction >= .125; fraction *= .5)
                 {
-                    for (int i = 0; i < n; i++) trial[i] = y[i] - fraction * radius * delta[i];
-                    if (!Retract(trial, x, tangent, step)) continue;
+                    for (int i = 0; i < n; i++)
+                        trial[i] = y[i] - fraction * radius * delta[i];
+                    if (!Retract(trial, x, tangent, step))
+                        continue;
                     double candidate = LiveBorder.FamilyError(trial);
-                    if (!(candidate < error)) continue;
+                    if (!(candidate < error))
+                        continue;
                     trial.CopyTo(y, 0);
                     error = candidate;
                     improved = true;
                     break;
                 }
-                if (!improved) break;
+                if (!improved)
+                    break;
             }
             return error;
         }
@@ -288,13 +328,13 @@ internal static class LiveArc
                 var dc0 = Vector512.LoadUnsafe(ref v[t + 32]);
                 var dc1 = Vector512.LoadUnsafe(ref v[t + 40]);
                 for (int i = 0; i < 16; i++)
-                for (int j = 0; j < 16; j++)
-                {
-                    int a = t + i, b = t + 16 + j, row = 256 * i + 16 * j;
-                    double ab = unit[a] * unit[b], dab = v[a] * unit[b] + unit[a] * v[b];
-                    (Vector512.LoadUnsafe(ref image[row]) + (dab * c0 + ab * dc0)).StoreUnsafe(ref image[row]);
-                    (Vector512.LoadUnsafe(ref image[row + 8]) + (dab * c1 + ab * dc1)).StoreUnsafe(ref image[row + 8]);
-                }
+                    for (int j = 0; j < 16; j++)
+                    {
+                        int a = t + i, b = t + 16 + j, row = 256 * i + 16 * j;
+                        double ab = unit[a] * unit[b], dab = v[a] * unit[b] + unit[a] * v[b];
+                        (Vector512.LoadUnsafe(ref image[row]) + (dab * c0 + ab * dc0)).StoreUnsafe(ref image[row]);
+                        (Vector512.LoadUnsafe(ref image[row + 8]) + (dab * c1 + ab * dc1)).StoreUnsafe(ref image[row + 8]);
+                    }
             }
         }
 
@@ -309,17 +349,17 @@ internal static class LiveArc
                 var dc0 = Vector512<double>.Zero;
                 var dc1 = Vector512<double>.Zero;
                 for (int i = 0; i < 16; i++)
-                for (int j = 0; j < 16; j++)
-                {
-                    int a = t + i, b = t + 16 + j, row = 256 * i + 16 * j;
-                    var r0 = Vector512.LoadUnsafe(ref image[row]);
-                    var r1 = Vector512.LoadUnsafe(ref image[row + 8]);
-                    double ab = unit[a] * unit[b], dot = Vector512.Sum(r0 * c0 + r1 * c1);
-                    v[a] += dot * unit[b];
-                    v[b] += dot * unit[a];
-                    dc0 += ab * r0;
-                    dc1 += ab * r1;
-                }
+                    for (int j = 0; j < 16; j++)
+                    {
+                        int a = t + i, b = t + 16 + j, row = 256 * i + 16 * j;
+                        var r0 = Vector512.LoadUnsafe(ref image[row]);
+                        var r1 = Vector512.LoadUnsafe(ref image[row + 8]);
+                        double ab = unit[a] * unit[b], dot = Vector512.Sum(r0 * c0 + r1 * c1);
+                        v[a] += dot * unit[b];
+                        v[b] += dot * unit[a];
+                        dc0 += ab * r0;
+                        dc1 += ab * r1;
+                    }
                 dc0.StoreUnsafe(ref v[t + 32]);
                 dc1.StoreUnsafe(ref v[t + 40]);
             }

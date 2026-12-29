@@ -1,8 +1,8 @@
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         // Signed one-based coordinate permutations, as in RankOrbitPlan.
         private static int[] Action(int[][] g) => Enumerable.Range(0, 48).Select(j =>
@@ -38,16 +38,18 @@ internal static unsafe partial class RankGpu
             var ids = group.Select((g, i) => (key: Key(g), i)).ToDictionary(t => t.key, t => t.i);
             int[] reps = Enumerable.Range(0, group.Count)
                 .Where(i => i < ids[Key(ComposeActions(group[i], group[fixedBy]))]).ToArray();
-            if (reps.Length * 2 != group.Count) throw new InvalidDataException("Invalid signed cosets");
+            if (reps.Length * 2 != group.Count)
+                throw new InvalidDataException("Invalid signed cosets");
             var signs = Enumerable.Repeat(-1, group.Count).ToArray();
             signs[0] = 0;
             signs[fixedBy] = mask;
             return new(reps, signs);
         }
 
-        private static Field SignedField(string name, int p, OrbitLibrary library)
+        internal static Field SignedField(string name, int p, OrbitLibrary library)
         {
-            if (name is "SkewS3" or "Cycle") return new Field(name, p);
+            if (name is "SkewS3" or "Cycle")
+                return new Field(name, p);
             List<int[]> group = [Enumerable.Range(1, 48).ToArray()];
             if (name == "A4")
             {
@@ -82,7 +84,7 @@ internal static unsafe partial class RankGpu
 
         private static readonly Lazy<OrbitLibrary> Library = new(() =>
         {
-            using var stream = typeof(RankGpu).Assembly.GetManifestResourceStream("RankOrbitSeeds.json")!;
+            using var stream = SolverTables.Embedded("RankOrbitSeeds.json");
             return JsonSerializer.Deserialize<OrbitLibrary>(stream)!;
         });
 

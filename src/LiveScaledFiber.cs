@@ -1,8 +1,8 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Generate all one-leg directions preserving m, projected onto the
         // failed parities at 2m. The same paired-factor matrix acts on each
@@ -30,14 +30,20 @@ internal static unsafe partial class RankGpu
             for (int j = 0; j < 3; j++)
             {
                 var y = ProjectFiber(x, rows, m, (axis + j) % 3, rng, rhs);
-                if (y == null || !HasProducts(y)) continue;
+                if (y == null || !HasProducts(y))
+                    continue;
                 var r = Residual(y, q, 2 * m);
-                if (r.Any(v => v % m != 0)) throw new InvalidDataException("Lost fibre precision");
+                if (r.Any(v => v % m != 0))
+                    throw new InvalidDataException("Lost fibre precision");
                 ulong next = 0;
                 for (int k = 0; k < rows.Length; k++)
-                    foreach (int h in rows[k]) if (r[h] != 0) next ^= 1UL << k;
-                if (next == 0) return y;
-                if (BitOperations.PopCount(next) > BitOperations.PopCount(rhs)) continue;
+                    foreach (int h in rows[k])
+                        if (r[h] != 0)
+                            next ^= 1UL << k;
+                if (next == 0)
+                    return y;
+                if (BitOperations.PopCount(next) > BitOperations.PopCount(rhs))
+                    continue;
                 x = y;
                 rhs = next;
             }
@@ -68,33 +74,41 @@ internal static unsafe partial class RankGpu
                         for (int h = 0; h < 256; h++)
                         {
                             int v = columns[j][h], d = v & -v;
-                            if (d == 0 || d >= divisor) continue;
+                            if (d == 0 || d >= divisor)
+                                continue;
                             (divisor, lead, source) = (d, h, j);
-                            if (d == 1) break;
+                            if (d == 1)
+                                break;
                         }
-                    if (lead < 0) break;
+                    if (lead < 0)
+                        break;
                     (columns[t], columns[source]) = (columns[source], columns[t]);
                     var col = columns[t];
                     int inv = 1;
-                    while ((inv * col[lead] & mask) != divisor) inv += 2;
+                    while ((inv * col[lead] & mask) != divisor)
+                        inv += 2;
                     for (int j = t + 1; j < n; j++)
                     {
                         var next = columns[j];
                         int scale = next[lead] / divisor * inv & mask;
-                        if (scale == 0) continue;
-                        for (int h = 0; h < next.Length; h++) next[h] = (next[h] - scale * col[h]) & mask;
+                        if (scale == 0)
+                            continue;
+                        for (int h = 0; h < next.Length; h++)
+                            next[h] = (next[h] - scale * col[h]) & mask;
                     }
 
                     // A multiple of m/divisor kills this column modulo m. The
                     // surviving bit of each image entry is its divisor bit.
-                    if (joint && (m / divisor) * (m / divisor) < 2 * m) continue;
+                    if (joint && (m / divisor) * (m / divisor) < 2 * m)
+                        continue;
                     var effects = new ulong[16];
                     for (int k = 0; k < rows.Length; k++)
                         foreach (int id in rows[k])
                         {
                             int i = id >> (8 - 4 * axis) & 15;
                             int h = ((id >> (8 - b / 4) & 15) << 4) | (id >> (8 - c / 4) & 15);
-                            if ((col[h] & divisor) != 0) effects[i] ^= 1UL << k;
+                            if ((col[h] & divisor) != 0)
+                                effects[i] ^= 1UL << k;
                         }
                     for (int i = 0; i < 16; i++)
                     {
@@ -119,16 +133,24 @@ internal static unsafe partial class RankGpu
             while (rhs != 0)
             {
                 int k = BitOperations.TrailingZeroCount(rhs);
-                if (pivots[k] == 0) { if (joint) return null; rhs &= rhs - 1; continue; }
+                if (pivots[k] == 0)
+                {
+                    if (joint)
+                        return null;
+                    rhs &= rhs - 1;
+                    continue;
+                }
                 rhs ^= pivots[k];
                 solution ^= paths[k];
             }
-            if (solution == 0) return null;
+            if (solution == 0)
+                return null;
             x = x.ToArray();
             for (; solution != 0; solution &= solution - 1)
             {
                 var (offset, direction) = moves[BitOperations.TrailingZeroCount(solution)];
-                for (int j = 0; j < n; j++) x[48 * j + offset] = (x[48 * j + offset] + direction[j]) & mask;
+                for (int j = 0; j < n; j++)
+                    x[48 * j + offset] = (x[48 * j + offset] + direction[j]) & mask;
             }
             return x;
         }

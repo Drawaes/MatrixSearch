@@ -25,7 +25,8 @@ static partial class Audit
                     {
                         var row = Product(x);
                         double w = last.Ratio / x.Ratio;
-                        for (int i = 0; i < 4096; i++) row[i] *= w;
+                        for (int i = 0; i < 4096; i++)
+                            row[i] *= w;
                         return row;
                     }).ToArray();
                     var fit = Regress(t, tensors, degree, anchor);
@@ -36,7 +37,8 @@ static partial class Audit
                     for (int i = 0; i < 4096; i++)
                     {
                         double v = 0;
-                        foreach (var row in fit) v += row[i];
+                        foreach (var row in fit)
+                            v += row[i];
                         lead[i] += l[i];
                         constant[i] += fit[p][i];
                         end[i] += v;

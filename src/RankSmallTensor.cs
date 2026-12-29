@@ -4,192 +4,292 @@
 // from their nonzero projected classes.
 internal static class RankSmallTensor
 {
-    internal sealed record Outcome(int[]? Terms,int[] Dimensions,int Classes,int Examined,bool Complete);
-    private sealed class Rows(int n,int p)
+    internal sealed record Outcome(int[]? Terms, int[] Dimensions, int Classes, int Examined, bool Complete);
+    private sealed class Rows(int n, int p)
     {
-        private readonly int[]?[] piv=new int[n][];
-        internal readonly List<int> Indices=[];
-        internal int Count=>Indices.Count;
-        internal bool Add(int[] v,bool insert=true){
-            bool independent=false;
-            for(int j=0;j<n;j++){
-                int t=v[j];
-                if(t==0)continue;
-                if(piv[j] is {} row){
-                    for(int i=j;i<v.Length;i++)v[i]=(v[i]+p*p-t*row[i])%p;
-                }else{
-                    independent=true;
-                    if(insert){
-                        int z=1;while(t*z%p!=1)z++;
-                        for(int i=j;i<v.Length;i++)v[i]=v[i]*z%p;
-                        piv[j]=v;Indices.Add(j);break;
+        private readonly int[]?[] piv = new int[n][];
+        internal readonly List<int> Indices = [];
+        internal int Count => Indices.Count;
+        internal bool Add(int[] v, bool insert = true)
+        {
+            bool independent = false;
+            for (int j = 0; j < n; j++)
+            {
+                int t = v[j];
+                if (t == 0)
+                    continue;
+                if (piv[j] is { } row)
+                {
+                    for (int i = j; i < v.Length; i++)
+                        v[i] = (v[i] + p * p - t * row[i]) % p;
+                }
+                else
+                {
+                    independent = true;
+                    if (insert)
+                    {
+                        int z = 1;
+                        while (t * z % p != 1)
+                            z++;
+                        for (int i = j; i < v.Length; i++)
+                            v[i] = v[i] * z % p;
+                        piv[j] = v;
+                        Indices.Add(j);
+                        break;
                     }
                 }
             }
             return independent;
         }
     }
-    private static int Key(int[] f,int p){
-        int scale=0,value=0;
-        foreach(int u in f){
-            if(scale==0&&u!=0){scale=1;while(scale*u%p!=1)scale++;}
-            value=checked(p*value+scale*u%p);
+    private static int Key(int[] f, int p)
+    {
+        int scale = 0, value = 0;
+        foreach (int u in f)
+        {
+            if (scale == 0 && u != 0)
+            {
+                scale = 1;
+                while (scale * u % p != 1)
+                    scale++;
+            }
+            value = checked(p * value + scale * u % p);
         }
         return value;
     }
-    private static List<int[]> Lines(List<int[]> basis,int p){
-        var lines=new List<int[]>();
-        int max=1;
-        foreach(var _ in basis)max*=p;
-        for(int n=1;n<max;n++){
-            int t=n;while(t%p==0)t/=p;
-            if(t%p!=1)continue;
-            var f=new int[16];
-            t=n;
-            foreach(var row in basis){
-                int v=t%p;t/=p;
-                for(int j=0;j<16;j++)f[j]=(f[j]+v*row[j])%p;
+    private static List<int[]> Lines(List<int[]> basis, int p)
+    {
+        var lines = new List<int[]>();
+        int max = 1;
+        foreach (var _ in basis)
+            max *= p;
+        for (int n = 1; n < max; n++)
+        {
+            int t = n;
+            while (t % p == 0)
+                t /= p;
+            if (t % p != 1)
+                continue;
+            var f = new int[16];
+            t = n;
+            foreach (var row in basis)
+            {
+                int v = t % p;
+                t /= p;
+                for (int j = 0; j < 16; j++)
+                    f[j] = (f[j] + v * row[j]) % p;
             }
             lines.Add(f);
         }
         return lines;
     }
-    private static int Index(int a,int i,int j,int k)=>
-        (i<<(8-4*a))+(j<<(8-4*((a+1)%3)))+(k<<(8-4*((a+2)%3)));
+    private static int Index(int a, int i, int j, int k) =>
+        (i << (8 - 4 * a)) + (j << (8 - 4 * ((a + 1) % 3))) + (k << (8 - 4 * ((a + 2) % 3)));
     // The two smaller dimensions bound the number of projective pairs.
     // At p=5 there are at most 4,836 pairs and 5^12 fits a signed key.
     internal static bool Fits(int[] dimensions)
     {
-        var d=dimensions.Order().ToArray();
-        return d[1]<=5&&d[0]*d[1]<=12;
+        var d = dimensions.Order().ToArray();
+        return d[1] <= 5 && d[0] * d[1] <= 12;
     }
-    internal static Outcome Solve(int[] e,int p,Random rng,int maxPlanes=2048)
+    internal static Outcome Solve(int[] e, int p, Random rng, int maxPlanes = 2048)
     {
-        if(e.Length!=4096||p is not (3 or 5)||e.Any(x=>x<0||x>=p))throw new ArgumentException("Bad defect");
-        var bases=new List<int[]>[3];var selections=new int[3][];
-        var dims=new int[3];
-        for(int j=0;j<3;j++){
-            var span=new Rows(16,p);
-            bases[j]=[];
-            for(int h=0;h<256;h++){
-                var v=new int[16];
-                for(int i=0;i<16;i++)v[i]=e[Index(j,i,h>>4,h&15)];
-                if(span.Add(v.ToArray()))bases[j].Add(v);
+        if (e.Length != 4096 || p is not (3 or 5) || e.Any(x => x < 0 || x >= p))
+            throw new ArgumentException("Bad defect");
+        var bases = new List<int[]>[3];
+        var selections = new int[3][];
+        var dims = new int[3];
+        for (int j = 0; j < 3; j++)
+        {
+            var span = new Rows(16, p);
+            bases[j] = [];
+            for (int h = 0; h < 256; h++)
+            {
+                var v = new int[16];
+                for (int i = 0; i < 16; i++)
+                    v[i] = e[Index(j, i, h >> 4, h & 15)];
+                if (span.Add(v.ToArray()))
+                    bases[j].Add(v);
             }
-            dims[j]=span.Count;selections[j]=span.Indices.ToArray();
+            dims[j] = span.Count;
+            selections[j] = span.Indices.ToArray();
         }
-        int a=Array.IndexOf(dims,dims.Max()),b=(a+1)%3,c=(a+2)%3;
-        int r=dims[a],n=dims[b]*dims[c];
-        if(r==0)return new([],dims,0,0,true);
-        if(!Fits(dims)||r>n)return new(null,dims,0,0,false);
-        var image=new Rows(n,p);
-        var slices=new int[16][];
-        for(int i=0;i<16;i++){
-            var v=slices[i]=new int[n];
-            for(int j=0;j<n;j++)v[j]=e[Index(a,i,selections[b][j/dims[c]],selections[c][j%dims[c]])];
+        int a = Array.IndexOf(dims, dims.Max()), b = (a + 1) % 3, c = (a + 2) % 3;
+        int r = dims[a], n = dims[b] * dims[c];
+        if (r == 0)
+            return new([], dims, 0, 0, true);
+        if (!Fits(dims) || r > n)
+            return new(null, dims, 0, 0, false);
+        var image = new Rows(n, p);
+        var slices = new int[16][];
+        for (int i = 0; i < 16; i++)
+        {
+            var v = slices[i] = new int[n];
+            for (int j = 0; j < n; j++)
+                v[j] = e[Index(a, i, selections[b][j / dims[c]], selections[c][j % dims[c]])];
             image.Add(v.ToArray());
         }
-        if(image.Count!=r)throw new InvalidDataException("Lost compact slice dimension");
-        var left=Lines(bases[b],p);var right=Lines(bases[c],p);
-        var all=new List<(int[] U,int[] V,int[] Matrix)>();
-        var groups=new Dictionary<int,List<int>>();var classes=new Dictionary<int,int[]>();
-        foreach(var u in left)foreach(var v in right){
-            var m=new int[n];
-            for(int j=0;j<n;j++)m[j]=u[selections[b][j/dims[c]]]*v[selections[c][j%dims[c]]]%p;
-            var z=m.ToArray();image.Add(z,false);
-            int key=Key(z,p);
-            if(!groups.TryGetValue(key,out var list)){
-                list=groups[key]=[];
-                if(key!=0)classes[key]=z;
+        if (image.Count != r)
+            throw new InvalidDataException("Lost compact slice dimension");
+        var left = Lines(bases[b], p);
+        var right = Lines(bases[c], p);
+        var all = new List<(int[] U, int[] V, int[] Matrix)>();
+        var groups = new Dictionary<int, List<int>>();
+        var classes = new Dictionary<int, int[]>();
+        foreach (var u in left)
+            foreach (var v in right)
+            {
+                var m = new int[n];
+                for (int j = 0; j < n; j++)
+                    m[j] = u[selections[b][j / dims[c]]] * v[selections[c][j % dims[c]]] % p;
+                var z = m.ToArray();
+                image.Add(z, false);
+                int key = Key(z, p);
+                if (!groups.TryGetValue(key, out var list))
+                {
+                    list = groups[key] = [];
+                    if (key != 0)
+                        classes[key] = z;
+                }
+                list.Add(all.Count);
+                all.Add((u, v, m));
             }
-            list.Add(all.Count);all.Add((u,v,m));
-        }
-        int checkedSpans=0;
-        var inner=groups.GetValueOrDefault(0,[]);
-        int[]? Build(int size,List<int> ids){
+        int checkedSpans = 0;
+        var inner = groups.GetValueOrDefault(0, []);
+        int[]? Build(int size, List<int> ids)
+        {
             checkedSpans++;
-            if(ids.Count<size)return null;
-            var pick=ids.ToArray();rng.Shuffle(pick);
-            var selected=new List<int>();
-            var rows=new Rows(n,p);
-            foreach(int id in pick){
-                int[] v=new int[n+size];all[id].Matrix.CopyTo(v,0);v[n+selected.Count]=1;
-                if(rows.Add(v))selected.Add(id);
-                if(selected.Count==size)break;
+            if (ids.Count < size)
+                return null;
+            var pick = ids.ToArray();
+            rng.Shuffle(pick);
+            var selected = new List<int>();
+            var rows = new Rows(n, p);
+            foreach (int id in pick)
+            {
+                int[] v = new int[n + size];
+                all[id].Matrix.CopyTo(v, 0);
+                v[n + selected.Count] = 1;
+                if (rows.Add(v))
+                    selected.Add(id);
+                if (selected.Count == size)
+                    break;
             }
-            if(selected.Count!=size)return null;
-            int[] terms=new int[48*size];
-            for(int i=0;i<16;i++){
-                var v=new int[n+size];slices[i].CopyTo(v,0);
-                if(rows.Add(v,false))throw new InvalidDataException("Missing slice");
-                for(int j=0;j<size;j++)terms[48*j+16*a+i]=(p-v[n+j])%p;
+            if (selected.Count != size)
+                return null;
+            int[] terms = new int[48 * size];
+            for (int i = 0; i < 16; i++)
+            {
+                var v = new int[n + size];
+                slices[i].CopyTo(v, 0);
+                if (rows.Add(v, false))
+                    throw new InvalidDataException("Missing slice");
+                for (int j = 0; j < size; j++)
+                    terms[48 * j + 16 * a + i] = (p - v[n + j]) % p;
             }
-            for(int j=0;j<size;j++){
-                var prod=all[selected[j]];
-                prod.U.CopyTo(terms,48*j+16*b);prod.V.CopyTo(terms,48*j+16*c);
+            for (int j = 0; j < size; j++)
+            {
+                var prod = all[selected[j]];
+                prod.U.CopyTo(terms, 48 * j + 16 * b);
+                prod.V.CopyTo(terms, 48 * j + 16 * c);
             }
-            for(int h=0;h<4096;h++){
-                int sum=0;
-                for(int j=0;j<terms.Length;j+=48)sum+=terms[j+h/256]*terms[j+16+(h/16%16)]*terms[j+32+h%16];
-                if(sum%p!=e[h])throw new InvalidDataException("Inexact small tensor");
+            for (int h = 0; h < 4096; h++)
+            {
+                int sum = 0;
+                for (int j = 0; j < terms.Length; j += 48)
+                    sum += terms[j + h / 256] * terms[j + 16 + (h / 16 % 16)] * terms[j + 32 + h % 16];
+                if (sum % p != e[h])
+                    throw new InvalidDataException("Inexact small tensor");
             }
             return terms;
         }
-        Outcome Answer(int[]? t,bool done=true)=>new(t,dims,classes.Count,checkedSpans,done);
-        if(Build(r,inner) is {} direct)return Answer(direct);
-        var keys=classes.Keys.ToArray();rng.Shuffle(keys);
-        foreach(int key in keys)if(Build(r+1,[..inner,..groups[key]]) is {} one)return Answer(one);
-        int planes=0;
-        var seen=new HashSet<(int,int)>();
-        var line=new int[n];
-        for(int i=0;i<keys.Length;i++)for(int j=0;j<i;j++){
-            if(planes>=maxPlanes)return Answer(null,false);
-            int x=keys[i],y=keys[j],first=Math.Min(x,y),second=Math.Max(x,y);
-            var members=new List<int>{x,y};
-            for(int t=1;t<p;t++){
-                for(int h=0;h<n;h++)line[h]=(classes[x][h]+t*classes[y][h])%p;
-                int k=Key(line,p);
-                if(k<first){second=first;first=k;}else if(k<second)second=k;
-                if(groups.ContainsKey(k))members.Add(k);
+        Outcome Answer(int[]? t, bool done = true) => new(t, dims, classes.Count, checkedSpans, done);
+        if (Build(r, inner) is { } direct)
+            return Answer(direct);
+        var keys = classes.Keys.ToArray();
+        rng.Shuffle(keys);
+        foreach (int key in keys)
+            if (Build(r + 1, [.. inner, .. groups[key]]) is { } one)
+                return Answer(one);
+        int planes = 0;
+        var seen = new HashSet<(int, int)>();
+        var line = new int[n];
+        for (int i = 0; i < keys.Length; i++)
+            for (int j = 0; j < i; j++)
+            {
+                if (planes >= maxPlanes)
+                    return Answer(null, false);
+                int x = keys[i], y = keys[j], first = Math.Min(x, y), second = Math.Max(x, y);
+                var members = new List<int> { x, y };
+                for (int t = 1; t < p; t++)
+                {
+                    for (int h = 0; h < n; h++)
+                        line[h] = (classes[x][h] + t * classes[y][h]) % p;
+                    int k = Key(line, p);
+                    if (k < first)
+                    {
+                        second = first;
+                        first = k;
+                    }
+                    else if (k < second)
+                        second = k;
+                    if (groups.ContainsKey(k))
+                        members.Add(k);
+                }
+                if (!seen.Add((first, second)))
+                    continue;
+                planes++;
+                var ids = new List<int>(inner);
+                foreach (int k in members)
+                    ids.AddRange(groups[k]);
+                if (Build(r + 2, ids) is { } two)
+                    return Answer(two);
             }
-            if(!seen.Add((first,second)))continue;
-            planes++;
-            var ids=new List<int>(inner);
-            foreach(int k in members)ids.AddRange(groups[k]);
-            if(Build(r+2,ids) is {} two)return Answer(two);
-        }
         return Answer(null);
     }
-    internal static int[] Compress(int[] f,int p,Random rng)
+    internal static int[] Compress(int[] f, int p, Random rng)
     {
-        var active=Enumerable.Range(0,f.Length/48).ToList();
-        int[] x=f.ToArray();
-        int[] axes=[0,1,2];rng.Shuffle(axes);
+        var active = Enumerable.Range(0, f.Length / 48).ToList();
+        int[] x = f.ToArray();
+        int[] axes = [0, 1, 2];
+        rng.Shuffle(axes);
         bool changed;
-        do{
-            changed=false;
-            foreach(int a in axes){
-                int b=(a+1)%3,c=(a+2)%3;
-                var rows=new Rows(256,p);
-                var order=active.ToArray();rng.Shuffle(order);
-                var independent=new List<int>();
-                foreach(int t in order){
-                    var row=new int[256+order.Length];
-                    for(int i=0;i<256;i++)row[i]=x[t*48+b*16+i/16]*x[t*48+c*16+i%16]%p;
-                    row[256+independent.Count]=1;
-                    if(rows.Add(row)){independent.Add(t);continue;}
-                    for(int j=0;j<independent.Count;j++)if(row[256+j]!=0){
-                        for(int i=0;i<16;i++){
-                            int k=48*independent[j]+16*a+i;
-                            x[k]=(x[k]+p*p-row[256+j]*x[t*48+16*a+i])%p;
-                        }
+        do
+        {
+            changed = false;
+            foreach (int a in axes)
+            {
+                int b = (a + 1) % 3, c = (a + 2) % 3;
+                var rows = new Rows(256, p);
+                var order = active.ToArray();
+                rng.Shuffle(order);
+                var independent = new List<int>();
+                foreach (int t in order)
+                {
+                    var row = new int[256 + order.Length];
+                    for (int i = 0; i < 256; i++)
+                        row[i] = x[t * 48 + b * 16 + i / 16] * x[t * 48 + c * 16 + i % 16] % p;
+                    row[256 + independent.Count] = 1;
+                    if (rows.Add(row))
+                    {
+                        independent.Add(t);
+                        continue;
                     }
+                    for (int j = 0; j < independent.Count; j++)
+                        if (row[256 + j] != 0)
+                        {
+                            for (int i = 0; i < 16; i++)
+                            {
+                                int k = 48 * independent[j] + 16 * a + i;
+                                x[k] = (x[k] + p * p - row[256 + j] * x[t * 48 + 16 * a + i]) % p;
+                            }
+                        }
                     active.Remove(t);
-                    changed=true;
+                    changed = true;
                 }
-                active.RemoveAll(t=>Enumerable.Range(0,3).Any(j=>!x.AsSpan(t*48+j*16,16).ContainsAnyExcept(0)));
+                active.RemoveAll(t => Enumerable.Range(0, 3).Any(j => !x.AsSpan(t * 48 + j * 16, 16).ContainsAnyExcept(0)));
             }
-        }while(changed&&active.Count>0);
-        return active.SelectMany(t=>x[(t*48)..(t*48+48)]).ToArray();
+        } while (changed && active.Count > 0);
+        return active.SelectMany(t => x[(t * 48)..(t * 48 + 48)]).ToArray();
     }
 }

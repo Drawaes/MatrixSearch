@@ -1,0 +1,315 @@
+internal static partial class RankGpu
+{
+    sealed partial class LiveDefect
+    {
+        private readonly record struct WindowScreen(int Width, bool Excluded, bool Viable)
+        {
+            internal void Commit(LiveState.PrimeLane lane) => lane.RecordWindowScreen(Width, Excluded, Viable);
+        }
+
+        // Preparation is parallel. Every worker owns one state until ordered commit
+        // updates the lane counters and publishes retained candidates.
+        private struct JointProgress
+        {
+            internal bool Alive;
+            internal bool Escaped;
+            internal bool Screened;
+            internal bool ExactMode;
+            internal WindowScreen? InitialScreen, RetryScreen;
+            internal bool ExactViable;
+            internal bool ExactFirstPassViable;
+            internal bool ExactRawFirstPassViable;
+            internal bool ExactSeededFirstPassViable;
+            internal bool ExactDispatchedFirstPassViable;
+            internal bool ExactExchanged;
+            internal bool ExactFallback;
+            internal bool ExploratoryMode;
+            internal bool BlockRecruitMode;
+            internal bool MultiBlockRecruitMode;
+            internal bool BlockRecruitUnapplied;
+            internal bool ParentFourLawClean;
+            internal bool OnePassBlocked;
+            internal bool WitnessEscaped;
+            internal bool MultiNonlinearTried;
+            internal bool MultiNonlinearApplied;
+            internal bool MultiNonlinearStrictCovered;
+            internal bool MultiNonlinearStillObstructed;
+            internal LiveState.NonlinearCoverageMetrics MultiCoverage;
+            internal int MultiWitnessesBeforeHelper;
+            internal int MultiWitnessesCleared;
+            internal (int Cell, int Weight)[][]? MultiBaseWitnesses;
+            internal int[]? MultiBlockTargets;
+            internal int[]? MultiBlockProtected;
+
+            internal bool RecruitAccepted;
+            internal bool RetainedGain;
+            internal bool ErrorGain;
+            internal bool ParentErrorDrop;
+            internal bool ConfirmedMulti;
+            internal bool PairedClearedMulti;
+            internal bool All216Cleared;
+            internal int BeforeCudaErrors;
+        }
+
+        private struct JointWindow(PlannedJointJob job, int[] x, int[] starts, int[] axes, int[]?[][]? blocks,
+            Func<int[], bool>? accept, Random rng, bool perturbed)
+        {
+            internal readonly int P = job.P;
+            internal readonly int ParentRank = job.ParentRank;
+            internal readonly Entry Parent = job.Parent;
+            internal readonly LiveState.PrimeLane? PrimeLane = job.PrimeLane;
+            internal int[] X = x;
+            internal readonly int[] Starts = starts;
+            internal readonly int[] Axes = axes;
+            internal readonly int[]?[][]? Blocks = blocks;
+            internal readonly Func<int[], bool>? Accept = accept;
+            internal readonly Random Rng = rng;
+            internal readonly bool Perturbed = perturbed;
+
+            // Measure improvements against the original parent, including when
+            // the first pass starts from a higher-error perturbation.
+            internal int Best = job.Parent.Errors;
+            internal int[]? Winner;
+            internal int[]? StructWinner;
+            internal int StructErrors = 4097;
+        }
+
+        private sealed record PreparedJointBatch(int Rank, int RequestedCount, PlannedJointJob[] Jobs,
+            JointProgress[] Progress, JointWindow[] ActiveStates, int[] LiveMap, JointPrepared[] Pass0Preps);
+
+        private static PreparedJointBatch BuildPreparedJointBatch(int rank, int requestedCount, PlannedJointJob[] jobs, int trials)
+        {
+            var progress = new JointProgress[jobs.Length];
+            var windows = new JointWindow[jobs.Length];
+            void PrepareJob(int k) =>
+                progress[k].Alive = TryPrepareJointJob(jobs[k], k, ref progress[k], out windows[k]);
+
+            if (jobs.Length == 1)
+                PrepareJob(0);
+            else if (jobs.Length > 1)
+                Parallel.For(0, jobs.Length, PrepareJob);
+
+            int count = 0;
+            foreach (ref readonly var state in progress.AsSpan())
+                if (state.Alive)
+                    count++;
+            int[] liveMap = new int[count];
+            for (int k = 0, index = 0; k < jobs.Length; k++)
+                if (progress[k].Alive)
+                    liveMap[index++] = k;
+
+            var preps = new JointPrepared[count];
+            void BuildPass0(int index)
+            {
+                ref readonly var st = ref windows[liveMap[index]];
+                preps[index] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, st.Rng.Next(), trials,
+                    blocks: st.Blocks, accept: st.Accept, knownSparseSupport: st.Perturbed ? null : st.Parent.Support);
+            }
+
+            if (count == 1)
+                BuildPass0(0);
+            else if (count > 1)
+                Parallel.For(0, count, BuildPass0);
+            return new(rank, requestedCount, jobs, progress, windows, liveMap, preps);
+        }
+
+        private static bool TryPrepareJointJob(PlannedJointJob job, int k, ref JointProgress state, out JointWindow window)
+        {
+            var rng = new Random(job.Seed ^ 0x5bd1e995);
+            int p = job.P;
+            var parent = job.Parent;
+            var primeLane = job.PrimeLane;
+            int desiredWidth = 12 + 4 * job.WidthIdx;
+            int cell = parent.Support[rng.Next(parent.Errors)] >> 8;
+            int[] ids;
+            if (primeLane != null)
+            {
+                if (job.BlockRecruit && TryRecruitWindow(job, primeLane, rng, ref state, out window))
+                    return true;
+                ids = SelectPrimeWindow(job, k, primeLane, rng, ref state);
+            }
+            else
+            {
+                ids = SelectOrdinaryWindow(job, desiredWidth, cell, rng);
+                if ((job.CutTurn / 4 + job.CutTurn % 4) % 4 == 0)
+                    state.Escaped = true;
+                else if (Screen(parent, p, ToMask(ids), out _))
+                {
+                    state.Screened = true;
+                    window = default;
+                    return false;
+                }
+            }
+
+            int[] x = Array.ConvertAll(parent.Factors, v => (int)v);
+            int[] starts = Array.ConvertAll(ids, static t => t * Width);
+            var axes = primeLane != null
+                ? LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng)
+                : Array.ConvertAll(ids, _ => rng.Next(3));
+            bool perturbed = false;
+
+            // Measure raw single-pass viability before any changes to the parent.
+            if (primeLane != null && state.ExactMode)
+            {
+                bool okRaw0 = LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out int obs0);
+                for (int attempt = 0; !okRaw0 && attempt < 3; attempt++)
+                {
+                    var altAxes = attempt < 2
+                        ? LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng)
+                        : Array.ConvertAll(axes, static a => (a + 1) % 3);
+                    bool okAlt = LiveState.CanCloseAll216InOnePass(x, p, starts, altAxes, null, out int obsAlt);
+                    if (okAlt || obsAlt < obs0)
+                    {
+                        axes = altAxes;
+                        obs0 = obsAlt;
+                        okRaw0 = okAlt;
+                    }
+                }
+                if (okRaw0 && state.ExactViable)
+                {
+                    state.ExactRawFirstPassViable = true;
+                    state.ExactFirstPassViable = true;
+                }
+            }
+
+            bool holdClean = state.ParentFourLawClean && state.ExactMode && ((job.CutTurn + k) & 1) == 0;
+            if (job.Perturb && !holdClean)
+            {
+                for (int i = 0; i < Math.Min(2, starts.Length); i++)
+                    for (int a = 0; a < 3; a++)
+                        if (a != axes[i])
+                        {
+                            int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
+                            if (x[pos] == 0)
+                            {
+                                x[pos] = rng.Next(1, p);
+                                perturbed = true;
+                            }
+                        }
+            }
+
+            if (primeLane != null && state.ExactMode)
+            {
+                bool okCur0 = LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out int obsCur);
+                if (!okCur0 && state.ExactViable && (job.CutTurn & 3) != 3 &&
+                    LiveState.TrySeedExactWindowDonors(x, p, ids, axes, rng, out int[] seededExactX))
+                {
+                    var seededAxes = LiveState.SelectBlockAwareJointAxes(seededExactX, p, ids, null, rng);
+                    bool okSeeded = LiveState.CanCloseAll216InOnePass(seededExactX, p, starts, seededAxes, null, out int obsSeeded);
+                    if (okSeeded || obsSeeded < obsCur)
+                    {
+                        x = seededExactX;
+                        axes = seededAxes;
+                        obsCur = obsSeeded;
+                        perturbed = true;
+                        if (okSeeded)
+                        {
+                            state.ExactSeededFirstPassViable = true;
+                            state.ExactFirstPassViable = true;
+                        }
+                    }
+                }
+                if (obsCur > 0)
+                    state.OnePassBlocked = true;
+            }
+
+            if (primeLane != null)
+            {
+                if (!holdClean && (state.ExploratoryMode || state.OnePassBlocked))
+                {
+                    bool multi = ((job.CutTurn + k) & 3) != 0;
+                    bool strict = ((job.CutTurn + (k >> 1)) & 3) != 0;
+                    perturbed |= TryEscapeWindow(primeLane, p, ids, rng, multi, strict, ref state, ref x, ref starts, ref axes);
+                }
+                else if (state.ExactMode && ((job.CutTurn + k) & 1) == 1)
+                {
+                    perturbed |= TryEscapeWindow(primeLane, p, ids, rng, false, false, ref state, ref x, ref starts, ref axes);
+                }
+
+                state.ExactDispatchedFirstPassViable = state.ExactMode && state.ExactViable &&
+                    LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out _);
+            }
+            var accept = primeLane != null ? BuildWindowGuard(x, p, primeLane) : null;
+            window = new(job, x, starts, axes, null, accept, rng, perturbed);
+            return true;
+        }
+
+        // Try a coupled update first on selected turns. On failure, the one-product
+        // escape uses the same RNG and inserts its product into the repair window.
+        private static bool TryEscapeWindow(LiveState.PrimeLane lane, int p, int[] ids, Random rng, bool multi,
+            bool strict, ref JointProgress state, ref int[] x, ref int[] starts, ref int[] axes)
+        {
+            if (multi)
+            {
+                state.MultiNonlinearTried = true;
+                if (LiveState.TryMultiProductNonlinearRepair(x, p, lane.BasisInv, [], rng,
+                    out int[] multiNlX, out _, out int[] helperIds, out int[] helperAxes,
+                    out int beforeHelperCleared, out int witCleared, out bool stillObs,
+                    out var baseWits, out var nlOutcome, out var nlCov,
+                    strictSingleLegHelpers: strict, allowPartialCover: true))
+                {
+                    x = multiNlX;
+                    state.WitnessEscaped = true;
+                    state.MultiNonlinearApplied = true;
+                    state.MultiNonlinearStrictCovered = nlOutcome == LiveState.NonlinearRepairOutcome.StrictFullCover;
+                    state.MultiNonlinearStillObstructed = stillObs;
+                    state.MultiCoverage = nlCov;
+                    state.MultiWitnessesBeforeHelper = beforeHelperCleared;
+                    state.MultiWitnessesCleared = witCleared;
+                    state.MultiBaseWitnesses = baseWits;
+                    if (helperIds.Length > 0)
+                    {
+                        starts = Array.ConvertAll(helperIds, static t => t * Width);
+                        axes = helperAxes.Length == helperIds.Length
+                            ? helperAxes
+                            : LiveState.SelectBlockAwareJointAxes(x, p, helperIds, null, rng);
+                    }
+                    return true;
+                }
+            }
+            if (!LiveState.TryApplyWitnessCoupledEscape(x, p, lane.BasisInv, [], rng, out var escaped, out int product))
+                return false;
+            x = escaped;
+            state.WitnessEscaped = true;
+            if (!ids.Contains(product) && ids.Length > 0)
+            {
+                ids[^1] = product;
+                starts[^1] = product * Width;
+                axes = LiveState.SelectBlockAwareJointAxes(x, p, ids, null, rng);
+            }
+            return true;
+        }
+
+        private static Func<int[], bool> BuildWindowGuard(int[] x, int p, LiveState.PrimeLane lane)
+        {
+            var basis = lane.BasisInv;
+            LiveState.Evaluate216FastGate(x, p, basis, out int parentDef, out int parentSpanDef);
+            if (parentDef == 0 && parentSpanDef == 0)
+            {
+                var parent = LiveState.Evaluate216(x, p, basis);
+                int capPaired = parent.PairedDeficientBlocks, capRankSum = parent.LocalRankSumDeficientBlocks;
+                return y =>
+                {
+                    if (!LiveState.FullFeasible(y, p))
+                        return false;
+                    LiveState.Evaluate216FastGate(y, p, basis, out int deficient, out int span);
+                    if (deficient != 0 || span != 0)
+                        return false;
+                    if (capPaired > 8)
+                        return true;
+                    var next = LiveState.Evaluate216(y, p, basis);
+                    return next.PairedDeficientBlocks <= capPaired && next.LocalRankSumDeficientBlocks <= capRankSum;
+                };
+            }
+            if (parentDef >= lane.FeasibleDeficientBlocks)
+                return y => LiveState.FullFeasible(y, p);
+            return y =>
+            {
+                if (!LiveState.FullFeasible(y, p))
+                    return false;
+                LiveState.Evaluate216FastGate(y, p, basis, out int deficient, out _);
+                return deficient <= parentDef;
+            };
+        }
+    }
+}

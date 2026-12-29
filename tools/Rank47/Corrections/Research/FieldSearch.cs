@@ -29,8 +29,11 @@ public abstract class FieldSearch
         int[][] pair = Zeros(256, n + (error == null ? 0 : 16));
         for (int j = 0; j < 256; j++)
         {
-            for (int r = 0; r < n; r++) pair[j][r] = x[48 * r + 16 * ((a + 1) % 3) + j / 16] * x[48 * r + 16 * ((a + 2) % 3) + j % 16] % p;
-            if (error != null) for (int i = 0; i < 16; i++) pair[j][n + i] = error[Tensor.Index(a, i, j / 16, j % 16)];
+            for (int r = 0; r < n; r++)
+                pair[j][r] = x[48 * r + 16 * ((a + 1) % 3) + j / 16] * x[48 * r + 16 * ((a + 2) % 3) + j % 16] % p;
+            if (error != null)
+                for (int i = 0; i < 16; i++)
+                    pair[j][n + i] = error[Tensor.Index(a, i, j / 16, j % 16)];
         }
         return pair;
     }
@@ -44,14 +47,16 @@ public abstract class FieldSearch
 
     private protected bool Restore(int[] x)
     {
-        if (Errors(x) == 0) return true;
+        if (Errors(x) == 0)
+            return true;
         int n = x.Length / 48;
         for (int pass = 0; pass < 4; pass++)
         {
             foreach (int a in Axes)
             {
                 var cols = field.Pivots(Leg(x, a), 16);
-                if (cols.Length == 16) continue;
+                if (cols.Length == 16)
+                    continue;
                 var order = Enumerable.Range(0, n).OrderByDescending(i =>
                     Count(x.AsSpan(i * 48 + 16 * ((a + 1) % 3), 16).ToArray()) *
                     Count(x.AsSpan(i * 48 + 16 * ((a + 2) % 3), 16).ToArray())).ToArray();
@@ -71,12 +76,14 @@ public abstract class FieldSearch
                 {
                     int offset = i * 48 + 16 * ((a + 1 + rng.Next(2)) % 3);
                     int h = Array.FindIndex(x, offset, 16, v => v == 0);
-                    if (h < 0) return false;
+                    if (h < 0)
+                        return false;
                     x[h] = 1;
                     changed = true;
                 }
             }
-            if (!changed) return Independent(x);
+            if (!changed)
+                return Independent(x);
         }
         return Independent(x);
     }
@@ -87,7 +94,8 @@ public abstract class FieldSearch
     {
         var live = Enumerable.Range(0, x.Length / 48).Where(t => Axes.All(b =>
             x.AsSpan(48 * t + 16 * b, 16).ContainsAnyExcept(0))).ToArray();
-        if (live.Length == 0) throw new InvalidDataException("No surviving products");
+        if (live.Length == 0)
+            throw new InvalidDataException("No surviving products");
         foreach (int t in Enumerable.Range(0, x.Length / 48).Except(live))
         {
             for (int i = 0; i < 16; i++)
@@ -128,11 +136,14 @@ public abstract class FieldSearch
         {
             foreach (var candidate in FieldSolver.Shortlist(field, matrix, n, gpu, rng))
             {
-                if (candidate.Errors >= Count(error)) break;
+                if (candidate.Errors >= Count(error))
+                    break;
                 var proposal = Update(candidate.Delta);
                 Check(Errors(proposal) == candidate.Errors, "CUDA fibre replay");
-                if (candidate.Errors == 0) Pad(proposal, axis);
-                else if (!Full(proposal) || !Independent(proposal)) continue;
+                if (candidate.Errors == 0)
+                    Pad(proposal, axis);
+                else if (!Full(proposal) || !Independent(proposal))
+                    continue;
                 proposal.CopyTo(x, 0);
                 return candidate.Errors == 0;
             }
@@ -141,17 +152,19 @@ public abstract class FieldSearch
         var trial = Update(solve.Delta);
         for (int i = 0; i < 16; i++)
         {
-            if (solve.Scores[i] >= matrix.Count(row => row[n + i] != 0)) continue;
+            if (solve.Scores[i] >= matrix.Count(row => row[n + i] != 0))
+                continue;
             for (int t = 0; t < n; t++)
             {
                 int h = t * 48 + axis * 16 + i;
                 (x[h], trial[h]) = (trial[h], x[h]);
             }
-            if (!Full(x)) for (int t = 0; t < n; t++)
-            {
-                int h = t * 48 + axis * 16 + i;
-                x[h] = trial[h];
-            }
+            if (!Full(x))
+                for (int t = 0; t < n; t++)
+                {
+                    int h = t * 48 + axis * 16 + i;
+                    x[h] = trial[h];
+                }
         }
         return false;
     }
@@ -170,12 +183,14 @@ public abstract class FieldSearch
                     for (int k = 0; k < 16; k++)
                     {
                         int v = x[48 * t + 16 * ((a + 1) % 3) + j] * x[48 * t + 16 * ((a + 2) % 3) + k] % p;
-                        if (v != 0) pairs.Add((j, k, v, field.Inverse(v)));
+                        if (v != 0)
+                            pairs.Add((j, k, v, field.Inverse(v)));
                     }
                 for (int i = 0; i < 16; i++)
                 {
                     int[] votes = new int[p];
-                    foreach (var (j, k, _, inv) in pairs) votes[error[Tensor.Index(a, i, j, k)] * inv % p]++;
+                    foreach (var (j, k, _, inv) in pairs)
+                        votes[error[Tensor.Index(a, i, j, k)] * inv % p]++;
                     step[i] = Array.IndexOf(votes, votes.Max());
                     gains[i] = votes[step[i]] - votes[0];
                 }
@@ -184,7 +199,8 @@ public abstract class FieldSearch
                 for (int i = 0; i < 16; i++)
                 {
                     x[o + i] = (x[o + i] + step[i]) % p;
-                    if (step[i] == 0) continue;
+                    if (step[i] == 0)
+                        continue;
                     foreach (var (j, k, value, _) in pairs)
                     {
                         int h = Tensor.Index(a, i, j, k);
@@ -203,16 +219,17 @@ public abstract class FieldSearch
         int missed = Tensor.Target.Count(h => error[h] != 0);
         int[] ranks = Axes.Select(a => field.Pivots(Enumerable.Range(0, 16).Select(i =>
             Enumerable.Range(0, 256).Select(j => error[Tensor.Index(a, i, j / 16, j % 16)]).ToArray()).ToArray(), 256).Length).ToArray();
-        if (folder != null) Options.Write(Path.Combine(folder, $"p{p}.json"), new
-        {
-            prime = p,
-            errors = score,
-            factors = x,
-            missed,
-            extra = score - missed,
-            spans = Axes.Select(a => field.Pivots(Leg(x, a), 16).Length),
-            paired = Axes.Select(a => field.Pivots(Pairs(x, a), 47).Length),
-            residualRanks = ranks
-        });
+        if (folder != null)
+            Options.Write(Path.Combine(folder, $"p{p}.json"), new
+            {
+                prime = p,
+                errors = score,
+                factors = x,
+                missed,
+                extra = score - missed,
+                spans = Axes.Select(a => field.Pivots(Leg(x, a), 16).Length),
+                paired = Axes.Select(a => field.Pivots(Pairs(x, a), 47).Length),
+                residualRanks = ranks
+            });
     }
 }

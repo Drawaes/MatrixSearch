@@ -3,7 +3,8 @@ using System.Text.Json;
 
 static void Require(bool ok, string reason)
 {
-    if (!ok) throw new InvalidOperationException(reason);
+    if (!ok)
+        throw new InvalidOperationException(reason);
 }
 
 static double Norm(double[] x, int[]? group = null)
@@ -12,18 +13,18 @@ static double Norm(double[] x, int[]? group = null)
     if (group == null)
     {
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        for (int k = 0; k < 4; k++)
-            tensor[((4 * i + j) * 16 + 4 * j + k) * 16 + 4 * k + i] = -1;
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                    tensor[((4 * i + j) * 16 + 4 * j + k) * 16 + 4 * k + i] = -1;
     }
     double mass = 0;
     foreach (int t in group ?? Enumerable.Range(0, x.Length / 48).ToArray())
-    for (int h = 0; h < tensor.Length; h++)
-    {
-        double v = x[t * 48 + h / 256] * x[t * 48 + 16 + h / 16 % 16] * x[t * 48 + 32 + h % 16];
-        tensor[h] += v;
-        mass += v * v;
-    }
+        for (int h = 0; h < tensor.Length; h++)
+        {
+            double v = x[t * 48 + h / 256] * x[t * 48 + 16 + h / 16 % 16] * x[t * 48 + 32 + h % 16];
+            tensor[h] += v;
+            mass += v * v;
+        }
     return Math.Sqrt(tensor.Sum(v => v * v) / (group == null ? 64 : mass));
 }
 
@@ -50,9 +51,10 @@ static LiveCollective.Result Check(double[] x, int[]? planted = null)
     var g = result.Group;
     Require(g.Length is >= 8 and <= 32 && g.Distinct().Count() == g.Length, "Group size");
     Require(Math.Abs(Norm(x, g) - result.Ratio) < 1e-11, "Cancellation score");
-    if (planted != null) Require(g.Order().SequenceEqual(planted.Order()), "Missed cycle");
+    if (planted != null)
+        Require(g.Order().SequenceEqual(planted.Order()), "Missed cycle");
     double before = Norm(x);
-    if (result.Improved is {} y)
+    if (result.Improved is { } y)
     {
         Require(y.Length == x.Length && y.All(double.IsFinite) && Norm(y) < before, "Full residual");
         Require(Mass(y) <= 4096, "Norm cap");
@@ -63,9 +65,11 @@ static LiveCollective.Result Check(double[] x, int[]? planted = null)
                 Require(g.Contains(t), "Changed complement");
                 changes++;
             }
-        if (planted != null) Require(changes >= 2, "Joint update");
+        if (planted != null)
+            Require(changes >= 2, "Joint update");
     }
-    else Require(planted == null, "No refinement");
+    else
+        Require(planted == null, "No refinement");
     Console.WriteLine($"rank={x.Length / 48} group={g.Length} ratio={result.Ratio:G7} mass={Mass(x):F6} " +
         $"relative={before:G13}->{Norm(result.Improved ?? x):G13} ms={watch.Elapsed.TotalMilliseconds:F2}");
     return result;
@@ -92,15 +96,19 @@ foreach (int count in new[] { 8, 18, 32 })
         var (a, b) = Vertex(i);
         var (c, d) = Vertex((i + 1) % count);
         x[t + a] = x[t + 16 + b] = x[t + 32] = 1;
-        if (a != c) x[t + c] = -1;
-        else x[t + 16 + d] = -1;
+        if (a != c)
+            x[t + c] = -1;
+        else
+            x[t + 16 + d] = -1;
         if (i % 2 == 1)
         {
-            for (int k = 0; k < 16; k++) x[t + k] *= -128;
+            for (int k = 0; k < 16; k++)
+                x[t + k] *= -128;
             x[t + 32] /= -128;
         }
     }
-    if (count != 8) x[48 * order[0] + 32] += .001;
+    if (count != 8)
+        x[48 * order[0] + 32] += .001;
     Check(x, order[..count]);
 }
 
@@ -126,7 +134,8 @@ foreach (int rank in new[] { 47, 46 })
     Require(samples.Length > 0, "Missing rank");
     int improved = 0;
     foreach (var sample in samples)
-        if (Check(sample).Improved != null) improved++;
+        if (Check(sample).Improved != null)
+            improved++;
     Require(improved > 0, "No improved leader");
     Console.WriteLine($"rank={rank} improved={improved}/{samples.Length}");
 }

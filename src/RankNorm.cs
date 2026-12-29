@@ -1,6 +1,6 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private static double TermNorm(ReadOnlySpan<double> factors, int offset)
+    internal static double TermNorm(ReadOnlySpan<double> factors, int offset)
     {
         double product = 1;
         for (int leg = 0; leg < 3; leg++)
@@ -16,10 +16,11 @@ internal static unsafe partial class RankGpu
         return Math.Sqrt(product);
     }
 
-    private static double NormRatio(ReadOnlySpan<double> factors)
+    internal static double NormRatio(ReadOnlySpan<double> factors)
     {
         double sum = 0;
-        for (int offset = 0; offset < factors.Length; offset += Width) sum += TermNorm(factors, offset);
+        for (int offset = 0; offset < factors.Length; offset += Width)
+            sum += TermNorm(factors, offset);
         return sum / 8;
     }
 }

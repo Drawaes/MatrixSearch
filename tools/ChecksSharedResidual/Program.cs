@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Text.Json;
+using static RankGpu;
 
-internal static unsafe partial class RankGpu
+internal static unsafe class SharedResidualChecks
 {
     private static void Require(bool condition, string message)
     {
-        if (!condition) throw new InvalidOperationException(message);
+        if (!condition)
+            throw new InvalidOperationException(message);
     }
 
     private static LiveSharedResidual.Result Check(double[][] input, int seed)
@@ -91,14 +93,15 @@ internal static unsafe partial class RankGpu
                 double cosine = 0;
                 foreach (var peer in pool)
                 {
-                    if (peer.AsSpan().SequenceEqual(x)) continue;
+                    if (peer.AsSpan().SequenceEqual(x))
+                        continue;
                     var other = new double[4096];
                     double error = Loss(peer, other);
                     cosine = Math.Max(cosine, Inner(residual, other) / Math.Sqrt(before * error));
                 }
                 Require(Math.Abs(r.Cosine - (cosine >= .9 ? cosine : 0)) < 1e-10, "Checkpoint alignment");
                 Console.WriteLine($"rank {rank} n={pool.Length} parent={r.Parent} cosine={r.Cosine:F6} " +
-                    $"norm={NormRatio(x):F7}->{NormRatio(r.Factors):F7} relative={Math.Sqrt(before)/8:G12}->{Math.Sqrt(after)/8:G12} " +
+                    $"norm={NormRatio(x):F7}->{NormRatio(r.Factors):F7} relative={Math.Sqrt(before) / 8:G12}->{Math.Sqrt(after) / 8:G12} " +
                     $"trials={r.Trials} curved={r.SecondOrder} group={r.GroupSize} ms={watch.Elapsed.TotalMilliseconds:F2}");
             }
         }
@@ -109,6 +112,7 @@ internal static unsafe partial class RankGpu
         Require(LiveSharedResidual.Search([], 0) == null, "Empty pool");
         Controls(47);
         Controls(46);
-        if (args.Length == 1) Replay(args[0]);
+        if (args.Length == 1)
+            Replay(args[0]);
     }
 }

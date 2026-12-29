@@ -1,0 +1,47 @@
+<Solution>
+  <Project Path="MatrixSearch.csproj" />
+  <Project Path="tools/LiveSat/LiveSat.csproj" />
+  <Folder Name="/Benchmarks/">
+    <Project Path="benchmarks/MatrixSearch.Benchmarks/MatrixSearch.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="tests/MatrixSearch.Tests/MatrixSearch.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Checks/">
+    <Project Path="tools/ChecksArc/ChecksArc.csproj" />
+    <Project Path="tools/ChecksBeam/ChecksBeam.csproj" />
+    <Project Path="tools/ChecksBorder/ChecksBorder.csproj" />
+    <Project Path="tools/ChecksCircuit/ChecksCircuit.csproj" />
+    <Project Path="tools/ChecksCircuitDevice/ChecksCircuitDevice.csproj" />
+    <Project Path="tools/ChecksCollective/ChecksCollective.csproj" />
+    <Project Path="tools/ChecksComplement/ChecksComplement.csproj" />
+    <Project Path="tools/ChecksComplex/ChecksComplex.csproj" />
+    <Project Path="tools/ChecksConstrained/ChecksConstrained.csproj" />
+    <Project Path="tools/ChecksContinuation/ChecksContinuation.csproj" />
+    <Project Path="tools/ChecksCrossing/ChecksCrossing.csproj" />
+    <Project Path="tools/ChecksDefect/ChecksDefect.csproj" />
+    <Project Path="tools/ChecksDiversity/ChecksDiversity.csproj" />
+    <Project Path="tools/ChecksEquivalence/ChecksEquivalence.csproj" />
+    <Project Path="tools/ChecksExpansion/ChecksExpansion.csproj" />
+    <Project Path="tools/ChecksFamily/ChecksFamily.csproj" />
+    <Project Path="tools/ChecksGpuComplex/ChecksGpuComplex.csproj" />
+    <Project Path="tools/ChecksNullEscape/ChecksNullEscape.csproj" />
+    <Project Path="tools/ChecksOrbits/ChecksOrbits.csproj" />
+    <Project Path="tools/ChecksPipeline/ChecksPipeline.csproj" />
+    <Project Path="tools/ChecksPoles/ChecksPoles.csproj" />
+    <Project Path="tools/ChecksPolish/ChecksPolish.csproj" />
+    <Project Path="tools/ChecksQuotient/ChecksQuotient.csproj" />
+    <Project Path="tools/ChecksRankLiveUsage/ChecksRankLiveUsage.csproj" />
+    <Project Path="tools/ChecksReconstruction/ChecksReconstruction.csproj" />
+    <Project Path="tools/ChecksResidualDiversity/ChecksResidualDiversity.csproj" />
+    <Project Path="tools/ChecksSat/ChecksSat.csproj" />
+    <Project Path="tools/ChecksScaled/ChecksScaled.csproj" />
+    <Project Path="tools/ChecksSharedResidual/ChecksSharedResidual.csproj" />
+    <Project Path="tools/ChecksSpan/ChecksSpan.csproj" />
+    <Project Path="tools/ChecksTrajectoryDevice/ChecksTrajectoryDevice.csproj" />
+    <Project Path="tools/ChecksWalk/ChecksWalk.csproj" />
+    <Project Path="tools/ChecksWide/ChecksWide.csproj" />
+    <Project Path="tools/LiveGauge/LiveGauge.csproj" />
+    <Project Path="tools/LiveQR/LiveQR.Tests.csproj" />
+  </Folder>
+</Solution>

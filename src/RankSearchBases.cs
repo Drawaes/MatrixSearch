@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Exact modular ranks are unchanged by invertible transformations over the
     // field. The three contracted matrices transform by left/right basis changes.
@@ -8,15 +8,19 @@ internal static unsafe partial class RankGpu
         for (int i = 0; i < rows; i++)
         {
             int p = i * cols, c = 0;
-            while (c < cols && a[p + c] % Prime == 0) c++;
-            if (c == cols) continue;
+            while (c < cols && a[p + c] % Prime == 0)
+                c++;
+            if (c == cols)
+                continue;
             rank++;
             for (int j = i + 1; j < rows; j++)
             {
                 int q = j * cols;
                 long u = a[p + c], v = a[q + c];
-                if (v == 0) continue;
-                for (int n = 0; n < cols; n++) a[q + n] = (int)((u * a[q + n] - v * a[p + n]) % Prime);
+                if (v == 0)
+                    continue;
+                for (int n = 0; n < cols; n++)
+                    a[q + n] = (int)((u * a[q + n] - v * a[p + n]) % Prime);
             }
         }
         return rank;
@@ -35,15 +39,16 @@ internal static unsafe partial class RankGpu
                     {
                         int v = residual[SliceIndex(l, i, j, k)] % Prime;
                         unfold[i * 256 + j * 16 + k] = v;
-                        if (i % 4 == j / 4) contract[(i / 4 * 4 + j % 4) * 16 + k] += v;
+                        if (i % 4 == j / 4)
+                            contract[(i / 4 * 4 + j % 4) * 16 + k] += v;
                     }
             score += 64 * FieldMatrixRank(unfold, 16, 256) + FieldMatrixRank(contract, 16, 16);
         }
         return score;
     }
 
-    private sealed record SearchBase(RepairPoint Point, ulong Key, int Score);
-    private sealed partial class Progress
+    internal sealed record SearchBase(RepairPoint Point, ulong Key, int Score);
+    internal sealed partial class Progress
     {
         public SearchBase[] Bases { get; set; } = [];
         public long InvariantWins { get; set; }
@@ -60,7 +65,8 @@ internal static unsafe partial class RankGpu
             h.InvariantWins < 0 || h.BaseChanges < 0 || h.GuidedGroups < 0 || h.GuidedVisits < 0 || h.AlternateVisits < 0)
             throw new InvalidDataException("Invalid structural bases");
         if (h.Bases.Length == 0)
-            foreach (var p in h.RepairPool) OfferBase(h, p, GridResidual(p.Values, p.D));
+            foreach (var p in h.RepairPool)
+                OfferBase(h, p, GridResidual(p.Values, p.D));
         foreach (var b in h.Bases.Concat(h.Coordinates))
         {
             RepairPoint p = b.Point;
@@ -69,14 +75,16 @@ internal static unsafe partial class RankGpu
                 throw new InvalidDataException("Invalid search base");
             var r = GridResidual(p.Values, p.D);
             if (p.Cost != SplitCost(r) || p.Pattern != ResidualPattern(r) || b.Score != InvariantScore(r) ||
-               b.Key != StructureKey(p.Values, p.D, [])) throw new InvalidDataException("Invalid base score");
+               b.Key != StructureKey(p.Values, p.D, []))
+                throw new InvalidDataException("Invalid base score");
         }
     }
 
     private static bool OfferBase(Progress h, RepairPoint p, int[] r, bool archive = false)
     {
         int score = InvariantScore(r);
-        if (!archive && h.Bases.Length == 6 && score > h.Bases[^1].Score) return false;
+        if (!archive && h.Bases.Length == 6 && score > h.Bases[^1].Score)
+            return false;
         ulong key = StructureKey(p.Values, p.D, []);
         var entry = new SearchBase(p, key, score);
         var old = h.Bases.FirstOrDefault(b => b.Key == key);
@@ -84,14 +92,16 @@ internal static unsafe partial class RankGpu
             CoordinateArchive(h, entry);
         if (old != null)
         {
-            if (OrderBases([old, entry]).First() == old) return false;
-            if (old.Score == score) h.TieUpgrades++;
+            if (OrderBases([old, entry]).First() == old)
+                return false;
+            if (old.Score == score)
+                h.TieUpgrades++;
         }
         bool win = h.Bases.Length > 0 && score < h.Bases[0].Score;
         if (win)
         {
             h.InvariantWins++;
-            h.StructuralCredit=Math.Min(1,h.StructuralCredit+.5);
+            h.StructuralCredit = Math.Min(1, h.StructuralCredit + .5);
         }
         h.Bases = OrderBases(h.Bases.Where(b => b.Key != key).Append(entry)).Take(6).ToArray();
         return win;
@@ -106,7 +116,8 @@ internal static unsafe partial class RankGpu
         int[] order = Enumerable.Range(0, rank).ToArray();
         rng.Shuffle(order);
         int[] cells = Enumerable.Range(0, 4096).Where(n => residual[n] != 0).ToArray();
-        if (cells.Length == 0) return [];
+        if (cells.Length == 0)
+            return [];
         int n = cells[rng.Next(cells.Length)];
         int[] coord = [n >> 8, (n >> 4) & 15, n & 15];
         int stride = 17 + rank;
@@ -122,22 +133,28 @@ internal static unsafe partial class RankGpu
             bool independent = false;
             for (int col = 0; col < 16; col++)
             {
-                if (row[col] == 0) continue;
+                if (row[col] == 0)
+                    continue;
                 int p = col * stride;
                 if (basis[p + col] == 0)
                 {
                     long inv = Inverse(row[col]);
-                    for (int i = col; i < stride; i++) basis[p + i] = (int)(inv * row[i] % Prime);
+                    for (int i = col; i < stride; i++)
+                        basis[p + i] = (int)(inv * row[i] % Prime);
                     independent = true;
                     break;
                 }
                 long v = row[col];
-                for (int i = col; i < stride; i++) row[i] = (int)((row[i] - v * basis[p + i]) % Prime);
+                for (int i = col; i < stride; i++)
+                    row[i] = (int)((row[i] - v * basis[p + i]) % Prime);
             }
-            if (independent || j < 0) continue;
+            if (independent || j < 0)
+                continue;
             int[] terms = order.Where(t => row[17 + t] != 0).ToArray();
-            if (row[16] != 0 && terms.Length > 0) return terms;
-            if (terms.Length > 0 && (best == null || terms.Length < best.Length)) best = terms;
+            if (row[16] != 0 && terms.Length > 0)
+                return terms;
+            if (terms.Length > 0 && (best == null || terms.Length < best.Length))
+                best = terms;
         }
         return requireFiber ? [] : best ?? [];
     }
@@ -155,7 +172,8 @@ internal static unsafe partial class RankGpu
             ulong mask = 0;
             void Include(int t)
             {
-                if (pos >= (written + 1) * k || (mask & (1UL << t)) != 0) return;
+                if (pos >= (written + 1) * k || (mask & (1UL << t)) != 0)
+                    return;
                 mask |= 1UL << t;
                 groups[pos++] = t;
             }
@@ -165,8 +183,10 @@ internal static unsafe partial class RankGpu
                 var c = circuits[(first + j) % circuits.Length];
                 rng.Shuffle(c);
                 int take = Math.Min(c.Length, k - 2);
-                for (int s = 0; s < take && pos < (written + 1) * k - 2; s++) Include(c[s]);
-                if (i % 3 == 0) break;
+                for (int s = 0; s < take && pos < (written + 1) * k - 2; s++)
+                    Include(c[s]);
+                if (i % 3 == 0)
+                    break;
             }
             for (int j = 0; pos < (written + 1) * k; j++)
             {
@@ -174,7 +194,8 @@ internal static unsafe partial class RankGpu
                 (order[j], order[swap]) = (order[swap], order[j]);
                 Include(order[j]);
             }
-            if (!distinct.Add(mask)) continue;
+            if (!distinct.Add(mask))
+                continue;
             Array.Sort(groups, written * k, k);
             written++;
         }

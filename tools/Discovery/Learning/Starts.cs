@@ -61,7 +61,8 @@ internal record Start(string Family, int Seed, double[][] Factors, Metrics Initi
             int[] order = Enumerable.Range(0, source[0].Length / 16).ToArray();
             random.Shuffle(order);
             for (int t = 0; t < rank; t++)
-                for (int m = 0; m < 3; m++) Array.Copy(source[m], order[t] * 16, x[m], t * 16, 16);
+                for (int m = 0; m < 3; m++)
+                    Array.Copy(source[m], order[t] * 16, x[m], t * 16, 16);
         }
         foreach (var mode in x)
             for (int j = 0; j < mode.Length; j++)

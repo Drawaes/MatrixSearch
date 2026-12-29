@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static void TestGridRepair(double[] classic, double[] source)
     {
@@ -65,17 +65,21 @@ internal static unsafe partial class RankGpu
         double[] copy = (double[])damaged.Clone();
         double loss = Loss(copy);
         RefitFree(copy, locks, 0);
-        if (copy[15] != damaged[15] || !(Loss(copy) < loss)) throw new InvalidOperationException("Failed locked numerical fit");
+        if (copy[15] != damaged[15] || !(Loss(copy) < loss))
+            throw new InvalidOperationException("Failed locked numerical fit");
         Progress unsolved = new();
         if (DiscreteSolve(classic[..^Width], unsolved) != null || unsolved.ExactLegTests != 3 ||
-            unsolved.FreezeStages != 3) throw new InvalidOperationException("Invalid partial identity");
+            unsolved.FreezeStages != 3)
+            throw new InvalidOperationException("Invalid partial identity");
 
         var integers = Array.ConvertAll(source, x => (int)Math.Round(x * Scale));
         for (int leg = 0; leg < 3; leg++)
         {
             int[] lost = (int[])integers.Clone();
-            for (int i = leg * 16; i < lost.Length; i += Width) Array.Clear(lost, i, 16);
-            if (!CompleteLeg(lost, leg) || !Exact(lost)) throw new InvalidOperationException("Exact leg control failed");
+            for (int i = leg * 16; i < lost.Length; i += Width)
+                Array.Clear(lost, i, 16);
+            if (!CompleteLeg(lost, leg) || !Exact(lost))
+                throw new InvalidOperationException("Exact leg control failed");
         }
         var saved = h.Snapshot();
         KeepGrid(h, 0, grid, GridResidual(grid, 1), 2);
@@ -83,12 +87,17 @@ internal static unsafe partial class RankGpu
         if (h.EquationWins == 0 || h.GridLeaders[0]?.Errors != 0 || saved.GridLeaders[0]?.Errors != 30)
             throw new InvalidOperationException("Equation reward or snapshot mismatch");
         h.GridLeaders[0] = h.GridLeaders[0]! with { Errors = 9 };
-        try { ValidateGrids(h, 64); throw new InvalidOperationException("Invalid cached score accepted"); }
+        try
+        {
+            ValidateGrids(h, 64);
+            throw new InvalidOperationException("Invalid cached score accepted");
+        }
         catch (InvalidDataException) { }
 
         Arm[] arms = [new() { DryStarts = 65536 }, new(), new()];
         int[] assigned = [0, 0, 0];
-        for (int i = 0; i < 96; i++) assigned[ChooseArm(arms, assigned, true)]++;
+        for (int i = 0; i < 96; i++)
+            assigned[ChooseArm(arms, assigned, true)]++;
         if (assigned.Min() == 0 || assigned[0] >= assigned[1] || assigned[2] < 70)
             throw new InvalidOperationException("Stale strategy still dominates");
         Console.WriteLine("Equation pruning, 30 simultaneous corrections, frozen refits, grid snapshots and adaptive trials passed.");

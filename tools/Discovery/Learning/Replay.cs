@@ -18,7 +18,8 @@ internal static class Replay
             {
                 using var doc = JsonDocument.Parse(line);
                 var data = doc.RootElement;
-                if (data.GetProperty("method").GetString() != "q") continue;
+                if (data.GetProperty("method").GetString() != "q")
+                    continue;
                 var q = new Learner(penalty);
                 q.Restore(data.GetProperty("q").GetRawText());
                 learned.Add((data.GetProperty("rank").GetInt32(), data.GetProperty("fold").GetInt32()), q);
@@ -41,7 +42,8 @@ internal static class Replay
                         int a = row.Method == "q" ? learned[(row.Rank, row.Fold)].Choose(t, m, null, 0)
                             : constant.HasValue ? 0 : row.Actions[t] - '0';
                         actions.Add(a);
-                        for (int j = 0; j < Experiment.Sweeps; j++) solver.Sweep(constant ?? Step.Menu[a]);
+                        for (int j = 0; j < Experiment.Sweeps; j++)
+                            solver.Sweep(constant ?? Step.Menu[a]);
                         m = solver.Measure();
                     }
                     if (cycle == 0 && (Math.Abs(m.Error - row.End.Error) > 1e-10 ||
@@ -65,7 +67,8 @@ internal static class Replay
     {
         var rows = File.ReadLines(held).Select(line => JsonSerializer.Deserialize<Experiment.Row>(line)!)
             .Where(row => row.Seed == seed).ToArray();
-        if (rows.Length != 5) throw new InvalidDataException("Expected five methods for one seed");
+        if (rows.Length != 5)
+            throw new InvalidDataException("Expected five methods for one seed");
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
             throw new IOException("Choose an empty output directory");
         Directory.CreateDirectory(folder);
@@ -81,7 +84,8 @@ internal static class Replay
                 Step step = row.Method == "static"
                     ? Enumerable.Range(0, Experiment.Budget).Select(Experiment.Constant).Single(s => s.ToString() == row.Actions)
                     : Step.Menu[row.Actions[t] - '0'];
-                for (int i = 0; i < Experiment.Sweeps; i++) solver.Sweep(step);
+                for (int i = 0; i < Experiment.Sweeps; i++)
+                    solver.Sweep(step);
             }
 
             void Save(Solver s, int sweep, double ridge, Metrics? expected = null)
@@ -99,7 +103,8 @@ internal static class Replay
             for (int i = 31; i <= 300; i++)
             {
                 solver.Sweep(Step.Menu[2]);
-                if (i == 100) Save(solver, i, 0);
+                if (i == 100)
+                    Save(solver, i, 0);
             }
             Save(solver, 300, 0, row.Polished);
             foreach (double ridge in new[] { 0, .001 })
@@ -108,7 +113,8 @@ internal static class Replay
                 for (int i = 301; i <= 10000; i++)
                 {
                     branch.Sweep(new Step(1.5, 0, ridge));
-                    if (i is 1000 or 3000 or 10000) Save(branch, i, ridge);
+                    if (i is 1000 or 3000 or 10000)
+                        Save(branch, i, ridge);
                 }
             }
         }

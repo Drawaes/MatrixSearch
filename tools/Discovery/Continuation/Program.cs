@@ -115,7 +115,8 @@ Row Run(Trial c, string method)
         }
         var value = Map(x);
         final = Distance(value, goal) / denom;
-        if (!double.IsFinite(final) || split != null && x.Max(Math.Abs) > split.Bound) throw new ArithmeticException();
+        if (!double.IsFinite(final) || split != null && x.Max(Math.Abs) > split.Bound)
+            throw new ArithmeticException();
         if (final < best)
         {
             save = [.. x];
@@ -129,7 +130,8 @@ Row Run(Trial c, string method)
     foreach (int d in grids)
     {
         var q = Inputs.Quantize(x, d);
-        if (!Inputs.Verify(q, d, c.Goal)) continue;
+        if (!Inputs.Verify(q, d, c.Goal))
+            continue;
         hit = new(d, q);
         Independent.Check(hit, c);
         break;

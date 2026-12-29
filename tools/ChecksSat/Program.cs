@@ -1,17 +1,26 @@
 using System.Diagnostics;
-using System.Reflection;
+using System.IO.Pipes;
 using System.Text.Json;
 
 static void Require(bool ok, string message)
 {
-    if (!ok) throw new InvalidDataException(message);
+    if (!ok)
+        throw new InvalidDataException(message);
 }
 
-static int Pid(LiveSatClient client) =>
-    ((Process?)typeof(LiveSatClient).GetField("child", BindingFlags.Instance | BindingFlags.NonPublic)!
-        .GetValue(client))?.Id ?? -1;
+static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", name);
 
-static int[] Ternary() => File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c => c - '0').ToArray();
+static int[] Ternary() => File.ReadAllText(Fixture("F3Two.txt")).Trim().Select(c => c - '0').ToArray();
+
+static int[] BinarySeed(int index)
+{
+    using var input = File.OpenRead(Fixture("binary47.json"));
+    using var data = JsonDocument.Parse(input);
+    var x = data.RootElement.GetProperty("seeds")[index].Deserialize<int[]>()!;
+    Require(x.Length == 47 * 48 && !x.AsSpan().ContainsAnyExceptInRange(0, 1) &&
+        RankBinary.Exact(x, 4) && !RankBinary.Liftable(x, 4, out _, out _), $"Invalid binary seed {index}");
+    return x;
+}
 
 static int[] Sparse(int p)
 {
@@ -25,24 +34,35 @@ static int[] Sparse(int p)
     return x;
 }
 
-// In the timeout control an isolated copy of this app is the worker.
+// The timeout and disposal controls use this executable as a separate worker.
 if (args is ["--worker"])
 {
     using var input = new BinaryReader(Console.OpenStandardInput());
     input.ReadInt32();
     int seed = input.ReadInt32();
-    if (seed == 0) Thread.Sleep(10000);
-    else if (seed == 1) Console.OpenStandardOutput().Write([.. Enumerable.Repeat((byte)3, 2256), 0]);
-    else Console.OpenStandardOutput().Write([.. new byte[2256], 1, .. Enumerable.Repeat((byte)1, 2256)]);
+    if (seed < 0)
+    {
+        // Signal the test only after receiving the entire repair request. Leave
+        // its reply pending until the client closes the pipe or kills the worker.
+        input.ReadInt32();
+        input.BaseStream.ReadExactly(new byte[47 * 48]);
+        using var ready = new NamedPipeClientStream(".", Hosts.ReadyPipe(-seed), PipeDirection.Out);
+        ready.Connect(5000);
+        input.BaseStream.ReadByte();
+    }
+    else if (seed == 0)
+        Thread.Sleep(10000);
+    else if (seed == 1)
+        Console.OpenStandardOutput().Write([.. Enumerable.Repeat((byte)3, 2256), 0]);
+    else
+        Console.OpenStandardOutput().Write([.. new byte[2256], 1, .. Enumerable.Repeat((byte)1, 2256)]);
     return;
 }
 
-string sibling = Path.Combine(AppContext.BaseDirectory, "LiveSat/LiveSat.exe");
-Require(File.Exists(sibling), "Place the isolated worker at " + sibling);
-using var client = new LiveSatClient();
+using var client = new LiveSatClient(args is ["timeout"] ? Hosts.Checks : Hosts.Worker);
 if (args is ["reduction", string reductionPath])
 {
-    ReductionControls.Run(sibling, reductionPath);
+    ReductionControls.Run(reductionPath);
     return;
 }
 if (args is ["batch", string batchPath, string batchLimit])
@@ -52,29 +72,34 @@ if (args is ["batch", string batchPath, string batchLimit])
 }
 if (args is ["portfolio", string portfolioPath, string limit, string repeats])
 {
-    Portfolio.Compare(sibling, portfolioPath, int.Parse(limit), int.Parse(repeats));
+    Portfolio.Compare(portfolioPath, int.Parse(limit), int.Parse(repeats));
     return;
 }
 if (args is ["parallel"])
 {
     var tasks = new[] { 2, 3, 5, 7 }.Select(p => Task.Run(() =>
     {
-        using var solver = new LiveSatClient();
-        int[] x = p == 2 ? RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47) : Sparse(p);
+        using var solver = new LiveSatClient(Hosts.Worker);
+        int[] x = p == 2 ? BinarySeed(0) : Sparse(p);
         HashSet<string> seen = [];
         int pid = -1;
         for (int j = 0; j < 2; j++)
         {
             int[] y = solver.Repair(x, p, 72, 1500);
-            if (p == 2) Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Parallel lift");
-            else Require(Audit.Check("live", y, p) < Audit.Check("live", x, p), "Parallel repair");
+            if (p == 2)
+                Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Parallel lift");
+            else
+                Require(Audit.Check("live", y, p) < Audit.Check("live", x, p), "Parallel repair");
             foreach (var v in solver.TakeBinaryVariants())
                 Require(p == 2 && seen.Add(string.Join(',', RankBinary.Pack(v).Order()))
                     && RankBinary.Exact(v, 4) && !RankBinary.Liftable(v, 4, out _, out _), "Duplicate or invalid variant");
-            if (j == 0) pid = Pid(solver);
-            else Require(pid == Pid(solver), "Lost persistent worker");
+            if (j == 0)
+                pid = solver.WorkerId;
+            else
+                Require(pid == solver.WorkerId, "Lost persistent worker");
         }
-        if (p == 2) Require(seen.Count > 0, "No alternative parents");
+        if (p == 2)
+            Require(seen.Count > 0, "No alternative parents");
         TimeSpan cpu = solver.CpuTime;
         solver.Dispose();
         Require(cpu > TimeSpan.Zero && solver.CpuTime >= cpu, "Lost SAT process CPU time after exit");
@@ -96,7 +121,7 @@ if (args is ["snapshot", string checkpoint, string count, string budget])
 }
 if (args is ["windows"])
 {
-    WindowControls.Run(sibling);
+    WindowControls.Run();
     return;
 }
 if (args is ["diversity", string file])
@@ -106,10 +131,13 @@ if (args is ["diversity", string file])
 }
 if (args is ["timeout"])
 {
+    // Simulate a trace session that only resumes the parent. Each replacement
+    // worker must still reach its pipe and send the expected malformed reply.
+    Environment.SetEnvironmentVariable("DOTNET_DiagnosticPorts", $"matrix-test-{Environment.ProcessId}.socket,suspend,connect");
     var timer = Stopwatch.StartNew();
     var pending = Task.Run(() => client.Repair(Ternary(), 3, 0, 100));
-    Require(SpinWait.SpinUntil(() => Pid(client) > 0, 1000), "Missing timeout worker");
-    using var child = Process.GetProcessById(Pid(client));
+    Require(SpinWait.SpinUntil(() => client.WorkerId > 0, 1000), "Missing timeout worker");
+    using var child = Process.GetProcessById(client.WorkerId);
     try
     {
         pending.GetAwaiter().GetResult();
@@ -117,7 +145,7 @@ if (args is ["timeout"])
     }
     catch (TimeoutException)
     {
-        Require(timer.ElapsedMilliseconds < 4000 && Pid(client) == -1 && child.HasExited, "Timeout cleanup");
+        Require(timer.ElapsedMilliseconds < 4000 && client.WorkerId == -1 && child.HasExited, "Timeout cleanup");
         Console.WriteLine($"Timeout and cleanup in {timer.ElapsedMilliseconds} ms");
     }
     try
@@ -144,8 +172,13 @@ if (args is ["timeout"])
 if (args is ["parent"])
 {
     client.Repair(Ternary(), 3, 1, 5);
-    Console.WriteLine(Pid(client));
-    client.Repair(Ternary(), 3, 2, 30000);
+    Console.WriteLine(client.WorkerId);
+    // Windows closes the job object even during a solve. Unix signals EOF
+    // to an idle worker when the parent exits and its pipe descriptors close.
+    if (OperatingSystem.IsWindows())
+        client.Repair(Ternary(), 3, 2, 30000);
+    // Also bound the lifetime of this helper if the test runner is interrupted.
+    Thread.Sleep(10000);
     return;
 }
 
@@ -155,10 +188,10 @@ static int[] Tensor(int[] x)
 {
     int[] sum = new int[4096];
     for (int t = 0; t < x.Length; t += 48)
-    for (int a = 0; a < 16; a++)
-    for (int b = 0; b < 16; b++)
-    for (int c = 0; c < 16; c++)
-        sum[(a * 16 + b) * 16 + c] += x[t + a] * x[t + 16 + b] * x[t + 32 + c];
+        for (int a = 0; a < 16; a++)
+            for (int b = 0; b < 16; b++)
+                for (int c = 0; c < 16; c++)
+                    sum[(a * 16 + b) * 16 + c] += x[t + a] * x[t + 16 + b] * x[t + 32 + c];
     return Array.ConvertAll(sum, v => v % 4);
 }
 var rng = new Random(213);
@@ -167,12 +200,12 @@ int[] target = Tensor(witness);
 var lift = BinaryLift.Solve(Array.ConvertAll(witness, v => v & 1), target, out _);
 Require(lift != null && Tensor(lift).SequenceEqual(target) && lift.Zip(witness).All(v => (v.First ^ v.Second) % 2 == 0),
     "Positive lift");
-int[] binary = RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47);
-Require(RankBinary.Exact(binary, 4) && !RankBinary.Liftable(binary, 4, out _, out _), "Negative fixture");
+int[] binary = BinarySeed(0);
 int[] product = new int[4096];
 for (int i = 0; i < 4; i++)
-for (int j = 0; j < 4; j++)
-for (int k = 0; k < 4; k++) product[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
+    for (int j = 0; j < 4; j++)
+        for (int k = 0; k < 4; k++)
+            product[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
 Require(BinaryLift.Solve(binary, product, out int conflict) == null && conflict >= 0, "Missed obstruction");
 Console.WriteLine("Positive and obstructed lift controls passed");
 
@@ -182,21 +215,20 @@ int Check(int[] x, int p, int seed, int budget)
     var timer = Stopwatch.StartNew();
     int[] y = client.Repair(x, p, seed, budget);
     int before = Audit.Check("live", x, p), after = Audit.Check("live", y, p);
-    Console.WriteLine($"F{p} pid={Pid(client)} errors={before}->{after} budget={budget} ms elapsed={timer.ElapsedMilliseconds} ms");
+    Console.WriteLine($"F{p} pid={client.WorkerId} errors={before}->{after} budget={budget} ms elapsed={timer.ElapsedMilliseconds} ms");
     Require(x.SequenceEqual(copy) && y.Length == 2256 && y.All(v => v >= 0 && v < (p == 2 ? 4 : p)), "Domain");
-    if (p == 2) Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Unverified lift");
-    else Require(after <= before, "Regression");
+    if (p == 2)
+        Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Unverified lift");
+    else
+        Require(after <= before, "Regression");
     return before - after;
 }
 
 Check(binary, 2, 17, 1200);
-int pid = Pid(client);
+int pid = client.WorkerId;
 binary[0] ^= 1;
 Check(binary, 2, 18, 600);
-using var segre = JsonDocument.Parse(File.ReadAllText("fixtures/binary47.json"));
-int[] exchange = segre.RootElement.GetProperty("seeds")[0].Deserialize<int[]>()!;
-Require(RankBinary.Exact(exchange, 4) && !RankBinary.Liftable(exchange, 4, out _, out _), "Segre fixture");
-Check(exchange, 2, 19, 3000);
+Check(BinarySeed(1), 2, 19, 3000);
 foreach (int p in new[] { 3, 5, 7 }) Require(Check(Sparse(p), p, 42, 1500) > 0, "No planted repair");
 Require(Check(Ternary(), 3, 73, 2200) > 0, "Missing basis repair");
 const string savedParent = "results/discovery-audit/Gpu/confirm/search-5-47-False.json";
@@ -205,30 +237,63 @@ if (File.Exists(savedParent))
     using var data = JsonDocument.Parse(File.ReadAllText(savedParent));
     Check(data.RootElement.GetProperty("parents")[0].Deserialize<int[]>()!, 5, 76, 2200);
 }
-Require(pid == Pid(client), "Child was not reused");
+Require(pid == client.WorkerId, "Child was not reused");
 using (var child = Process.GetProcessById(pid))
 {
     child.Kill();
     Require(child.WaitForExit(2000), "Failed to simulate worker crash");
 }
 Check(Ternary(), 3, 74, 20);
-Require(pid != Pid(client), "Worker did not restart");
-using (var child = Process.GetProcessById(Pid(client)))
+Require(pid != client.WorkerId, "Worker did not restart");
+using (var child = Process.GetProcessById(client.WorkerId))
 {
-    var active = Task.Run(() => client.Repair(Ternary(), 3, 75, 30000));
-    Thread.Sleep(200);
     client.Dispose();
-    try { active.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
-    catch (IOException) { }
-    Require(child.WaitForExit(2000), "Dispose left child running");
+    Require(child.WaitForExit(2000), "Dispose left idle worker running");
 }
-using (var parent = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "parent")
-       { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
+using (var ready = new NamedPipeServerStream(Hosts.ReadyPipe(Environment.ProcessId), PipeDirection.In,
+    1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+using (var blocked = new LiveSatClient(Hosts.Checks))
 {
-    int id = int.Parse(parent.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).Result!);
-    using var child = Process.GetProcessById(id);
-    Thread.Sleep(200);
-    parent.Kill();
-    Require(parent.WaitForExit(2000) && child.WaitForExit(2000), "Orphaned worker");
+    var active = Task.Run(() => blocked.Repair(Ternary(), 3, -Environment.ProcessId, 30000));
+    ready.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+    using var child = Process.GetProcessById(blocked.WorkerId);
+    Require(!active.IsCompleted, "Repair finished before disposal");
+    blocked.Dispose();
+    try
+    {
+        active.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+        throw new InvalidOperationException("Interrupted repair returned a result");
+    }
+    catch (IOException e) when (e.InnerException is IOException or ObjectDisposedException) { }
+    Require(blocked.WorkerId == -1 && child.WaitForExit(2000), "Dispose left busy worker running");
+}
+using (var parent = Process.Start(new ProcessStartInfo(Hosts.Checks, "parent")
+{ UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
+{
+    try
+    {
+        var output = parent.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        if (!int.TryParse(output, out int id))
+            throw new InvalidDataException("Missing worker process ID");
+        using var child = Process.GetProcessById(id);
+        Thread.Sleep(200);
+        parent.Kill();
+        Require(parent.WaitForExit(2000) && child.WaitForExit(2000), "Orphaned worker");
+    }
+    finally
+    {
+        if (!parent.HasExited)
+            parent.Kill();
+    }
 }
 Console.WriteLine("Reuse, restart, concurrent disposal and abrupt parent exit passed");
+
+internal static class Hosts
+{
+    internal static string Checks => Executable("ChecksSat");
+    internal static string Worker => Executable("LiveSat");
+    internal static string ReadyPipe(int processId) => $"checks-sat-ready-{processId}";
+
+    private static string Executable(string name) =>
+        Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? name + ".exe" : name);
+}

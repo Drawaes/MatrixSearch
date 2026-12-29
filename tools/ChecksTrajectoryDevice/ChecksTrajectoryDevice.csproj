@@ -1,9 +1,3 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <UseSharedCompilation>false</UseSharedCompilation>
-  </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="../../src/LiveTrajectoryDevice.cs" />
-  </ItemGroup>
+  <Import Project="../SearchChecks.props" />
 </Project>

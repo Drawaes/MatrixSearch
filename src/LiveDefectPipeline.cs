@@ -1,13 +1,13 @@
 using System.Diagnostics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // The scheduler owns committed state. The producer only sees copies of
         // the collections. Entries and their coefficient arrays are immutable
         // after publication, so snapshots share the entries themselves.
-        private sealed class Batch(Population source, int seed, int count)
+        internal sealed class Batch(Population source, int seed, int count)
         {
             internal readonly Population Bank = new(source.P, source.Rank)
             {
@@ -51,15 +51,15 @@ internal static unsafe partial class RankGpu
         // gate serializes callers, including consumption of the background
         // buffer. The producer takes only queueLock, never gate or a CUDA context.
         private readonly Lock gate = new();
-        private readonly Lock queueLock = new();
-        private Batch? forecast;
+        internal readonly Lock queueLock = new();
+        internal Batch? forecast;
         private Batch? queued;
-        private Task? producer;
+        internal Task? producer;
         private Population? scoring;
 
         // Four independent forecasts, one for each rank and projection
         // parity. Slot zero uses the replaceable primary queue below.
-        private sealed class Stage
+        internal sealed class Stage
         {
             internal ProposalBuffer Buffer = new();
             internal Batch? Job;
@@ -67,8 +67,8 @@ internal static unsafe partial class RankGpu
             internal long Hits;
         }
 
-        private readonly Stage[] ahead = [new(), new(), new()];
-        private long deferred, secondHits;
+        internal readonly Stage[] ahead = [new(), new(), new()];
+        internal long deferred, secondHits;
 
         internal void Prefetch46(int p, int seed, int count) => StageBatch(2, p, 46, seed, count);
 
@@ -76,21 +76,30 @@ internal static unsafe partial class RankGpu
         {
             lock (gate)
             {
-                if (id is < 0 or > 3 || count is < 1 or > 65536) throw new ArgumentOutOfRangeException();
+                if (id is < 0 or > 3 || count is < 1 or > 65536)
+                    throw new ArgumentOutOfRangeException();
                 var s = pools.Single(v => v.P == p && v.Rank == rank);
                 // A p=7 visit two positions ahead may still be scoring.
-                if (s == scoring || s == selecting?.Pool && !selecting.Work.IsCompleted) return;
-                if (s == selecting?.Pool) FinishSelection();
-                if (id == 0) { Prefetch(p, rank, seed, count); return; }
+                if (s == scoring || s == selecting?.Pool && !selecting.Work.IsCompleted)
+                    return;
+                if (s == selecting?.Pool)
+                    FinishSelection();
+                if (id == 0)
+                {
+                    Prefetch(p, rank, seed, count);
+                    return;
+                }
                 var stage = ahead[id - 1];
-                if (stage.Job?.Matches(s, count) == true) return;
+                if (stage.Job?.Matches(s, count) == true)
+                    return;
                 Cancel(stage);
                 Batch job = stage.Job = new(s, seed, count);
                 var buffer = stage.Buffer;
                 scheduled++;
                 stage.Writer = Task.Run(() =>
                 {
-                    try { job.Generate(buffer); }
+                    try
+                    { job.Generate(buffer); }
                     catch (Exception ex)
                     {
                         lock (queueLock)
@@ -106,9 +115,11 @@ internal static unsafe partial class RankGpu
 
         private void Cancel(Stage stage)
         {
-            if (stage.Job == null) return;
+            if (stage.Job == null)
+                return;
             stage.Job.Discarded = true;
-            if (stage.Writer is { IsCompleted: false }) stage.Buffer = new();
+            if (stage.Writer is { IsCompleted: false })
+                stage.Buffer = new();
             stage.Job = null;
             stage.Writer = null;
             discarded++;
@@ -124,7 +135,8 @@ internal static unsafe partial class RankGpu
                     deferred++;
                     return true;
                 }
-                if (s == selecting?.Pool) FinishSelection();
+                if (s == selecting?.Pool)
+                    FinishSelection();
                 bool ready, inFlight;
                 lock (queueLock)
                 {
@@ -134,8 +146,10 @@ internal static unsafe partial class RankGpu
                     inFlight = forecastMatch && producer != null ||
                         ahead.Any(stage => stage.Job?.Matches(s, count) == true && stage.Writer is { IsCompleted: false });
                 }
-                if (ready) return false;
-                if (!inFlight && stageId >= 0) StageBatch(stageId, p, rank, seed, count);
+                if (ready)
+                    return false;
+                if (!inFlight && stageId >= 0)
+                    StageBatch(stageId, p, rank, seed, count);
                 deferred++;
                 return true;
             }
@@ -147,34 +161,54 @@ internal static unsafe partial class RankGpu
 
         // Process-local telemetry. Neither tasks nor speculative credits belong
         // in the checkpoint. Committed search counters stay on the populations.
-        private long scheduled, consumed, ready, discarded, synchronous, failures, failedSteps, samePoolSkips;
+        internal long scheduled, consumed, ready, discarded, synchronous, failures, failedSteps, samePoolSkips;
         private double waitMs, prefetchedMs, foregroundMs;
-        private string? lastFailure;
+        internal string? lastFailure;
 
         public object PipelineSummary()
         {
             lock (gate)
-            lock (queueLock)
-                return new
-                {
-                    SecondHits = secondHits, Deferred = deferred,
-                    SecondRunning = ahead.Skip(1).Any(x => x.Writer is { IsCompleted: false }),
-                    StageHits = ahead.Select(x => x.Hits).ToArray(),
-                    Writers = ahead.Count(x => x.Writer is { IsCompleted: false }) + (producer == null ? 0 : 1),
-                    Scheduled = scheduled, Consumed = consumed, ReadyHits = ready, Discarded = discarded,
-                    SamePoolSkips = samePoolSkips,
-                    Synchronous = synchronous, Failures = failures, FailedSteps = failedSteps, LastFailure = lastFailure,
-                    WaitMs = waitMs, PrefetchedMs = prefetchedMs, ForegroundMs = foregroundMs,
-                    UploadBytes = uploadBytes, UploadMs = uploadMs, KernelMs = kernelMs, ScoreWallMs = scoreWallMs,
-                    PinnedBatches = pinnedBatches, PageableBatches = pageableBatches,
-                    UnsupportedWalks = unsupportedWalks,
-                    AsyncSelections = asyncSelections, FailedSelections = failedSelections,
-                    SelectMs = selectMs, SelectWaitMs = selectWaitMs, OverlappedScores = overlappedScores,
-                    SelectScoreOverlapMs = selectScoreOverlapMs,
-                    Selecting = selecting != null, SelectReady = selecting?.Work.IsCompletedSuccessfully == true,
-                    P = forecast?.Bank.P, Rank = forecast?.Bank.Rank, Count = forecast?.Count,
-                    Running = producer != null, Ready = forecast != null && producer == null && forecast.Failure == null
-                };
+                lock (queueLock)
+                    return new
+                    {
+                        SecondHits = secondHits,
+                        Deferred = deferred,
+                        SecondRunning = ahead.Skip(1).Any(x => x.Writer is { IsCompleted: false }),
+                        StageHits = ahead.Select(x => x.Hits).ToArray(),
+                        Writers = ahead.Count(x => x.Writer is { IsCompleted: false }) + (producer == null ? 0 : 1),
+                        Scheduled = scheduled,
+                        Consumed = consumed,
+                        ReadyHits = ready,
+                        Discarded = discarded,
+                        SamePoolSkips = samePoolSkips,
+                        Synchronous = synchronous,
+                        Failures = failures,
+                        FailedSteps = failedSteps,
+                        LastFailure = lastFailure,
+                        WaitMs = waitMs,
+                        PrefetchedMs = prefetchedMs,
+                        ForegroundMs = foregroundMs,
+                        UploadBytes = uploadBytes,
+                        UploadMs = uploadMs,
+                        KernelMs = kernelMs,
+                        ScoreWallMs = scoreWallMs,
+                        PinnedBatches = pinnedBatches,
+                        PageableBatches = pageableBatches,
+                        UnsupportedWalks = unsupportedWalks,
+                        AsyncSelections = asyncSelections,
+                        FailedSelections = failedSelections,
+                        SelectMs = selectMs,
+                        SelectWaitMs = selectWaitMs,
+                        OverlappedScores = overlappedScores,
+                        SelectScoreOverlapMs = selectScoreOverlapMs,
+                        Selecting = selecting != null,
+                        SelectReady = selecting?.Work.IsCompletedSuccessfully == true,
+                        P = forecast?.Bank.P,
+                        Rank = forecast?.Bank.Rank,
+                        Count = forecast?.Count,
+                        Running = producer != null,
+                        Ready = forecast != null && producer == null && forecast.Failure == null
+                    };
         }
 
         internal void Prefetch(int p, int rank, int seed, int count)
@@ -182,13 +216,15 @@ internal static unsafe partial class RankGpu
             lock (gate)
             {
                 var s = Pool(p, rank);
-                if (count is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(count));
+                if (count is < 1 or > 65536)
+                    throw new ArgumentOutOfRangeException(nameof(count));
                 if (ReferenceEquals(s, scoring))
                 {
                     samePoolSkips++;
                     return;
                 }
-                if (forecast?.Matches(s, count) == true) return;
+                if (forecast?.Matches(s, count) == true)
+                    return;
                 Discard();
                 forecast = new(s, seed, count);
                 scheduled++;
@@ -202,7 +238,8 @@ internal static unsafe partial class RankGpu
 
         private void Discard()
         {
-            if (forecast == null) return;
+            if (forecast == null)
+                return;
             forecast.Discarded = true;
             forecast = null;
             discarded++;
@@ -225,8 +262,10 @@ internal static unsafe partial class RankGpu
                     job = queued;
                     queued = null;
                 }
-                if (job.Discarded) continue;
-                try { job.Generate(background); }
+                if (job.Discarded)
+                    continue;
+                try
+                { job.Generate(background); }
                 catch (Exception ex)
                 {
                     lock (queueLock)
@@ -243,28 +282,31 @@ internal static unsafe partial class RankGpu
         {
             prefetched = false;
             wasReady = false;
-            foreach (var stage in ahead) if (stage.Job is { } other && other.Matches(s, count))
-            {
-                wasReady = stage.Writer!.IsCompleted;
-                long start = Stopwatch.GetTimestamp();
-                stage.Writer.GetAwaiter().GetResult();
-                waitMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                stage.Job = null;
-                stage.Writer = null;
-                if (other.Failure == null)
+            foreach (var stage in ahead)
+                if (stage.Job is { } other && other.Matches(s, count))
                 {
-                    (foreground, stage.Buffer) = (stage.Buffer, foreground);
-                    prefetched = true;
-                    stage.Hits++;
-                    if (s.Rank == 46) secondHits++;
-                    return other;
+                    wasReady = stage.Writer!.IsCompleted;
+                    long start = Stopwatch.GetTimestamp();
+                    stage.Writer.GetAwaiter().GetResult();
+                    waitMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    stage.Job = null;
+                    stage.Writer = null;
+                    if (other.Failure == null)
+                    {
+                        (foreground, stage.Buffer) = (stage.Buffer, foreground);
+                        prefetched = true;
+                        stage.Hits++;
+                        if (s.Rank == 46)
+                            secondHits++;
+                        return other;
+                    }
+                    discarded++;
                 }
-                discarded++;
-            }
             if (forecast is { } job && job.Matches(s, count))
             {
                 Task? running;
-                lock (queueLock) running = producer;
+                lock (queueLock)
+                    running = producer;
                 wasReady = running == null;
                 if (running != null)
                 {
@@ -292,11 +334,11 @@ internal static unsafe partial class RankGpu
         public int[]? Step(int p, int rank, int seed, int count) =>
             RunStep(p, rank, seed, count, ScoreDevice);
 
-        private readonly record struct Interval(long Start, long End);
-        private sealed record Selection(Population Pool, Batch Job, float GpuMs, Task<Interval> Work);
-        private Selection? selecting;
+        internal readonly record struct Interval(long Start, long End);
+        internal sealed record Selection(Population Pool, Batch Job, float GpuMs, Task<Interval> Work);
+        internal Selection? selecting;
         private readonly HashSet<Population> completed = [];
-        private long asyncSelections, failedSelections, overlappedScores;
+        internal long asyncSelections, failedSelections, overlappedScores;
         private double selectMs, selectWaitMs, selectScoreOverlapMs;
 
         // Selection may finish one scheduler turn after scoring. Consume each
@@ -305,9 +347,11 @@ internal static unsafe partial class RankGpu
         {
             lock (gate)
             {
-                if (selecting?.Work.IsCompleted == true) FinishSelection();
+                if (selecting?.Work.IsCompleted == true)
+                    FinishSelection();
                 double reward = 0;
-                foreach (var s in completed) reward += measure(s);
+                foreach (var s in completed)
+                    reward += measure(s);
                 completed.Clear();
                 return reward;
             }
@@ -330,13 +374,15 @@ internal static unsafe partial class RankGpu
             s.Steps++;
             s.Proposals += job.Count;
             s.GpuMs += ms;
-            if (exact) s.Exact++;
+            if (exact)
+                s.Exact++;
             completed.Add(s);
         }
 
-        private void FinishSelection(long scoreStart = 0, long scoreEnd = 0)
+        internal void FinishSelection(long scoreStart = 0, long scoreEnd = 0)
         {
-            if (selecting is not { } prior) return;
+            if (selecting is not { } prior)
+                return;
             long start = Stopwatch.GetTimestamp();
             try
             {
@@ -355,7 +401,8 @@ internal static unsafe partial class RankGpu
             catch (Exception ex)
             {
                 failedSelections++;
-                lock (queueLock) lastFailure = ex.GetBaseException().Message;
+                lock (queueLock)
+                    lastFailure = ex.GetBaseException().Message;
                 throw;
             }
             finally
@@ -367,10 +414,11 @@ internal static unsafe partial class RankGpu
 
         // No solver hit is ever deferred. Zero defects take the synchronous
         // path, including reconstruction and full tensor validation.
-        private static bool NeedsCompletion(ReadOnlySpan<int> result)
+        internal static bool NeedsCompletion(ReadOnlySpan<int> result)
         {
             foreach (int score in result)
-                if ((score & 31) == 0) return true;
+                if ((score & 31) == 0)
+                    return true;
             return false;
         }
 
@@ -383,14 +431,16 @@ internal static unsafe partial class RankGpu
             return new(start, Stopwatch.GetTimestamp());
         }
 
-        private int[]? RunStep(int p, int rank, int seed, int count, Func<Population, int, float> score,
+        internal int[]? RunStep(int p, int rank, int seed, int count, Func<Population, int, float> score,
             bool deferSelection = true)
         {
             lock (gate)
             {
                 var s = Pool(p, rank);
-                if (count is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(count));
-                if (scoring != null) throw new InvalidOperationException("Recursive defect step");
+                if (count is < 1 or > 65536)
+                    throw new ArgumentOutOfRangeException(nameof(count));
+                if (scoring != null)
+                    throw new InvalidOperationException("Recursive defect step");
                 bool prefetched = false;
                 try
                 {
@@ -423,7 +473,8 @@ internal static unsafe partial class RankGpu
                     if (prefetched)
                     {
                         consumed++;
-                        if (wasReady) ready++;
+                        if (wasReady)
+                            ready++;
                         prefetchedMs += job.PrepareMs;
                     }
                     else
@@ -435,7 +486,8 @@ internal static unsafe partial class RankGpu
                 }
                 catch
                 {
-                    if (prefetched) discarded++;
+                    if (prefetched)
+                        discarded++;
                     failedSteps++;
                     throw;
                 }

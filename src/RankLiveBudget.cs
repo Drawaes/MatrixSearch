@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // The device reports one elapsed time for a mixed batch. Attribute its cost
     // evenly to the systems actually solved, including each rotated Joint pass.
@@ -26,9 +26,11 @@ internal static unsafe partial class RankGpu
             int next = -1;
             for (int i = 0; i < 7; i++)
             {
-                if ((available & (1 << i)) == 0) continue;
+                if ((available & (1 << i)) == 0)
+                    continue;
                 double time = (Spent(i) + perSlot * planned[i]) / Weights[i];
-                if (time >= earliest) continue;
+                if (time >= earliest)
+                    continue;
                 earliest = time;
                 next = i;
             }
@@ -54,12 +56,12 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public LowerRankBudget LowerGpu { get; set; } = new();
     }
 
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         internal LowerRankBudget? LowerGpu { get; set; }
     }

@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using static RankGpu;
 
-internal static unsafe partial class RankGpu
+internal static partial class CircuitDeviceChecks
 {
     private const ulong All = (1UL << 48) - 1;
     private static int cases;
@@ -12,11 +14,14 @@ internal static unsafe partial class RankGpu
     {
         if (args is ["--cpu-fallback"])
         {
+            // Keep this branch CPU-only even when the build includes CUDA binaries.
+            NativeLibrary.SetDllImportResolver(typeof(RankGpu).Assembly, static (name, _, _) =>
+                name == "matrix_circuits" ? throw new DllNotFoundException(name) : 0);
             ulong[][] roots = [Fixture().Terms];
             var actual = LiveCircuitDevice.Enumerate(roots);
             VerifySets(roots, CpuSets(roots), actual);
             if (LiveCircuitDevice.Fallbacks != 3 || actual.Ms != 0)
-                throw new Exception("Run this check without the enumeration DLL.");
+                throw new Exception("Expected a CPU fallback on each axis with zero device time.");
             Console.WriteLine("CPU-only fallback passed for all three axes.");
             return;
         }
@@ -56,17 +61,21 @@ internal static unsafe partial class RankGpu
             ulong term = terms[BitOperations.TrailingZeroCount(mask)];
             uint u = (ushort)(term >> left), v = (ushort)(term >> right);
             for (int i = 0; i < 16; i++)
-                if (((u >> i) & 1) != 0) rows[i] ^= v;
+                if (((u >> i) & 1) != 0)
+                    rows[i] ^= v;
         }
         int rank = 0;
         for (int bit = 0; bit < 16; bit++)
         {
             int pivot = rank;
-            while (pivot < 16 && (rows[pivot] & (1u << bit)) == 0) pivot++;
-            if (pivot == 16) continue;
+            while (pivot < 16 && (rows[pivot] & (1u << bit)) == 0)
+                pivot++;
+            if (pivot == 16)
+                continue;
             (rows[rank], rows[pivot]) = (rows[pivot], rows[rank]);
             for (int i = rank + 1; i < 16; i++)
-                if ((rows[i] & (1u << bit)) != 0) rows[i] ^= rows[rank];
+                if ((rows[i] & (1u << bit)) != 0)
+                    rows[i] ^= rows[rank];
             rank++;
         }
         return rank;
@@ -76,7 +85,8 @@ internal static unsafe partial class RankGpu
     {
         List<ulong> result = [];
         foreach (ulong mask in masks)
-            if (Rank(terms, axis, mask) == 1) result.Add(mask);
+            if (Rank(terms, axis, mask) == 1)
+                result.Add(mask);
         return result.ToArray();
     }
 
@@ -98,7 +108,8 @@ internal static unsafe partial class RankGpu
 
     private static void Invalid(ulong[] terms, int axis, ulong[] masks)
     {
-        try { LiveCircuitDevice.Search(terms, axis, masks); }
+        try
+        { LiveCircuitDevice.Search(terms, axis, masks); }
         catch (ArgumentException) { return; }
         throw new Exception("Accepted invalid input");
     }
@@ -116,7 +127,7 @@ internal static unsafe partial class RankGpu
         Invalid(new ulong[49], 0, [1]);
         Invalid(zero, -1, []);
         Invalid(zero, 3, [1]);
-        Invalid([..zero[..47], 1UL << 48], 2, [1]);
+        Invalid([.. zero[..47], 1UL << 48], 2, [1]);
         Invalid(zero, 0, [1UL << 48]);
         Invalid(zero, 2, [All, 1UL << 63]);
         Check(zero, 2, []);
@@ -140,7 +151,7 @@ internal static unsafe partial class RankGpu
 
     private static (ulong[] Terms, int Axis, ulong Mask) Fixture()
     {
-        using var stream = typeof(RankGpu).Assembly.GetManifestResourceStream("witness.json")!;
+        using var stream = typeof(CircuitDeviceChecks).Assembly.GetManifestResourceStream("witness.json")!;
         using var file = JsonDocument.Parse(stream);
         var exchange = file.RootElement.GetProperty("Proof").GetProperty("Exchange");
         return (file.RootElement.GetProperty("Vertex172").Deserialize<ulong[]>()!,
@@ -154,7 +165,8 @@ internal static unsafe partial class RankGpu
         for (int a = 0; a < 3; a++)
         {
             var hits = Check(terms, a, masks);
-            if (a == axis && hits.Count(m => m == mask) != 3) throw new Exception("Missing certified exchange");
+            if (a == axis && hits.Count(m => m == mask) != 3)
+                throw new Exception("Missing certified exchange");
         }
     }
 
@@ -165,7 +177,8 @@ internal static unsafe partial class RankGpu
         {
             var masks = CircuitSupports.Generate(terms, a, 96 + a);
             var hits = Check(terms, a, masks);
-            if (a == axis && !hits.Contains(witness)) throw new Exception("Lost known exchange in generated batch");
+            if (a == axis && !hits.Contains(witness))
+                throw new Exception("Lost known exchange in generated batch");
             Console.WriteLine($"Vertex 172 axis={a} generated={masks.Length} rankOne={hits.Length}");
         }
     }
@@ -183,9 +196,11 @@ internal static unsafe partial class RankGpu
             {
                 int bit = (47 + 7 * j) % 48;
                 terms[bit] = Pack(axis, (uint)(j + 1), 1u << rows[j / 4], 1u << columns[j % 4]);
-                for (int k = 0; k < (1 << j); k++) masks[k + (1 << j)] = masks[k] | (1UL << bit);
+                for (int k = 0; k < (1 << j); k++)
+                    masks[k + (1 << j)] = masks[k] | (1UL << bit);
             }
-            if (Check(terms, axis, masks).Length != 15 * 15) throw new Exception("Incorrect 4x4 rank-one count");
+            if (Check(terms, axis, masks).Length != 15 * 15)
+                throw new Exception("Incorrect 4x4 rank-one count");
         }
     }
 
@@ -196,8 +211,10 @@ internal static unsafe partial class RankGpu
         for (int axis = 0; axis < 3; axis++)
         {
             var terms = Enumerable.Range(0, 48).Select(_ => Word()).ToArray();
-            for (int i = 0; i < 12; i++) terms[2 * i + 1] = terms[2 * i];
-            for (int i = 24; i < 32; i++) terms[i] = Pack(axis, 1, (ushort)Word(), 0x8041);
+            for (int i = 0; i < 12; i++)
+                terms[2 * i + 1] = terms[2 * i];
+            for (int i = 24; i < 32; i++)
+                terms[i] = Pack(axis, 1, (ushort)Word(), 0x8041);
             var masks = new ulong[32769];
             for (int i = 0; i < masks.Length; i++)
             {
@@ -225,9 +242,11 @@ internal static unsafe partial class RankGpu
         var masks = Enumerable.Range(1, 65535).Select(i => (ulong)i << 32).ToArray();
         new Random(342).Shuffle(masks);
         var hits = Check(terms, 1, masks);
-        if (!hits.SequenceEqual(masks) || ReferenceEquals(hits, masks)) throw new Exception("All-hit ordering or alias");
+        if (!hits.SequenceEqual(masks) || ReferenceEquals(hits, masks))
+            throw new Exception("All-hit ordering or alias");
         masks[32] = masks[256] = masks[32768] = 0;
-        if (Check(terms, 1, masks).Length != masks.Length - 3) throw new Exception("Dense-hit compaction");
+        if (Check(terms, 1, masks).Length != masks.Length - 3)
+            throw new Exception("Dense-hit compaction");
     }
 
     private static void Boundaries()
@@ -236,7 +255,8 @@ internal static unsafe partial class RankGpu
         foreach (int n in new[] { 1, 31, 32, 33, 255, 256, 257, 524288 + 35 })
         {
             var masks = new ulong[n];
-            for (int i = 0; i < n; i++) masks[i] = i % 3 == 0 ? 0 : 1UL << (i % 48);
+            for (int i = 0; i < n; i++)
+                masks[i] = i % 3 == 0 ? 0 : 1UL << (i % 48);
             masks[^1] = witness;
             Check(terms, axis, masks);
             if (n > 524288)
@@ -261,14 +281,16 @@ internal static unsafe partial class RankGpu
             for (int i = 0; i < n; i++)
             {
                 ulong support = 0;
-                while (BitOperations.PopCount(support) < 6) support |= 1UL << random.Next(48);
+                while (BitOperations.PopCount(support) < 6)
+                    support |= 1UL << random.Next(48);
                 masks[i] = (i % 3) switch
                 {
                     0 => support,
                     1 => All ^ support,
                     _ => (ulong)random.NextInt64(1L << 48)
                 };
-                if (i % 997 == 0) masks[i] = witness;
+                if (i % 997 == 0)
+                    masks[i] = witness;
             }
             Measure(masks);
         }
@@ -285,11 +307,12 @@ internal static unsafe partial class RankGpu
                 var result = LiveCircuitDevice.Search(terms, axis, masks);
                 wall[trial] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 kernel[trial] = result.Ms;
-                if (!result.Masks.SequenceEqual(reference)) throw new Exception("Benchmark mismatch");
+                if (!result.Masks.SequenceEqual(reference))
+                    throw new Exception("Benchmark mismatch");
             }
             Array.Sort(kernel);
             Array.Sort(wall);
-            Console.WriteLine($"masks={masks.Length} hits={reference.Length} median CUDA={kernel[kernel.Length/2]:F4} ms wall={wall[wall.Length/2]:F4} ms minWall={wall[0]:F4} ms scalar={cpu:F2} ms");
+            Console.WriteLine($"masks={masks.Length} hits={reference.Length} median CUDA={kernel[kernel.Length / 2]:F4} ms wall={wall[wall.Length / 2]:F4} ms minWall={wall[0]:F4} ms scalar={cpu:F2} ms");
         }
     }
 }

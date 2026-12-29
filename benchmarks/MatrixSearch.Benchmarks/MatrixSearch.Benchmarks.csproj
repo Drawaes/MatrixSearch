@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+    <ProjectReference Include="../../MatrixSearch.csproj" />
+    <None Include="../../fixtures/partial.json" Link="fixtures/partial.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../fixtures/field/clean_lower40_45.json" Link="clean_lower40_45.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

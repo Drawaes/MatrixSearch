@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static double PeakProduct(ReadOnlySpan<double> term)
     {
@@ -6,7 +6,8 @@ internal static unsafe partial class RankGpu
         for (int leg = 0; leg < Width; leg += 16)
         {
             double peak = 0;
-            foreach (double x in term.Slice(leg, 16)) peak = Math.Max(peak, Math.Abs(x));
+            foreach (double x in term.Slice(leg, 16))
+                peak = Math.Max(peak, Math.Abs(x));
             product *= peak;
         }
         return product;
@@ -32,13 +33,13 @@ internal static unsafe partial class RankGpu
             factors[j] = s * x + c * y;
         }
         for (int t = 0; t < factors.Length; t += Width)
-        for (int k = 0; k < 4; k++)
-        {
-            int row = t + 16 * leg + k;
-            int column = t + 16 * ((leg + 2) % 3) + 4 * k;
-            Rotate(row + 4 * a, row + 4 * b);
-            Rotate(column + a, column + b);
-        }
+            for (int k = 0; k < 4; k++)
+            {
+                int row = t + 16 * leg + k;
+                int column = t + 16 * ((leg + 2) % 3) + 4 * k;
+                Rotate(row + 4 * a, row + 4 * b);
+                Rotate(column + a, column + b);
+            }
     }
 
     private static readonly (int Leg, int A, int B)[] Planes =
@@ -76,52 +77,58 @@ internal static unsafe partial class RankGpu
             {
                 double cost = Excess(current, target);
                 for (double scale = .06; scale > 1e-6; scale *= .5)
-                for (int repeat = 0; repeat < 5; repeat++)
-                {
-                    bool moved = false;
-                    random.Shuffle(order);
-                    foreach (var (leg, a, b) in order)
-                    for (int sign = -1; sign <= 1; sign += 2)
+                    for (int repeat = 0; repeat < 5; repeat++)
                     {
-                        current.CopyTo(trial, 0);
-                        RotateBasis(trial, leg, a, b, scale * sign);
-                        double next = Excess(trial, target);
-                        if (next >= cost) continue;
-                        (current, trial) = (trial, current);
-                        cost = next;
-                        moved = true;
+                        bool moved = false;
+                        random.Shuffle(order);
+                        foreach (var (leg, a, b) in order)
+                            for (int sign = -1; sign <= 1; sign += 2)
+                            {
+                                current.CopyTo(trial, 0);
+                                RotateBasis(trial, leg, a, b, scale * sign);
+                                double next = Excess(trial, target);
+                                if (next >= cost)
+                                    continue;
+                                (current, trial) = (trial, current);
+                                cost = next;
+                                moved = true;
+                            }
+                        if (!moved)
+                            break;
                     }
-                    if (!moved) break;
-                }
                 target = Math.Min(target, LargestPeak(current) - .2);
             }
             variants[index] = current;
         });
         double[] best = variants.MinBy(x => LargestPeak(x))!;
-        if (LargestPeak(best) >= peak || !FitsScale(best)) return null;
+        if (LargestPeak(best) >= peak || !FitsScale(best))
+            return null;
         double loss = Loss(best);
-        if (!double.IsFinite(loss) || Math.Abs(loss - seed.Loss) > Math.Max(1, seed.Loss) * 1e-9) return null;
+        if (!double.IsFinite(loss) || Math.Abs(loss - seed.Loss) > Math.Max(1, seed.Loss) * 1e-9)
+            return null;
         return Link(new(seed.Rank, round, -1, 0, 0, Modes[JacobianMode], loss, best), seed, "basis");
     }
 
     private static double[] RelaxPeaks(double[] input)
     {
         double best = LargestPeak(input);
-        if (best < 63) return input;
+        if (best < 63)
+            return input;
         double[] current = input, trial = new double[input.Length];
         for (double size = .25; size >= .001 && best > 61; size *= .25)
-        for (int leg = 0; leg < 3; leg++)
-        for (int a = 0; a < 3; a++)
-        for (int b = a + 1; b < 4; b++)
-        for (int sign = -1; sign <= 1; sign += 2)
-        {
-            current.CopyTo(trial, 0);
-            RotateBasis(trial, leg, a, b, sign * size);
-            double peak = LargestPeak(trial);
-            if (!(peak < best - 1e-10)) continue;
-            best = peak;
-            (current, trial) = (trial, current == input ? new double[input.Length] : current);
-        }
+            for (int leg = 0; leg < 3; leg++)
+                for (int a = 0; a < 3; a++)
+                    for (int b = a + 1; b < 4; b++)
+                        for (int sign = -1; sign <= 1; sign += 2)
+                        {
+                            current.CopyTo(trial, 0);
+                            RotateBasis(trial, leg, a, b, sign * size);
+                            double peak = LargestPeak(trial);
+                            if (!(peak < best - 1e-10))
+                                continue;
+                            best = peak;
+                            (current, trial) = (trial, current == input ? new double[input.Length] : current);
+                        }
         return current;
     }
 }

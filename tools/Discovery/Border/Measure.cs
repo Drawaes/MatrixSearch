@@ -17,8 +17,10 @@ static partial class Audit
         for (int i = 0; i <= p; i++)
         {
             int witness = verifier.Witness(i, series[i], i == p ? target : null);
-            if (i < p) zero &= witness == -1;
-            else match = witness == -1;
+            if (i < p)
+                zero &= witness == -1;
+            else
+                match = witness == -1;
             double residual = i == p ? Error(series[i], target) : Norm(series[i]);
             Orders.Add($"{label},{model},{i - p},{mass[i]},{Norm(series[i])},{residual},{witness}");
         }
@@ -28,7 +30,8 @@ static partial class Audit
             for (int j = 0; j < series.Length; j++)
             {
                 double w = Pow(t, j - p);
-                for (int k = 0; k < 4096; k++) via[k] += w * series[j][k];
+                for (int k = 0; k < 4096; k++)
+                    via[k] += w * series[j][k];
             }
             double total = f.Chunk(48).Sum(row => Norm(row[..16]) * Norm(row[16..32]) * Norm(row[32..]));
             double diff = Error(direct, via);
@@ -72,8 +75,10 @@ static partial class Audit
         Check(series.All(x => x.C.Trace.Root.Id == last.C.Trace.Root.Id), "mixed roots");
         double min = series.Min(x => Indices(x.C.Rank).Min(i => Similarity(x, i, last, i)));
         Console.WriteLine($"{label} n={series.Length} worst signed cosine {min:G6}");
-        if (min < .8) return;
-        if (!label.Contains('-')) AdditionalFits(label, series);
+        if (min < .8)
+            return;
+        if (!label.Contains('-'))
+            AdditionalFits(label, series);
         foreach (int p in new[] { 0, 1, 2, 3 })
         {
             var t = series.Select(x => Pow(last.Ratio / x.Ratio, 1d / Max(1, p))).ToArray();
@@ -121,7 +126,8 @@ static partial class Audit
             foreach (bool single in new[] { true, false })
             {
                 var (arc, groups) = Cluster(last, threshold, single);
-                if (groups.Length == 0 || !seen.Add(groups)) continue;
+                if (groups.Length == 0 || !seen.Add(groups))
+                    continue;
                 Measure(label, $"g{threshold}-{(single ? "single" : "multi")}", arc, Target, last, 1, groups, null);
             }
     }

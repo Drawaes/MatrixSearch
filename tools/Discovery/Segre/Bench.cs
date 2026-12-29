@@ -7,7 +7,8 @@ partial class Search
     void Log(string name, object result)
     {
         var row = new { p, name, result };
-        Console.WriteLine(JsonSerializer.Serialize(row)); Results.Add(row);
+        Console.WriteLine(JsonSerializer.Serialize(row));
+        Results.Add(row);
     }
     void PilotRun()
     {
@@ -44,13 +45,20 @@ partial class Search
     }
     static void Main(string[] args)
     {
-        if (args.Contains("--binary")) { new Search(2).Corpus(); return; }
-        if (!args.Contains("--pilot")) foreach (int p in new[] { 5, 101 }) { var f = new Search(p); f.CircuitControls(); f.CycleControl(); foreach (int k in new[] { 3, 4, 5, 6 }) f.BoxControl(k); }
-        if (args.Contains("--controls")) return;
-        foreach (int p in new[] { 5, 101 }) new Search(p).PilotRun();
-        if (args.Contains("--pilot")) return;
+        if (args.Contains("--binary"))
+        { new Search(2).Corpus(); return; }
+        if (!args.Contains("--pilot"))
+            foreach (int p in new[] { 5, 101 })
+            { var f = new Search(p); f.CircuitControls(); f.CycleControl(); foreach (int k in new[] { 3, 4, 5, 6 }) f.BoxControl(k); }
+        if (args.Contains("--controls"))
+            return;
+        foreach (int p in new[] { 5, 101 })
+            new Search(p).PilotRun();
+        if (args.Contains("--pilot"))
+            return;
         new Search(3).CycleControl();
-        foreach (int p in new[] { 2, 3, 5, 101 }) { var f = new Search(p); f.Corpus(); if (p > 2) f.ReferenceRun(); }
+        foreach (int p in new[] { 2, 3, 5, 101 })
+        { var f = new Search(p); f.Corpus(); if (p > 2) f.ReferenceRun(); }
         Save("runs", Results);
     }
 }

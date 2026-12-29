@@ -16,17 +16,19 @@ internal static class Deletion
         int n = full.Length / 16;
         bool[,] zero = new bool[n, n];
         for (int i = 0; i < n; i++)
-        for (int j = (i + 1) % 3; j < n; j += 3)
-            zero[i, j] = ZeroProduct(full, 16 * i, 16 * j, p);
+            for (int j = (i + 1) % 3; j < n; j += 3)
+                zero[i, j] = ZeroProduct(full, 16 * i, 16 * j, p);
         int[] Profile(int omit)
         {
             int[] histogram = new int[48];
             for (int i = 0; i < n; i++)
             {
-                if (i / 3 == omit) continue;
+                if (i / 3 == omit)
+                    continue;
                 int count = 0;
                 for (int j = (i + 1) % 3; j < n; j += 3)
-                    if (j / 3 != omit && zero[i, j]) count++;
+                    if (j / 3 != omit && zero[i, j])
+                        count++;
                 histogram[count]++;
             }
             return histogram;
@@ -38,14 +40,18 @@ internal static class Deletion
         for (int t = 0; t < x.Length; t += 48)
         {
             if (!RankOne(full, t, p) || !RankOne(full, t + 16, p) || !RankOne(full, t + 32, p)
-                || Profile(t / 48).AsSpan().SequenceEqual(original)) continue;
+                || Profile(t / 48).AsSpan().SequenceEqual(original))
+                continue;
             int[] y = (int[])full.Clone();
-            for (int axis = 0; axis < 3; axis++) ReduceEdge(y, t, axis, p, rng);
+            for (int axis = 0; axis < 3; axis++)
+                ReduceEdge(y, t, axis, p, rng);
             for (int a = t; a < t + 48; a += 16)
-                if (y.AsSpan(a, 16).Count(0) != 15) throw new InvalidDataException("Deletion reduction failed");
+                if (y.AsSpan(a, 16).Count(0) != 15)
+                    throw new InvalidDataException("Deletion reduction failed");
             Array.Copy(y, x.Length, y, t, 48);
             var next = y[..x.Length];
-            if (Supports(next).AsSpan().SequenceEqual(support)) continue;
+            if (Supports(next).AsSpan().SequenceEqual(support))
+                continue;
             neighbors.Add(next);
         }
         rng.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(neighbors));
@@ -56,7 +62,8 @@ internal static class Deletion
     {
         ulong[] masks = new ulong[x.Length / 48];
         for (int i = 0; i < x.Length; i++)
-            if (x[i] != 0) masks[i / 48] |= 1UL << (i % 48);
+            if (x[i] != 0)
+                masks[i / 48] |= 1UL << (i % 48);
         Array.Sort(masks);
         return masks;
     }
@@ -65,21 +72,25 @@ internal static class Deletion
     {
         var v = x.AsSpan(offset, 16);
         int h = v.IndexOfAnyExcept(0);
-        if (h < 0) return false;
+        if (h < 0)
+            return false;
         for (int i = 0; i < 16; i++)
-            if ((v[i] * v[h] - v[(i & 12) + h % 4] * v[(h & 12) + i % 4]) % p != 0) return false;
+            if ((v[i] * v[h] - v[(i & 12) + h % 4] * v[(h & 12) + i % 4]) % p != 0)
+                return false;
         return true;
     }
 
     private static bool ZeroProduct(int[] x, int a, int b, int p)
     {
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        {
-            int d = 0;
-            for (int k = 0; k < 4; k++) d += x[a + i * 4 + k] * x[b + k * 4 + j];
-            if (d % p != 0) return false;
-        }
+            for (int j = 0; j < 4; j++)
+            {
+                int d = 0;
+                for (int k = 0; k < 4; k++)
+                    d += x[a + i * 4 + k] * x[b + k * 4 + j];
+                if (d % p != 0)
+                    return false;
+            }
         return true;
     }
 
@@ -91,19 +102,20 @@ internal static class Deletion
         void Shear(int dst, int src, int scale)
         {
             for (int term = 0; term < y.Length; term += 48)
-            for (int k = 0; k < 4; k++)
-            {
-                int a = term + left + 4 * k, b = term + right + k;
-                y[b + 4 * dst] = (y[b + 4 * dst] + scale * y[b + 4 * src]) % p;
-                y[a + src] = (y[a + src] + (p - scale) * y[a + dst]) % p;
-            }
+                for (int k = 0; k < 4; k++)
+                {
+                    int a = term + left + 4 * k, b = term + right + k;
+                    y[b + 4 * dst] = (y[b + 4 * dst] + scale * y[b + 4 * src]) % p;
+                    y[a + src] = (y[a + src] + (p - scale) * y[a + dst]) % p;
+                }
         }
 
         int Pick(int start)
         {
             int chosen = -1, seen = 0;
             for (int i = 0; i < 16; i++)
-                if (y[start + i] != 0 && rng.Next(++seen) == 0) chosen = i;
+                if (y[start + i] != 0 && rng.Next(++seen) == 0)
+                    chosen = i;
             return chosen;
         }
         int b = t + right, a = t + left;
@@ -111,9 +123,11 @@ internal static class Deletion
         for (int i = 0; i < 4; i++)
         {
             int value = y[b + 4 * i + h % 4];
-            if (i == row || value == 0) continue;
+            if (i == row || value == 0)
+                continue;
             int scale = 1;
-            while ((value + scale * y[b + h]) % p != 0) scale++;
+            while ((value + scale * y[b + h]) % p != 0)
+                scale++;
             Shear(i, row, scale);
         }
         h = Pick(a);
@@ -122,9 +136,11 @@ internal static class Deletion
         for (int i = 0; i < 4; i++)
         {
             int value = y[a + r + i];
-            if (i == col || value == 0) continue;
+            if (i == col || value == 0)
+                continue;
             int scale = 1;
-            while ((value - scale * y[a + r + col]) % p != 0) scale++;
+            while ((value - scale * y[a + r + col]) % p != 0)
+                scale++;
             Shear(col, i, scale);
         }
     }

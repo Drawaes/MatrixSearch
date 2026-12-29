@@ -1,15 +1,18 @@
-internal static unsafe partial class RankGpu
+using System.Buffers;
+using System.Text.Json;
+
+internal static partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         // Candidate coefficients, field leaders and pair orders are immutable once published.
         // Clone the objects whose counters, collections or references the next batch mutates.
         internal Progress Snapshot()
         {
             Progress copy = (Progress)MemberwiseClone();
-            copy.CurveArchive=CurveArchive.Select(e=>e with {Next=(long[])e.Next.Clone()}).ToList();
-            copy.CurveKeys=[];
-            copy.CurveQueues=NewCurveQueues();
+            copy.CurveArchive = CurveArchive.Select(e => e with { Next = (long[])e.Next.Clone() }).ToList();
+            copy.CurveKeys = [];
+            copy.CurveQueues = NewCurveQueues();
             copy.Sparse = Sparse with { };
             copy.Cyclic = Cyclic with { };
             copy.Dense = Dense with { };
@@ -28,46 +31,137 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed class CheckpointWriter(string path, int initialRound) : IDisposable
+    internal sealed class CheckpointWriter(string path, int initialRound) : IDisposable
     {
-        private Task pending = Task.CompletedTask;
-        private int queued = initialRound;
-        private int saved = initialRound;
-        private double lastTime;
-        public int Saved => Volatile.Read(ref saved);
+        private Task _pending = Task.CompletedTask;
+        private SnapshotBuffer? _liveSnapshot;
+        private int _queued = initialRound;
+        private int _saved = initialRound;
+        private double _lastTime;
+
+        public int Saved => Volatile.Read(ref _saved);
 
         public void Save(Checkpoint state, bool final = false)
         {
-            if (pending.IsCompleted || final) pending.GetAwaiter().GetResult();
-            if (!final && (!pending.IsCompleted ||
-                (state.Live!=null ? lastTime>0 && state.Seconds-lastTime<45 :
-                state.Seconds-lastTime<5 && (state.History?[0].Core!=null || state.Rounds-queued<8))))return;
-            // The CPU audit can finish after the last GPU round was queued.
-            // A final snapshot must include its cursor and newly proven sizes.
-            pending.GetAwaiter().GetResult();
-            state.History?[0].Index?.Commit();
-            Budget? budget = state.Schedule;
-            Checkpoint frozen = state with
+            if (!final && !_pending.IsCompleted)
+                return;
+            _pending.GetAwaiter().GetResult();
+
+            // Always include the final CPU proof and cursor, even within a save interval.
+            if (!final && !Due(state))
+                return;
+            // A pending insertion has already incremented Progress.Archived. Capture
+            // the matching SQLite row count only once the transaction is durable.
+            if (state.History is [{ Index: { } index }, ..])
+            {
+                index.Commit();
+                state = state with { Archive = index.Mark };
+            }
+            _pending = QueueSnapshot(state);
+            _queued = state.Rounds;
+            _lastTime = state.Seconds;
+            if (final)
+                _pending.GetAwaiter().GetResult();
+        }
+
+        private bool Due(Checkpoint state)
+        {
+            double elapsed = state.Seconds - _lastTime;
+            if (state.Live != null)
+                return _lastTime <= 0 || elapsed >= 45;
+            return elapsed >= 5 || (state.History?[0].Core == null && state.Rounds - _queued >= 8);
+        }
+
+        private Task QueueSnapshot(Checkpoint state)
+        {
+            string? backup = state.Options.Portfolio ? Previous(path) : null;
+            int round = state.Rounds;
+            if (state.Live is { } live)
+            {
+                // Serialize mutable state once on the dispatch thread. The writer owns
+                // these bytes until _pending completes, including retries and rotation.
+                live.CollectPrimeWorkers(finish: true);
+                var buffer = _liveSnapshot ??= new SnapshotBuffer();
+                buffer.Capture(state);
+                return Task.Run(() =>
+                {
+                    Program.SaveCheckpoint(path, buffer.WriteTo, backup);
+                    Volatile.Write(ref _saved, round);
+                });
+            }
+
+            // Non-live populations can share immutable factor arrays. Keep serialization
+            // on the background thread and capture only the mutable search counters.
+            var budget = state.Schedule;
+            var frozen = state with
             {
                 Elites = state.Elites.ToArray(),
-                Live = state.Live?.Freeze(),
-                History = state.History!.Select(h => h.Snapshot()).ToArray(),
+                History = state.History?.Select(h => h.Snapshot()).ToArray(),
                 Schedule = budget == null ? null : new Budget
                 {
-                    Milliseconds = budget.Milliseconds.ToArray(), Targets = budget.Targets.ToArray(),
+                    Milliseconds = budget.Milliseconds.ToArray(),
+                    Targets = budget.Targets.ToArray(),
                     Batches = budget.Batches.ToArray()
                 }
             };
-            queued = frozen.Rounds;
-            lastTime = state.Seconds;
-            pending = Task.Run(() =>
+            return Task.Run(() =>
             {
-                Program.Save(path, frozen, frozen.Options.Portfolio ? Previous(path) : null);
-                Volatile.Write(ref saved, frozen.Rounds);
+                Program.SaveCheckpoint(path, frozen, backup);
+                Volatile.Write(ref _saved, round);
             });
-            if (final) pending.GetAwaiter().GetResult();
         }
 
-        public void Dispose() => pending.GetAwaiter().GetResult();
+        public void Dispose()
+        {
+            try
+            {
+                _pending.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                _liveSnapshot = null;
+            }
+        }
+
+        // A live checkpoint can exceed 40 MiB. Write JSON into reusable chunks
+        // so growth never requires a second copy of the existing snapshot.
+        private sealed class SnapshotBuffer : IBufferWriter<byte>
+        {
+            private const int ChunkSize = 256 * 1024;
+            private readonly List<byte[]> _chunks = [];
+            private readonly List<ReadOnlyMemory<byte>> _written = [];
+
+            internal void Capture(Checkpoint state)
+            {
+                _written.Clear();
+                // JsonSerializer owns the token sequence, as in its Stream overload.
+                using var json = new Utf8JsonWriter(this, new JsonWriterOptions { SkipValidation = true });
+                JsonSerializer.Serialize(json, state);
+            }
+
+            internal void WriteTo(Stream stream)
+            {
+                foreach (var chunk in _written)
+                    stream.Write(chunk.Span);
+            }
+
+            public Memory<byte> GetMemory(int sizeHint = 0)
+            {
+                int index = _written.Count;
+                if (index == _chunks.Count)
+                    _chunks.Add(GC.AllocateUninitializedArray<byte>(Math.Max(ChunkSize, sizeHint)));
+                else if (_chunks[index].Length < sizeHint)
+                    _chunks[index] = GC.AllocateUninitializedArray<byte>(sizeHint);
+                return _chunks[index];
+            }
+
+            public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+            public void Advance(int count)
+            {
+                if (count != 0)
+                    _written.Add(_chunks[_written.Count].AsMemory(0, count));
+            }
+        }
     }
 }

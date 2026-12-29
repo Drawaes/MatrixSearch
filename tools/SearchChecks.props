@@ -1,0 +1,14 @@
+<Project>
+  <Import Project="ManagedChecks.props" />
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../bin/matrix_*.dll" Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)../bin/libmatrix_*.so" Condition="$([MSBuild]::IsOSPlatform('Linux'))"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)../bin/.cuda-stamp" Condition="Exists('$(MSBuildThisFileDirectory)../bin/.cuda-stamp')"
+          Link=".cuda-stamp" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -16,13 +16,15 @@ static partial class Audit
         int[] OrdersFor(int p) => slope.Select(v => Clamp((int)Round(p * v), 0, p)).ToArray();
         var o2 = OrdersFor(2);
         var o3 = OrdersFor(3);
-        for (int j = 0; j < slope.Length; j++) Growth.Add($"{last.C.Rank},{j},{slope[j]},{o2[j]},{o3[j]}");
+        for (int j = 0; j < slope.Length; j++)
+            Growth.Add($"{last.C.Rank},{j},{slope[j]},{o2[j]},{o3[j]}");
 
         // Condition held-out predictions only on the scalar norm ratio.
         // Anchor the simple magnification comparison at the last training frame.
         double[] scaled = data[^1].F.ToArray();
         for (int i = 0; i < scaled.Length; i++)
-            if (i % 48 < 16) scaled[i] *= last.Ratio / data[^1].Ratio;
+            if (i % 48 < 16)
+                scaled[i] *= last.Ratio / data[^1].Ratio;
         Report("holdout-magnify", new(1, [scaled, new double[scaled.Length]]), true);
         foreach (bool anchored in new[] { false, true })
             foreach (int p in new[] { 1, 2, 3 })
@@ -46,10 +48,12 @@ static partial class Audit
                 var f = arc.At(t);
                 var predicted = Evaluate(f);
                 double stack = StackError(f, sample);
-                if (anchor || sample != last) train += stack * stack;
+                if (anchor || sample != last)
+                    train += stack * stack;
                 Predictions.Add($"{last.C.Rank},{model},{sample.Name},{t},{stack},{Error(predicted, Evaluate(sample.F))},{Error(predicted, Target)}");
             }
-            if (measure) Measure(label, model, arc, Target, last, 1, "", Sqrt(train / (anchor ? series.Length : data.Length)));
+            if (measure)
+                Measure(label, model, arc, Target, last, 1, "", Sqrt(train / (anchor ? series.Length : data.Length)));
         }
     }
 }

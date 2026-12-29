@@ -1,13 +1,13 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
-        private sealed record Sketch(int Rank, int[][] Rows);
+        internal sealed record Sketch(int Rank, int[][] Rows);
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Entry, Lazy<Sketch>> Sketches = new();
-        private static Lazy<Sketch> Cached(Entry e) =>
+        internal static Lazy<Sketch> Cached(Entry e) =>
             Sketches.GetValue(e, parent => new(() => BuildSketch(parent, 7, 0)));
 
-        private static int[]? Witness(Entry e, int p, int rotation, out int rank)
+        internal static int[]? Witness(Entry e, int p, int rotation, out int rank)
         {
             var sketch = p == 7 && rotation == 0 ? Cached(e).Value : BuildSketch(e, p, rotation);
             rank = sketch.Rank;
@@ -28,9 +28,11 @@ internal static unsafe partial class RankGpu
                 while (i < column.Length)
                 {
                     int skip = column.AsSpan(i).IndexOfAnyExcept((byte)0);
-                    if (skip < 0) break;
+                    if (skip < 0)
+                        break;
                     i += skip;
-                    if (basis[i] is not { } row) return i;
+                    if (basis[i] is not { } row)
+                        return i;
                     int m = p - column[i];
                     foreach (int cell in row)
                     {
@@ -52,18 +54,22 @@ internal static unsafe partial class RankGpu
                     {
                         for (int j = 0; j < 16; j++)
                         {
-                            if (b[j] == 0) continue;
+                            if (b[j] == 0)
+                                continue;
                             for (int k = 0; k < 16; k++)
-                                if (c[k] != 0) column[(Index47(a, i, 16 * j + k) + rotation) & 4095] = (byte)(b[j] * c[k] % p);
+                                if (c[k] != 0)
+                                    column[(Index47(a, i, 16 * j + k) + rotation) & 4095] = (byte)(b[j] * c[k] % p);
                         }
                         int lead = Reduce();
-                        if (lead < 0) continue;
+                        if (lead < 0)
+                            continue;
                         int scale = inverse[column[lead]];
                         packed.Clear();
                         for (int h = lead; h < 4096; h++)
                         {
                             int skip = column.AsSpan(h).IndexOfAnyExcept((byte)0);
-                            if (skip < 0) break;
+                            if (skip < 0)
+                                break;
                             h += skip;
                             packed.Add((h << 8) | (column[h] * scale % p));
                             column[h] = 0;
@@ -72,9 +78,11 @@ internal static unsafe partial class RankGpu
                         rank++;
                     }
                 }
-            foreach (int item in e.Support) column[((item >> 8) + rotation) & 4095] = (byte)(item & 255);
+            foreach (int item in e.Support)
+                column[((item >> 8) + rotation) & 4095] = (byte)(item & 255);
             int free = Reduce();
-            if (free < 0) return new(rank, []);
+            if (free < 0)
+                return new(rank, []);
             // Use distinct free coordinates for independence. Include one
             // obstructing row first, then sample the rest of the cokernel.
             var ids = Enumerable.Range(0, 4096).Where(i => basis[i] == null && i != free).ToArray();
@@ -87,22 +95,26 @@ internal static unsafe partial class RankGpu
                 var w = rows[h] = new int[4096];
                 w[((h == 0 ? free : ids[h - 1]) - rotation) & 4095] = 1;
                 if (h > 0)
-                    for (int j = count - 1; j < ids.Length; j++) w[(ids[j] - rotation) & 4095] = rng.Next(p);
+                    for (int j = count - 1; j < ids.Length; j++)
+                        w[(ids[j] - rotation) & 4095] = rng.Next(p);
                 for (int i = 4095; i >= 0; i--)
                 {
-                    if (basis[i] is not { } row) continue;
+                    if (basis[i] is not { } row)
+                        continue;
                     int v = 0;
-                    foreach (int item in row) v -= (item & 255) * w[((item >> 8) - rotation) & 4095];
+                    foreach (int item in row)
+                        v -= (item & 255) * w[((item >> 8) - rotation) & 4095];
                     w[(i - rotation) & 4095] = Mod(v, p);
                 }
             }
             return new(rank, rows);
         }
 
-        private static int Pairing(ReadOnlySpan<int> support, int[] w, int p)
+        internal static int Pairing(ReadOnlySpan<int> support, int[] w, int p)
         {
             int total = 0;
-            foreach (int h in support) total += (h & 255) * w[h >> 8];
+            foreach (int h in support)
+                total += (h & 255) * w[h >> 8];
             return total % p;
         }
 
@@ -116,27 +128,33 @@ internal static unsafe partial class RankGpu
             Span<int> mat = stackalloc int[32 * 65], pivots = stackalloc int[32], delta = stackalloc int[64];
             mat.Clear();
             delta.Clear();
-            for (int h = 0; h < count; h++) mat[h * stride + size] = Pairing(support[..n], rows[h], p);
+            for (int h = 0; h < count; h++)
+                mat[h * stride + size] = Pairing(support[..n], rows[h], p);
             for (int t = 0; t < legs.Length; t++)
             {
                 int axis = legs[t] % Width / 16;
                 var term = f.Slice(legs[t] / Width * Width, Width);
                 var b = term.Slice(16 * ((axis + 1) % 3), 16);
                 var c = term.Slice(16 * ((axis + 2) % 3), 16);
-                for (int j = 0; j < 16; j++) if (b[j] != 0)
-                    for (int k = 0; k < 16; k++) if (c[k] != 0)
-                        for (int i = 0; i < 16; i++)
-                        {
-                            int cell = Index47(axis, i, 16 * j + k), v = b[j] * c[k] % p;
-                            for (int h = 0; h < count; h++) mat[h * stride + t * 16 + i] += v * rows[h][cell];
-                        }
+                for (int j = 0; j < 16; j++)
+                    if (b[j] != 0)
+                        for (int k = 0; k < 16; k++)
+                            if (c[k] != 0)
+                                for (int i = 0; i < 16; i++)
+                                {
+                                    int cell = Index47(axis, i, 16 * j + k), v = b[j] * c[k] % p;
+                                    for (int h = 0; h < count; h++)
+                                        mat[h * stride + t * 16 + i] += v * rows[h][cell];
+                                }
             }
             int rank = 0;
             for (int j = 0; j < size && rank < count; j++)
             {
                 int pivot = rank;
-                while (pivot < count && mat[pivot * stride + j] % p == 0) pivot++;
-                if (pivot == count) continue;
+                while (pivot < count && mat[pivot * stride + j] % p == 0)
+                    pivot++;
+                if (pivot == count)
+                    continue;
                 var a = mat.Slice(rank * stride, stride);
                 var b = mat.Slice(pivot * stride, stride);
                 int scale = InverseFor(p)[b[j] % p];
@@ -150,35 +168,45 @@ internal static unsafe partial class RankGpu
                 {
                     var row = mat.Slice(h * stride, stride);
                     int d = p - row[j] % p;
-                    for (int k = j; k <= size; k++) row[k] = (row[k] + a[k] * d) % p;
+                    for (int k = j; k <= size; k++)
+                        row[k] = (row[k] + a[k] * d) % p;
                 }
                 pivots[rank++] = j;
             }
-            for (int i = rank; i < count; i++) if (mat[i * stride + size] % p != 0) return false;
+            for (int i = rank; i < count; i++)
+                if (mat[i * stride + size] % p != 0)
+                    return false;
             for (int h = rank - 1; h >= 0; h--)
             {
                 int v = mat[h * stride + size];
-                for (int j = pivots[h] + 1; j < size; j++) v -= mat[h * stride + j] * delta[j];
+                for (int j = pivots[h] + 1; j < size; j++)
+                    v -= mat[h * stride + j] * delta[j];
                 delta[pivots[h]] = Mod(v, p);
             }
-            for (int j = 0; j < size; j++) if (delta[j] != 0)
-            {
-                int leg = legs[j / 16];
-                if (!Change(f.Slice(leg / Width * Width, Width), leg % Width + j % 16, delta[j], support, ref n, p)) return false;
-            }
+            for (int j = 0; j < size; j++)
+                if (delta[j] != 0)
+                {
+                    int leg = legs[j / 16];
+                    if (!Change(f.Slice(leg / Width * Width, Width), leg % Width + j % 16, delta[j], support, ref n, p))
+                        return false;
+                }
             for (int h = 0; h < count; h++)
-                if (Pairing(support[..n], rows[h], p) != 0) throw new InvalidDataException("Projected repair mismatch");
+                if (Pairing(support[..n], rows[h], p) != 0)
+                    throw new InvalidDataException("Projected repair mismatch");
             return true;
         }
 
-        private static Entry? Nonlinear(Population s, Entry parent, Random rng)
+        internal static Entry? Nonlinear(Population s, Entry parent, Random rng)
         {
             int p = s.P;
-            if (p != 7) throw new ArgumentOutOfRangeException(nameof(s));
+            if (p != 7)
+                throw new ArgumentOutOfRangeException(nameof(s));
             var cached = Cached(parent);
-            if (cached.IsValueCreated) s.SketchHits++;
+            if (cached.IsValueCreated)
+                s.SketchHits++;
             var rows = cached.Value.Rows;
-            if (rows.Length == 0) return null;
+            if (rows.Length == 0)
+                return null;
             s.Witnesses++;
             Span<int> support = stackalloc int[4096], free = stackalloc int[4], helpers = stackalloc int[MaxWindow];
             Span<byte> f = stackalloc byte[parent.Factors.Length];
@@ -204,12 +232,17 @@ internal static unsafe partial class RankGpu
                     if (h == 0)
                         for (int j = 0; j < s.Rank; j++)
                             if (f[j * Width + At(id, a)] != 0 && f[j * Width + At(id, b)] != 0 &&
-                               f[j * Width + At(id, c)] != 0 && rng.Next(++choices) == 0) t = j;
-                    if (t < 0) do t = rng.Next(s.Rank); while ((used & (1UL << t)) != 0);
+                               f[j * Width + At(id, c)] != 0 && rng.Next(++choices) == 0)
+                                t = j;
+                    if (t < 0)
+                        do
+                            t = rng.Next(s.Rank);
+                        while ((used & (1UL << t)) != 0);
                     used |= 1UL << t;
                     free[h] = t * Width + 16 * a;
                     // Allow sparse solutions when helper legs need no change.
-                    if (h > 0 && attempt % 4 == 0) continue;
+                    if (h > 0 && attempt % 4 == 0)
+                        continue;
                     var term = f.Slice(t * Width, Width);
                     int pos = At(id, b);
                     int delta = h == 0 && term[pos] != 0 ? p - term[pos] : rng.Next(1, p);
@@ -221,7 +254,10 @@ internal static unsafe partial class RankGpu
                         int other = At(id, a);
                         if (!Change(term, pos, delta, support, ref n, p) ||
                             !Change(term, other, p - term[other], support, ref n, p))
-                        { valid = false; break; }
+                        {
+                            valid = false;
+                            break;
+                        }
                         if (n == 0)
                         {
                             s.WitnessCleared++;
@@ -232,12 +268,17 @@ internal static unsafe partial class RankGpu
                     }
                     if (!Change(term, pos, delta, support, ref n, p) ||
                        (attempt % 4 == 3 && !Change(term, At(id, c), rng.Next(1, p), support, ref n, p)))
-                    { valid = false; break; }
+                    {
+                        valid = false;
+                        break;
+                    }
                 }
-                if (!valid || !ProjectedSolve(f, support, ref n, free[..m], rows, count, p)) continue;
+                if (!valid || !ProjectedSolve(f, support, ref n, free[..m], rows, count, p))
+                    continue;
                 s.WitnessCleared++;
                 s.BundleClears[tier]++;
-                if (n == 0) return Inspect(f.ToArray(), 0, [], p);
+                if (n == 0)
+                    return Inspect(f.ToArray(), 0, [], p);
                 // Select helpers touching the actual remaining errors.
                 var legs = helpers[..Widths[attempt % 4]];
                 for (int i = 0; i < legs.Length; i++)
@@ -246,17 +287,21 @@ internal static unsafe partial class RankGpu
                     if (leg < 0)
                     {
                         int t = rng.Next(s.Rank);
-                        while ((used & (1UL << t)) != 0) t = (t + 1) % s.Rank;
+                        while ((used & (1UL << t)) != 0)
+                            t = (t + 1) % s.Rank;
                         leg = t * Width + 16 * rng.Next(3);
                     }
                     used |= 1UL << (leg / Width);
                     legs[i] = leg;
                 }
                 if (!SolveWindow(f, support[..n], [], legs, p, dst, rng, out var residual) ||
-                    residual.Length > parent.Errors + 16 || residual.Length >= (best?.Errors ?? 4097)) continue;
+                    residual.Length > parent.Errors + 16 || residual.Length >= (best?.Errors ?? 4097))
+                    continue;
                 best = Inspect((byte[])dst.Clone(), residual.Length, [], p);
-                if (!best.Support.AsSpan().SequenceEqual(residual)) throw new InvalidDataException("Nonlinear replay");
-                if (best.Errors == 0) break;
+                if (!best.Support.AsSpan().SequenceEqual(residual))
+                    throw new InvalidDataException("Nonlinear replay");
+                if (best.Errors == 0)
+                    break;
             }
             return best;
         }

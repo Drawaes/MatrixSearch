@@ -46,7 +46,8 @@ static partial class Audit
                         else
                         {
                             f[s] = f[s + 1] = -1 / t;
-                            if (name == "broken") f[s + 2] = (1 / t - 1) / 16;
+                            if (name == "broken")
+                                f[s + 2] = (1 / t - 1) / 16;
                         }
                     }
                     // Change signed reciprocal leg scales independently.

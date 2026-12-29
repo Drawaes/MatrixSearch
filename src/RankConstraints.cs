@@ -1,6 +1,6 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
-    private sealed record ConstraintPool
+    internal sealed record ConstraintPool
     {
         public int[]? Best { get; set; }
         public int Errors { get; set; } = 4097;
@@ -15,8 +15,21 @@ internal static unsafe partial class RankGpu
         public long Escapes { get; set; }
         public long LiftNodes { get; set; }
         public int Unlocked { get; set; }
-        public object Report() => new { Searches, Branches, Improvements, Matches, Unlocked,
-            Stale, Propagations, Replacements, SingleTraps, Escapes, LiftNodes, errors = Best == null ? (int?)null : Errors };
+        public object Report() => new
+        {
+            Searches,
+            Branches,
+            Improvements,
+            Matches,
+            Unlocked,
+            Stale,
+            Propagations,
+            Replacements,
+            SingleTraps,
+            Escapes,
+            LiftNodes,
+            errors = Best == null ? (int?)null : Errors
+        };
     }
 
     // Once the other two factors are fixed, all 16 coordinates of one leg
@@ -46,12 +59,14 @@ internal static unsafe partial class RankGpu
             for (int col = 0; col < k; col++)
             {
                 int value = matrix[offset + col];
-                if (value == 0) continue;
+                if (value == 0)
+                    continue;
                 int pivot = pivots[col];
                 if (pivot < 0)
                 {
                     int inv = Reciprocal(value, p);
-                    for (int h = col; h < width; h++) matrix[offset + h] = matrix[offset + h] * inv % p;
+                    for (int h = col; h < width; h++)
+                        matrix[offset + h] = matrix[offset + h] * inv % p;
                     pivots[col] = offset;
                     independent = true;
                     break;
@@ -61,26 +76,31 @@ internal static unsafe partial class RankGpu
             }
             if (!independent)
                 for (int i = 0; i < 16; i++)
-                    if (matrix[offset + k + i] != 0) inconsistent |= 1 << i;
+                    if (matrix[offset + k + i] != 0)
+                        inconsistent |= 1 << i;
         }
         Span<int> delta = stackalloc int[k];
         for (int i = 0; i < 16; i++)
         {
-            if ((inconsistent & (1 << i)) != 0) continue;
+            if ((inconsistent & (1 << i)) != 0)
+                continue;
             delta.Clear();
             for (int col = k - 1; col >= 0; col--)
             {
                 int row = pivots[col];
-                if (row < 0) continue;
+                if (row < 0)
+                    continue;
                 int change = matrix[row + k + i];
-                for (int h = col + 1; h < k; h++) change -= matrix[row + h] * delta[h];
+                for (int h = col + 1; h < k; h++)
+                    change -= matrix[row + h] * delta[h];
                 delta[col] = Mod(change, p);
                 int pos = terms[col] * Width + leg * 16 + i;
                 factors[pos] = (factors[pos] + delta[col]) % p;
             }
         }
-        if (!HasProducts(factors)) return 4097;
-        return FieldResidual(factors, p).Count(x => x != 0);
+        if (!HasProducts(factors))
+            return 4097;
+        return CountFieldErrors(factors, p);
     }
 
     // Refit a connected group after removing two or three complete products.
@@ -89,14 +109,17 @@ internal static unsafe partial class RankGpu
     {
         int[] trial = (int[])seed.Clone();
         int count = Math.Min(terms.Length, random.Next(2, 4));
-        foreach (int term in terms.Take(count)) Array.Clear(trial, term * Width, Width);
+        foreach (int term in terms.Take(count))
+            Array.Clear(trial, term * Width, Width);
         for (int i = 0; i < count; i++)
         {
             int[] target = single && i == 0 ? residual : FieldResidual(trial, p);
             int pivot = -1, seen = 0;
             for (int j = 0; j < target.Length; j++)
-                if (target[j] != 0 && random.Next(++seen) == 0) pivot = j;
-            if (pivot < 0) return null;
+                if (target[j] != 0 && random.Next(++seen) == 0)
+                    pivot = j;
+            if (pivot < 0)
+                return null;
             int inv = Reciprocal(target[pivot], p), offset = terms[i] * Width;
             for (int j = 0; j < 16; j++)
             {
@@ -123,7 +146,8 @@ internal static unsafe partial class RankGpu
                 trial.CopyTo(values, 0);
                 errors = score;
             }
-            if (pass == 2) errors = FieldSweep(values, p, random, terms);
+            if (pass == 2)
+                errors = FieldSweep(values, p, random, terms);
         }
         return errors;
     }
@@ -148,8 +172,10 @@ internal static unsafe partial class RankGpu
         random.Shuffle(order);
         for (int i = 0; i < residual.Length; i++)
         {
-            if (residual[i] == 0) continue;
-            if (random.Next(++errors) == 0) pivot = i;
+            if (residual[i] == 0)
+                continue;
+            if (random.Next(++errors) == 0)
+                pivot = i;
             for (int t = 0; t < rank; t++)
             {
                 int hits = (seed[t * Width + i / 256] != 0 ? 1 : 0) +
@@ -158,14 +184,18 @@ internal static unsafe partial class RankGpu
                 impact[t] += hits * hits;
             }
         }
-        if (pivot < 0) return null;
+        if (pivot < 0)
+            return null;
         int leg = (int)((trial / 3 + trial) % 3), b = (leg + 1) % 3, c = (leg + 2) % 3;
         int j = (pivot >> (8 - 4 * b)) & 15, z = (pivot >> (8 - 4 * c)) & 15;
         bool single = SingleFieldProduct(residual, p);
-        if (single) pool.SingleTraps++;
+        if (single)
+            pool.SingleTraps++;
         int count = Math.Min(rank, 2 << (int)(trial / 3 % 5));
-        if (pool.Stale >= 6) count = Math.Max(count, Math.Min(rank, 8 + (int)Math.Min(40, pool.Stale / 2)));
-        if (pool.Stale >= 12 && trial % 5 == 0) count = rank;
+        if (pool.Stale >= 6)
+            count = Math.Max(count, Math.Min(rank, 8 + (int)Math.Min(40, pool.Stale / 2)));
+        if (pool.Stale >= 12 && trial % 5 == 0)
+            count = rank;
         pool.Unlocked = count;
         int[] terms = order.OrderByDescending(t => impact[t] +
             (seed[t * Width + b * 16 + j] != 0 ? errors : 0) +
@@ -181,20 +211,24 @@ internal static unsafe partial class RankGpu
             int[] candidate = (int[])seed.Clone();
             candidate[first] = (candidate[first] + branch / p) % p;
             candidate[second] = (candidate[second] + branch % p) % p;
-            if (!HasProducts(candidate)) continue;
+            if (!HasProducts(candidate))
+                continue;
             pool.Branches++;
             int wrong = SolveSlices(candidate, p, leg, terms);
-            if (wrong > minimum) continue;
+            if (wrong > minimum)
+                continue;
             minimum = wrong;
             best = candidate;
-            if (wrong == 0) break;
+            if (wrong == 0)
+                break;
         }
         if (minimum > 0)
         {
             // Start from a copy even when the best assignment is the original seed.
             int[] propagated = (int[])best.Clone();
             int wrong = PropagateField(propagated, p, terms, (leg + 1) % 3, random, pool);
-            if (wrong <= minimum) (minimum, best) = (wrong, propagated);
+            if (wrong <= minimum)
+                (minimum, best) = (wrong, propagated);
         }
         if (minimum > 0 && (single || pool.Stale >= 3))
         {
@@ -209,20 +243,24 @@ internal static unsafe partial class RankGpu
             {
                 pool.Replacements++;
                 int score = PropagateField(rebuilt, p, terms, leg, random, pool);
-                if (single && !SingleFieldProduct(FieldResidual(rebuilt, p), p)) pool.Escapes++;
+                if (single && !HasSingleFieldResidual(rebuilt, p))
+                    pool.Escapes++;
                 KeepField(state, rebuilt, score);
-                if (score <= minimum) (minimum, best) = (score, rebuilt);
+                if (score <= minimum)
+                    (minimum, best) = (score, rebuilt);
             }
         }
         pool.Stale = minimum < state.Errors || minimum < pool.Errors ? 0 : pool.Stale + 1;
-        if (minimum < errors) pool.Improvements++;
+        if (minimum < errors)
+            pool.Improvements++;
         if (minimum <= pool.Errors)
         {
             pool.Errors = minimum;
             pool.Best = best;
         }
         KeepField(state, best, minimum);
-        if (minimum != 0) return null;
+        if (minimum != 0)
+            return null;
         pool.Matches++;
         return best;
     }
