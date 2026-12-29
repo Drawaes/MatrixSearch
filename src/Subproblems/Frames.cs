@@ -26,6 +26,7 @@ internal static partial class RankGpu
         private static void Invert4x4Mod(ReadOnlySpan<int> mat, Span<int> invOut, int p)
         {
             Span<int> aug = stackalloc int[32];
+            aug.Clear();
             for (int i = 0; i < 4; i++)
             {
                 for (int j = 0; j < 4; j++)
@@ -70,7 +71,7 @@ internal static partial class RankGpu
         {
             int[] orig = new int[y.Length];
             if (IsIdentityFrame48(basisInv48))
-                y.CopyTo(orig);
+                ReducedCoordinates(y, p).CopyTo(orig);
             else
                 RestoreOriginalFrame(y, basisInv48, p, orig);
             return orig;
@@ -78,16 +79,20 @@ internal static partial class RankGpu
 
         private static void RestoreOriginalFrame(ReadOnlySpan<int> y, int[] basisInv48, int p, Span<int> orig)
         {
+            // Reduce before multiplying so signed representatives cannot overflow
+            // the four-term sums. Canonical inputs reuse their existing storage.
+            y = ReducedCoordinates(y, p);
+            var hInverse = ReducedCoordinates(basisInv48, p);
             Span<int> hForward = stackalloc int[48];
             for (int a = 0; a < 3; a++)
-                Invert4x4Mod(basisInv48.AsSpan(16 * a, 16), hForward.Slice(16 * a, 16), p);
+                Invert4x4Mod(hInverse.Slice(16 * a, 16), hForward.Slice(16 * a, 16), p);
 
             Span<int> tmp = stackalloc int[16];
             for (int t = 0; t < y.Length; t += Width)
             {
                 for (int a = 0; a < 3; a++)
                 {
-                    var hLeft = basisInv48.AsSpan(16 * a, 16);
+                    var hLeft = hInverse.Slice(16 * a, 16);
                     var hRight = hForward.Slice(16 * ((a + 1) % 3), 16);
                     var mat = y.Slice(t + 16 * a, 16);
                     for (int i = 0; i < 4; i++)

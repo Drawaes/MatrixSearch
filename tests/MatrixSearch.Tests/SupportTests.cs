@@ -25,6 +25,49 @@ public sealed class SupportTests
         Assert.Equal(summary.SpanDeficientBlocks, span);
     }
 
+    /// <summary>A diagonal frame scales the first leg on the left and the third by its inverse on the right.</summary>
+    [Theory]
+    [InlineData(1, 5, 1)]
+    [InlineData(2, 3, 4)]
+    public void FrameRestorationReducesFactorsAndBasisBeforeMultiplication(int scale, int first, int third)
+    {
+        const int multipleOfSeven = int.MaxValue - 1;
+        int[] x = new int[48];
+        x[0] = int.MinValue; // 5 mod 7
+        x[1] = multipleOfSeven;
+        x[16] = -1;
+        x[32] = int.MaxValue; // 1 mod 7
+        int[] expected = new int[48];
+        expected[0] = first;
+        expected[16] = 6;
+        expected[32] = third;
+
+        int[] frame = IdentityFrame48();
+        frame[0] = scale;
+        Assert.Equal(expected, UnapplyBasisFrame(x, frame, 7));
+        frame[0] -= multipleOfSeven;
+        Assert.Equal(expected, UnapplyBasisFrame(x, frame, 7));
+    }
+
+    /// <summary>Doubling int.MinValue in the second frame must preserve its nonzero residue.</summary>
+    [Fact]
+    public void DualFrameActivitySurvivesLargeRepresentatives()
+    {
+        int[] frame = IdentityFrame48();
+        frame[0] = 2;
+        int[] x = new int[7 * 48];
+        for (int t = 0; t < x.Length; t += 48)
+        {
+            x[t] = int.MinValue;
+            x[t + 16] = x[t + 32] = 1;
+        }
+
+        // The seven products are active together on the 3³ blocks containing index zero on each axis.
+        Assert.Equal(216 - 27, Evaluate216(x, 7, frame).DeficientBlocks);
+        Evaluate216FastGate(x, 7, frame, out int activity, out _);
+        Assert.Equal(216 - 27, activity);
+    }
+
     /// <summary>The last product has a distinct bit even when all 64 owners are in use.</summary>
     [Fact]
     public void SupportAtTheLastOwnerIsDistinct()
