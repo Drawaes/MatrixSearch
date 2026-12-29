@@ -131,6 +131,45 @@ internal static class LiveExpansion
             pivot = i;
         }
         var intrinsic = pivot < 0 ? [] : aligned.Select(x => aligned[^1][pivot] / x[pivot]).ToArray();
+        var testAligned = LiveFamily.Align(reference, points[n].X, 1, carrier, out double testScore);
+
+        // Estimate per-product empirical pole valuation slopes on the training trajectory alone
+        // (without touching the held-out residual) so mixed-stratum families isolate dominant-pole products.
+        int termCount = reference.Length / 48;
+        double logVar = logs.Sum(x => (x - mean) * (x - mean));
+        var prodSlope = new double[termCount];
+        for (int t = 0; t < termCount; t++)
+        {
+            double num = 0;
+            for (int s = 0; s < n; s++)
+                num += (logs[s] - mean) * Math.Log(Math.Max(1e-300, LiveFamily.Weight(aligned[s], 48 * t)));
+            prodSlope[t] = logVar > 0 ? num / logVar : 0;
+        }
+        double maxProdSlope = prodSlope.Length > 0 ? prodSlope.Max() : 0;
+        int[] topStratum = maxProdSlope > 0.25
+            ? Enumerable.Range(0, termCount).Where(t => prodSlope[t] >= 0.85 * maxProdSlope).ToArray()
+            : [];
+        double[] topRatios = [];
+        double topHold = 0;
+        if (testScore >= .9 && topStratum.Length > 0 && topStratum.Length < termCount)
+        {
+            var topTrain = Enumerable.Range(0, n)
+                .Select(s => topStratum.Sum(t => LiveFamily.Weight(aligned[s], 48 * t)))
+                .ToArray();
+            double topTest = topStratum.Sum(t => LiveFamily.Weight(testAligned, 48 * t));
+            if (topTrain.All(v => v > 0 && double.IsFinite(v)) && topTest > topTrain[^1] * 1.0005)
+            {
+                topRatios = topTrain.Select(v => topTrain[^1] / v).ToArray();
+                topHold = topTrain[^1] / topTest;
+            }
+        }
+
+        double normHold = norms[n - 1] / norms[n];
+        var normRatios = norms.Take(n).Select(x => norms[n - 1] / x).ToArray();
+        bool hasIntrinsic = pivot >= 0 && testScore >= .9 && intrinsic.All(x => x > 0 && double.IsFinite(x));
+        double intrinsicHold = hasIntrinsic ? aligned[^1][pivot] / testAligned[pivot] : 0;
+        hasIntrinsic &= intrinsicHold is > 0 and < 1;
+
         double bestFormal = double.PositiveInfinity, validation = double.PositiveInfinity;
         int fits = 0;
         LiveBorder.Fit? selected = null;
@@ -138,60 +177,136 @@ internal static class LiveExpansion
         string parameter = "";
         double[]? finite = null;
         double lowest = double.PositiveInfinity;
+
         for (int pole = 1; pole <= 3; pole++)
         {
             // The held-out parameter uses only the norm for the norm chart.
             // In the coordinate chart condition on one matching scalar.
-            Try(norms.Take(n).Select(x => norms[n - 1] / x).ToArray(), norms[n - 1] / norms[n], "norm");
-            if (pivot >= 0 && intrinsic.All(x => x > 0 && double.IsFinite(x)))
+            Try(normRatios, normHold, "norm", 1.0 / pole, pole, pole);
+            if (hasIntrinsic)
+                Try(intrinsic, intrinsicHold, "coordinate-" + pivot, 1.0 / pole, pole, pole);
+        }
+
+        // Additional real-valuation & fractional-exponent Puiseux charts (inspired by constantterm/gln RealPowers):
+        // decouple fractional uniformizer exponent eps = ratio^gamma, carrier pole clearance eps^pole, and
+        // jet interpolation degree jetDeg >= pole so subleading fractional Puiseux terms do not alias into orders 0..pole.
+        int maxJetDeg = Math.Min(3, n - 1);
+        ReadOnlySpan<double> fractionalGammas = [0.5, 1.0 / 3.0, 2.0 / 3.0, 0.25];
+        for (int pole = 1; pole <= 3 && proof == null; pole++)
+        {
+            if (topRatios.Length == n)
+                Try(topRatios, topHold, "top-stratum", 1.0 / pole, pole, pole);
+
+            for (int jetDeg = pole; jetDeg <= maxJetDeg && proof == null; jetDeg++)
             {
-                var test = LiveFamily.Align(reference, points[n].X, 1, carrier, out double testScore);
-                double ratio = aligned[^1][pivot] / test[pivot];
-                if (testScore >= .9 && ratio is > 0 and < 1)
-                    Try(intrinsic, ratio, "coordinate-" + pivot);
+                for (int gi = 0; gi < fractionalGammas.Length && proof == null; gi++)
+                {
+                    double gamma = fractionalGammas[gi];
+                    if (jetDeg == pole && Math.Abs(gamma - 1.0 / pole) < 1e-12)
+                        continue;
+                    string suffix = $":g={gamma:0.###}:j={jetDeg}";
+                    Try(normRatios, normHold, "norm" + suffix, gamma, pole, jetDeg);
+                    if (hasIntrinsic)
+                        Try(intrinsic, intrinsicHold, "coordinate-" + pivot + suffix, gamma, pole, jetDeg);
+                    if (topRatios.Length == n)
+                        Try(topRatios, topHold, "top-stratum" + suffix, gamma, pole, jetDeg);
+                }
+            }
+        }
+
+        void Try(double[] ratios, double hold, string label, double gamma, int pole, int jetDeg)
+        {
+            if (jetDeg < pole || jetDeg > 3 || n < jetDeg + 1)
+                return;
+            var eps = ratios.Select(r => Math.Pow(r, gamma)).ToArray();
+            double holdEps = Math.Pow(hold, gamma);
+            if (!(holdEps > 0 && double.IsFinite(holdEps)) || eps.Any(e => !(e > 0 && double.IsFinite(e))))
+                return;
+            double epsMin = eps.Min(), epsMax = eps.Max();
+            if (!(epsMax - epsMin > 1e-9))
+                return;
+
+            var y = new double[n][];
+            for (int i = 0; i < n; i++)
+            {
+                y[i] = aligned[i].ToArray();
+                double clear = Math.Pow(eps[i], pole);
+                for (int k = 0; k < y[i].Length; k++)
+                    if (k % 48 / 16 == carrier)
+                        y[i][k] *= clear;
             }
 
-            void Try(double[] ratios, double hold, string label)
+            double[] fullCoeffs;
+            try
             {
-                var eps = ratios.Select(r => Math.Pow(r, 1.0 / pole)).ToArray();
-                var y = new double[n][];
-                for (int i = 0; i < n; i++)
-                {
-                    y[i] = aligned[i].ToArray();
-                    for (int k = 0; k < y[i].Length; k++)
-                        if (k % 48 / 16 == carrier)
-                            y[i][k] *= ratios[i];
-                }
-                var coefficients = LiveFamily.Interpolate(y, eps, pole);
-                if (!coefficients.All(double.IsFinite))
-                    return;
-                var predicted = LiveFamily.Evaluate(coefficients, pole, Math.Pow(hold, 1.0 / pole), carrier);
-                double error = LiveBorder.FamilyError(predicted);
-                if (!double.IsFinite(error))
-                    return;
-                var fit = LiveBorder.Replay(coefficients, pole);
-                var orders = LiveBorder.FamilyOrders(fit);
-                if (!orders.All(double.IsFinite))
-                    return;
-                fits++;
-                string? certificate = LiveBorder.Certificate(fit);
-                // A cubic that interpolates four nearby points can have
-                // enormous spurious poles. Choose by the equations at zero,
-                // independently of the finite candidate competition.
-                double formal = Math.Sqrt(orders.Take(pole + 1).Sum(e => e * e));
-                if (proof == null && (certificate != null || formal < bestFormal))
-                {
-                    bestFormal = formal;
-                    validation = error;
-                    selected = fit;
-                    parameter = label;
-                    proof = certificate;
-                }
-                Consider(predicted);
-                // Keep the finite extrapolation independent of exact checks.
-                Consider(LiveFamily.Evaluate(coefficients, pole,
-                    Math.Pow(hold * Math.Min(1, norms[n] / 4095.5), 1.0 / pole), carrier));
+                fullCoeffs = LiveFamily.Interpolate(y, eps, jetDeg);
             }
+            catch (ArithmeticException)
+            {
+                return;
+            }
+            if (!fullCoeffs.All(double.IsFinite))
+                return;
+
+            var predicted = EvaluateDecoupled(fullCoeffs, jetDeg, pole, holdEps, carrier);
+            double error = LiveBorder.FamilyError(predicted);
+            if (!double.IsFinite(error))
+                return;
+
+            double[] fitCoeffs = jetDeg == pole
+                ? fullCoeffs
+                : TruncateJetCoefficients(fullCoeffs, jetDeg, pole);
+            var fit = LiveBorder.Replay(fitCoeffs, pole);
+            var orders = LiveBorder.FamilyOrders(fit);
+            if (!orders.All(double.IsFinite))
+                return;
+            fits++;
+            string? certificate = LiveBorder.Certificate(fit);
+            // A cubic that interpolates four nearby points can have
+            // enormous spurious poles. Choose by the equations at zero,
+            // independently of the finite candidate competition.
+            double formal = Math.Sqrt(orders.Take(pole + 1).Sum(e => e * e));
+            if (proof == null && (certificate != null || formal < bestFormal))
+            {
+                bestFormal = formal;
+                validation = error;
+                selected = fit;
+                parameter = label;
+                proof = certificate;
+            }
+            Consider(predicted);
+            // Keep the finite extrapolation independent of exact checks.
+            Consider(EvaluateDecoupled(fullCoeffs, jetDeg, pole,
+                Math.Pow(hold * Math.Min(1, norms[n] / 4095.5), gamma), carrier));
+        }
+
+        static double[] EvaluateDecoupled(double[] polynomial, int jetDeg, int pole, double eps, int carrier)
+        {
+            if (jetDeg == pole)
+                return LiveFamily.Evaluate(polynomial, pole, eps, carrier);
+            double[] f = new double[polynomial.Length / (jetDeg + 1)];
+            double clear = Math.Pow(eps, pole);
+            if (!(clear > 0 && double.IsFinite(clear)))
+                return f;
+            for (int c = 0; c < f.Length; c++)
+            {
+                int at = c / 48 * 48 * (jetDeg + 1) + c % 48;
+                double z = 0;
+                for (int j = jetDeg; j >= 0; j--)
+                    z = z * eps + polynomial[at + 48 * j];
+                f[c] = c % 48 / 16 == carrier ? z / clear : z;
+            }
+            return f;
+        }
+
+        static double[] TruncateJetCoefficients(double[] full, int jetDeg, int pole)
+        {
+            int terms = full.Length / (48 * (jetDeg + 1));
+            double[] trunc = new double[terms * 48 * (pole + 1)];
+            for (int t = 0; t < terms; t++)
+                for (int j = 0; j <= pole; j++)
+                    Array.Copy(full, t * 48 * (jetDeg + 1) + 48 * j, trunc, t * 48 * (pole + 1) + 48 * j, 48);
+            return trunc;
         }
         if (selected == null)
             return null;

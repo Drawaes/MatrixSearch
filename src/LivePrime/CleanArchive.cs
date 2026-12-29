@@ -16,7 +16,7 @@ internal static partial class RankGpu
         // keeping the least-error clean record plus a structurally distinct alternative with a bounded exploration budget
         // that renews only on falling errors, improved nonlinear support cover, reduced normal weight, or additional exact blocks.
         internal static double UpdateProtectedCleanArchive(PrimeLane lane, int[] y, int errors, ReadOnlySpan<int> res,
-            in SubproblemSummary sub216, bool isRefresh, out bool cleanRecord)
+            in SubproblemSummary sub216, bool isRefresh, out bool cleanRecord, bool allowCrossPrimeTransfer = true)
         {
             cleanRecord = false;
             int w = lane.Rank * Width;
@@ -38,13 +38,23 @@ internal static partial class RankGpu
             bool hadAboveCeil = lane.CleanBest.Length == w && lane.CleanBestErrors > blockCeil;
             double reward = 0;
 
+            bool primaryTied = lane.CleanBest.Length == w &&
+                errors == lane.CleanBestErrors &&
+                nlCover == lane.CleanBestNonlinearCover &&
+                cover.InvisibleErrors == lane.CleanBestInvisibleErrors &&
+                shearFail == lane.CleanBestShearFailures &&
+                exactBlocks == lane.CleanBestExactBlocks &&
+                targetHoles == lane.CleanBestTargetHoles;
+
             bool betterMain = lane.CleanBest.Length != w ||
                 errors < lane.CleanBestErrors ||
                 (errors == lane.CleanBestErrors && (nlCover < lane.CleanBestNonlinearCover ||
                     (nlCover == lane.CleanBestNonlinearCover && (cover.InvisibleErrors < lane.CleanBestInvisibleErrors ||
                         (cover.InvisibleErrors == lane.CleanBestInvisibleErrors && (shearFail < lane.CleanBestShearFailures ||
                             (shearFail == lane.CleanBestShearFailures && (exactBlocks > lane.CleanBestExactBlocks ||
-                                (exactBlocks == lane.CleanBestExactBlocks && targetHoles < lane.CleanBestTargetHoles)))))))));
+                                (exactBlocks == lane.CleanBestExactBlocks && targetHoles < lane.CleanBestTargetHoles))))))))) ||
+                (primaryTied && !lane.CleanBest.AsSpan().SequenceEqual(y) &&
+                    ComputeBalancedFactorHeight(y, lane.P) < ComputeBalancedFactorHeight(lane.CleanBest, lane.P));
 
             if (betterMain)
             {
@@ -92,7 +102,11 @@ internal static partial class RankGpu
                 RevalidateCleanStructBest(lane, prevClean, prevStruct);
                 RevalidateCleanAlt(lane, prevClean, prevAlt);
                 if (!isRefresh)
+                {
                     lane.OwnerState?.EnqueueCleanCpuPolish(lane, y, errors);
+                    if (allowCrossPrimeTransfer && (prevErr == 4097 || errors < prevErr))
+                        lane.OwnerState?.TryTransferCleanRecordAcrossPrimes(lane, y, isRefresh: false);
+                }
 
                 cleanRecord = true;
                 return reward;
