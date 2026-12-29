@@ -3,7 +3,21 @@
 // Each lane owns eight coordinates and either one or two coefficients.
 // Narrow probes use their packed gather slot. Wide probes need 64 pivots.
 constexpr int wideBytes=64*(256+64);
-template<int P,bool Wide=false> __device__ __noinline__ int circuit(Sum &s,int n,int lane,int freeAxis,
+
+// The pick keeps the eight coordinates in registers: a loop with a data-dependent
+// index would move the whole array to local memory.
+#define PICK8(value,v,k) switch(k){ \
+    case 0:value=v[0];break;case 1:value=v[1];break;case 2:value=v[2];break;case 3:value=v[3];break; \
+    case 4:value=v[4];break;case 5:value=v[5];break;case 6:value=v[6];break;case 7:value=v[7];break;}
+
+template<int P,bool Reduced> __device__ __forceinline__ int rem(int x){
+    if constexpr(Reduced)return residue<P>(x);
+    else return x%P;
+}
+// Reduced: every coordinate of the sum lies in [0, P), so each remainder below has a
+// nonnegative dividend and equals the two-instruction residue. Other sums keep the
+// original arithmetic, which truncates toward zero.
+template<int P,bool Wide,bool Reduced> __device__ __noinline__ int eliminate(Sum &s,int n,int lane,int freeAxis,
         int start,bool grouped,unsigned char *scratch,int &size){
     constexpr int width=Wide?64:10,row=Wide?320:288;
     static_assert(width*row<=(Wide?wideBytes:192*sizeof(Form)));
@@ -35,19 +49,21 @@ template<int P,bool Wide=false> __device__ __noinline__ int circuit(Sum &s,int n
         Form x=s.f[a][t],y=s.f[b][t];
         int v[8],weight=lane==col,hi=Wide && lane+32==col;
         #pragma unroll
-        for(int j=0;j<8;j++)v[j]=coord(x,2*j+lane/16)*coord(y,lane%16)%P;
+        for(int j=0;j<8;j++)v[j]=rem<P,Reduced>(coord(x,2*j+lane/16)*coord(y,lane%16));
         #pragma unroll 1
         for(int h=0;h<used;h++){
             int loc=__shfl_sync(~0u,h<32?pivot:pivotHi,h%32),value=0;
-            #pragma unroll
-            for(int j=0;j<8;j++)if(loc/32==j)value=v[j];
+            PICK8(value,v,loc>>5)
             int factor=__shfl_sync(~0u,value,loc%32);
             if(!factor)continue;
             auto prev=scratch+h*row+lane;
             #pragma unroll
-            for(int j=0;j<8;j++)v[j]=(v[j]+(P-factor)*prev[32*j])%P;
-            weight=(weight+(P-factor)*prev[256])%P;
-            if constexpr(Wide)hi=(hi+(P-factor)*prev[288])%P;
+            for(int j=0;j<8;j++){
+                int sum=v[j]+(P-factor)*prev[32*j];
+                v[j]=rem<P,Reduced>(sum);
+            }
+            weight=rem<P,Reduced>(weight+(P-factor)*prev[256]);
+            if constexpr(Wide)hi=rem<P,Reduced>(hi+(P-factor)*prev[288]);
         }
         int nz=0;
         #pragma unroll
@@ -93,17 +109,31 @@ template<int P,bool Wide=false> __device__ __noinline__ int circuit(Sum &s,int n
         }
         int lead=__ffs(mask)-1;
         int loc=__shfl_sync(~0u,(__ffs(nz)-1)*32+lane,lead),value=0;
-        #pragma unroll
-        for(int j=0;j<8;j++)if(loc/32==j)value=v[j];
+        PICK8(value,v,loc>>5)
         int scale=inverse<P>(__shfl_sync(~0u,value,lead));
         if(lane==used)pivot=loc;
         if constexpr(Wide)if(lane+32==used)pivotHi=loc;
         auto dest=scratch+(used++)*row+lane;
         #pragma unroll
-        for(int j=0;j<8;j++)dest[32*j]=v[j]*scale%P;
-        dest[256]=weight*scale%P;
-        if constexpr(Wide)dest[288]=hi*scale%P;
+        for(int j=0;j<8;j++)dest[32*j]=rem<P,Reduced>(v[j]*scale);
+        dest[256]=rem<P,Reduced>(weight*scale);
+        if constexpr(Wide)dest[288]=rem<P,Reduced>(hi*scale);
         __syncwarp();
     }
     return 0;
+}
+#undef PICK8
+
+template<int P,bool Wide=false> __device__ __noinline__ int circuit(Sum &s,int n,int lane,int freeAxis,
+        int start,bool grouped,unsigned char *scratch,int &size){
+    if constexpr(P>1){
+        // Reduced forms keep every coordinate in [0, P).
+        bool reduced=true;
+        for(int t=lane;t<n;t+=32){
+            Form x=s.f[0][t],y=s.f[1][t],z=s.f[2][t];
+            reduced&=!((x.lo|x.hi|y.lo|y.hi|z.lo|z.hi)&0x8080808080808080u);
+        }
+        if(__all_sync(~0u,reduced))return eliminate<P,Wide,true>(s,n,lane,freeAxis,start,grouped,scratch,size);
+    }
+    return eliminate<P,Wide,false>(s,n,lane,freeAxis,start,grouped,scratch,size);
 }

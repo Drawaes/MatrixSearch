@@ -137,12 +137,75 @@ __device__ bool reduction(const Sum &s,int n,int lane,int first,int second,int &
     return false;
 }
 
+
+// The legs two terms share, as bits 0, 1, 2 for the three axes, or just whether they share one.
+__device__ __forceinline__ int sharedLegs(unsigned x,unsigned y,unsigned z,unsigned k0,unsigned k1,unsigned k2){
+    return int(x==k0)|int(y==k1)<<1|int(z==k2)<<2;
+}
+__device__ __forceinline__ bool shares(unsigned x,unsigned y,unsigned z,unsigned k0,unsigned k1,unsigned k2){
+    return (x==k0)|(y==k1)|(z==k2);
+}
+// Under the delay policy a binary pair with two common legs drops one term and three
+// common legs drop two. Always admit paths to 48 or lower, including cancellation.
+template<bool Delay> __device__ __forceinline__ bool edgeOf(int bits,bool valid,bool hold,int n){
+    if constexpr(Delay)if(hold && (bits&(bits-1)) && !(n==50 && bits==7))return false;
+    return valid && bits;
+}
+// Every lane compares its own term i with the whole sum in rotation from start. The first
+// position where any lane has an edge wins; with prefer, the first where a lane shares
+// two legs wins over it. Four terms go through three vector loads and one vote whenever
+// the rotation is aligned, which leaves one vote per position, and the shared legs, only
+// when one of them hits. Terms paired by the walk are never partners of each other.
+template<bool Delay,int Pairs> __device__ __forceinline__ unsigned partners(const Sum &s,int n,int i,int start,
+        int axis,bool prefer,bool hold,int &j,int &a){
+    unsigned x=s.key[0][i],y=s.key[1][i],z=s.key[2][i],mask=0;
+    int q=start;
+    for(int done=0;done<n;){
+        if(!(q&3) && q+4<=n && done+4<=n){
+            uint4 k0=*(const uint4*)(s.key[0]+q),k1=*(const uint4*)(s.key[1]+q),k2=*(const uint4*)(s.key[2]+q);
+            bool e[4];
+            #pragma unroll
+            for(int c=0;c<4;c++){
+                unsigned a0=c==0?k0.x:c==1?k0.y:c==2?k0.z:k0.w,a1=c==0?k1.x:c==1?k1.y:c==2?k1.z:k1.w,
+                    a2=c==0?k2.x:c==1?k2.y:c==2?k2.z:k2.w;
+                if constexpr(Delay)e[c]=edgeOf<Delay>(sharedLegs(x,y,z,a0,a1,a2),(i>>Pairs)!=((q+c)>>Pairs),hold,n);
+                else e[c]=(i>>Pairs)!=((q+c)>>Pairs) && shares(x,y,z,a0,a1,a2);
+            }
+            if(__ballot_sync(~0u,e[0]||e[1]||e[2]||e[3])){
+                #pragma unroll
+                for(int c=0;c<4;c++){
+                    unsigned active=__ballot_sync(~0u,e[c]);
+                    if(!active)continue;
+                    unsigned a0=c==0?k0.x:c==1?k0.y:c==2?k0.z:k0.w,a1=c==0?k1.x:c==1?k1.y:c==2?k1.z:k1.w,
+                        a2=c==0?k2.x:c==1?k2.y:c==2?k2.z:k2.w;
+                    int b=sharedLegs(x,y,z,a0,a1,a2);
+                    unsigned best=prefer?__ballot_sync(~0u,e[c] && (b&(b-1))):0;
+                    if(!mask || best){j=q+c;a=(b&(1<<axis))?axis:__ffs(b)-1;mask=best?best:active;}
+                    if(best || !prefer)return mask;
+                }
+            }
+            q+=4;done+=4;if(q==n)q=0;
+            continue;
+        }
+        int b=sharedLegs(x,y,z,s.key[0][q],s.key[1][q],s.key[2][q]);
+        bool e=edgeOf<Delay>(b,(i>>Pairs)!=(q>>Pairs),hold,n);
+        unsigned active=__ballot_sync(~0u,e);
+        if(active){
+            unsigned best=prefer?__ballot_sync(~0u,e && (b&(b-1))):0;
+            if(!mask || best){j=q;a=(b&(1<<axis))?axis:__ffs(b)-1;mask=best?best:active;}
+            if(best || !prefer)break;
+        }
+        if(++q==n)q=0;
+        done++;
+    }
+    return mask;
+}
 // A warp owns one walk. Preserve RNG and scan state on long walks.
 // Rebuild the projective index cooperatively on each launch.
-template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form *input,Form *output,WalkStats *stats,int rank,
+template<int P,bool Band=false,bool Delay=false> __global__ void __launch_bounds__(128,8) walk(const Form *input,Form *output,WalkStats *stats,int rank,
     int limit,int steps,int pairs,int count,int seeds,unsigned random,int mode,
     const uint64_t *known,int rows,int *sample,int firstId,int baseStep,WalkPlan plan={}){
-    __shared__ Sum sums[4];
+    __shared__ __align__(16) Sum sums[4];
     int lane=threadIdx.x%32,id=firstId+blockIdx.x*4+threadIdx.x/32;
     if(id>=count)return;
     Sum &s=sums[threadIdx.x/32];
@@ -255,32 +318,7 @@ template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form
                 // Compare a rotating set of 32 terms against the whole sum.
                 // Periodically prioritize a reduction during descent.
                 bool prefer=descend && !plan.descent && step%16==0;
-                unsigned mask=0;
-                int q=start;
-                unsigned x=s.key[0][i],y=s.key[1][i],z=s.key[2][i];
-                for(int k=0;k<n;k++){
-                    bool valid=(i>>pairs)!=(q>>pairs);
-                    bool u=x==s.key[0][q],v=y==s.key[1][q],w=z==s.key[2][q];
-                    int bits=(int(u)|int(v)<<1|int(w)<<2);
-                    bool edge=valid && bits;
-                    if constexpr(Delay){
-                        // A binary pair with two common legs drops one
-                        // term, three common legs drop two. Always admit
-                        // paths to 48 or lower, including cancellation.
-                        if(hold && (bits&(bits-1)) && !(n==50 && bits==7))edge=false;
-                    }
-                    unsigned active=__ballot_sync(~0u,edge);
-                    if(active){
-                        unsigned best=prefer?__ballot_sync(~0u,edge && (bits&(bits-1))):0;
-                        if(!mask || best){
-                            j=q;
-                            a=(bits&(1<<axis))?axis:__ffs(bits)-1;
-                            mask=best?best:active;
-                        }
-                        if(best || !prefer)break;
-                    }
-                    if(++q==n)q=0;
-                }
+                unsigned mask=pairs?partners<Delay,1>(s,n,i,start,axis,prefer,hold,j,a):partners<Delay,0>(s,n,i,start,axis,prefer,hold,j,a);
                 if(!mask){
                     // Occasionally reopen a disconnected state during descent.
                     if(n+stride>limit || (plan.descent && descend && (plan.offset+step)%8!=0))continue;
@@ -299,7 +337,10 @@ template<int P,bool Band=false,bool Delay=false> __global__ void walk(const Form
             int t=scalar<P>(rng),q=split?scalar<P>(rng):1;
             __syncwarp();
             int drop=0;
-            if(lane<stride)drop=change<P>(s,i^lane,j^lane,a,n+lane,split,t,q);
+            if constexpr(P>2){
+                if(stride==1)drop=changeWarp<P>(s,i,j,a,n,split,t,q,lane);
+                else if(lane<stride)drop=change<P>(s,i^lane,j^lane,a,n+lane,split,t,q);
+            }else if(lane<stride)drop=change<P>(s,i^lane,j^lane,a,n+lane,split,t,q);
             drop=__shfl_sync(~0u,drop,0);
             if(drop<0){st.rejected++;changed=reduce?-2:-1;continue;}
             if(plan.trace)move=(split?2u:drop?3u:1u)|(i<<3)|(j<<9)|(a<<15)|

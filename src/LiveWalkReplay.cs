@@ -1,11 +1,55 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
 internal static partial class RankGpu
 {
     internal sealed partial class LiveWalk
     {
+        // MATRIX_WALK_CAPTURE=<directory> records the first 400 launches with their inputs, in call
+        // order per thread. tools/KernelReplay.cs replays every thread's sequence, because a
+        // continuing segment starts from the device state of the call before it.
+        private static readonly string? WalkCaptureDirectory = Environment.GetEnvironmentVariable("MATRIX_WALK_CAPTURE");
+        private static int walkCaptured, walkThreads;
+        private static readonly ConcurrentDictionary<int, int> WalkThreads = new();
+
+        internal static unsafe int DiscoverCapture(int p, int rank, int limit, int steps, int mode, int count,
+            int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
+            int rows, int offset, int descent, uint* metrics, int band, int logical, int* events, sbyte* early, uint* trace)
+        {
+            if (WalkCaptureDirectory != null && Volatile.Read(ref walkCaptured) < 400)
+                CaptureWalk(WalkThreads.GetOrAdd(Environment.CurrentManagedThreadId, _ => Interlocked.Increment(ref walkThreads)),
+                    p, rank, limit, steps, mode, count, seeds, random, input, rows, known, offset, descent, metrics, band,
+                    logical, events, early, trace);
+            return NativeCapture(p, rank, limit, steps, mode, count, seeds, random, input, output, stats, out ms, index,
+                known, rows, offset, descent, metrics, band, logical, events, early, trace);
+        }
+
+        // Header: thread, p, rank, limit, steps, mode, count, seeds, logical, reserved; random;
+        // rows, offset, descent, band, output flags (metrics, events, early, trace), reserved;
+        // then the seed forms and the catalogue rows.
+        private static unsafe void CaptureWalk(int thread, int p, int rank, int limit, int steps, int mode, int count, int seeds,
+            uint random, sbyte* input, int rows, ulong* known, int offset, int descent, uint* metrics, int band, int logical,
+            int* events, sbyte* early, uint* trace)
+        {
+            int slot = Interlocked.Increment(ref walkCaptured) - 1;
+            if (slot >= 400)
+                return;
+            string target = WalkCaptureDirectory!;
+            Directory.CreateDirectory(target);
+            using var writer = new BinaryWriter(new FileStream(Path.Combine(target, $"walk-{slot:D4}.bin"), FileMode.Create));
+            foreach (int value in new[] { thread, p, rank, limit, steps, mode, count, seeds, logical, 0 })
+                writer.Write(value);
+            writer.Write(random);
+            foreach (int value in new[] { rows, offset, descent, band,
+                (metrics != null ? 1 : 0) | (events != null ? 2 : 0) | (early != null ? 4 : 0) | (trace != null ? 8 : 0), 0 })
+                writer.Write(value);
+            writer.Write(new ReadOnlySpan<byte>(input, checked(seeds * rank * 3 * Width)));
+            if (rows > 0)
+                writer.Write(new ReadOnlySpan<byte>(known, checked(rows * 48 * sizeof(ulong))));
+        }
+
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_capture")]
-        internal static unsafe partial int DiscoverCapture(int p, int rank, int limit, int steps, int mode, int count,
+        private static unsafe partial int NativeCapture(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent, uint* metrics, int band, int logical, int* events, sbyte* early, uint* trace);
 
