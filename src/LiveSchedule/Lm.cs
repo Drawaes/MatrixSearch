@@ -10,10 +10,9 @@ internal static partial class LiveSchedule
     // scratch buffers local to the call and reuse them across all solves.
     private sealed class Lm(Search search)
     {
-        private readonly int rank = search.Rank;
         private readonly double[] unit = new double[search.Best.Length];
         private readonly double[] scale = new double[3 * search.Rank];
-        private readonly double[] gram = new double[3 * search.Rank * search.Rank];
+        private readonly Coefficients[] gram = new Coefficients[search.Rank * search.Rank];
         private readonly double[] gradient = new double[search.Best.Length];
         private readonly double[] step = new double[search.Best.Length];
         private readonly double[] r = new double[search.Best.Length];
@@ -74,10 +73,11 @@ internal static partial class LiveSchedule
                     for (int i = a; i < a + 16; i++) unit[i] = x[i] / length;
                 }
             }
-            for (int i = 0; i < rank; i++)
-                for (int j = 0; j < rank; j++)
-                    for (int m = 0; m < 3; m++)
-                        gram[(i * rank + j) * 3 + m] = Dot(unit, 48 * i + 16 * m, unit, 48 * j + 16 * m);
+            var terms = MemoryMarshal.Cast<double, Term>(unit.AsSpan());
+            int q = 0;
+            foreach (ref readonly Term left in terms)
+                foreach (ref readonly Term right in terms)
+                    gram[q++] = new(left.A.Dot(right.A), left.B.Dot(right.B), left.C.Dot(right.C));
         }
 
         private void Adjoint(double[] tensor, double[] result)
@@ -86,15 +86,18 @@ internal static partial class LiveSchedule
                 for (int j = 0; j < 16; j++)
                     for (int k = 0; k < 16; k++)
                         cyclic[256 * j + 16 * k + i] = reverse[256 * k + 16 * i + j] = tensor[256 * i + 16 * j + k];
+            var units = MemoryMarshal.Cast<double, Leg>(unit.AsSpan());
             for (int k = 0; k < unit.Length; k += 48)
                 for (int m = 0; m < 3; m++)
                 {
                     double[] t = m == 0 ? tensor : m == 1 ? cyclic : reverse;
-                    int b = k + (16 * m + 16) % 48, c = k + (16 * m + 32) % 48;
+                    int b = k + 16 * ((m + 1) % 3);
+                    var rows = MemoryMarshal.Cast<double, Leg>(t.AsSpan());
+                    ref readonly Leg leg = ref units[k / 16 + (m + 2) % 3];
                     for (int i = 0; i < 16; i++)
                     {
                         double y = 0;
-                        for (int j = 0; j < 16; j++) y += unit[b + j] * Dot(t, 256 * i + 16 * j, unit, c);
+                        for (int j = 0; j < 16; j++) y += unit[b + j] * rows[16 * i + j].Dot(leg);
                         result[k + 16 * m + i] = y;
                     }
                 }
@@ -104,55 +107,73 @@ internal static partial class LiveSchedule
         // identities and cross-mode blocks are outer products.
         private void Normal(double[] p, double[] y)
         {
-            for (int i = 0; i < rank; i++)
+            var units = MemoryMarshal.Cast<double, Term>(unit.AsSpan());
+            var directions = MemoryMarshal.Cast<double, Term>(p.AsSpan());
+            var result = MemoryMarshal.Cast<double, Term>(y.AsSpan());
+            int q = 0;
+            for (int i = 0; i < units.Length; i++)
             {
-                // Each block row has three independent accumulators. Keep them local
-                // across j and retain the two additions per leg in their original order.
-                int o = 48 * i;
-                LegSum aSum = default, bSum = default, cSum = default;
-                for (int j = 0; j < rank; j++)
+                ref readonly Term left = ref units[i];
+                Term sum = default;
+                for (int j = 0; j < units.Length; j++)
                 {
-                    int k = 48 * j, q = (i * rank + j) * 3;
-                    double a = gram[q], b = gram[q + 1], c = gram[q + 2];
-                    double u = Dot(unit, o, p, k);
-                    double v = Dot(unit, o + 16, p, k + 16);
-                    double w = Dot(unit, o + 32, p, k + 32);
-                    aSum.Add(p, k, b * c);
-                    aSum.Add(unit, k, v * c + w * b);
-                    bSum.Add(p, k + 16, c * a);
-                    bSum.Add(unit, k + 16, u * c + w * a);
-                    cSum.Add(p, k + 32, a * b);
-                    cSum.Add(unit, k + 32, u * b + v * a);
+                    ref readonly Term d = ref directions[j];
+                    ref readonly Term right = ref units[j];
+                    var (a, b, c) = gram[q++];
+                    double u = left.A.Dot(d.A);
+                    double v = left.B.Dot(d.B);
+                    double w = left.C.Dot(d.C);
+                    // Keep the two additions per leg in order across all terms.
+                    sum.A.Add(d.A, b * c);
+                    sum.A.Add(right.A, v * c + w * b);
+                    sum.B.Add(d.B, c * a);
+                    sum.B.Add(right.B, u * c + w * a);
+                    sum.C.Add(d.C, a * b);
+                    sum.C.Add(right.C, u * b + v * a);
                 }
-                aSum.Store(y, o);
-                bSum.Store(y, o + 16);
-                cSum.Store(y, o + 32);
+                result[i] = sum;
             }
         }
 
-        private struct LegSum
+        private readonly record struct Coefficients(double A, double B, double C);
+
+        // A term overlays 48 consecutive doubles. Each leg occupies four
+        // vectors so its dot product has the same reduction order as LiveSchedule.Dot.
+        private struct Term
         {
-            private Vector512<double> lo, hi;
+            internal Leg A, B, C;
+        }
+
+        private struct Leg
+        {
+            private Vector256<double> v0, v1, v2, v3;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal void Add(double[] x, int offset, double factor)
+            internal readonly double Dot(in Leg other)
             {
-                var scale = Vector512.Create(factor);
-                lo += scale * Vector512.LoadUnsafe(ref x[offset]);
-                hi += scale * Vector512.LoadUnsafe(ref x[offset + 8]);
+                var sum = v0 * other.v0;
+                sum += v1 * other.v1;
+                sum += v2 * other.v2;
+                sum += v3 * other.v3;
+                return Vector256.Sum(sum);
             }
 
-            internal readonly void Store(double[] y, int offset)
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal void Add(in Leg x, double factor)
             {
-                lo.StoreUnsafe(ref y[offset]);
-                hi.StoreUnsafe(ref y[offset + 8]);
+                v0 += factor * x.v0;
+                v1 += factor * x.v1;
+                v2 += factor * x.v2;
+                v3 += factor * x.v3;
             }
         }
 
         private static double Inner(double[] a, double[] b)
         {
+            var left = MemoryMarshal.Cast<double, Leg>(a.AsSpan());
+            var right = MemoryMarshal.Cast<double, Leg>(b.AsSpan());
             double s = 0;
-            for (int i = 0; i < a.Length; i += 16) s += Dot(a, i, b, i);
+            for (int i = 0; i < left.Length; i++) s += left[i].Dot(right[i]);
             return s;
         }
 
