@@ -9,8 +9,7 @@ internal static class SolverTables
 
     private static FileStream Open(string name)
     {
-        string directory = Path.GetDirectoryName(typeof(SolverTables).Assembly.Location) ?? AppContext.BaseDirectory;
-        string path = Path.Combine(directory, "tables", name);
+        string path = Path.Combine(AppContext.BaseDirectory, "tables", name);
         try
         {
             return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);

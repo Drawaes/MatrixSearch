@@ -1,5 +1,11 @@
 <Solution>
   <Project Path="MatrixSearch.csproj" />
+  <Folder Name="/Benchmarks/">
+    <Project Path="benchmarks/MatrixSearch.Benchmarks/MatrixSearch.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="tests/MatrixSearch.Tests/MatrixSearch.Tests.csproj" />
+  </Folder>
   <Folder Name="/Checks/">
     <Project Path="tools/ChecksBeam/ChecksBeam.csproj" />
     <Project Path="tools/ChecksConstrained/ChecksConstrained.csproj" />

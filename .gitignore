@@ -5,6 +5,9 @@ bin/
 obj/
 node_modules/
 test-results/
+TestResults/
+BenchmarkDotNet.Artifacts/
+.bdn/
 native/*.obj
 native/*.lib
 native/*.exp
