@@ -1,47 +1,38 @@
 # LiveSat CPU controls
 
-Run from the repository root in PowerShell on Windows x64 with .NET 11.
-The checks use the local AlphaTensor submodule and archived CPU inputs.
-Both builds and all worker copies stay under `tmp/R6Sat`.
+Run the checks from the repository root with the .NET 11 SDK. The build
+includes the worker, native CP-SAT libraries, and binary and ternary fixtures.
+Each command uses the current host's runtime identifier.
 
-```powershell
-$root = Join-Path $PWD 'tmp/R6Sat'
-function Build-SatControl([string]$project, [string]$name) {
-    $obj = "$root/obj/$name/"
-    dotnet build $project -m:1 --no-incremental `
-        -p:BaseIntermediateOutputPath=$obj -p:MSBuildProjectExtensionsPath=$obj `
-        -p:BaseOutputPath="$root/bin/$name/" '-p:DefaultItemExcludes=obj/**' `
-        -p:RestoreLockedMode=true -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
-    if ($LASTEXITCODE) { throw "Failed to build $project" }
-}
-Build-SatControl tools/LiveSat/LiveSat.csproj worker
-Build-SatControl tools/ChecksSat/ChecksSat.csproj checks
-$out = "$root/bin/checks"
-$worker = "$root/bin/worker/win-x64"
-New-Item -ItemType Directory -Force "$out/LiveSat" | Out-Null
-Copy-Item "$worker/*" "$out/LiveSat"
-& "$out/ChecksSat.exe"
-if ($LASTEXITCODE) { throw 'LiveSat controls failed' }
-& "$out/ChecksSat.exe" windows
-if ($LASTEXITCODE) { throw 'Coordinated window controls failed' }
-& "$out/ChecksSat.exe" parallel
-if ($LASTEXITCODE) { throw 'Independent clients failed' }
+```sh
+dotnet run --project tools/ChecksSat -c Release
+dotnet run --project tools/ChecksSat -c Release --no-build -- windows
+dotnet run --project tools/ChecksSat -c Release --no-build -- parallel
+dotnet run --project tools/ChecksSat -c Release --no-build -- timeout
 ```
 
 The window controls replay synthetic tensors with simultaneous low-bit
 changes, high bits outside the window, mod-4 carries and inconsistent lifts.
 They also test one-error relocation and an infeasible support constraint in
-F3 and F5. The parallel controls use three independent persistent clients.
-For a frozen checkpoint with rank-47 one-error entries in both fields, run
-the following commands with the same isolated build.
+F3 and F5. The parallel checks use one persistent client per field for
+characteristics 2, 3, 5 and 7.
 
-```powershell
-& "$out/ChecksSat.exe" binary "$root/checkpoint.json" 3000
-& "$out/ChecksSat.exe" snapshot "$root/checkpoint.json" 8 3000
-& "$out/ChecksSat.exe" diversity "$root/checkpoint.json"
-& "$out/ChecksSat.exe" portfolio "$root/checkpoint.json" 1200 2
-& "$out/ChecksSat.exe" reduction "$root/checkpoint.json"
-& "$out/ChecksSat.exe" batch "$root/checkpoint.json" 3000
+The timeout test starts a separate copy of the checks executable as a stalled
+worker. Further requests test rejection of a forged mod-4 witness and an
+invalid binary graph variant.
+
+## Checkpoint controls
+
+Use a frozen checkpoint containing rank-47 one-error archive entries in
+F3 and F5. Replace `tmp/checkpoint.json` with the path to your copy.
+
+```sh
+dotnet run --project tools/ChecksSat -c Release --no-build -- binary tmp/checkpoint.json 3000
+dotnet run --project tools/ChecksSat -c Release --no-build -- snapshot tmp/checkpoint.json 8 3000
+dotnet run --project tools/ChecksSat -c Release --no-build -- diversity tmp/checkpoint.json
+dotnet run --project tools/ChecksSat -c Release --no-build -- portfolio tmp/checkpoint.json 1200 2
+dotnet run --project tools/ChecksSat -c Release --no-build -- reduction tmp/checkpoint.json
+dotnet run --project tools/ChecksSat -c Release --no-build -- batch tmp/checkpoint.json 3000
 ```
 
 `portfolio` compares 1, 2 and 4 native CP-SAT workers on the same selected
@@ -72,17 +63,3 @@ per field with a 3,000 ms budget. It verifies each result on matrix units.
 factor matrices. Equal counts leave basis equivalence undecided.
 `diversity` compares support multisets over 12 seeds on one input per
 field, ignoring product order and nonzero coefficient values.
-
-The timeout test runs a separate copy of the checks executable as a stalled
-worker. Further requests test rejection of a forged mod-4 witness and an
-invalid binary graph variant.
-
-```powershell
-$hang = "$root/hang"
-New-Item -ItemType Directory -Force "$hang/LiveSat" | Out-Null
-Copy-Item "$out/ChecksSat.*" $hang
-Copy-Item "$out/ChecksSat.*" "$hang/LiveSat"
-Copy-Item "$out/ChecksSat.exe" "$hang/LiveSat/LiveSat.exe"
-& "$hang/ChecksSat.exe" timeout
-if ($LASTEXITCODE) { throw 'Timeout controls failed' }
-```

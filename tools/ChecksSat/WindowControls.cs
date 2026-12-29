@@ -1,17 +1,12 @@
 using System.Diagnostics;
-using System.Reflection;
 
 internal static class WindowControls
 {
     // Exercise the actual worker model with small synthetic targets without
     // giving the production protocol a way to override matrix multiplication.
-    internal static void Run(string exe)
+    internal static void Run()
     {
-        var assembly = Assembly.LoadFrom(Path.ChangeExtension(exe, ".dll"));
-        BinaryControls.Run(assembly);
-        var worker = assembly.GetType("LiveRepair", throwOnError: true)!;
-        var window = worker.GetMethod("Window", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var solve = worker.GetMethod("Solve", BindingFlags.NonPublic | BindingFlags.Static)!;
+        BinaryControls.Run();
         foreach (int p in new[] { 3, 5 })
         foreach (int mode in new[] { 0, 1, 2 })
         {
@@ -26,13 +21,13 @@ internal static class WindowControls
             }
             int focus = mode == 2 ? 0 : 1;
             d[focus] = 1;
-            var patch = window.Invoke(null, [x, d, p, focus, new[] { focus }, 8, new Random(82), -1, true])!;
+            var patch = LiveRepair.Window(x, d, p, focus, [focus], 8, new Random(82), slice: -1, move: true);
             if (mode == 1)
             {
-                var editable = (bool[])patch.GetType().GetProperty("Editable")!.GetValue(patch)!;
+                var editable = patch.Editable ?? throw new InvalidDataException("Missing support mask");
                 for (int i = 0; i < editable.Length; i++) editable[i] = i % 48 == 33;
             }
-            int[]? y = (int[]?)solve.Invoke(null, [patch, 77, Stopwatch.StartNew(), 2000L, null, 1]);
+            int[]? y = LiveRepair.Solve(patch, 77, Stopwatch.StartNew(), 2000, out _);
             if (mode == 2)
             {
                 if (y != null) throw new InvalidDataException("Accepted unchanged support");

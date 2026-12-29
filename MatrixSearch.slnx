@@ -33,6 +33,7 @@
     <Project Path="tools/ChecksRankLiveUsage/ChecksRankLiveUsage.csproj" />
     <Project Path="tools/ChecksReconstruction/ChecksReconstruction.csproj" />
     <Project Path="tools/ChecksResidualDiversity/ChecksResidualDiversity.csproj" />
+    <Project Path="tools/ChecksSat/ChecksSat.csproj" />
     <Project Path="tools/ChecksScaled/ChecksScaled.csproj" />
     <Project Path="tools/ChecksSharedResidual/ChecksSharedResidual.csproj" />
     <Project Path="tools/ChecksSpan/ChecksSpan.csproj" />

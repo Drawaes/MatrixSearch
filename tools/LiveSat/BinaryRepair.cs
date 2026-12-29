@@ -147,7 +147,7 @@ internal sealed class BinaryRepair
     // A certificate annihilates every first derivative. Contract it with
     // one factor to find mixed derivatives where simultaneous edits on the
     // other two legs can change the obstruction or its Jacobian.
-    private static (int[] Terms, bool[] Mask) Select(int[] x, int[] certificate, int[] errors, Random rng, int width)
+    internal static (int[] Terms, bool[] Mask) Select(int[] x, int[] certificate, int[] errors, Random rng, int width)
     {
         int n = x.Length / 48;
         int[] cells = certificate.Length == 0 ? errors : certificate;

@@ -8,6 +8,7 @@
     <NoWarn Condition="'$(RuntimeIdentifier)' == 'linux-arm64'">$(NoWarn);CS8012</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ChecksSat" />
     <PackageReference Include="Google.OrTools" />
     <PackageReference Include="Microsoft.Z3" />
     <Compile Include="../Discovery/Sat/Audit.cs;../Discovery/Sat/Local.cs;../Discovery/Sat/Repair.cs;../Discovery/Sat/Solvers.cs;../Discovery/Sat/Templates.cs" Link="Discovery/%(Filename)%(Extension)" />

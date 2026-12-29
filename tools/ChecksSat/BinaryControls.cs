@@ -1,20 +1,18 @@
 using System.Diagnostics;
-using System.Reflection;
+using Google.OrTools.Sat;
 
 internal static class BinaryControls
 {
-    internal static void Run(Assembly assembly)
+    internal static void Run()
     {
-        var solve = assembly.GetType("BinaryWindow", true)!.GetMethod("Solve",
-            BindingFlags.NonPublic | BindingFlags.Static)!;
         int[]? Window(int[] x, int[] target, int[] offsets, bool[] mask, int[] certificate, bool coupled = true)
         {
             bool[]? fixedLow = null;
             if (certificate.Length != 0 && !BinaryReduction.CanChange(x, offsets, mask, out fixedLow))
                 throw new InvalidDataException("Eliminated planted support");
-            object?[] args = [x, target, offsets, mask, certificate, coupled, 71, Stopwatch.StartNew(), 3000L, null, 1, fixedLow];
-            var result = (int[]?)solve.Invoke(null, args);
-            if (result == null && args[^3]?.ToString() != "Infeasible")
+            var result = BinaryWindow.Solve(x, target, offsets, mask, certificate, coupled, 71,
+                Stopwatch.StartNew(), 3000, out var status, fixedLow: fixedLow);
+            if (result == null && status != CpSolverStatus.Infeasible)
                 throw new InvalidDataException("No conclusive CP-SAT status");
             return result;
         }

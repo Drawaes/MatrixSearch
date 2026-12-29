@@ -74,7 +74,7 @@ internal static partial class LiveRepair
         output.Write(frame);
     }
 
-    private static int[] Residual(int[] x, int p)
+    internal static int[] Residual(int[] x, int p)
     {
         var d = new int[Target.Length];
         FillResidual(x, p, d);
@@ -284,7 +284,7 @@ internal static partial class LiveRepair
         return best;
     }
 
-    private sealed record Patch(Template Model, int[] Parent, int[] Terms, int Slice, int Score,
+    internal sealed record Patch(Template Model, int[] Parent, int[] Terms, int Slice, int Score,
         bool[]? Editable, int Focus);
 
     private static int ModP(int v, int p)
@@ -667,7 +667,7 @@ internal static partial class LiveRepair
             .ToArray();
     }
 
-    private static Patch Window(int[] x, int[] residual, int p, int focus, int[] errors, int size, Random rng,
+    internal static Patch Window(int[] x, int[] residual, int p, int focus, int[] errors, int size, Random rng,
         int slice, bool move = false, bool useQuotient = false, bool escalateToCover = false)
     {
         int Match(int t, int u) => Math.Sign(x[t + (u >> 8)]) +
@@ -755,7 +755,7 @@ internal static partial class LiveRepair
         return new(new Template("window", p, target, start, mask, true), x, terms, slice, score, editable, focus);
     }
 
-    private static int[]? Solve(Patch patch, int seed, Stopwatch watch, long deadline, out CpSolverStatus status, int workers = 1)
+    internal static int[]? Solve(Patch patch, int seed, Stopwatch watch, long deadline, out CpSolverStatus status, int workers = 1)
     {
         status = CpSolverStatus.Unknown;
         Template window = patch.Model;

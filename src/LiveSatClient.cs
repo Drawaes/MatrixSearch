@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-internal sealed class LiveSatClient : IDisposable
+internal sealed class LiveSatClient(string? workerPath = null) : IDisposable
 {
     private const int Length = 47 * 48;
     private readonly Lock gate = new();
@@ -23,6 +23,11 @@ internal sealed class LiveSatClient : IDisposable
             // Keep the last observation if the OS has already reaped the worker.
         }
         return lastCpu;
+    }
+
+    internal int WorkerId
+    {
+        get { lock (gate) return child?.Id ?? -1; }
     }
 
     internal TimeSpan CpuTime
@@ -201,8 +206,8 @@ internal sealed class LiveSatClient : IDisposable
         bool windows = OperatingSystem.IsWindows();
         string executable = windows ? "LiveSat.exe" : "LiveSat";
         string rid = windows ? "win-x64" : $"linux-{RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()}";
-        string exe = Path.Combine(AppContext.BaseDirectory, "LiveSat", executable);
-        if (!File.Exists(exe))
+        string exe = workerPath ?? Path.Combine(AppContext.BaseDirectory, "LiveSat", executable);
+        if (workerPath == null && !File.Exists(exe))
             exe = Path.GetFullPath(Path.Combine("tools", "LiveSat", "bin", rid, executable));
         if (!File.Exists(exe)) throw new FileNotFoundException("Build LiveSat first", exe);
 

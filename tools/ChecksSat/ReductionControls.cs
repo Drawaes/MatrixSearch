@@ -1,17 +1,14 @@
 using System.Diagnostics;
-using System.Reflection;
 using System.Text.Json;
 
 internal static class ReductionControls
 {
-    internal static void Run(string exe, string path)
+    internal static void Run(string path)
     {
         Exhaustive();
         using var input = File.OpenRead(path);
         using var doc = JsonDocument.Parse(input);
         var nodes = doc.RootElement.GetProperty("Live").GetProperty("Walk").GetProperty("Graph").GetProperty("Nodes");
-        var select = Assembly.LoadFrom(Path.ChangeExtension(exe, ".dll")).GetType("BinaryRepair", true)!
-            .GetMethod("Select", BindingFlags.Static | BindingFlags.NonPublic)!;
         int[] target = new int[4096];
         for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++)
@@ -28,7 +25,7 @@ internal static class ReductionControls
             for (int rep = 0; rep < 100; rep++)
             {
                 var rng = new Random(8761 + 17 * index + 263 * rep);
-                var (terms, mask) = ((int[], bool[]))select.Invoke(null, [x, cert, Array.Empty<int>(), rng, 12])!;
+                var (terms, mask) = BinaryRepair.Select(x, cert, [], rng, 12);
                 for (int k = 0; k < rigid.Length; k++)
                 {
                     watch.Start();
