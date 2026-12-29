@@ -1,5 +1,22 @@
 <Project>
+  <!-- Local checks only need the native SQLite assets for their host. Keep the
+       existing bin/ layout and honor explicit runtime-specific builds. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == '' and '$(NETCoreSdkRuntimeIdentifier)' != ''">
+    <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="$(MSBuildThisFileDirectory)../MatrixSearch.csproj" />
   </ItemGroup>
+
+  <!-- Link the checked, read-only build outputs. Never link a tool output to
+       a tracked source file. The SDK can still copy and publish independently. -->
+  <Target Name="StageCheckTables" AfterTargets="ResolveReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_CheckTable Include="%(ReferenceCopyLocalPaths.RootDir)%(ReferenceCopyLocalPaths.Directory)tables/*"
+                   Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'MatrixSearch.dll'" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_CheckTable)" DestinationFolder="$(OutDir)tables"
+          UseHardlinksIfPossible="true" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

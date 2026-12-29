@@ -42,15 +42,21 @@ try
     if (!cuda && args is ["--arch", _])
         throw new PlatformNotSupportedException("--arch selects a Windows or Linux CUDA build. Omit it for a CPU build.");
 
-    string[] checks = ["-c", "Release", "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"];
+    string[] checks = ["-c", "Release", "-warnaserror", "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"];
     Run("dotnet", ["build", "MatrixSearch.csproj", .. checks]);
     Run("dotnet", ["build", "tools/Rank47/Corrections/Research/Research.csproj", .. checks]);
+    string target = Run("dotnet", ["msbuild", "MatrixSearch.csproj", "-nologo",
+        "-getProperty:TargetDir", "-p:Configuration=Release"], capture: true);
+    if (!Path.IsPathFullyQualified(target) || !File.Exists(Path.Combine(target, "MatrixSearch.dll")))
+        throw new InvalidDataException($"Invalid build directory '{target}'");
+
     if (liveSatRid is not null)
     {
         // The isolated SAT process needs the apphost and native solver libraries of its host.
         const string sat = "tools/LiveSat/LiveSat.csproj";
         Run("dotnet", ["restore", sat, "--locked-mode"]);
-        Run("dotnet", ["build", sat, "--no-restore", "-r", liveSatRid, .. checks]);
+        Run("dotnet", ["publish", sat, "--no-restore", "-r", liveSatRid, "--no-self-contained",
+            "-o", Path.Combine(target, "LiveSat"), .. checks]);
     }
     if (!cuda)
     {
@@ -58,10 +64,6 @@ try
         return 0;
     }
 
-    string target = Run("dotnet", ["msbuild","MatrixSearch.csproj","-nologo",
-        "-getProperty:TargetDir","-p:Configuration=Release"], capture: true);
-    if (!Path.IsPathFullyQualified(target) || !File.Exists(Path.Combine(target, "MatrixSearch.dll")))
-        throw new InvalidDataException($"Invalid build directory '{target}'");
     string nvcc = FindNvcc();
     if (!Path.IsPathFullyQualified(nvcc))
         nvcc = Locate(nvcc) ?? throw new FileNotFoundException($"Install the CUDA toolkit or set CUDACXX. '{nvcc}' is not on PATH.");
