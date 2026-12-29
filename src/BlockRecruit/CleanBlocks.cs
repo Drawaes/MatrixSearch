@@ -1,3 +1,5 @@
+using System.Numerics;
+
 internal static partial class RankGpu
 {
     sealed partial class LiveState
@@ -52,101 +54,174 @@ internal static partial class RankGpu
             // filled inactive slot is overwritten by the next product.
             var block = BlockCoords216[blockId];
             Span<int> active = stackalloc int[12 * 64];
+
+            // Distinct leading coordinates give independent columns. For a paired
+            // column, its leading coordinate comes from the two leading leg entries.
+            Span<uint> leading = stackalloc uint[3];
+            Span<uint> paired = stackalloc uint[3];
+            leading.Clear();
+            paired.Clear();
             int count = 0;
             for (int start = 0; start < x.Length; start += Width)
             {
-                int axis = 0;
-                for (; axis < 3; axis++)
-                {
-                    var coords = block[axis];
-                    int offset = 12 * count + 4 * axis;
-                    int leg = start + 16 * axis;
-                    int nonzero = 0;
-                    for (int i = 0; i < 4; i++)
-                    {
-                        int value = x[leg + coords[i]];
-                        if ((uint)value >= (uint)p) value = Mod(value, p);
-                        active[offset + i] = value;
-                        nonzero |= value;
-                    }
-                    if (nonzero == 0) break;
-                }
-                if (axis == 3) count++;
+                int offset = 12 * count;
+                int a = ReadRestrictedLeg(x, start, block[0], p, active, offset);
+                if (a < 0) continue;
+                int b = ReadRestrictedLeg(x, start + 16, block[1], p, active, offset + 4);
+                if (b < 0) continue;
+                int c = ReadRestrictedLeg(x, start + 32, block[2], p, active, offset + 8);
+                if (c < 0) continue;
+                count++;
+                leading[0] |= 1u << a;
+                leading[1] |= 1u << b;
+                leading[2] |= 1u << c;
+                paired[0] |= 1u << (4 * b + c);
+                paired[1] |= 1u << (4 * c + a);
+                paired[2] |= 1u << (4 * a + b);
             }
+            active = active[..(12 * count)];
             int need = 4 * Math.Max(0, 7 - count);
             if (stopOnDeficit && need > 0) return need;
 
-            Span<int> matrix = stackalloc int[16 * 64];
             for (int axis = 0; axis < 3; axis++)
             {
                 int rankSum = count;
-                for (int i = 0; i < count; i++)
-                {
-                    int offset = 12 * i + 4 * axis;
-                    int a = active[offset], b = active[offset + 1], c = active[offset + 2], d = active[offset + 3];
-                    matrix[i] = a;
-                    matrix[count + i] = b;
-                    matrix[2 * count + i] = c;
-                    matrix[3 * count + i] = d;
-                    if (rankSum < 8 && (a * d - b * c) % p != 0) rankSum++;
-                }
+                for (int i = 4 * axis; rankSum < 8 && i < active.Length; i += 12)
+                    if ((active[i] * active[i + 3] - active[i + 1] * active[i + 2]) % p != 0)
+                        rankSum++;
                 need += Math.Max(0, 8 - rankSum);
                 if (stopOnDeficit && need > 0) return need;
-                need += 3 * (4 - CappedBlockRank(matrix, count, 4, 4, p, inv));
+                if (leading[axis] != 0b1111)
+                    need += 3 * (4 - RestrictedRank(active, axis, paired: false, p, inv));
                 if (stopOnDeficit && need > 0) return need;
             }
 
             for (int axis = 0; axis < 3; axis++)
             {
-                int u = 4 * ((axis + 1) % 3), v = 4 * ((axis + 2) % 3);
-                for (int i = 0; i < count; i++)
-                {
-                    int right = 12 * i + v;
-                    for (int r = 0; r < 4; r++)
-                    {
-                        int left = active[12 * i + u + r];
-                        int row = 4 * r * count + i;
-                        matrix[row] = left * active[right] % p;
-                        matrix[row + count] = left * active[right + 1] % p;
-                        matrix[row + 2 * count] = left * active[right + 2] % p;
-                        matrix[row + 3 * count] = left * active[right + 3] % p;
-                    }
-                }
-                need += 7 - CappedBlockRank(matrix, count, 16, 7, p, inv);
+                if (BitOperations.PopCount(paired[axis]) >= 7) continue;
+                need += 7 - RestrictedRank(active, axis, paired: true, p, inv);
                 if (stopOnDeficit && need > 0) return need;
             }
             return need;
         }
 
+        // A negative result means the restricted leg vanishes over the field.
+        private static int ReadRestrictedLeg(ReadOnlySpan<int> x, int start, int[] coords, int p, Span<int> active, int offset)
+        {
+            int a = x[start + coords[0]], b = x[start + coords[1]];
+            int c = x[start + coords[2]], d = x[start + coords[3]];
+            if ((a | b | c | d) == 0) return -1;
+            if ((uint)a >= (uint)p) a = Mod(a, p);
+            if ((uint)b >= (uint)p) b = Mod(b, p);
+            if ((uint)c >= (uint)p) c = Mod(c, p);
+            if ((uint)d >= (uint)p) d = Mod(d, p);
+            active[offset] = a;
+            active[offset + 1] = b;
+            active[offset + 2] = c;
+            active[offset + 3] = d;
+            return a != 0 ? 0 : b != 0 ? 1 : c != 0 ? 2 : d != 0 ? 3 : -1;
+        }
+
+        // Form columns only until the required rank is reached.
+        private static int RestrictedRank(ReadOnlySpan<int> active, int axis, bool paired, int p, ReadOnlySpan<int> inverse)
+        {
+            int required = paired ? 7 : 4;
+            Span<int> column = stackalloc int[16];
+            Span<int> basis = stackalloc int[16 * 16];
+            Span<uint> supports = stackalloc uint[16];
+            supports.Clear();
+            int rank = 0;
+            int u = 4 * ((axis + 1) % 3), v = 4 * ((axis + 2) % 3);
+            for (int start = 0; start < active.Length; start += 12)
+            {
+                uint support = 0;
+                if (paired)
+                {
+                    column.Clear();
+                    for (int i = 0; i < 4; i++)
+                    {
+                        int left = active[start + u + i];
+                        if (left == 0) continue;
+                        for (int j = 0; j < 4; j++)
+                        {
+                            int value = left * active[start + v + j];
+                            if (value == 0) continue;
+                            int pos = 4 * i + j;
+                            column[pos] = value % p;
+                            support |= 1u << pos;
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        column[i] = active[start + 4 * axis + i];
+                        if (column[i] != 0) support |= 1u << i;
+                    }
+                }
+                if (!AddBlockColumn(column, support, basis, supports, p, inverse)) continue;
+                if (++rank == required) return rank;
+            }
+            return rank;
+        }
+
+        // Recruitment already has the paired columns in a dense row-major matrix.
         private static int CappedBlockRank(Span<int> matrix, int columns, int rows, int required,
             int p, ReadOnlySpan<int> inverse)
         {
+            Span<int> column = stackalloc int[16];
+            Span<int> basis = stackalloc int[16 * 16];
+            Span<uint> supports = stackalloc uint[16];
+            supports.Clear();
             int rank = 0;
             for (int col = 0; col < columns; col++)
             {
-                int pivot = rank;
-                while (pivot < rows && matrix[pivot * columns + col] == 0) pivot++;
-                if (pivot == rows) continue;
-                if (rank + 1 == required) return required;
-
-                int top = rank * columns;
-                if (pivot != rank)
-                    for (int j = col; j < columns; j++)
-                        (matrix[top + j], matrix[pivot * columns + j]) = (matrix[pivot * columns + j], matrix[top + j]);
-                int scale = inverse[matrix[top + col]];
-                for (int j = col + 1; j < columns; j++)
-                    matrix[top + j] = matrix[top + j] * scale % p;
-                for (int i = rank + 1; i < rows; i++)
+                uint support = 0;
+                for (int row = 0; row < rows; row++)
                 {
-                    int offset = i * columns;
-                    int factor = matrix[offset + col];
-                    if (factor == 0) continue;
-                    for (int j = col + 1; j < columns; j++)
-                        matrix[offset + j] = (matrix[offset + j] + (p - factor) * matrix[top + j]) % p;
+                    column[row] = matrix[row * columns + col];
+                    if (column[row] != 0) support |= 1u << row;
                 }
-                rank++;
+                if (!AddBlockColumn(column, support, basis, supports, p, inverse)) continue;
+                if (++rank == required) return rank;
             }
             return rank;
+        }
+
+        // Pivot columns have an implicit leading one. Only entries in their
+        // support masks participate, including after cancellation modulo p.
+        private static bool AddBlockColumn(Span<int> column, uint support, Span<int> basis, Span<uint> supports,
+            int p, ReadOnlySpan<int> inverse)
+        {
+            while (support != 0)
+            {
+                int pivot = BitOperations.TrailingZeroCount(support);
+                int offset = pivot * 16;
+                uint previous = supports[pivot];
+                if (previous == 0)
+                {
+                    supports[pivot] = support;
+                    int scale = inverse[column[pivot]];
+                    for (uint tail = support & (support - 1); tail != 0; tail &= tail - 1)
+                    {
+                        int j = BitOperations.TrailingZeroCount(tail);
+                        basis[offset + j] = column[j] * scale % p;
+                    }
+                    return true;
+                }
+
+                support &= support - 1;
+                int factor = p - column[pivot];
+                for (uint tail = previous & (previous - 1); tail != 0; tail &= tail - 1)
+                {
+                    int j = BitOperations.TrailingZeroCount(tail);
+                    column[j] = (column[j] + factor * basis[offset + j]) % p;
+                    if (column[j] == 0) support &= ~(1u << j);
+                    else support |= 1u << j;
+                }
+            }
+            return false;
         }
 
         private static bool IsDualFrameClean4Law(int[] x, int p, int[]? evalBasis)
