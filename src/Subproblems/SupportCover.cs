@@ -198,7 +198,7 @@ internal static unsafe partial class RankGpu
                     relByBit[b] = [.. list];
                 }
                 int relCap = greedyCoveredAll ? greedyPick.Count : n;
-                var relSeen = new HashSet<(UInt128, int)>(1024);
+                HashSet<(UInt128, int)> relSeen = [];
                 var relChosen = new UInt128[Math.Max(1, relCap + 1)];
                 int relNodes = 0;
                 const int maxRelNodes = 16384;
@@ -316,7 +316,7 @@ internal static unsafe partial class RankGpu
 
                 const int maxNodes = 65536;
                 int totalNodes = 0;
-                var seenStates = new HashSet<(UInt128 Rem, ulong Used, int Left)>(4096);
+                HashSet<(UInt128 Rem, ulong Used, int Left)> seenStates = [];
                 int[] curPick = new int[Math.Min(n, upperBound)];
 
                 for (int target = lowerBound; target < upperBound && target <= n; target++)

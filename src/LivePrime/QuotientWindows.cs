@@ -5,6 +5,11 @@ internal static unsafe partial class RankGpu
 {
     sealed partial class LiveState
     {
+        internal readonly record struct QuotientMode(int[] Rows, int Rank, int NeedDrop)
+        {
+            internal static readonly QuotientMode Empty = new([], 0, 0);
+        }
+
         internal sealed record QuotientProfile(
             ulong ContentHash,
             ulong BasisHash,
@@ -15,9 +20,7 @@ internal static unsafe partial class RankGpu
             int[] ErrorCells,
             int[] Touch,
             int[] ResidualRowTouch,
-            int[][] QuotRows,
-            int[] RkQ,
-            int[] NeedDrop,
+            QuotientMode[] Modes,
             int ThreeModeBound,
             List<ulong>? SurvivingFlats,
             List<ulong>? GuideFlats,
@@ -85,17 +88,12 @@ internal static unsafe partial class RankGpu
                     if (m >= 2) touch[t] += m == 3 ? 3 : 1;
                 }
             }
-            int[][] quotRows = [new int[256 * n], new int[256 * n], new int[256 * n]];
-            int[] rkQ = new int[3];
-            int[] needDrop = new int[3];
-            int threeModeBound = AnalyzeThreeModeReplacementCore(x, p, residual, null, quotRows, rkQ, needDrop,
+            QuotientMode[] modes = [QuotientMode.Empty, QuotientMode.Empty, QuotientMode.Empty];
+            int threeModeBound = AnalyzeThreeModeReplacementCore(x, p, residual, null, modes,
                 residualRowTouch, out var survivingFlats, out var guideFlats, out var sub216,
                 screenMaxSets: 256, cachedEntry: cachedEntry, basisInv48: basisInv48);
-            for (int a = 0; a < 3; a++)
-                if (rkQ[a] * n < quotRows[a].Length)
-                    Array.Resize(ref quotRows[a], rkQ[a] * n);
             var (ancMask, ancDrops) = DetectPartialAncestorConstraint(x, p, basisInv48);
-            return new(hash, basisHash, p, n, x, residual, [.. errCells], touch, residualRowTouch, quotRows, rkQ, needDrop,
+            return new(hash, basisHash, p, n, x, residual, [.. errCells], touch, residualRowTouch, modes,
                 threeModeBound, survivingFlats, guideFlats, sub216, ancMask, ancDrops);
         }
 
@@ -140,15 +138,22 @@ internal static unsafe partial class RankGpu
             ulong bestCover = 0;
             int bestCoverSize = n + 1;
             int minCoverSeen = n + 1;
-            int maxRkQ = Math.Max(1, Math.Max(prof.RkQ[0], Math.Max(prof.RkQ[1], prof.RkQ[2])));
-            int[] work = new int[maxRkQ * n];
-            int[] perm = new int[n];
+            var modes = prof.Modes;
+            int maxRkQ = Math.Max(modes[0].Rank, Math.Max(modes[1].Rank, modes[2].Rank));
+            int size = maxRkQ * n;
+            Span<int> work = size <= 4096 ? stackalloc int[size] : new int[size];
+            Span<int> perm = stackalloc int[n];
             Span<int> permKeys = stackalloc int[n];
-            ulong[] cocircuits = new ulong[maxRkQ];
-            bool[] usedRow = new bool[maxRkQ];
-            int[] modeOrder = [0, 1, 2];
-            Array.Sort(modeOrder, (u, v) => prof.NeedDrop[v].CompareTo(prof.NeedDrop[u]));
-            if (prof.NeedDrop[modeOrder[0]] == prof.NeedDrop[modeOrder[1]] && rng.Next(2) == 0)
+            Span<ulong> cocircuits = stackalloc ulong[maxRkQ];
+            Span<bool> usedRow = stackalloc bool[maxRkQ];
+            Span<int> modeOrder = [0, 1, 2];
+            // Preserve the three-comparison sort order on ties. The shuffled windows
+            // consume random numbers in this order when replaying a checkpoint.
+            for (int i = 0; i < 2; i++)
+                for (int j = i + 1; j < 3; j++)
+                    if (modes[modeOrder[j]].NeedDrop > modes[modeOrder[i]].NeedDrop)
+                        (modeOrder[i], modeOrder[j]) = (modeOrder[j], modeOrder[i]);
+            if (modes[modeOrder[0]].NeedDrop == modes[modeOrder[1]].NeedDrop && rng.Next(2) == 0)
                 (modeOrder[0], modeOrder[1]) = (modeOrder[1], modeOrder[0]);
 
             for (int trial = 0; trial < 2; trial++)
@@ -176,10 +181,8 @@ internal static unsafe partial class RankGpu
                 ulong cover = 0;
                 foreach (int a in modeOrder)
                 {
-                    int drop = prof.NeedDrop[a];
-                    int rowsA = prof.RkQ[a];
+                    var (qm, rowsA, drop) = modes[a];
                     if (drop == 0 || rowsA == 0) continue;
-                    var qm = prof.QuotRows[a];
                     for (int h = 0; h < rowsA; h++)
                         for (int col = 0; col < n; col++)
                             work[h * n + col] = qm[h * n + perm[col]];
@@ -205,7 +208,7 @@ internal static unsafe partial class RankGpu
                         rk++;
                     }
 
-                    Array.Clear(usedRow, 0, rk);
+                    usedRow[..rk].Clear();
                     for (int r = 0; r < rk; r++)
                     {
                         ulong mask = 0;

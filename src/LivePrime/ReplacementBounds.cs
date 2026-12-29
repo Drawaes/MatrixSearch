@@ -154,15 +154,8 @@ internal static unsafe partial class RankGpu
         // paired-span quotient co-loop/girth deficit, residual quotient rank,
         // three-orientation matrix-rank flat intersection across all three legs,
         // and exhaustive Koszul/substitution/peeling screening on small surviving families.
-        private static int AnalyzeThreeModeReplacement(int[] x, int p, int[] res, int? precomputedCfMin,
-            int[][]? quotOut, int[]? needDropOut, int[]? residualRowTouch, out List<ulong>? survivingFlats,
-            int[]? basisInv48 = null) =>
-            AnalyzeThreeModeReplacementCore(x, p, res, precomputedCfMin, quotOut, null, needDropOut,
-                residualRowTouch, out survivingFlats, out _, out _, screenMaxSets: 256, cachedEntry: null,
-                basisInv48: basisInv48);
-
         private static int AnalyzeThreeModeReplacementCore(int[] x, int p, int[] res, int? precomputedCfMin,
-            int[][]? quotOut, int[]? rkQOut, int[]? needDropOut, int[]? residualRowTouch,
+            QuotientMode[]? quotient, int[]? residualRowTouch,
             out List<ulong>? survivingFlats, out List<ulong>? guideFlats, out SubproblemSummary sub216Out,
             int screenMaxSets, LiveDefect.Entry? cachedEntry, int maxUsefulBound = 64,
             int[]? basisInv48 = null, SubproblemSummary? precomputedSub216 = null)
@@ -190,7 +183,7 @@ internal static unsafe partial class RankGpu
             try
             {
                 allFullPaired = AnalyzeReplacementModes(x, p, res, modes, scratch, ref bound,
-                    quotOut, rkQOut, needDropOut, residualRowTouch);
+                    quotient, residualRowTouch);
             }
             finally
             {
@@ -259,7 +252,7 @@ internal static unsafe partial class RankGpu
         }
 
         private static bool AnalyzeReplacementModes(int[] x, int p, int[] res, ModeFlat[] modes,
-            Span<int> scratch, ref int bound, int[][]? quotOut, int[]? rkQOut, int[]? needDropOut, int[]? residualRowTouch)
+            Span<int> scratch, ref int bound, QuotientMode[]? quotient, int[]? residualRowTouch)
         {
             int n = x.Length / Width;
             int inv4 = Reciprocal(4 % p, p);
@@ -401,13 +394,12 @@ internal static unsafe partial class RankGpu
                     }
                     qPivCol[rkQ++] = col;
                 }
-                if (quotOut != null)
+                if (quotient != null)
                 {
-                    if (rkQOut == null) Array.Clear(quotOut[a]);
-                    else rkQOut[a] = rkQ;
-                    quot[..(rkQ * n)].CopyTo(quotOut[a]);
+                    // Retain only the independent rows before the scratch matrix is reduced further.
+                    int needDrop = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
+                    quotient[a] = new(quot[..(rkQ * n)].ToArray(), rkQ, needDrop);
                 }
-                if (needDropOut != null) needDropOut[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
                 int miss = Math.Max(0, 16 - (rkM - rkQ));
                 bound = Math.Max(bound, miss);
                 if (rkM == n && miss > 0)
@@ -440,11 +432,12 @@ internal static unsafe partial class RankGpu
 
         internal static int MinReplacementBound(int[] x, int p, int[]? residual = null, int? precomputedCfMin = null,
             int[]? basisInv48 = null) =>
-            AnalyzeThreeModeReplacement(x, p, residual ?? FieldResidual(x, p), precomputedCfMin, null, null, null, out _, basisInv48);
+            AnalyzeThreeModeReplacementCore(x, p, residual ?? FieldResidual(x, p), precomputedCfMin, null, null,
+                out _, out _, out _, screenMaxSets: 256, cachedEntry: null, basisInv48: basisInv48);
 
         internal static int MinReplacementBoundBounded(int[] x, int p, int[] residual, int precomputedCfMin, int maxUsefulBound,
             int[]? basisInv48 = null, SubproblemSummary? precomputedSub216 = null) =>
-            AnalyzeThreeModeReplacementCore(x, p, residual, precomputedCfMin, null, null, null, null,
+            AnalyzeThreeModeReplacementCore(x, p, residual, precomputedCfMin, null, null,
                 out _, out _, out _, screenMaxSets: 256, cachedEntry: null, maxUsefulBound: maxUsefulBound,
                 basisInv48: basisInv48, precomputedSub216: precomputedSub216);
     }

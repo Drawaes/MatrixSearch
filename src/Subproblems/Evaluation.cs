@@ -1,9 +1,36 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
     sealed partial class LiveState
     {
+        // Each synchronous frame materializes its covers before the next frame or merge.
+        // At most ten masks per block can enter this scratch map.
+        [ThreadStatic]
+        private static Dictionary<ulong, byte>? coverScratch;
+
+        private static Dictionary<ulong, byte> BeginCovers()
+        {
+            var map = coverScratch ??= [];
+            map.Clear();
+            return map;
+        }
+
+        private static void RequireOutside(Dictionary<ulong, byte> map, ulong mask, byte need)
+        {
+            ref byte current = ref CollectionsMarshal.GetValueRefOrAddDefault(map, mask, out _);
+            if (need > current) current = need;
+        }
+
+        private static (ulong CoLoopMask, byte NeedOutside)[] SnapshotCovers(Dictionary<ulong, byte> map)
+        {
+            var covers = new (ulong, byte)[map.Count];
+            int i = 0;
+            foreach (var pair in map) covers[i++] = (pair.Key, pair.Value);
+            return covers;
+        }
+
         internal static SubproblemSummary Evaluate216SingleFrame(ReadOnlySpan<int> x, ReadOnlySpan<int> residual,
             bool fromOriginalFrame = false, int p = 0)
         {
@@ -53,10 +80,7 @@ internal static unsafe partial class RankGpu
                 if (need <= 0) return;
                 if (need > maxCoLoopNeed) maxCoLoopNeed = need;
                 if (p < 2) return;
-                coLoopNeeds ??= new Dictionary<ulong, byte>();
-                byte nb = (byte)need;
-                if (!coLoopNeeds.TryGetValue(coLoopMask, out byte cur) || nb > cur)
-                    coLoopNeeds[coLoopMask] = nb;
+                RequireOutside(coLoopNeeds ??= BeginCovers(), coLoopMask, (byte)need);
             }
 
             for (int b = 0; b < 216; b++)
@@ -194,15 +218,6 @@ internal static unsafe partial class RankGpu
                         if (sumStruct > structuralPartitionFloor) structuralPartitionFloor = sumStruct;
                     }
 
-            (ulong CoLoopMask, byte NeedOutside)[]? coversArr = null;
-            if (coLoopNeeds is { Count: > 0 })
-            {
-                coversArr = new (ulong, byte)[coLoopNeeds.Count];
-                int ci = 0;
-                foreach (var kv in coLoopNeeds)
-                    coversArr[ci++] = (kv.Key, kv.Value);
-            }
-
             return new(
                 minActive,
                 deficientBlocks,
@@ -225,7 +240,7 @@ internal static unsafe partial class RankGpu
                 worstSpanActive,
                 worstSpanCoLoops,
                 maxCoLoopNeed,
-                coversArr,
+                coLoopNeeds is null ? null : SnapshotCovers(coLoopNeeds),
                 structuralPartitionFloor,
                 partitionFloor,
                 localRankSumDeficientBlocks);
@@ -244,16 +259,17 @@ internal static unsafe partial class RankGpu
 
             // Merge co-loop cover inequalities across both frames (product index t is invariant under basis change!).
             (ulong CoLoopMask, byte NeedOutside)[]? mergedCovers = cur.CoLoopCovers;
-            if (orig.CoLoopCovers is { Length: > 0 })
+            if (mergedCovers is null)
             {
-                var map = new Dictionary<ulong, byte>((cur.CoLoopCovers?.Length ?? 0) + orig.CoLoopCovers.Length);
-                if (cur.CoLoopCovers != null)
-                    foreach (var (m, need) in cur.CoLoopCovers) map[m] = need;
+                mergedCovers = orig.CoLoopCovers;
+            }
+            else if (orig.CoLoopCovers is { Length: > 0 })
+            {
+                var map = BeginCovers();
+                foreach (var (m, need) in mergedCovers) map[m] = need;
                 foreach (var (m, need) in orig.CoLoopCovers)
-                    if (!map.TryGetValue(m, out byte prev) || need > prev) map[m] = need;
-                mergedCovers = new (ulong, byte)[map.Count];
-                int pos = 0;
-                foreach (var kv in map) mergedCovers[pos++] = (kv.Key, kv.Value);
+                    RequireOutside(map, m, need);
+                mergedCovers = SnapshotCovers(map);
             }
 
             bool pickOrigSpan = orig.SpanDeficientBlocks > cur.SpanDeficientBlocks ||
