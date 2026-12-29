@@ -78,7 +78,16 @@ dotnet-trace collect --process-id $searchId --profile dotnet-sampled-thread-time
 
 ### CPU proof checks
 
-See the [theorem catalog](theorems/README.md) for public verification commands, separate audit results and archive requirements. The [dyadic proof replay](dyadic-search.md#commands) requires two prepared endpoint inputs.
+See the [theorem catalog](theorems/README.md) for public verification commands, separate audit results and archive requirements. The standalone `.NET 11` CPU verifiers run directly from the repository root without Python or CUDA:
+
+```sh
+dotnet run --file tools/CheckMath.cs
+dotnet run --file tools/Rank47/Corrections/Subproblems216.cs
+dotnet run --file tools/Rank47/Corrections/ProjectedSupportCheck.cs
+dotnet run --file tools/Rank47/Corrections/WittJetAndHeightCheck.cs
+```
+
+The [dyadic proof replay](dyadic-search.md#commands) requires two prepared endpoint inputs.
 
 ### GPU test
 
@@ -281,3 +290,5 @@ Pass `--only field-003` to time one batch and `--dump results/replay` to write i
 - [Public rational schemes](https://github.com/dronperminov/FastMatrixMultiplication), revision `17eeaf7e60843ce7e0b75cb7a839fb4373759cc3`.
 - [Ternary flip-graph reference](https://github.com/dronperminov/ternary_flip_graph), revision `1ab814b34a592ee8fd4a7dac1ac174c1d8baca69`.
 - [GPU flip-graph paper](https://arxiv.org/abs/2609.17533) and [artifact](https://zenodo.org/records/23043062). Its measurements concern GF(2) arithmetic.
+- [Characteristic-zero rank-40 lower bound](https://github.com/NicholasWierenga/matmul-rank-4x4-lower-40) and [Lean 4 rank-41 lower-bound certificate](https://github.com/Myles-Li/matmul-4x4-rank-41) for $\langle 4, 4, 4 \rangle$.
+- [Lean 4 Witt-jet, height-bound and valued degeneration formalizations](https://github.com/constantterm/gln) (`constantterm/gln`).
