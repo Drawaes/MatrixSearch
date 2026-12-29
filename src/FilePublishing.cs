@@ -12,6 +12,11 @@ internal static partial class Program
     internal static void Save(string path, object value, string? backup = null) =>
         Publish(path, output => JsonSerializer.Serialize(output, value, Json), backup, optionalUpdate: false);
 
+    // Checkpoints use the same strict numeric format as LoadCheckpoint.
+    // A nonfinite intermediate must never replace the last recoverable state.
+    internal static void SaveCheckpoint(string path, RankGpu.Checkpoint checkpoint, string? backup = null) =>
+        Publish(path, output => JsonSerializer.Serialize(output, checkpoint), backup, optionalUpdate: false);
+
     internal static void SaveCheckpoint(string path, ReadOnlyMemory<byte> snapshot, string? backup) =>
         Publish(path, output => output.Write(snapshot.Span), backup, optionalUpdate: false);
 

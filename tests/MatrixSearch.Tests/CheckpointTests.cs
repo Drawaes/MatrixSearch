@@ -6,6 +6,38 @@ namespace MatrixSearch.Tests;
 /// <summary>Verifies checkpoint capture, publication and fallback on a temporary filesystem.</summary>
 public sealed class CheckpointTests
 {
+    /// <summary>Strict checkpoint serialization fails before rotating either valid copy.</summary>
+    [Fact]
+    public void NonfiniteLiveMetricsCannotReplaceAValidCheckpoint()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(folder.FullName, "checkpoint.json");
+            var options = new RankGpu.Options(7, 16, 32, [46], null, Portfolio: true);
+            using var solver = new RankGpu.LiveState();
+            using var writer = new RankGpu.CheckpointWriter(path, 0);
+            var state = new RankGpu.Checkpoint(options, 1, [[]], 0, Live: solver);
+            writer.Save(state, final: true);
+            writer.Save(state with { Rounds = 2 }, final: true);
+            solver.Device[0] = double.NaN;
+            Assert.Throws<ArgumentException>(() => writer.Save(state with { Rounds = 3 }, final: true));
+            Assert.Equal(2, writer.Saved);
+            var latest = RankGpu.LoadCheckpoint(path, out bool fallback);
+            using var current = latest.Live;
+            Assert.False(fallback);
+            Assert.Equal(2, latest.Rounds);
+            var backup = RankGpu.LoadCheckpoint(Path.ChangeExtension(path, "previous.json"), out fallback);
+            using var previous = backup.Live;
+            Assert.False(fallback);
+            Assert.Equal(1, backup.Rounds);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     /// <summary>A pending fingerprint belongs to the same durable prefix as its counter.</summary>
     [Theory]
     [InlineData(false)]

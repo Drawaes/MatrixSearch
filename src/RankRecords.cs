@@ -24,7 +24,7 @@ internal static partial class RankGpu
             var saved=Read(Previous(path));
             // Preserve the damaged file. Never rotate it over the usable backup.
             if(File.Exists(path))File.Move(path,path+"."+Guid.NewGuid().ToString("N")+".damaged");
-            Program.Save(path,saved);
+            Program.SaveCheckpoint(path, saved);
             fallback=true;
             Console.WriteLine($"Recovered checkpoint round {saved.Rounds} after {e.GetType().Name}");
             return saved;

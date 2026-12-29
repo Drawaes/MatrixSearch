@@ -32,7 +32,6 @@ internal static partial class RankGpu
 
     internal sealed class CheckpointWriter(string path, int initialRound) : IDisposable
     {
-        private static readonly JsonSerializerOptions Compact = new(Program.Json) { WriteIndented = false };
         private Task _pending = Task.CompletedTask;
         private MemoryStream? _liveSnapshot;
         private int _queued = initialRound;
@@ -83,7 +82,7 @@ internal static partial class RankGpu
                 live.CollectPrimeWorkers(finish: true);
                 var buffer = _liveSnapshot ??= new MemoryStream();
                 buffer.SetLength(0);
-                JsonSerializer.Serialize(buffer, state, Compact);
+                JsonSerializer.Serialize(buffer, state);
                 var bytes = buffer.GetBuffer().AsMemory(0, checked((int)buffer.Length));
                 return Task.Run(() =>
                 {
@@ -108,7 +107,7 @@ internal static partial class RankGpu
             };
             return Task.Run(() =>
             {
-                Program.Save(path, frozen, backup);
+                Program.SaveCheckpoint(path, frozen, backup);
                 Volatile.Write(ref _saved, round);
             });
         }
