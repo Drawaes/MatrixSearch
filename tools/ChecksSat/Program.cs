@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Text.Json;
 
 static void Require(bool ok, string message)
@@ -33,13 +34,23 @@ static int[] Sparse(int p)
     return x;
 }
 
-// The timeout control runs this executable as the worker in a separate process.
+// The timeout and disposal controls use this executable as a separate worker.
 if (args is ["--worker"])
 {
     using var input = new BinaryReader(Console.OpenStandardInput());
     input.ReadInt32();
     int seed = input.ReadInt32();
-    if (seed == 0)
+    if (seed < 0)
+    {
+        // Signal the test only after receiving the entire repair request. Leave
+        // its reply pending until the client closes the pipe or kills the worker.
+        input.ReadInt32();
+        input.BaseStream.ReadExactly(new byte[47 * 48]);
+        using var ready = new NamedPipeClientStream(".", Hosts.ReadyPipe(-seed), PipeDirection.Out);
+        ready.Connect(5000);
+        input.BaseStream.ReadByte();
+    }
+    else if (seed == 0)
         Thread.Sleep(10000);
     else if (seed == 1)
         Console.OpenStandardOutput().Write([.. Enumerable.Repeat((byte)3, 2256), 0]);
@@ -233,13 +244,25 @@ Check(Ternary(), 3, 74, 20);
 Require(pid != client.WorkerId, "Worker did not restart");
 using (var child = Process.GetProcessById(client.WorkerId))
 {
-    var active = Task.Run(() => client.Repair(Ternary(), 3, 75, 30000));
-    Thread.Sleep(200);
     client.Dispose();
+    Require(child.WaitForExit(2000), "Dispose left idle worker running");
+}
+using (var ready = new NamedPipeServerStream(Hosts.ReadyPipe(Environment.ProcessId), PipeDirection.In,
+    1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+using (var blocked = new LiveSatClient(Hosts.Checks))
+{
+    var active = Task.Run(() => blocked.Repair(Ternary(), 3, -Environment.ProcessId, 30000));
+    ready.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+    using var child = Process.GetProcessById(blocked.WorkerId);
+    Require(!active.IsCompleted, "Repair finished before disposal");
+    blocked.Dispose();
     try
-    { active.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
-    catch (IOException) { }
-    Require(child.WaitForExit(2000), "Dispose left child running");
+    {
+        active.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+        throw new InvalidOperationException("Interrupted repair returned a result");
+    }
+    catch (IOException e) when (e.InnerException is IOException or ObjectDisposedException) { }
+    Require(blocked.WorkerId == -1 && child.WaitForExit(2000), "Dispose left busy worker running");
 }
 using (var parent = Process.Start(new ProcessStartInfo(Hosts.Checks, "parent")
 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
@@ -266,6 +289,7 @@ internal static class Hosts
 {
     internal static string Checks => Executable("ChecksSat");
     internal static string Worker => Executable("LiveSat");
+    internal static string ReadyPipe(int processId) => $"checks-sat-ready-{processId}";
 
     private static string Executable(string name) =>
         Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? name + ".exe" : name);
