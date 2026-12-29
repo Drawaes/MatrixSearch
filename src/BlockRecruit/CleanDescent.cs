@@ -50,6 +50,7 @@ internal static unsafe partial class RankGpu
 
             int RunStrictSingleCoordDescent(int maxSteps)
             {
+                Span<int> deltas = stackalloc int[p];
                 var moves = new List<(int De, int ZeroPref, int Pos, int Val)>(256);
                 int accepted = 0;
                 for (int step = 0; step < maxSteps && curErr > 0; step++)
@@ -58,10 +59,11 @@ internal static unsafe partial class RankGpu
                     for (int j = 0; j < y.Length; j++)
                     {
                         int curV = y[j];
+                        ScoreCoordinateValues(y, p, res, j, inv, deltas);
                         for (int v = 0; v < p; v++)
                         {
                             if (v == curV) continue;
-                            int de = SingleCoordErrorDelta(y, p, res, j, v);
+                            int de = deltas[v];
                             if (de < 0) moves.Add((de, v == 0 ? 0 : 1, j, v));
                         }
                     }
@@ -99,6 +101,7 @@ internal static unsafe partial class RankGpu
             // Bounded non-reversing equal-or-better (de <= 0) sparsity-preferring walk to escape scalar local plateaus.
             if (maxPlateauSteps > 0 && curErr > 0)
             {
+                Span<int> deltas = stackalloc int[p];
                 var plateauMoves = new List<(int De, int ZeroPref, int Tie, int Pos, int Val)>(512);
                 int lastPos = -1;
                 for (int pStep = 0; pStep < maxPlateauSteps && curErr > 0; pStep++)
@@ -108,10 +111,11 @@ internal static unsafe partial class RankGpu
                     {
                         if (j == lastPos) continue;
                         int curV = y[j];
+                        ScoreCoordinateValues(y, p, res, j, inv, deltas);
                         for (int v = 0; v < p; v++)
                         {
                             if (v == curV) continue;
-                            int de = SingleCoordErrorDelta(y, p, res, j, v);
+                            int de = deltas[v];
                             if (de <= 0) plateauMoves.Add((de, v == 0 ? 0 : 1, rng.Next(), j, v));
                         }
                     }
@@ -149,6 +153,8 @@ internal static unsafe partial class RankGpu
             // two-leg quadratic clean moves to escape 1-coordinate clean local minima (e.g. R46=39, R45=60, R42=76, R43=105).
             if (curErr > 0)
             {
+                Span<int> firstDeltas = stackalloc int[p];
+                Span<int> secondDeltas = stackalloc int[p];
                 int nProd = y.Length / Width;
                 var propPairs = new List<(int T1, int T2, int Ax, int Lambda)>(32);
                 for (int a = 0; a < 3; a++)
@@ -268,20 +274,22 @@ internal static unsafe partial class RankGpu
                             int posA = Width * t + 16 * aAx + ca;
                             int posB = Width * t + 16 * bAx + cb;
                             int origA = y[posA], origB = y[posB];
+                            ScoreCoordinateValues(y, p, res, posA, inv, firstDeltas);
 
                             for (int vA = 1; vA < p && !quadImproved; vA++)
                             {
                                 if (vA == origA) continue;
-                                int deA = SingleCoordErrorDelta(y, p, res, posA, vA);
+                                int deA = firstDeltas[vA];
                                 if (deA > 4) continue;
                                 y[posA] = vA;
                                 ApplySingleCoordResidualDelta(y, p, res, posA, origA, vA);
 
                                 int bestVb = -1, bestDeTotal = 0;
+                                ScoreCoordinateValues(y, p, res, posB, inv, secondDeltas);
                                 for (int vB = 1; vB < p; vB++)
                                 {
                                     if (vB == origB) continue;
-                                    int deTot = deA + SingleCoordErrorDelta(y, p, res, posB, vB);
+                                    int deTot = deA + secondDeltas[vB];
                                     if (deTot < bestDeTotal) { bestDeTotal = deTot; bestVb = vB; }
                                 }
                                 if (bestVb >= 0)

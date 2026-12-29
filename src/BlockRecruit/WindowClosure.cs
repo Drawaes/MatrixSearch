@@ -1,3 +1,5 @@
+using System.Buffers;
+
 internal static unsafe partial class RankGpu
 {
     sealed partial class LiveState
@@ -90,9 +92,8 @@ internal static unsafe partial class RankGpu
             return FullFeasible(seededX, p);
         }
 
-        // Exact full-window 4096 x (16*w) sparse L*U linear solver over F_p:
-        // guarantees exact 0-error closure whenever R(x) lies in the full window Jacobian column space
-        // (fixing 47-column subminor blindness) and accepts strict full-window tangential error drops.
+        // Solve all 16w columns of the fixed-axis window and replay any improvement
+        // against the entire tensor. Locked columns contribute no updates.
         internal static bool TrySolveExactWindowLinearClosure(
             int[] x, int p, ReadOnlySpan<int> starts, ReadOnlySpan<int> axes, int[]?[][]? blocks,
             Func<int[], bool>? accept, out int[] solvedX, out int solvedErrors) =>
@@ -109,181 +110,25 @@ internal static unsafe partial class RankGpu
             int cols = 16 * w;
             if (w == 0 || cols > 384 || p is < 2 or > 15) return false;
 
-            Span<byte> inv = stackalloc byte[16];
-            for (int v = 1; v < p; v++) inv[v] = (byte)Reciprocal(v, p);
-            Span<byte> modP = stackalloc byte[256];
-            for (int u = 0; u < 256; u++) modP[u] = (byte)(u % p);
-
-            var rowsL = new ushort[]?[4096];
-            short[] pivRankAtCell = new short[4096];
-            Array.Fill(pivRankAtCell, (short)-1);
-            int[] pivCol = new int[cols];
-            int strideU = cols + 1;
-            byte[] upperU = new byte[cols * strideU];
-            byte[] work = new byte[4096];
-            int rk = 0;
-
-            for (int j = 0; j < cols; j++)
-            {
-                int slot = j / 16, rem = j % 16;
-                int start = starts[slot], axis = axes[slot], col = 16 * axis + rem;
-                int[]? image = blocks?[slot]?[col];
-                if (image is { Length: 0 }) continue; // Locked coordinate
-
-                Array.Clear(work, 0, 4096);
-                int minCell = 4096, maxCell = -1;
-                if (image == null)
-                {
-                    int b = (axis + 1) % 3, c = (axis + 2) % 3;
-                    int offB = start + 16 * b, offC = start + 16 * c;
-                    int shA = 8 - 4 * axis, shB = 8 - 4 * b, shC = 8 - 4 * c;
-                    int cellA = rem << shA;
-                    for (int jj = 0; jj < 16; jj++)
-                    {
-                        int bv = Mod(x[offB + jj], p);
-                        if (bv == 0) continue;
-                        int cellAB = cellA | (jj << shB);
-                        for (int kk = 0; kk < 16; kk++)
-                        {
-                            int cv = Mod(x[offC + kk], p);
-                            if (cv == 0) continue;
-                            int cell = cellAB | (kk << shC);
-                            work[cell] = modP[work[cell] + bv * cv];
-                            if (cell < minCell) minCell = cell;
-                            if (cell > maxCell) maxCell = cell;
-                        }
-                    }
-                }
-                else
-                {
-                    for (int u = 0; u < image.Length; u++)
-                    {
-                        int scale = Mod(image[u], p);
-                        if (scale == 0) continue;
-                        int mode = u % Width / 16;
-                        int tOff = start + u / Width * Width;
-                        int b = (mode + 1) % 3, c = (mode + 2) % 3;
-                        int offB = tOff + 16 * b, offC = tOff + 16 * c;
-                        for (int jj = 0; jj < 16; jj++)
-                        {
-                            int bv = Mod(x[offB + jj], p);
-                            if (bv == 0) continue;
-                            for (int kk = 0; kk < 16; kk++)
-                            {
-                                int cv = Mod(x[offC + kk], p);
-                                if (cv == 0) continue;
-                                int cell = Index47(mode, u % 16, 16 * jj + kk);
-                                work[cell] = (byte)((work[cell] + scale * bv * cv) % p);
-                                if (cell < minCell) minCell = cell;
-                                if (cell > maxCell) maxCell = cell;
-                            }
-                        }
-                    }
-                }
-                if (minCell > maxCell) continue;
-
-                for (int cur = minCell; cur <= maxCell; cur++)
-                {
-                    byte f = work[cur];
-                    if (f == 0) continue;
-                    var pivRow = rowsL[cur];
-                    if (pivRow == null)
-                    {
-                        int r = rk++;
-                        pivRankAtCell[cur] = (short)r;
-                        pivCol[r] = j;
-                        upperU[r * strideU + j] = f;
-                        byte sc = inv[f];
-                        int nnz = 1;
-                        for (int m = cur + 1; m <= maxCell; m++)
-                            if (work[m] != 0) nnz++;
-                        var packed = new ushort[nnz];
-                        packed[0] = (ushort)((cur << 4) | 1);
-                        int pos = 1;
-                        for (int m = cur + 1; m <= maxCell; m++)
-                        {
-                            byte wm = work[m];
-                            if (wm != 0) packed[pos++] = (ushort)((m << 4) | modP[wm * sc]);
-                        }
-                        rowsL[cur] = packed;
-                        break;
-                    }
-                    else
-                    {
-                        int r = pivRankAtCell[cur];
-                        upperU[r * strideU + j] = f;
-                        int mult = p - f;
-                        work[cur] = 0;
-                        for (int rIdx = 1; rIdx < pivRow.Length; rIdx++)
-                        {
-                            ushort pk = pivRow[rIdx];
-                            int colCell = pk >> 4;
-                            work[colCell] = modP[work[colCell] + mult * (pk & 15)];
-                            if (colCell > maxCell) maxCell = colCell;
-                        }
-                    }
-                }
-            }
-
-            if (rk == 0) return false;
-
-            int[] res = FieldResidual(x, p);
-            Array.Clear(work, 0, 4096);
-            int initErr = 0, rMin = 4096, rMax = -1;
-            for (int u = 0; u < 4096; u++)
-            {
-                int rv = Mod(res[u], p);
-                if (rv != 0)
-                {
-                    work[u] = (byte)rv;
-                    initErr++;
-                    if (u < rMin) rMin = u;
-                    if (u > rMax) rMax = u;
-                }
-            }
-            if (initErr == 0) { linearConsistent = true; solvedErrors = 0; return true; }
-
-            int remNormal = 0;
-            for (int cur = rMin; cur <= rMax; cur++)
-            {
-                byte f = work[cur];
-                if (f == 0) continue;
-                var pivRow = rowsL[cur];
-                if (pivRow == null)
-                {
-                    remNormal++;
-                    continue;
-                }
-                int r = pivRankAtCell[cur];
-                upperU[r * strideU + cols] = f;
-                int mult = p - f;
-                work[cur] = 0;
-                for (int rIdx = 1; rIdx < pivRow.Length; rIdx++)
-                {
-                    ushort pk = pivRow[rIdx];
-                    int colCell = pk >> 4;
-                    work[colCell] = modP[work[colCell] + mult * (pk & 15)];
-                    if (colCell > rMax) rMax = colCell;
-                }
-            }
-
-            linearConsistent = remNormal == 0;
-            if (remNormal >= initErr) return false;
-
+            // At width 24 the upper factor is 148 KB. It need only survive the
+            // solve, so return the buffer before invoking any user callback.
             Span<byte> delta = stackalloc byte[cols];
-            delta.Clear();
-            for (int r = rk - 1; r >= 0; r--)
+            int remNormal;
+            byte[] upper = ArrayPool<byte>.Shared.Rent(cols * (cols + 1));
+            try
             {
-                int rowOff = r * strideU;
-                int rhsVal = upperU[rowOff + cols];
-                for (int s = r + 1; s < rk; s++)
-                {
-                    int pc = pivCol[s];
-                    int dv = delta[pc];
-                    if (dv != 0) rhsVal += (p - upperU[rowOff + pc]) * dv;
-                }
-                int pcSelf = pivCol[r];
-                delta[pcSelf] = modP[(rhsVal % p) * inv[upperU[rowOff + pcSelf]]];
+                if (!ReduceWindow(x, p, starts, axes, blocks, upper.AsSpan(0, cols * (cols + 1)), delta,
+                    out remNormal, out linearConsistent))
+                    return false;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(upper);
+            }
+            if (remNormal == 0 && delta.IndexOfAnyExcept((byte)0) < 0)
+            {
+                solvedErrors = 0;
+                return true;
             }
 
             int[] cand = x.ToArray();
@@ -311,6 +156,142 @@ internal static unsafe partial class RankGpu
             solvedX = cand;
             solvedErrors = actualErr;
             return true;
+        }
+
+        // Eliminate in product/coordinate order, with the residual as the final
+        // column. Every pivot is normalized to one. Store only its nonzero tail.
+        private static bool ReduceWindow(int[] x, int p, ReadOnlySpan<int> starts, ReadOnlySpan<int> axes,
+            int[]?[][]? blocks, Span<byte> upper, Span<byte> delta, out int remaining, out bool consistent)
+        {
+            int cols = delta.Length, stride = cols + 1;
+            remaining = 0;
+            consistent = false;
+            upper.Clear();
+            delta.Clear();
+            Span<byte> inverse = stackalloc byte[16];
+            for (int v = 1; v < p; v++) inverse[v] = (byte)Reciprocal(v, p);
+            Span<byte> mod = stackalloc byte[256];
+            for (int i = 0; i < mod.Length; i++) mod[i] = (byte)(i % p);
+
+            Span<short> pivotAtCell = stackalloc short[4096];
+            pivotAtCell.Fill(-1);
+            Span<int> pivotColumn = stackalloc int[cols];
+            var tails = new ushort[cols][];
+            Span<byte> work = stackalloc byte[4096];
+            int rank = 0, initial = 0;
+
+            for (int j = 0; j <= cols; j++)
+            {
+                if (j == cols)
+                {
+                    if (rank == 0) return false;
+                    int[] residual = FieldResidual(x, p);
+                    for (int i = 0; i < work.Length; i++)
+                    {
+                        work[i] = (byte)residual[i];
+                        if (work[i] != 0) initial++;
+                    }
+                    if (initial == 0)
+                    {
+                        consistent = true;
+                        return true;
+                    }
+                }
+                else
+                {
+                    int slot = j / 16, axis = axes[slot], coord = j % 16;
+                    int[]? image = blocks?[slot]?[16 * axis + coord];
+                    if (image is { Length: 0 }) continue;
+                    work.Clear();
+                    if (image == null)
+                        AddWindowColumn(x, p, starts[slot], axis, coord, 1, work);
+                    else
+                        for (int u = 0; u < image.Length; u++)
+                        {
+                            int scale = Mod(image[u], p);
+                            if (scale != 0)
+                                AddWindowColumn(x, p, starts[slot] + u / Width * Width, u % Width / 16, u % 16, scale, work);
+                        }
+                }
+
+                for (int cell = 0; cell < work.Length; cell++)
+                {
+                    int advance = work[cell..].IndexOfAnyExcept((byte)0);
+                    if (advance < 0) break;
+                    cell += advance;
+                    byte factor = work[cell];
+                    int r = pivotAtCell[cell];
+                    if (r < 0)
+                    {
+                        if (j == cols)
+                        {
+                            remaining++;
+                            continue;
+                        }
+                        pivotAtCell[cell] = (short)rank;
+                        pivotColumn[rank] = j;
+                        upper[rank * stride + j] = factor;
+                        tails[rank++] = PackPivotTail(work, cell + 1, inverse[factor], mod);
+                        break;
+                    }
+                    upper[r * stride + j] = factor;
+                    int mult = p - factor;
+                    foreach (ushort pair in tails[r])
+                    {
+                        int target = pair >> 4;
+                        work[target] = mod[work[target] + mult * (pair & 15)];
+                    }
+                }
+            }
+
+            consistent = remaining == 0;
+            if (remaining >= initial) return false;
+            for (int r = rank - 1; r >= 0; r--)
+            {
+                int row = r * stride;
+                int rhs = upper[row + cols];
+                for (int s = r + 1; s < rank; s++)
+                {
+                    int col = pivotColumn[s];
+                    rhs += (p - upper[row + col]) * delta[col];
+                }
+                int pivot = pivotColumn[r];
+                delta[pivot] = mod[(rhs % p) * inverse[upper[row + pivot]]];
+            }
+            return true;
+        }
+
+        private static ushort[] PackPivotTail(ReadOnlySpan<byte> work, int start, int scale, ReadOnlySpan<byte> mod)
+        {
+            int count = work.Length - start - work[start..].Count((byte)0);
+            if (count == 0) return [];
+            var packed = new ushort[count];
+            int cell = start;
+            for (int j = 0; j < count; j++)
+            {
+                cell += work[cell..].IndexOfAnyExcept((byte)0);
+                packed[j] = (ushort)((cell << 4) | mod[work[cell] * scale]);
+                cell++;
+            }
+            return packed;
+        }
+
+        private static void AddWindowColumn(int[] x, int p, int start, int axis, int coordinate,
+            int scale, Span<byte> work)
+        {
+            int left = start + 16 * ((axis + 1) % 3), right = start + 16 * ((axis + 2) % 3);
+            for (int j = 0; j < 16; j++)
+            {
+                int b = Mod(x[left + j], p);
+                if (b == 0) continue;
+                for (int k = 0; k < 16; k++)
+                {
+                    int c = Mod(x[right + k], p);
+                    if (c == 0) continue;
+                    int cell = Index47(axis, coordinate, (j << 4) | k);
+                    work[cell] = (byte)((work[cell] + scale * b * c) % p);
+                }
+            }
         }
     }
 }

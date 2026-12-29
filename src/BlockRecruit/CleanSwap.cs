@@ -11,15 +11,17 @@ internal static unsafe partial class RankGpu
             if (p < 2 || startX.Length == 0 || startX.Length % Width != 0 || maxSteps <= 0) return false;
             bool hasDual = evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis);
 
-            int[] inv = new int[p];
+            Span<int> inv = stackalloc int[p];
+            Span<int> deltas = stackalloc int[p];
             for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
             for (int b = 0; b < 216; b++)
-                if (BlockNeed4Law(startX, p, b, inv) > 0) return false;
+                if (!IsBlockClean4Law(startX, p, b, inv)) return false;
             if (hasDual && !IsDualFrameClean4Law(startX, p, evalBasis)) return false;
 
             int[] y = startX.ToArray();
             int[] champion = startX;
-            int record = FieldResidual(y, p).Count(v => v != 0);
+            int[] res = FieldResidual(y, p);
+            int record = res.Count(v => v != 0);
             int curErr = record;
             int lastGain = 0;
 
@@ -35,22 +37,23 @@ internal static unsafe partial class RankGpu
 
             for (int step = 0; step < maxSteps; step++)
             {
-                int[] res = FieldResidual(y, p);
                 trial.Clear();
                 for (int j = 0; j < y.Length; j++)
                 {
                     int curV = y[j];
+                    ScoreCoordinateValues(y, p, res, j, inv, deltas);
                     for (int v = 0; v < p; v++)
                     {
                         if (v == curV) continue;
-                        int delta = SingleCoordErrorDelta(y, p, res, j, v);
+                        int delta = deltas[v];
                         if (delta < 0) trial.Add((delta, j, v));
                     }
                 }
                 if (trial.Count == 0) break;
                 trial.Sort();
 
-                int[]? saved = null;
+                // Store the two edits, not a copy of every intermediate tie winner.
+                (int First, int Value, int Second, int OtherValue) move = (-1, 0, -1, 0);
                 int bestDelta = 0;
 
                 // Phase A: Full scan across ALL strictly improving standalone 1-coordinate moves before attempting 2-coord swaps.
@@ -62,10 +65,10 @@ internal static unsafe partial class RankGpu
                     bool legal1 = true;
                     var jBlocks = CoordToBlocks216[j % Width];
                     for (int bi = 0; bi < jBlocks.Length; bi++)
-                        if (BlockNeed4Law(y, p, jBlocks[bi], inv) > 0) { legal1 = false; break; }
+                        if (!IsBlockClean4Law(y, p, jBlocks[bi], inv)) { legal1 = false; break; }
                     if (legal1 && FullFeasible(y, p) && (!hasDual || IsDualFrameClean4Law(y, p, evalBasis)))
                     {
-                        saved = y.ToArray();
+                        move = (j, val, -1, 0);
                         bestDelta = de;
                         y[j] = first;
                         break;
@@ -74,7 +77,7 @@ internal static unsafe partial class RankGpu
                 }
 
                 // Phase B: Compensated 2-coordinate swaps on the steepest blocked 1-coordinate edits when no standalone drop exists.
-                if (saved == null)
+                if (move.First < 0)
                 {
                     int bestAllow = step - lastGain > 8 ? 2 : 0;
                     bestDelta = bestAllow + 1;
@@ -89,7 +92,7 @@ internal static unsafe partial class RankGpu
                         badList.Clear();
                         var jBlocks = CoordToBlocks216[j % Width];
                         for (int bi = 0; bi < jBlocks.Length; bi++)
-                            if (BlockNeed4Law(y, p, jBlocks[bi], inv) > 0)
+                            if (!IsBlockClean4Law(y, p, jBlocks[bi], inv))
                                 badList.Add(jBlocks[bi]);
 
                         if (badList.Count == 0)
@@ -99,7 +102,9 @@ internal static unsafe partial class RankGpu
                             continue;
                         }
 
-                        int[] res1 = FieldResidual(y, p);
+                        // Temporarily apply the blocked edit to the residual while
+                        // scanning all possible compensating coordinates.
+                        ApplySingleCoordResidualDelta(y, p, res, j, first, val);
                         candidates.Clear();
                         var bb = BlockCoords216[badList[0]];
                         for (int a = 0; a < 3; a++)
@@ -129,49 +134,54 @@ internal static unsafe partial class RankGpu
                             int kPos = candidates[ki];
                             int prior = y[kPos];
                             var kBlocks = CoordToBlocks216[kPos % Width];
+                            ScoreCoordinateValues(y, p, res, kPos, inv, deltas);
                             for (int val2 = 0; val2 < p; val2++)
                             {
                                 if (val2 == prior) continue;
-                                int delta = de + SingleCoordErrorDelta(y, p, res1, kPos, val2);
+                                int delta = de + deltas[val2];
                                 if (delta > bestAllow || delta > bestDelta) continue;
                                 y[kPos] = val2;
                                 bool good = true;
                                 for (int bi = 0; bi < badList.Count; bi++)
-                                    if (BlockNeed4Law(y, p, badList[bi], inv) > 0) { good = false; break; }
+                                    if (!IsBlockClean4Law(y, p, badList[bi], inv)) { good = false; break; }
                                 if (good)
                                 {
                                     for (int bi = 0; bi < kBlocks.Length; bi++)
-                                        if (BlockNeed4Law(y, p, kBlocks[bi], inv) > 0) { good = false; break; }
+                                        if (!IsBlockClean4Law(y, p, kBlocks[bi], inv)) { good = false; break; }
                                 }
                                 if (good && FullFeasible(y, p) && (!hasDual || IsDualFrameClean4Law(y, p, evalBasis)))
                                 {
                                     if (delta < bestDelta) tie = 0;
                                     if (rng.Next(++tie) == 0)
                                     {
-                                        saved = y.ToArray();
+                                        move = (j, val, kPos, val2);
                                         bestDelta = delta;
                                     }
                                 }
                                 y[kPos] = prior;
                             }
                         }
+                        ApplySingleCoordResidualDelta(y, p, res, j, val, first);
                         y[j] = first;
-                        if (bestDelta < 0 && saved != null) break;
+                        if (bestDelta < 0 && move.First >= 0) break;
                     }
                 }
 
-                if (saved == null) break;
-                y = saved;
+                if (move.First < 0) break;
+                Apply(move.First, move.Value);
+                if (move.Second >= 0) Apply(move.Second, move.OtherValue);
                 curErr += bestDelta;
                 if (curErr < record)
                 {
-                    champion = saved;
+                    if (ReferenceEquals(champion, startX)) champion = new int[y.Length];
+                    y.CopyTo(champion, 0);
                     record = curErr;
                     lastGain = step;
                 }
                 else if (curErr > record + 4 || step - lastGain > 16)
                 {
-                    y = champion.ToArray();
+                    champion.CopyTo(y, 0);
+                    res = FieldResidual(y, p);
                     curErr = record;
                     lastGain = step;
                 }
@@ -179,6 +189,12 @@ internal static unsafe partial class RankGpu
 
             championX = champion;
             return !ReferenceEquals(champion, startX);
+
+            void Apply(int index, int value)
+            {
+                ApplySingleCoordResidualDelta(y, p, res, index, y[index], value);
+                y[index] = value;
+            }
         }
     }
 }

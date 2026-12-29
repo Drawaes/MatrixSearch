@@ -14,6 +14,7 @@ internal static unsafe partial class RankGpu
             if (evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis)) return false;
 
             int[] inv = new int[p];
+            Span<int> deltas = stackalloc int[p];
             for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
             int[] y = sourceX.ToArray();
             int initTotalNeed = 0;
@@ -64,9 +65,10 @@ internal static unsafe partial class RankGpu
                 foreach (var (j, list) in bad)
                 {
                     int bestV = 0, bestDe = 10000;
+                    ScoreCoordinateValues(y, p, res, j, inv, deltas);
                     for (int v = 1; v < p; v++)
                     {
-                        int d = SingleCoordErrorDelta(y, p, res, j, v);
+                        int d = deltas[v];
                         if (d < bestDe || (d == bestDe && rng.Next(v + 1) == 0)) { bestDe = d; bestV = v; }
                     }
                     if (bestDe > 24 || bestV == 0) continue;
@@ -120,10 +122,11 @@ internal static unsafe partial class RankGpu
                     for (int j = 0; j < y.Length; j++)
                     {
                         int curV = y[j];
+                        ScoreCoordinateValues(y, p, res, j, inv, deltas);
                         for (int v = 0; v < p; v++)
                         {
                             if (v == curV) continue;
-                            int de = SingleCoordErrorDelta(y, p, res, j, v);
+                            int de = deltas[v];
                             if (de < 0) moves.Add((de, rng.Next(16), j, v));
                         }
                     }

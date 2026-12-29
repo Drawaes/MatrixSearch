@@ -1,3 +1,5 @@
+using System.Numerics;
+
 internal static unsafe partial class RankGpu
 {
     [ThreadStatic]
@@ -25,101 +27,94 @@ internal static unsafe partial class RankGpu
         {
             rhs = Array.ConvertAll(FieldResidual(x, p), v => (byte)v);
         }
-        if (images == null && blocks == null)
+        Span<int> inverse = stackalloc int[Math.Max(16, p)];
+        for (int v = 1; v < p; v++) inverse[v] = Reciprocal(v, p);
+        Span<ushort> editable = stackalloc ushort[starts.Length];
+        int[] terms = TryGetEditableColumns(axes, images, blocks, editable)
+            ? BuildJointColumns(x, p, starts, axes, editable, offsets, inverse)
+            : BuildTiedColumns(x, p, starts, axes, images, blocks, offsets, inverse);
+        return new(x, p, starts, axes, images, blocks, n, trials, (uint)seed, offsets, terms, rhs, accept, maxDistinct, scoreCeiling);
+    }
+
+    // A null image changes just the coordinate. An empty one locks it. A nonempty
+    // image couples several coordinates and needs the general accumulation path.
+    private static bool TryGetEditableColumns(int[] axes, int[][]? images, int[]?[][]? blocks, Span<ushort> editable)
+    {
+        editable.Fill(ushort.MaxValue);
+        if (images == null && blocks == null) return true;
+        for (int slot = 0; slot < editable.Length; slot++)
         {
-            Span<int> invTable = stackalloc int[Math.Max(16, p)];
-            for (int v = 1; v < p; v++) invTable[v] = Reciprocal(v, p);
-            int m = starts.Length;
-            Span<int> pairCounts = stackalloc int[m];
-            int totalPairs = 0;
-            for (int k = 0; k < m; k++)
+            var map = blocks?[slot] ?? images;
+            if (map == null) continue;
+            for (int i = 0; i < 16; i++)
             {
-                int start = starts[k], mode = axes[k];
-                int b = start + 16 * ((mode + 1) % 3), c = start + 16 * ((mode + 2) % 3);
-                int nzB = 0, nzC = 0;
-                for (int u = 0; u < 16; u++)
-                {
-                    if (Mod(x[b + u], p) != 0) nzB++;
-                    if (Mod(x[c + u], p) != 0) nzC++;
-                }
-                pairCounts[k] = nzB * nzC;
-                totalPairs += nzB * nzC;
+                var image = map[16 * axes[slot] + i];
+                if (image == null) continue;
+                if (image.Length > 0) return false;
+                editable[slot] &= (ushort)~(1 << i);
             }
-            int[] terms = new int[totalPairs * 16];
-            Span<int> pairH = stackalloc int[256];
-            Span<int> pairVal = stackalloc int[256];
-            int cur = 0;
-            for (int k = 0; k < m; k++)
+        }
+        return true;
+    }
+
+    private static int[] BuildJointColumns(int[] x, int p, int[] starts, int[] axes, ReadOnlySpan<ushort> editable,
+        int[] offsets, ReadOnlySpan<int> inverse)
+    {
+        int length = 0;
+        for (int k = 0; k < starts.Length; k++)
+        {
+            int b = starts[k] + 16 * ((axes[k] + 1) % 3);
+            int c = starts[k] + 16 * ((axes[k] + 2) % 3);
+            int nzB = 0, nzC = 0;
+            for (int j = 0; j < 16; j++)
             {
-                int start = starts[k], mode = axes[k];
-                int b = start + 16 * ((mode + 1) % 3), c = start + 16 * ((mode + 2) % 3);
-                int pc = 0;
-                if (mode == 1)
-                {
-                    // For mode 1, Index47(1, i, 16*v + w) = (w << 8) | (i << 4) | v is strictly increasing in (w, v).
-                    for (int w = 0; w < 16; w++)
-                    {
-                        int cw = Mod(x[c + w], p);
-                        if (cw == 0) continue;
-                        for (int v = 0; v < 16; v++)
-                        {
-                            int bv = Mod(x[b + v], p);
-                            if (bv == 0) continue;
-                            int prod = bv * cw % p;
-                            pairH[pc] = (w << 8) | v;
-                            pairVal[pc] = (prod << 4) | invTable[prod];
-                            pc++;
-                        }
-                    }
-                    for (int i = 0; i < 16; i++)
-                    {
-                        int iMid = i << 4;
-                        for (int q = 0; q < pc; q++)
-                            terms[cur++] = ((pairH[q] | iMid) << 8) | pairVal[q];
-                        offsets[16 * k + i + 1] = cur;
-                    }
-                }
-                else
-                {
-                    // For modes 0 and 2, Index47(mode, i, h) is strictly increasing in h = 16*v + w.
-                    for (int v = 0; v < 16; v++)
-                    {
-                        int bv = Mod(x[b + v], p);
-                        if (bv == 0) continue;
-                        for (int w = 0; w < 16; w++)
-                        {
-                            int cw = Mod(x[c + w], p);
-                            if (cw == 0) continue;
-                            int prod = bv * cw % p;
-                            pairH[pc] = (v << 4) | w;
-                            pairVal[pc] = (prod << 4) | invTable[prod];
-                            pc++;
-                        }
-                    }
-                    for (int i = 0; i < 16; i++)
-                    {
-                        if (mode == 0)
-                        {
-                            int iHigh = i << 8;
-                            for (int q = 0; q < pc; q++)
-                                terms[cur++] = ((iHigh | pairH[q]) << 8) | pairVal[q];
-                        }
-                        else
-                        {
-                            for (int q = 0; q < pc; q++)
-                                terms[cur++] = (((pairH[q] << 4) | i) << 8) | pairVal[q];
-                        }
-                        offsets[16 * k + i + 1] = cur;
-                    }
-                }
+                if (x[b + j] % p != 0) nzB++;
+                if (x[c + j] % p != 0) nzC++;
             }
-            return new(x, p, starts, axes, null, null, n, trials, (uint)seed, offsets, terms, rhs, accept, maxDistinct, scoreCeiling);
+            length += BitOperations.PopCount(editable[k]) * nzB * nzC;
         }
 
+        // Visit the two fixed axes in tensor index order. Every editable column
+        // repeats the same sorted outer product, shifted along the remaining axis.
+        int[] terms = new int[length];
+        Span<int> pairs = stackalloc int[256];
+        int cursor = 0;
+        for (int k = 0; k < starts.Length; k++)
+        {
+            int axis = axes[k], first = axis == 0 ? 1 : 0, second = axis == 2 ? 1 : 2;
+            int count = 0;
+            for (int j = 0; j < 16; j++)
+            {
+                int b = Mod(x[starts[k] + 16 * first + j], p);
+                if (b == 0) continue;
+                for (int l = 0; l < 16; l++)
+                {
+                    int c = Mod(x[starts[k] + 16 * second + l], p);
+                    if (c == 0) continue;
+                    int product = b * c % p;
+                    int cell = (j << (8 - 4 * first)) | (l << (8 - 4 * second));
+                    pairs[count++] = (cell << 8) | (product << 4) | inverse[product];
+                }
+            }
+            for (int i = 0; i < 16; i++)
+            {
+                if ((editable[k] & (1 << i)) != 0)
+                {
+                    int shift = i << (16 - 4 * axis);
+                    for (int q = 0; q < count; q++) terms[cursor++] = shift | pairs[q];
+                }
+                offsets[16 * k + i + 1] = cursor;
+            }
+        }
+        return terms;
+    }
+
+    private static int[] BuildTiedColumns(int[] x, int p, int[] starts, int[] axes, int[][]? images,
+        int[]?[][]? blocks, int[] offsets, ReadOnlySpan<int> inverse)
+    {
+        int n = 16 * starts.Length;
         int[] sum = tlsJointSum ??= new int[4096];
         int[] touched = tlsJointTouched ??= new int[4096];
-        Span<int> invLookup = stackalloc int[Math.Max(16, p)];
-        for (int v = 1; v < p; v++) invLookup[v] = Reciprocal(v, p);
         var nz = new List<int>(n * 16);
         for (int j = 0; j < n; j++)
         {
@@ -146,11 +141,11 @@ internal static unsafe partial class RankGpu
             for (int h = 0; h < count; h++)
             {
                 int id = touched[h], v = sum[id] % p;
-                if (v != 0) nz.Add((id << 8) | (v << 4) | invLookup[v]);
+                if (v != 0) nz.Add((id << 8) | (v << 4) | inverse[v]);
                 sum[id] = 0;
             }
             offsets[j + 1] = nz.Count;
         }
-        return new(x, p, starts, axes, images, blocks, n, trials, (uint)seed, offsets, [.. nz], rhs, accept, maxDistinct, scoreCeiling);
+        return [.. nz];
     }
 }

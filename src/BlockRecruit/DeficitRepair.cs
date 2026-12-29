@@ -76,6 +76,7 @@ internal static unsafe partial class RankGpu
             if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0) return false;
 
             Span<int> inv = stackalloc int[p];
+            Span<int> deltas = stackalloc int[p];
             for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
             Span<bool> lockedCol48 = stackalloc bool[Width];
             lockedCol48.Clear();
@@ -144,9 +145,10 @@ internal static unsafe partial class RankGpu
                 edits.Clear();
                 foreach (int id in candIds)
                 {
+                    ScoreCoordinateValues(y, p, res, id, inv, deltas);
                     for (int v = 1; v < p; v++)
                     {
-                        int de = SingleCoordErrorDelta(y, p, res, id, v);
+                        int de = deltas[v];
                         if (de > 28) continue;
                         y[id] = v;
                         int remOnBad = 0;
@@ -201,10 +203,11 @@ internal static unsafe partial class RankGpu
                 {
                     if (lockedCol48[id % Width]) continue;
                     int curV = y[id];
+                    ScoreCoordinateValues(y, p, res, id, inv, deltas);
                     for (int v = 0; v < p; v++)
                     {
                         if (v == curV) continue;
-                        int de = SingleCoordErrorDelta(y, p, res, id, v);
+                        int de = deltas[v];
                         if (de < 0) polishMoves.Add((de, rng.Next(8), id, v));
                     }
                 }
