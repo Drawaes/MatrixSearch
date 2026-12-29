@@ -38,6 +38,7 @@ internal static unsafe partial class RankGpu
             internal readonly int[][][] Maps;
             internal readonly int[][] FixedLegs;
             private readonly int[][] actions;
+            private readonly int[][][] support;
 
             // Signed, one-based column images. The reflection transposes
             // all three matrices, exchanges B and C, then conjugates.
@@ -69,9 +70,30 @@ internal static unsafe partial class RankGpu
                     Types = sectors ?? throw new ArgumentNullException(nameof(sectors));
                 }
                 Maps = Types.Select(type => Enumerable.Range(0, 48).Select(i => Project(type, i)).ToArray()).ToArray();
+                support = Array.ConvertAll(Maps, columns => Array.ConvertAll(columns, NonzeroIndices));
                 FixedLegs = Types.Select(type => Enumerable.Range(0, 3).Where(leg =>
                     Enumerable.Range(0, actions.Length).All(g => type.Signs[g] < 0 ||
                         (Math.Abs(actions[g][16 * leg]) - 1) / 16 == leg)).ToArray()).ToArray();
+            }
+
+            private static int[] NonzeroIndices(int[] column)
+            {
+                var indices = new int[column.Length - column.AsSpan().Count(0)];
+                int next = 0;
+                for (int i = 0; i < column.Length; i++)
+                    if (column[i] != 0) indices[next++] = i;
+                return indices;
+            }
+
+            internal bool HasColumn(int id, int column) => support[id][column].Length != 0;
+
+            // A signed coordinate image touches at most one entry per group
+            // element. Skip the zero coefficients in the expanded orbit map.
+            internal void AddColumn(Span<int> factors, int id, int column, int scale)
+            {
+                var direction = Maps[id][column];
+                foreach (int i in support[id][column])
+                    factors[i] = (factors[i] + scale * direction[i]) % P;
             }
 
             private int[] Project(Sector type, int column)
@@ -124,12 +146,12 @@ internal static unsafe partial class RankGpu
 
             // A repeated product anywhere in a group orbit implies a collision
             // with its representative, up to leg scalings with product one.
-            internal bool Valid(int[] f)
+            internal bool Valid(ReadOnlySpan<int> f)
             {
                 Span<int> piv = stackalloc int[3];
                 for (int j = 0; j < 3; j++)
                 {
-                    int i = f.AsSpan(16 * j, 16).IndexOfAnyExcept(0);
+                    int i = f.Slice(16 * j, 16).IndexOfAnyExcept(0);
                     if (i < 0) return false;
                     piv[j] = 16 * j + i;
                 }
@@ -152,20 +174,25 @@ internal static unsafe partial class RankGpu
 
             internal Block Draw(int id, Random rng, int pivot = -1)
             {
-                int[][] cols = Maps[id];
-                int[] f = new int[cols[0].Length];
+                int[] f = new int[Maps[id][0].Length];
+                DrawInto(id, rng, pivot, f);
+                return new(id, f, 1);
+            }
+
+            internal void DrawInto(int id, Random rng, int pivot, Span<int> f)
+            {
                 for (int attempt = 0; attempt < 64; attempt++)
                 {
-                    if (attempt < 6 || attempt >= 12) Array.Clear(f);
+                    if (attempt < 6 || attempt >= 12) f.Clear();
                     bool dense = attempt >= 12;
                     for (int j = 0; j < (dense ? 48 : 3); j++)
                     {
                         int i = pivot >= 0 && attempt == 0 ? pivot >> (8 - 4 * j) & 15 : rng.Next(16);
-                        int[] col = cols[dense ? j : 16 * j + i];
+                        int column = dense ? j : 16 * j + i;
                         int k = attempt == 0 ? 1 : rng.Next(dense ? 0 : 1, P);
-                        for (int n = 0; n < f.Length; n++) f[n] = (f[n] + k * col[n]) % P;
+                        AddColumn(f, id, column, k);
                     }
-                    if (Valid(f)) return new(id, f, 1);
+                    if (Valid(f)) return;
                 }
                 throw new InvalidOperationException("Could not sample a full modular orbit");
             }

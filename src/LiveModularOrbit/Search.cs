@@ -24,12 +24,16 @@ internal static unsafe partial class RankGpu
             readonly int p = field.P;
             readonly int[] residual = new int[4096], sum = new int[4096], keys = new int[4096];
             readonly int[] votes = new int[field.P];
+            // The free orbit is the largest. Keep trial vectors private so a
+            // rejected draw cannot mutate a block shared with a previous leader.
+            readonly int[] trial = new int[Width * field.Types[0].Size];
+            readonly int[] winner = new int[Width * field.Types[0].Size];
             int count;
             internal int Errors, Tested, Moves, Rewrites, Solves, Joint, Batches, BatchWins, Flips;
             internal readonly Block[] B = blocks;
 
             // Accumulate only touched entries. All factor residues are nonnegative.
-            void Expand(int[] f)
+            void Expand(ReadOnlySpan<int> f)
             {
                 for (int i = 0; i < count; i++) sum[keys[i]] = 0;
                 count = 0;
@@ -53,10 +57,12 @@ internal static unsafe partial class RankGpu
                     }
             }
 
-            void Change(Block b, bool remove)
+            void Change(Block block, bool remove) => Change(block.Factors, block.Weight, remove);
+
+            void Change(int[] factors, int weight, bool remove)
             {
-                Expand(b.Factors);
-                int w = remove ? b.Weight : p - b.Weight;
+                Expand(factors);
+                int w = remove ? weight : p - weight;
                 for (int n = 0; n < count; n++)
                 {
                     int i = keys[n];
@@ -146,7 +152,7 @@ internal static unsafe partial class RankGpu
 
             // Fit all nonzero orbit amplitudes by voting for the unique multiplier
             // that cancels each touched equation. The score counts all 4096 entries.
-            (int score, int w) Score(int[] f)
+            (int score, int w) Score(ReadOnlySpan<int> f)
             {
                 Tested++;
                 Expand(f);
@@ -169,20 +175,24 @@ internal static unsafe partial class RankGpu
             internal void Move(int slot, int column, bool full = false)
             {
                 Block old = B[slot], next = old;
-                int best = Errors;
+                int best = Errors, weight = old.Weight;
                 Change(old, true);
                 if (Errors == 0)
                 {
                     B[slot] = old with { Weight = 0 };
                     return;
                 }
-                void Try(int[] f)
+                bool accepted = false;
+                void Try(ReadOnlySpan<int> candidate)
                 {
-                    var (e, w) = Score(f);
+                    var (e, w) = Score(candidate);
                     if (e > best || e == best && (full || rng.Next(8) != 0)) return;
                     best = e;
-                    next = new(old.Id, [.. f], w);
+                    weight = w;
+                    candidate.CopyTo(winner);
+                    accepted = true;
                 }
+                var f = trial.AsSpan(0, old.Factors.Length);
                 Try(old.Factors);
                 if (column < 0)
                 {
@@ -190,27 +200,31 @@ internal static unsafe partial class RankGpu
                     {
                         int r = rng.Next(Errors), i = 0;
                         while (residual[i] == 0 || r-- > 0) i++;
-                        Try(field.Draw(old.Id, rng, i).Factors);
+                        field.DrawInto(old.Id, rng, i, f);
+                        Try(f);
                     }
                 }
-                else
+                else if (field.HasColumn(old.Id, column))
                 {
-                    int[] d = field.Maps[old.Id][column], f = new int[d.Length];
-                    if (d.Any(x => x != 0))
+                    int steps = full || p <= 11 ? p - 1 : 4;
+                    for (int k = 1; k <= steps && best != 0; k++)
                     {
-                        int steps = full || p <= 11 ? p - 1 : 4;
-                        for (int k = 1; k <= steps && best != 0; k++)
-                        {
-                            int a = steps == p - 1 ? k : k == 1 ? 1 : k == 2 ? p - 1 : rng.Next(1, p);
-                            for (int j = 0; j < d.Length; j++) f[j] = (old.Factors[j] + a * d[j]) % p;
-                            if (field.Valid(f) || Score(f).score == 0) Try(f);
-                        }
+                        int a = steps == p - 1 ? k : k == 1 ? 1 : k == 2 ? p - 1 : rng.Next(1, p);
+                        old.Factors.CopyTo(f);
+                        field.AddColumn(f, old.Id, column, a);
+                        if (field.Valid(f) || Score(f).score == 0) Try(f);
                     }
                 }
-                if (next.Weight != old.Weight || !next.Factors.SequenceEqual(old.Factors))
+                if (accepted)
                 {
-                    Moves++;
-                    if (column < 0) Rewrites++;
+                    var factors = winner.AsSpan(0, f.Length);
+                    bool changed = !factors.SequenceEqual(old.Factors);
+                    if (changed || weight != old.Weight)
+                    {
+                        next = new(old.Id, changed ? factors.ToArray() : old.Factors, weight);
+                        Moves++;
+                        if (column < 0) Rewrites++;
+                    }
                 }
                 B[slot] = next;
                 Change(next, false);
@@ -229,11 +243,15 @@ internal static unsafe partial class RankGpu
                     Expand(B[j].Factors);
                     for (int k = 0; k < count; k++) rows[keys[k] * (m + 1) + j] = sum[keys[k]] % p;
                 }
-                int[] delta = Eliminate(rows, m);
+                Span<int> delta = stackalloc int[m];
+                Eliminate(rows, delta);
                 int before = Errors;
+                bool zero = false;
                 for (int j = 0; j < m; j++)
-                    if (delta[j] != 0) Change(B[j] with { Weight = delta[j] }, false);
-                bool zero = B.Where((b, j) => (b.Weight + delta[j]) % p == 0).Any();
+                {
+                    if (delta[j] != 0) Change(B[j].Factors, delta[j], false);
+                    if ((B[j].Weight + delta[j]) % p == 0) zero = true;
+                }
                 if (Errors < before && (!zero || Errors == 0))
                 {
                     Joint++;
@@ -241,19 +259,23 @@ internal static unsafe partial class RankGpu
                 }
                 else
                     for (int j = 0; j < m; j++)
-                        if (delta[j] != 0) Change(B[j] with { Weight = delta[j] }, true);
+                        if (delta[j] != 0) Change(B[j].Factors, delta[j], true);
             }
 
-            int[] Eliminate(int[] rows, int m)
+            void Eliminate(int[] rows, Span<int> delta)
             {
+                int m = delta.Length;
+                delta.Clear();
                 int[] order = work.Order;
                 for (int i = 0; i < order.Length; i++) order[i] = i;
                 rng.Shuffle(order);
-                int[] pivots = Enumerable.Repeat(-1, m).ToArray();
+                Span<int> pivots = stackalloc int[m];
+                pivots.Fill(-1);
                 int rank = 0;
                 foreach (int i in order)
                 {
                     int h = i * (m + 1);
+                    if (!rows.AsSpan(h, m).ContainsAnyExcept(0)) continue;
                     rows[h + m] = residual[i];
                     for (int j = 0; j < m; j++)
                     {
@@ -271,7 +293,7 @@ internal static unsafe partial class RankGpu
                     }
                     if (rank == m) break;
                 }
-                int[] delta = new int[m];
+
                 for (int j = m - 1; j >= 0; j--)
                 {
                     int h = pivots[j];
@@ -280,34 +302,33 @@ internal static unsafe partial class RankGpu
                     for (int k = j + 1; k < m; k++) a += (p - rows[h + k]) * delta[k];
                     delta[j] = a % p;
                 }
-                return delta;
             }
 
             // Holding the other legs fixed gives a linear map even if each
             // representative's selected leg lands in different output legs.
             internal void Batch()
             {
-                int[] slots = Enumerable.Range(0, B.Length).ToArray();
+                Span<int> slots = stackalloc int[B.Length];
+                for (int j = 0; j < slots.Length; j++) slots[j] = j;
                 rng.Shuffle(slots);
-                var dirs = new List<(int j, int[] d)>();
-                int used = 0;
+                Span<(int Slot, int Column)> dirs = stackalloc (int, int)[16 * work.BatchSize];
+                int used = 0, m = 0;
                 foreach (int j in slots)
                 {
                     int id = B[j].Id;
                     int[] legs = field.FixedLegs[id];
                     if (legs.Length == 0) continue;
                     int leg = legs[rng.Next(legs.Length)];
-                    foreach (var d in field.Maps[id].AsSpan(16 * leg, 16))
-                        if (d.Any(x => x != 0)) dirs.Add((j, d));
+                    for (int c = leg * 16; c < leg * 16 + 16; c++)
+                        if (field.HasColumn(id, c)) dirs[m++] = (j, c);
                     if (++used == work.BatchSize) break;
                 }
-                int m = dirs.Count;
                 if (m == 0) return;
                 Batches++;
                 int[] rows = work.ClearRows(m);
                 for (int c = 0; c < m; c++)
                 {
-                    var (j, d) = dirs[c];
+                    var (j, column) = dirs[c];
                     var b = B[j];
                     Expand(b.Factors);
                     for (int a = 0; a < count; a++)
@@ -315,8 +336,9 @@ internal static unsafe partial class RankGpu
                         int i = keys[a];
                         rows[i * (m + 1) + c] = (p - sum[i] % p) * b.Weight % p;
                     }
-                    var next = new int[d.Length];
-                    for (int a = 0; a < d.Length; a++) next[a] = (b.Factors[a] + d[a]) % p;
+                    var next = trial.AsSpan(0, b.Factors.Length);
+                    b.Factors.CopyTo(next);
+                    field.AddColumn(next, b.Id, column, 1);
                     Expand(next);
                     for (int a = 0; a < count; a++)
                     {
@@ -324,18 +346,28 @@ internal static unsafe partial class RankGpu
                         rows[k] = (rows[k] + sum[i] % p * b.Weight) % p;
                     }
                 }
-                int[] delta = Eliminate(rows, m);
-                var candidate = B.Select(b => b with { Factors = (int[])b.Factors.Clone() }).ToArray();
+                Span<int> delta = stackalloc int[m];
+                Eliminate(rows, delta);
+                if (!delta.ContainsAnyExcept(0)) return;
+
+                // Directions for one slot share a writable copy of its factors.
+                // Blocks outside the update keep their archived arrays.
+                var candidate = (Block[])B.Clone();
                 for (int c = 0; c < m; c++)
                 {
                     if (delta[c] == 0) continue;
-                    var (j, d) = dirs[c];
-                    var v = candidate[j].Factors;
-                    for (int i = 0; i < d.Length; i++) v[i] = (v[i] + delta[c] * d[i]) % p;
+                    var (j, column) = dirs[c];
+                    if (ReferenceEquals(candidate[j], B[j]))
+                        candidate[j] = B[j] with { Factors = (int[])B[j].Factors.Clone() };
+                    field.AddColumn(candidate[j].Factors, B[j].Id, column, delta[c]);
                 }
                 int old = Errors;
-                foreach (var b in B) Change(b, true);
-                foreach (var b in candidate) Change(b, false);
+                for (int j = 0; j < B.Length; j++)
+                {
+                    if (ReferenceEquals(candidate[j], B[j])) continue;
+                    Change(B[j], true);
+                    Change(candidate[j], false);
+                }
                 if (Errors < old && (Errors == 0 || candidate.All(b => field.Valid(b.Factors))))
                 {
                     BatchWins++;
@@ -351,6 +383,7 @@ internal static unsafe partial class RankGpu
                 int[] free = Enumerable.Range(0, B.Length).Where(i => B[i].Id == 0).ToArray();
                 if (free.Length < 2) return;
                 rng.Shuffle(free);
+                var other = new int[Width];
                 for (int a = 0; a < free.Length; a++)
                     for (int b = a + 1; b < free.Length; b++)
                     {
@@ -362,7 +395,7 @@ internal static unsafe partial class RankGpu
                             {
                                 int j = rep.Slice(16 * leg, 16).IndexOfAnyExcept(0) + 16 * leg;
                                 if (x.Factors[j] == 0) continue;
-                                int[] other = rep.ToArray();
+                                rep.CopyTo(other);
                                 int scale = Multiple(x.Factors, other, 16 * leg, p);
                                 if (scale == 0) continue;
                                 scale = scale * y.Weight * field.Inv[x.Weight] % p;
