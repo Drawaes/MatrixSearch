@@ -43,10 +43,13 @@ internal static partial class RankGpu
             FlatExactPruned,
             FlatExactExtended,
             FlatExactSingular,
+            FlatExactSingularVerdicts,
+            FlatExactSingularPruned,
             FlatWindowTried,
             FlatWindowDead,
             FlatWindowUndecided,
             FlatWindowLive,
+            FlatWindowSingular,
             PrimeStalePrefetchRebuilt,
             PrimeStaleContinuations,
             primeHostMs = new

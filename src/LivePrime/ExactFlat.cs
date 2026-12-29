@@ -24,7 +24,10 @@ internal static partial class RankGpu
         // direction blocks of a decomposition are the same over both fields, so a run over the
         // extension settles the set as well: products in F_p give the repair, a direction outside F_p
         // proves that F_p admits no decomposition into k* products. A run that finds no x over the
-        // extension proves nothing either: the verdict is undecided.
+        // extension proves nothing either. Over a field with more than 16 elements it happens only for
+        // a singular pencil, whose determinant is identically zero, unless an event of probability
+        // below 10^-39 occurred. With k* = k such a set gets the verdict singular: the replacement
+        // bound drops it like a dead one, and the counters keep it apart.
         //
         // The replacement bound code screens candidate drop sets on the scheduler's critical path,
         // so verdicts are cached by candidate, set and prime: known ones are applied at once, unknown
@@ -33,10 +36,11 @@ internal static partial class RankGpu
         // through the same cache when they are prepared. The cache and the worker belong to the
         // process; each search delivers a found repair once.
 
-        internal enum FlatVerdict : byte { Queued, Undecided, Dead, Live }
+        internal enum FlatVerdict : byte { Queued, Undecided, Dead, Singular, Live }
 
-        // What the pencil recursion established about a core with t terms.
-        private enum FlatOutcome : byte { Inconclusive, ExceedsRank, Solved }
+        // What the pencil recursion established about a core with t terms. NoContraction means that
+        // no x with T(x) of full row rank was found in the draws; the others need one.
+        private enum FlatOutcome : byte { Inconclusive, NoContraction, ExceedsRank, Solved }
 
         // Verdicts kept before the cache starts over.
         internal static int FlatVerdictCapacity { get; set; } = 1 << 18;
@@ -44,10 +48,10 @@ internal static partial class RankGpu
         private const double FlatInlineBudgetMs = 2;
         // A mode span has at most 16 dimensions, so a drop set of more products is never dead.
         private const int FlatMaxProducts = 16;
-        // Draws for a contraction of full rank. Over an extension a nonzero determinant, a form of
-        // degree at most 16, is zero at a random point with probability at most 16/25, so 200 draws
-        // miss it with probability below 10^-39. Over F_p the draws only spare the extension when they
-        // succeed, so there are fewer of them.
+        // Draws for a contraction of full rank. Over a field with more than 16 elements a nonzero
+        // determinant, a form of degree at most 16, is zero at a random point with probability at
+        // most 16/25, so 200 draws miss it with probability below 10^-39. Over F_p with an extension
+        // the draws only spare the extension when they succeed, so there are fewer of them.
         private const int FlatDraws = 200;
         private const int FlatPrimeDraws = 64;
         private static readonly ConcurrentDictionary<ulong, FlatVerdict> flatVerdicts = [];
@@ -60,8 +64,10 @@ internal static partial class RankGpu
         private static readonly List<(int P, int[] Factors)> flatRepairs = [];
         private int flatDelivered;
         internal static long FlatExactQueued, FlatExactTried, FlatExactDead, FlatExactUndecided, FlatExactLive, FlatExactFailed, FlatExactPruned;
-        internal static long FlatExactExtended, FlatExactSingular;
-        internal static long FlatWindowTried, FlatWindowDead, FlatWindowUndecided, FlatWindowLive;
+        // Runs over an extension that were decisive, and runs over an extension without a contraction;
+        // drop sets and windows with the verdict singular, and singular subsets dropped from the bound.
+        internal static long FlatExactExtended, FlatExactSingular, FlatExactSingularVerdicts, FlatExactSingularPruned;
+        internal static long FlatWindowTried, FlatWindowDead, FlatWindowUndecided, FlatWindowLive, FlatWindowSingular;
 
         // A search delivers the repairs found from its creation on.
         public LiveState()
@@ -72,8 +78,8 @@ internal static partial class RankGpu
 
         // Exact check of a joint window, whose products are at `starts`: can they be replaced, all
         // legs free, by as many new products? A live verdict is an exact endpoint and is delivered
-        // as a worker hit. Dead and undecided verdicts only count: a window that cannot be closed
-        // still serves the single-leg passes, which descend without closing.
+        // as a worker hit. Dead, singular and undecided verdicts only count: a window that cannot be
+        // closed still serves the single-leg passes, which descend without closing.
         internal static FlatVerdict CheckJointWindow(int[] x, int p, int[] starts)
         {
             ulong set = 0;
@@ -97,15 +103,17 @@ internal static partial class RankGpu
                 Interlocked.Increment(ref FlatWindowDead);
             else if (verdict == FlatVerdict.Live)
                 Interlocked.Increment(ref FlatWindowLive);
+            else if (verdict == FlatVerdict.Singular)
+                Interlocked.Increment(ref FlatWindowSingular);
             else
                 Interlocked.Increment(ref FlatWindowUndecided);
             return verdict;
         }
 
-        // Applies the verdicts to the subsets a screen kept. Dead ones leave, so a candidate whose
-        // subsets are all dead reaches a larger bound. Unknown subsets are settled inline while that
-        // stays within a small time budget; the rest are queued for the worker, so the bound of a
-        // candidate with many subsets tightens on a later call.
+        // Applies the verdicts to the subsets a screen kept. Dead and singular ones leave, so a
+        // candidate whose subsets are all gone reaches a larger bound. Unknown subsets are settled
+        // inline while that stays within a small time budget; the rest are queued for the worker, so
+        // the bound of a candidate with many subsets tightens on a later call.
         private static void ResolveExactFlats(int[] x, int p, List<ulong> viable)
         {
             long start = Stopwatch.GetTimestamp();
@@ -127,10 +135,13 @@ internal static partial class RankGpu
                     }
                     verdict = SettleExactFlat(x, set, p, key);
                 }
-                if (verdict != FlatVerdict.Dead)
+                if (verdict != FlatVerdict.Dead && verdict != FlatVerdict.Singular)
                     continue;
                 viable.RemoveAt(i);
-                Interlocked.Increment(ref FlatExactPruned);
+                if (verdict == FlatVerdict.Dead)
+                    Interlocked.Increment(ref FlatExactPruned);
+                else
+                    Interlocked.Increment(ref FlatExactSingularPruned);
             }
             Phases.Named("flat.resolve", start);
         }
@@ -201,6 +212,8 @@ internal static partial class RankGpu
             }
             else if (verdict == FlatVerdict.Dead)
                 Interlocked.Increment(ref FlatExactDead);
+            else if (verdict == FlatVerdict.Singular)
+                Interlocked.Increment(ref FlatExactSingularVerdicts);
             else
                 Interlocked.Increment(ref FlatExactUndecided);
             Interlocked.Increment(ref FlatExactTried);
@@ -274,8 +287,9 @@ internal static partial class RankGpu
             FlatField? extension = FlatField.Extension(p);
             var products = new List<int[]>();
             FlatOutcome outcome = FlatOutcome.Inconclusive;
+            bool noContraction = false, failed = false;
             int m0 = 0, b = 0, c = 0, d0 = 0;
-            for (int mode = 0; mode < 3 && outcome == FlatOutcome.Inconclusive; mode++)
+            for (int mode = 0; mode < 3; mode++)
             {
                 int first = -1, second = -1;
                 for (int a = 0; a < 3; a++)
@@ -298,22 +312,29 @@ internal static partial class RankGpu
                                 (pivotColumns[first][j] << (8 - 4 * first)) + (pivotColumns[second][l] << (8 - 4 * second))];
                 products.Clear();
                 outcome = FlatSolve(prime, core, width, kStar, kStar, null, random, extension == null ? FlatDraws : FlatPrimeDraws, products);
-                if (outcome == FlatOutcome.Inconclusive && extension != null)
+                if (outcome == FlatOutcome.NoContraction && extension != null)
                     outcome = FlatExtend(extension, core, width, kStar, random, products, p);
-                if (outcome == FlatOutcome.Inconclusive)
+                noContraction |= outcome == FlatOutcome.NoContraction;
+                failed |= outcome == FlatOutcome.Inconclusive;
+                if (outcome != FlatOutcome.Solved && outcome != FlatOutcome.ExceedsRank)
                     continue;
+                // Lift the core coordinates with the mode bases; the verdict is read off the full candidate.
                 m0 = mode;
                 b = first;
                 c = second;
                 d0 = width;
+                break;
             }
-            if (outcome == FlatOutcome.Inconclusive)
-                return FlatVerdict.Undecided;
             // With k* < k the tensor may still have rank k* + 1 .. k with dependent legs.
             FlatVerdict unresolved = kStar < k ? FlatVerdict.Undecided : FlatVerdict.Dead;
             if (outcome == FlatOutcome.ExceedsRank)
                 return unresolved;
-            // Lift the core coordinates with the mode bases; the verdict is read off the full candidate.
+            if (outcome != FlatOutcome.Solved)
+            {
+                // No x of full rank over a field with more than 16 elements, in every contraction: a
+                // singular pencil, which has a rank above k*. Not a proof, so it has a verdict of its own.
+                return noContraction && !failed && kStar == k ? FlatVerdict.Singular : FlatVerdict.Undecided;
+            }
             var candidate = new int[(kept + products.Count) * Width];
             FlatKeepProducts(x, set, candidate, 0);
             for (int s = 0; s < products.Count; s++)
@@ -336,15 +357,14 @@ internal static partial class RankGpu
         {
             products.Clear();
             FlatOutcome outcome = FlatSolve(extension, core, width, kStar, kStar, null, random, FlatDraws, products);
-            if (outcome == FlatOutcome.Inconclusive)
+            if (outcome == FlatOutcome.NoContraction)
             {
                 // No contraction of full rank in any draw. Over an extension that is the mark of a
-                // singular pencil, whose determinant is identically zero and which has a rank above
-                // k*: a nonzero determinant of degree at most 16 is missed with probability below
-                // 10^-39. A probability is not a proof, so nothing is established.
+                // singular pencil, whose determinant is identically zero: a nonzero determinant of
+                // degree at most 16 is missed with probability below 10^-39.
                 Interlocked.Increment(ref FlatExactSingular);
             }
-            else
+            else if (outcome != FlatOutcome.Inconclusive)
             {
                 Interlocked.Increment(ref FlatExactExtended);
                 if (outcome == FlatOutcome.Solved && !FlatInPrimeField(products, p))
@@ -415,9 +435,9 @@ internal static partial class RankGpu
 
         // Y is d0 x t x d2 ([i, j, l]) with t independent mode-1 legs. A t-term decomposition of Y
         // with independent mode-1 legs, if it exists, is appended as core products
-        // (alpha: d0 | beta: t | gamma: d2). Inconclusive is returned when no contraction T(x) of
-        // full row rank is found. A run that had one ends in Solved or in ExceedsRank: by Theorem 1(4)
-        // every failure of the construction then proves a rank above t.
+        // (alpha: d0 | beta: t | gamma: d2). NoContraction is returned when no x with T(x) of full
+        // row rank is found in the draws. A run that had one ends in Solved or in ExceedsRank: by
+        // Theorem 1(4) every failure of the construction then proves a rank above t.
         private static FlatOutcome FlatSolve(FlatField f, int[] y, int d0, int t, int d2, int[]? regularX, Random random, int draws, List<int[]> products)
         {
             if (t == 1)
@@ -452,7 +472,7 @@ internal static partial class RankGpu
                     regular = FlatRightInverse(f, FlatContract(f, y, d0, t, d2, regularX, tx), t, d2, right);
                 }
                 if (!regular)
-                    return FlatOutcome.Inconclusive;
+                    return FlatOutcome.NoContraction;
             }
             else if (!FlatRightInverse(f, FlatContract(f, y, d0, t, d2, regularX, tx), t, d2, right))
                 return FlatOutcome.ExceedsRank;
@@ -528,6 +548,7 @@ internal static partial class RankGpu
                             case FlatOutcome.ExceedsRank:
                                 return FlatOutcome.ExceedsRank;
                             case FlatOutcome.Inconclusive:
+                            case FlatOutcome.NoContraction:
                                 return FlatOutcome.Inconclusive;
                         }
                         foreach (var product in sub)

@@ -112,6 +112,29 @@ public sealed class ExactFlatTests
     }
 
     /// <summary>
+    /// A pencil without a contraction of full rank over any field: the 2 x 3 x 3 tensor whose
+    /// contractions are x_0 (e_0 (x) e_1 - e_1 (x) e_0) + x_1 (e_0 (x) e_2 - e_2 (x) e_0), of rank 4.
+    /// As a drop set of three it is reported singular, a verdict apart from dead that the replacement
+    /// bound treats the same way; as a drop set of four it has a repair and stays undecided.
+    /// </summary>
+    [Fact]
+    public void APencilWithoutAFullRankContractionIsSingular()
+    {
+        const int p = 7;
+        int[] g1 = Term([1, 0], Unit(0), Unit(1)), g2 = Term([1, 0], Unit(1), Unit(0));
+        int[] g3 = Term([0, 1], Unit(0), Unit(2)), g4 = Term([0, 1], Unit(2), Unit(0));
+        // The formula and the negated remainder are kept, so the remainder is what a repair must produce.
+        int[] remainder = [.. LoadExactRank48Mod(p), .. g1, .. Negate(g2, p), .. g3, .. Negate(g4, p)];
+        int[] three = [.. remainder, .. g1, .. g2, .. g3];
+        int[] four = [.. remainder, .. g1, .. g2, .. g3, .. g4];
+        ulong threeSet = Enumerable.Range(48 + 4, 3).Aggregate(0UL, (s, t) => s | (1UL << t));
+        ulong fourSet = Enumerable.Range(48 + 4, 4).Aggregate(0UL, (s, t) => s | (1UL << t));
+
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Singular, RankGpu.LiveState.DecideExactFlat(three, threeSet, p, out _));
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Undecided, RankGpu.LiveState.DecideExactFlat(four, fourSet, p, out _));
+    }
+
+    /// <summary>
     /// A pencil with repeated eigenvalues: four products share one mode-0 direction and two another.
     /// The solver must find both eigenvalues and factor each block.
     /// </summary>
@@ -159,11 +182,14 @@ public sealed class ExactFlatTests
     }
 
     /// <summary>The product alpha (x) e_r (x) e_r with mode-0 leg alpha in the plane of coordinates 0 and 1.</summary>
-    private static int[] Diagonal(int[] alpha, int r, int p)
+    private static int[] Diagonal(int[] alpha, int r, int p) => Term(alpha.Select(a => Mod(a, p)).ToArray(), Unit(r), Unit(r));
+
+    /// <summary>The unit vector of coordinate r as a leg.</summary>
+    private static int[] Unit(int r)
     {
         var unit = new int[16];
         unit[r] = 1;
-        return Term(alpha.Select(a => Mod(a, p)).ToArray(), unit, unit);
+        return unit;
     }
 
     /// <summary>The product of three legs, given by their leading coordinates.</summary>
