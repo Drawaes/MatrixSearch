@@ -56,6 +56,7 @@ internal static partial class RankGpu
         if (m == 0)
             return results;
 
+        long packStart = Phases.Mark();
         var buf = tlsJointBuffers ??= new JointHostBuffers();
         JointHostBuffers.Ensure(ref buf.Primes, m);
         JointHostBuffers.Ensure(ref buf.Rows, m);
@@ -99,8 +100,12 @@ internal static partial class RankGpu
             deltaCur += sys.Cols * keep;
         }
 
+        Phases.Add(Phases.Pack, packStart);
+        long planStart = Phases.Mark();
         beforeLaunch?.Invoke();
+        Phases.Add(Phases.Plan, planStart);
 
+        long gpuStart = Phases.Mark();
         float batchMs;
         fixed (int* pPrimes = buf.Primes, pRows = buf.Rows, pCols = buf.Cols, pSides = buf.Sides,
                pTrials = buf.Trials, pPasses = buf.Passes, pKeep = buf.Keep)
@@ -113,6 +118,8 @@ internal static partial class RankGpu
             if (rc != 0)
                 throw new InvalidOperationException($"CUDA joint batch solve failed ({rc})");
         }
+        Phases.Add(Phases.Gpu, gpuStart);
+        long replayStart = Phases.Mark();
         float perMs = batchMs / m;
         int[] activeArr = active[..m].ToArray();
         int[] keeps = buf.Keep;
@@ -142,6 +149,7 @@ internal static partial class RankGpu
                 results[idx] = (y, err, perMs);
             });
         }
+        Phases.Add(Phases.Process, replayStart);
         return results;
     }
 

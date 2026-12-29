@@ -78,12 +78,17 @@ internal static partial class RankGpu
         }
         internal void CollectPrimeWorkers(bool finish)
         {
+            // A batch still on the thread pool is committed before anything freezes the state.
+            if (finish)
+                FinishPendingPrime();
             // Accepting a tight-loop improvement can enqueue another CPU polish.
             CollectTightLoopStep(finish);
             CollectCleanCpuPolish(finish);
         }
         internal int[]? TakeWorkerProof(int ceiling = 48)
         {
+            if (deferredProofs.TryDequeue(out var deferred))
+                return deferred;
             while (PendingWorkerHits.TryDequeue(out var hit))
                 if (Lift(hit.Factors, hit.P, ceiling) is { } proof)
                     return proof;

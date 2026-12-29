@@ -5,23 +5,34 @@ internal static partial class RankGpu
         private (int[]? Hit, double Ms, int P) CommitAndExecuteJointBatch(PreparedJointBatch batch, int trials,
             IReadOnlyList<LiveState.PrimeLane>? feasibleLanesForDecay = null)
         {
+            long commitStart = Phases.Mark();
             CommitJobSelections(batch, feasibleLanesForDecay);
+            Phases.Named("joint.commitSelections", commitStart);
             var liveMap = batch.LiveMap;
             if (liveMap.Length == 0)
+            {
+                Phases.Add(Phases.Commit, commitStart);
                 return (null, 0, batch.Jobs.Length == 0 ? 7 : batch.Jobs[0].P);
+            }
 
             // The first three passes rotate all live windows. Only recruitment
             // gets a fourth pass. Mutate the archive in the original job order.
             OfferPreparedCandidates(batch);
+            Phases.Add(Phases.Commit, commitStart);
+            Phases.Named("joint.prepared", commitStart);
             double totalMs = 0;
             for (int pass = 0; pass < 4; pass++)
             {
                 int[] slots = pass < 3 ? liveMap : Array.FindAll(liveMap, k => batch.Progress[k].BlockRecruitMode);
                 if (slots.Length == 0)
                     break;
+                long rebuildStart = Phases.Mark();
                 JointPrepared[] preps = pass == 0 ? batch.Pass0Preps : PrepareRotatedPass(batch, slots, pass, trials);
+                Phases.Add(Phases.Rebuild, rebuildStart);
+                Phases.Named("joint.preparePass", rebuildStart);
                 var solved = JointBatchStep(preps);
                 JointSolves += slots.Length;
+                long passStart = Phases.Mark();
                 for (int i = 0; i < slots.Length; i++)
                 {
                     int k = slots[i];
@@ -33,14 +44,23 @@ internal static partial class RankGpu
                     if (LowerGpu is { } budget)
                         budget.JointMs[st.ParentRank - 40] += result.Ms;
                     if (result.Errors == 0)
+                    {
+                        Phases.Add(Phases.Commit, passStart);
                         return (CompactJointHit(st, state, result.X), totalMs, st.P);
+                    }
 
                     RetainPassResult(ref st, ref state, result.X, result.Errors);
                     for (int axis = 0; axis < st.Axes.Length; axis++)
                         st.Axes[axis] = (st.Axes[axis] + 1) % 3;
                 }
+                Phases.Add(Phases.Commit, passStart);
+                Phases.Named("joint.passCommit", passStart);
             }
-            return FinishJointBatch(batch, totalMs);
+            long finishStart = Phases.Mark();
+            var finished = FinishJointBatch(batch, totalMs);
+            Phases.Add(Phases.Commit, finishStart);
+            Phases.Named("joint.finish", finishStart);
+            return finished;
         }
 
         private void OfferPreparedCandidates(PreparedJointBatch batch)

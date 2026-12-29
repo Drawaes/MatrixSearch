@@ -4,7 +4,10 @@ internal static partial class RankGpu
     // evenly to the systems actually solved, including each rotated Joint pass.
     internal sealed class LowerRankBudget
     {
-        internal static ReadOnlySpan<int> Weights => [2, 5, 18, 5, 20, 22, 28];
+        // Shares of the field budget for ranks 40 through 46. A focused campaign overrides them
+        // with MATRIX_LOWER_WEIGHTS, for example "1,1,2,1,6,14,75" to send most visits to rank 46.
+        private static readonly int[] DefaultWeights = [2, 5, 18, 5, 20, 22, 28];
+        internal static readonly int[] Weights = ParseWeights();
         public double[] PrimeMs { get; set; } = new double[7];
         public double[] JointMs { get; set; } = new double[7];
         public double[] SymmetryMs { get; set; } = new double[7];
@@ -12,6 +15,21 @@ internal static partial class RankGpu
         public long PrimeSlots { get; set; }
 
         internal double Spent(int i) => PrimeMs[i] + JointMs[i] + SymmetryMs[i] + (i == 6 ? FixedMs : 0);
+
+        private static int[] ParseWeights()
+        {
+            string? text = Environment.GetEnvironmentVariable("MATRIX_LOWER_WEIGHTS");
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return DefaultWeights;
+            }
+            int[] weights = text.Split(',').Select(int.Parse).ToArray();
+            if (weights.Length != 7 || weights.Any(weight => weight <= 0))
+            {
+                throw new ArgumentException("MATRIX_LOWER_WEIGHTS needs seven positive integers");
+            }
+            return weights;
+        }
 
         internal int Choose(long turn, int available, ReadOnlySpan<int> planned)
         {

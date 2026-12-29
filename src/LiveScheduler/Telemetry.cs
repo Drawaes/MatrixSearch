@@ -152,6 +152,8 @@ internal static partial class RankGpu
             release = ReleaseSummary(),
             adaptive = Allocation.Summary(Engines),
             pipeline = Defect.PipelineSummary(),
+            phases = Phases.Summary(Engines),
+            named = Phases.NamedSummary(),
             Restarts,
             ComplexGauges,
             NormRejects,

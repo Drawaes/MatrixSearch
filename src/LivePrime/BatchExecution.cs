@@ -14,10 +14,32 @@ internal static partial class RankGpu
         {
             var plan = PlanPrimeJobsReadOnly(rank, seed, batchCount, trials);
             var prepared = BuildPreparedPrimeBatch(plan);
-            return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
+            // A synchronous caller wants the outcome of this batch before returning.
+            var pending = LaunchPrimeBatch(prepared, beforeLaunch);
+            pending.Work.GetAwaiter().GetResult();
+            return FinishPrimeBatch(pending);
         }
 
-        private unsafe (int[]? Hit, double Ms, double Reward) CommitAndExecutePrimeBatch(PreparedPrimeBatch batch, Action? beforeLaunch)
+        // A prime batch whose CUDA call has returned. The scheduler dispatches other engines
+        // while the thread pool post-processes the results, and commits them when the prime
+        // engine is next dispatched for the slot or when the search finishes.
+        private sealed class PrimePending(PreparedPrimeBatch batch, PrimeTopBuffers buffers, float batchMs)
+        {
+            internal readonly PreparedPrimeBatch Batch = batch;
+            internal readonly PrimeTopBuffers Buffers = buffers;
+            internal readonly float BatchMs = batchMs;
+            internal (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int[]? CfRanks, int? RepBound, SubproblemSummary? Sub216)[] Results = [];
+            internal double ProcessMs;
+            internal Task Work = Task.CompletedTask;
+        }
+
+        private readonly PrimePending?[] pendingPrime = new PrimePending?[2];
+        private readonly Queue<PrimeTopBuffers> primeBuffers = new();
+
+        // One set per batch that can be alive: the one being packed and the one pending per slot.
+        private PrimeTopBuffers RentPrimeBuffers() => primeBuffers.Count > 0 ? primeBuffers.Dequeue() : new PrimeTopBuffers();
+
+        private unsafe PrimePending LaunchPrimeBatch(PreparedPrimeBatch batch, Action? beforeLaunch)
         {
             long packStart = System.Diagnostics.Stopwatch.GetTimestamp();
             var plan = batch.Plan;
@@ -61,7 +83,7 @@ internal static partial class RankGpu
             for (int s = 0; s < count; s++)
                 topDeltaLen += 16 * keep * preps[s].Rank;
 
-            var buf = tlsPrimeBuffers ??= new PrimeTopBuffers();
+            var buf = RentPrimeBuffers();
             PrimeTopBuffers.Ensure(ref buf.Primes, count);
             PrimeTopBuffers.Ensure(ref buf.Rows, count);
             PrimeTopBuffers.Ensure(ref buf.Cols, count);
@@ -103,8 +125,12 @@ internal static partial class RankGpu
 
             // Cue background preparation of the next field batch while CUDA executes this one.
             PrimePackMs += System.Diagnostics.Stopwatch.GetElapsedTime(packStart).TotalMilliseconds;
+            Phases.Add(PrimeEngine, Phases.Pack, packStart);
+            long planStart = Phases.Mark();
             beforeLaunch?.Invoke();
+            Phases.Add(PrimeEngine, Phases.Plan, planStart);
 
+            long gpuStart = Phases.Mark();
             float batchMs;
             fixed (int* pPrimes = buf.Primes, pRows = buf.Rows, pCols = buf.Cols, pSides = buf.Sides,
                    pTrials = buf.Trials, pPasses = buf.Passes, pKeep = buf.Keep)
@@ -117,12 +143,30 @@ internal static partial class RankGpu
                 if (rc != 0)
                     throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
             }
+            Phases.Add(PrimeEngine, Phases.Gpu, gpuStart);
 
+            var pending = new PrimePending(batch, buf, batchMs)
+            {
+                Results = new (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int[]? CfRanks, int? RepBound, SubproblemSummary? Sub216)[count]
+            };
+            pending.Work = Task.Run(() => ProcessPrimeSlots(pending));
+            return pending;
+        }
+
+        private static void ProcessPrimeSlots(PrimePending pending)
+        {
             long postStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            var batch = pending.Batch;
+            var slots = batch.Plan.Slots;
+            var inputs = batch.Inputs;
+            var preps = batch.Preps;
+            var buf = pending.Buffers;
+            int count = slots.Length;
             byte[] topDelta = buf.TopDelta;
             int[] topScores = buf.TopScores;
             int[] topCounts = buf.TopCounts;
-            var outputs = new (int[] Y, int[]? Res, int Errors, int Absorbed, bool Feas, int[]? CfRanks, int? RepBound, SubproblemSummary? Sub216)[count];
+            int[] deltaStarts = buf.DeltaStarts;
+            var outputs = pending.Results;
             void ProcessSlot(int s)
             {
                 var sl = slots[s];
@@ -205,10 +249,20 @@ internal static partial class RankGpu
                 ProcessSlot(0);
             else
                 Parallel.For(0, count, ProcessSlot);
-            PrimePostProcessMs += System.Diagnostics.Stopwatch.GetElapsedTime(postStart).TotalMilliseconds;
+            pending.ProcessMs = System.Diagnostics.Stopwatch.GetElapsedTime(postStart).TotalMilliseconds;
+        }
 
+        private (int[]? Hit, double Ms, double Reward) FinishPrimeBatch(PrimePending pending)
+        {
+            pending.Work.GetAwaiter().GetResult();
+            PrimePostProcessMs += pending.ProcessMs;
+            Phases.Add(PrimeEngine, Phases.Process, pending.ProcessMs);
             long commitStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            double perMs = batchMs / count, totalReward = 0;
+            var plan = pending.Batch.Plan;
+            var slots = plan.Slots;
+            var outputs = pending.Results;
+            int count = slots.Length, rank = plan.Rank, seed = plan.Seed;
+            double perMs = pending.BatchMs / count, totalReward = 0;
             int[]? hit = null;
             for (int s = 0; s < count; s++)
             {
@@ -262,7 +316,9 @@ internal static partial class RankGpu
 
             // Periodically sweep unsymmetrized 64x64 direct-sum BA = I_64 affine kernels
             // on tight-leg (sum rk = 64) CrossBest / FeasibleBest candidates off the GPU dispatch thread.
-            PrimeCommitMs += System.Diagnostics.Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds;
+            double commitMs = System.Diagnostics.Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds;
+            PrimeCommitMs += commitMs;
+            Phases.Add(PrimeEngine, Phases.Commit, commitMs);
             if ((PrimeDispatches & 63) < 16)
                 TryScheduleNeglectedCleanPolish();
             CollectTightLoopStep(finish: false);
@@ -310,7 +366,8 @@ internal static partial class RankGpu
                     }
                 }
             }
-            return (hit, batchMs, totalReward);
+            primeBuffers.Enqueue(pending.Buffers);
+            return (hit, pending.BatchMs, totalReward);
         }
     }
 }

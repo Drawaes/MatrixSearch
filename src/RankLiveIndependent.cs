@@ -472,7 +472,9 @@ internal static partial class RankGpu
             if (stagedSigned is { } task)
             {
                 stagedSigned = null;
+                long waitStart = Phases.Mark();
                 var prepared = task.GetAwaiter().GetResult();
+                Phases.Add(Phases.Stage, waitStart);
                 if (prepared.Plan.Pairs == Math.Clamp(pairs, 1, 6) &&
                     prepared.Plan.SignedTrials == signedTrials &&
                     prepared.Plan.TiedTrials == tiedTrials)
@@ -484,8 +486,10 @@ internal static partial class RankGpu
         internal (int[]? Hit, double Ms, double Reward) SignedAndTiedBatchStep(int seed, int pairs = 4,
             int signedTrials = 2048, int tiedTrials = 2048, Action? beforeLaunch = null)
         {
+            long syncStart = Phases.Mark();
             var plan = PlanSignedJobsReadOnly(seed, pairs, signedTrials, tiedTrials);
             var prepared = BuildPreparedSignedBatch(plan);
+            Phases.Add(Phases.Rebuild, syncStart);
             return CommitAndExecuteSignedBatch(prepared, beforeLaunch);
         }
 
@@ -518,12 +522,15 @@ internal static partial class RankGpu
 
         private (int[]? Hit, double Ms, double Reward) CommitAndExecuteSignedBatch(PreparedSignedBatch batch, Action? beforeLaunch)
         {
+            long inputStart = Phases.Mark();
             CommitSignedInputs(batch);
+            Phases.Add(Phases.Commit, inputStart);
             var plan = batch.Plan;
             var preps = batch.Preps;
             int total = 2 * plan.Pairs;
             var solved = JointBatchStep(preps, beforeLaunch);
             Interlocked.Exchange(ref spareSignedWorkspaces, batch.Workspaces);
+            long commitStart = Phases.Mark();
             double totalMs = 0, totalReward = 0;
             int[]? hit = null;
             for (int idx = 0; idx < total; idx++)
@@ -577,6 +584,7 @@ internal static partial class RankGpu
                     }
                 }
             }
+            Phases.Add(Phases.Commit, commitStart);
             return (hit, totalMs, totalReward);
         }
     }

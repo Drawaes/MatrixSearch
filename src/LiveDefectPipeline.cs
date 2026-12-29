@@ -444,13 +444,20 @@ internal static partial class RankGpu
                 bool prefetched = false;
                 try
                 {
+                    long acquireStart = Phases.Mark();
                     var job = Acquire(s, seed, count, out prefetched, out bool wasReady);
+                    Phases.Add(Phases.Stage, acquireStart);
                     scoring = s;
+                    long planStart = Phases.Mark();
                     BeforeScore?.Invoke();
+                    Phases.Add(Phases.Plan, planStart);
                     long scoreStart = Stopwatch.GetTimestamp();
+                    long gpuStart = Phases.Mark();
                     float ms = score(job.Bank, count);
+                    Phases.Add(Phases.Gpu, gpuStart);
                     long scoreEnd = Stopwatch.GetTimestamp();
                     int[]? hit = null;
+                    long selectStart = Phases.Mark();
                     if (!deferSelection || NeedsCompletion(foreground.Scores.AsSpan(0, 3 * count)))
                     {
                         // A possible proof takes priority over a previous
@@ -470,6 +477,7 @@ internal static partial class RankGpu
                         selecting = new(s, job, ms, Task.Run(() => SelectNonzero(buffer, job)));
                         asyncSelections++;
                     }
+                    Phases.Add(Phases.Select, selectStart);
                     if (prefetched)
                     {
                         consumed++;
