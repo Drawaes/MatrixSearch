@@ -6,14 +6,19 @@ MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix mult
 
 ## 1. Build, layout, and verification workflow (`.NET 11`)
 
-- **SDK and language settings:** [`global.json`](global.json) pins `.NET 11.0.100`, and [`Directory.Build.props`](Directory.Build.props) sets `TargetFramework=net11.0`, `LangVersion=15`, `Configuration=Release` by default, and `AppendTargetFrameworkToOutputPath=false` (so managed outputs build directly into `bin/`, `tools/LiveSat/bin/win-x64/`, etc.).
-- **Build everything (managed + LiveSat + CUDA libraries on Windows and Linux):**
+- **SDK and language settings:** [`global.json`](global.json) pins `.NET 11.0.100`, [`Directory.Build.props`](Directory.Build.props) sets `TargetFramework=net11.0`, `LangVersion=15`, `Configuration=Release` by default, and `AppendTargetFrameworkToOutputPath=false`, and [`MatrixSearch.slnx`](MatrixSearch.slnx) compiles `MatrixSearch` once while the 37 check, xUnit test, and BenchmarkDotNet projects reference the production assembly via `InternalsVisibleTo`. Seven large read-only solver tables copy to `bin/tables/` (verified by SHA-256 on first use), and `Build.cs` stages the host CP-SAT worker in `bin/LiveSat/` alongside the 15 `matrix_*` CUDA libraries. Core search modules are organized under focused subdirectories (`src/LivePrime/`, `src/BlockRecruit/`, `src/Subproblems/`, `src/LiveJoint/`, `src/FullRepair/`).
+- **Build everything (managed + LiveSat + incremental CUDA libraries on Windows and Linux):**
   ```sh
   dotnet run --file Build.cs
   ```
-- **Managed-only build (CPU-only / cross-platform / no CUDA toolchain required):**
+  `Build.cs` records SHA-256 input stamps in `bin/LiveSat/.build-stamp` and `bin/.cuda-stamp` so unchanged `LiveSat` and `.cu` / `.cuh` translation units are skipped automatically (pass `-- --rebuild` to force full native recompilation, `-- --native-only` to build only `LiveSat` and CUDA modules without recompiling `MatrixSearch.dll`, or `MATRIX_CUDA_JOBS=1` for serial `nvcc` compilation). When running from a source checkout, `MatrixSearch` also checks these stamps at GPU/SAT startup and automatically invokes `Build.cs` if any required `matrix_*` library or `LiveSat` worker is missing or outdated (`MATRIX_SKIP_AUTO_BUILD=1` disables automatic rebuilds).
+- **Managed-only build, solution build, xUnit tests, and CPU benchmarks (no CUDA toolchain required):**
   ```sh
   dotnet run --file Build.cs -- --managed-only
+  dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+  dotnet test tests/MatrixSearch.Tests -c Release --no-build
+  DOTNET_EnableHWIntrinsic=0 dotnet test tests/MatrixSearch.Tests -c Release --no-build
+  dotnet run --project benchmarks/MatrixSearch.Benchmarks -c Release -- --filter '*' --job short
   ```
 - **Linux CUDA container (x64 or arm64):** `docker build -t matrixsearch -f docker/linux-cuda.Dockerfile docker`, then run the commands above inside it with `--gpus all` as shown in the [build guide](docs/running.md#build-and-test).
 - **Zero-warning code-style gate:** All C# edits in `src/` and `tools/` must build cleanly with **0 warnings and 0 errors** under `-p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true` (enforced automatically by `Build.cs`).
@@ -31,9 +36,10 @@ MatrixSearch investigates exact bilinear algorithms for $4 \times 4$ matrix mult
 - **Core proof and runtime regression checks:**
   ```sh
   dotnet run --project tools/Rank47/Certificate -- tools/Rank47/ExactBorder/border47.json tools/Rank47/Geometry/exact.json tools/Rank47/Corrections/reduced.json
-  dotnet run --project tools/ChecksQuotient -- --allocation
-  dotnet run --project tools/ChecksDefect -- --loops
-  dotnet run --project tools/ChecksDefect -- --independent
+  dotnet tools/ChecksQuotient/bin/ChecksQuotient.dll --allocation
+  dotnet tools/ChecksDefect/bin/ChecksDefect.dll --lower-cpu
+  dotnet tools/ChecksDefect/bin/ChecksDefect.dll --worker-results
+  dotnet run --project tools/ChecksSat -c Release --no-build
   ```
 
 ---

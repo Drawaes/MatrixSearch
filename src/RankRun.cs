@@ -124,6 +124,11 @@ internal static partial class RankGpu
                 // Resume queued endpoints even if the restored rank or a stop file prevents another live round.
                 while (live?.TakeWorkerProof() is { } pendingProof)
                     PromoteLive(pendingProof);
+                if (!Finished && completed - initialRounds < request.Rounds && timer.Elapsed.TotalMinutes < minutes &&
+                    (request.DeadlineUtc == null || DateTime.UtcNow < request.DeadlineUtc) && !stop.IsRequested)
+                {
+                    NativeArtifacts.EnsureForSearch(requireLiveSat: live != null);
+                }
                 Status(writer, archive, "running");
                 while (!Finished && completed - initialRounds < request.Rounds && timer.Elapsed.TotalMinutes < minutes &&
                     (request.DeadlineUtc == null || DateTime.UtcNow < request.DeadlineUtc) && !stop.IsRequested)

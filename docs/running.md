@@ -23,6 +23,8 @@ docker run --rm --gpus all -v "$PWD:/src" -w /src matrixsearch dotnet bin/Matrix
 ```
 
 - For a build without CUDA, run `dotnet run --file Build.cs -- --managed-only`.
+- `Build.cs` caches SHA-256 input stamps in `bin/LiveSat/.build-stamp` and `bin/.cuda-stamp`, skipping `LiveSat` and any CUDA module whose `.cu` source, transitively included `.cuh`/`.h` headers, architecture and compiler flags have not changed. Append `-- --rebuild` to force a clean native recompile, or `-- --native-only` to build only missing or outdated `LiveSat` and CUDA modules without recompiling `MatrixSearch.dll`.
+- When launched from a source checkout, GPU commands and `LiveSatClient` automatically run `Build.cs` (`--native-only` or `--live-sat-only`) before the first batch if any required `matrix_*` module or `LiveSat` worker is missing or out of date. Set `MATRIX_SKIP_AUTO_BUILD=1` to disable automatic native rebuilds.
 - To select a different GPU architecture, append `-- --arch sm_90` to the build command, replacing `sm_90` with your target.
 - The build runs up to four CUDA compilers concurrently, allowing one per logical CPU and 2 GiB of memory. Set `MATRIX_CUDA_JOBS=1` for serial compilation or choose a different positive limit.
 - To build the [discovery experiments](../tools/Discovery/README.md#cuda-commands) separately, run `dotnet run --file Build.cs -- --discovery`.

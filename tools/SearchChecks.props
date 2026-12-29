@@ -8,5 +8,7 @@
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(MSBuildThisFileDirectory)../bin/libmatrix_*.so" Condition="$([MSBuild]::IsOSPlatform('Linux'))"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)../bin/.cuda-stamp" Condition="Exists('$(MSBuildThisFileDirectory)../bin/.cuda-stamp')"
+          Link=".cuda-stamp" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

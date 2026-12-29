@@ -226,8 +226,12 @@ internal sealed class LiveSatClient(string? workerPath = null) : IDisposable
         string executable = windows ? "LiveSat.exe" : "LiveSat";
         string rid = windows ? "win-x64" : $"linux-{RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()}";
         string exe = workerPath ?? Path.Combine(AppContext.BaseDirectory, "LiveSat", executable);
-        if (workerPath == null && !File.Exists(exe))
-            exe = Path.GetFullPath(Path.Combine("tools", "LiveSat", "bin", rid, executable));
+        if (workerPath == null)
+        {
+            NativeArtifacts.TryEnsureLiveSat();
+            if (!File.Exists(exe))
+                exe = Path.GetFullPath(Path.Combine("tools", "LiveSat", "bin", rid, executable));
+        }
         if (!File.Exists(exe))
             throw new FileNotFoundException("Build LiveSat first", exe);
 
