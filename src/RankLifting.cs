@@ -119,18 +119,24 @@ internal static partial class RankGpu
         return HasProducts(result) && Exact(result) ? result : null;
     }
 
-    private static int[] NormalizeLift(int[] x, int p, int modulus, int carry)
+    private static int[] NormalizeLift(int[] x, int p, int modulus, int carry) =>
+        TryNormalizeLift(x, p, modulus, carry, out var y) ? y : throw new InvalidDataException("Missing modular unit");
+
+    private static bool TryNormalizeLift(int[] x, int p, int modulus, int carry, out int[] y)
     {
-        int[] y = x.ToArray();
+        y = x.ToArray();
         for (int i = 0; i < x.Length; i += Width)
             for (int axis = 0; axis < 3; axis++)
             {
                 if (axis == carry)
                     continue;
-                int at = Array.FindIndex(x, i + 16 * axis, 16, z => z % p != 0);
+                int at = Array.FindIndex(x, i + 16 * axis, 16, z => Mod(z, p) != 0);
                 if (at < 0)
-                    throw new InvalidDataException("Missing modular unit");
-                int a = x[at], inv = Reciprocal(a % p, p);
+                {
+                    y = [];
+                    return false;
+                }
+                int a = Mod(x[at], modulus), inv = Reciprocal(a % p, p);
                 // Newton's unit inverse doubles the available p-adic precision.
                 for (long q = p; q < modulus; q *= q)
                     inv = Mod((long)inv * (2L - (long)a * inv), modulus);
@@ -141,7 +147,7 @@ internal static partial class RankGpu
                     y[h] = Mod((long)y[h] * a, modulus);
                 }
             }
-        return y;
+        return true;
     }
 
     internal static int[]? LiftField(int[] residues, int p, out int power, ConstraintPool? pool = null, bool fromMod4 = false,
@@ -153,6 +159,14 @@ internal static partial class RankGpu
         int initial = fromMod4 ? 4 : p;
         if (!HasProducts(residues) || FieldResidual(residues, initial).Any(error => error != 0))
             return null;
+        power = fromMod4 ? 2 : 1;
+        if (RationalResidues(residues, p, initial) is { } direct0)
+            return direct0;
+        if (RationalResidues(residues, p, initial, 2) is { } direct1)
+            return direct1;
+        if (TryWittJetAndWeightedSamplesLift(residues, p, ref power, pool, fromMod4, publish) is { } wittExact)
+            return wittExact;
+
         // Try the zero-free-variable path first. Then revisit early choices before deep ones.
         Queue<(int[] X, int M, int Depth)> pending = new();
         pending.Enqueue((residues, initial, fromMod4 ? 2 : 1));
@@ -171,10 +185,8 @@ internal static partial class RankGpu
                 int[]? exact = RationalResidues(x, p, modulus) ?? RationalResidues(x, p, modulus, 2);
                 if (exact == null && depth > 1)
                     for (int carry = 0; carry < 3 && exact == null; carry++)
-                    {
-                        var normalized = NormalizeLift(x, p, modulus, carry);
-                        exact = RationalResidues(normalized, p, modulus) ?? RationalResidues(normalized, p, modulus, 2);
-                    }
+                        if (TryNormalizeLift(x, p, modulus, carry, out var normalized))
+                            exact = RationalResidues(normalized, p, modulus) ?? RationalResidues(normalized, p, modulus, 2);
                 if (exact != null)
                     return exact;
                 if (modulus > 2 * 1024 * 16)

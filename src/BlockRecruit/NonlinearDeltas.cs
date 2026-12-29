@@ -116,16 +116,19 @@ internal static partial class RankGpu
                             if (((rCa >> ca) & 1) == 0 || deltaA[16 * sl + ca] != 0)
                                 continue;
                             int curVal = Mod(baseX[offA + ca], p);
-                            int bestDa = 0, bestSp = int.MaxValue;
+                            int bestDa = 0, bestSp = int.MaxValue, bestBal = int.MaxValue;
                             for (int dTry = 1; dTry < p; dTry++)
                             {
                                 int da = 1 + (dTry - 1 + trial + sl) % (p - 1);
-                                if ((curVal + da) % p == 0)
+                                int nextVal = (curVal + da) % p;
+                                if (nextVal == 0)
                                     continue;
                                 int sp = ScoreFirstLegLinearSpill(t, aAx, bAx, fAx, ca, da) + (trial > 0 ? rng.Next(3) : 0);
-                                if (sp < bestSp)
+                                int bal = Math.Min(nextVal, p - nextVal);
+                                if (sp < bestSp || (sp == bestSp && bal < bestBal))
                                 {
                                     bestSp = sp;
+                                    bestBal = bal;
                                     bestDa = da;
                                 }
                             }
@@ -172,17 +175,30 @@ internal static partial class RankGpu
                         var caOpts = trial < 10 ? preferredCaPerSlotOri[ko] : activeCaPerSlotOri[ko];
                         if (caOpts.Length == 0)
                             continue;
-                        int bestC1 = caOpts[0], bestDa = 1, bestSp = int.MaxValue;
+                        int rowMask4 = 0, colMask4 = 0;
+                        for (int c = 0; c < 16; c++)
+                            if (Mod(baseX[offA + c], p) != 0)
+                            {
+                                rowMask4 |= 1 << (c >> 2);
+                                colMask4 |= 1 << (c & 3);
+                            }
+                        int bestC1 = caOpts[0], bestDa = 1, bestSp = int.MaxValue, bestBal = int.MaxValue;
                         int sampleCnt = Math.Min(caOpts.Length, 6);
                         for (int si = 0; si < sampleCnt; si++)
                         {
                             int candC = caOpts[(si + trial + sl) % caOpts.Length];
                             int curVal = Mod(baseX[offA + candC], p);
-                            int da = DrawNonCancellingDelta(curVal, p, rng);
-                            int sp = (curVal == 0 ? 0 : 4) + ScoreFirstLegLinearSpill(t, aAx, bAx, fAx, candC, da);
-                            if (sp < bestSp)
+                            int da = DrawPreferSmallDelta(curVal, p, rng);
+                            int nextVal = (curVal + da) % p;
+                            bool inRow = ((rowMask4 >> (candC >> 2)) & 1) != 0;
+                            bool inCol = ((colMask4 >> (candC & 3)) & 1) != 0;
+                            int boxPen = inRow && inCol ? 0 : (inRow || inCol ? 2 : 4);
+                            int sp = (curVal == 0 ? 0 : 4) + boxPen + ScoreFirstLegLinearSpill(t, aAx, bAx, fAx, candC, da);
+                            int bal = Math.Min(nextVal, p - nextVal);
+                            if (sp < bestSp || (sp == bestSp && bal < bestBal))
                             {
                                 bestSp = sp;
+                                bestBal = bal;
                                 bestC1 = candC;
                                 bestDa = da;
                             }
@@ -399,6 +415,17 @@ internal static partial class RankGpu
                 int cancel = prime - curValModP;
                 int raw = 1 + random.Next(prime - 2);
                 return raw >= cancel ? raw + 1 : raw;
+            }
+
+            private static int DrawPreferSmallDelta(int curValModP, int prime, Random random)
+            {
+                if (prime <= 3 || (random.Next(4) == 0))
+                    return DrawNonCancellingDelta(curValModP, prime, random);
+                int cand = random.Next(2) == 0 ? 1 : prime - 1;
+                if ((curValModP + cand) % prime != 0)
+                    return cand;
+                int alt = prime - cand;
+                return (curValModP + alt) % prime != 0 ? alt : DrawNonCancellingDelta(curValModP, prime, random);
             }
         }
     }

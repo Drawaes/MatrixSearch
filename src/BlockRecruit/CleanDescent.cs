@@ -53,7 +53,7 @@ internal static partial class RankGpu
             int RunStrictSingleCoordDescent(int maxSteps)
             {
                 Span<int> deltas = stackalloc int[p];
-                var moves = new List<(int De, int ZeroPref, int Pos, int Val)>(256);
+                var moves = new List<(int De, int ZeroPref, int BalDelta, int Pos, int Val)>(256);
                 int accepted = 0;
                 for (int step = 0; step < maxSteps && curErr > 0; step++)
                 {
@@ -61,6 +61,7 @@ internal static partial class RankGpu
                     for (int j = 0; j < y.Length; j++)
                     {
                         int curV = y[j];
+                        int curBal = Math.Min(curV, p - curV);
                         ScoreCoordinateValues(y, p, res, j, inv, deltas);
                         for (int v = 0; v < p; v++)
                         {
@@ -68,7 +69,7 @@ internal static partial class RankGpu
                                 continue;
                             int de = deltas[v];
                             if (de < 0)
-                                moves.Add((de, v == 0 ? 0 : 1, j, v));
+                                moves.Add((de, v == 0 ? 0 : 1, Math.Min(v, p - v) - curBal, j, v));
                         }
                     }
                     if (moves.Count == 0)
@@ -78,7 +79,7 @@ internal static partial class RankGpu
                     bool stepOk = false;
                     for (int mi = 0; mi < moves.Count; mi++)
                     {
-                        var (de, _, pos, val) = moves[mi];
+                        var (de, _, _, pos, val) = moves[mi];
                         int prev = y[pos];
                         y[pos] = val;
                         if (CandidatePreservesClean(y, pos))
@@ -103,12 +104,14 @@ internal static partial class RankGpu
             }
 
             RunStrictSingleCoordDescent(maxDescentSteps);
+            if (curErr > 0)
+                CanonicalizeProductGaugeHeight(y, p);
 
-            // Bounded non-reversing equal-or-better (de <= 0) sparsity-preferring walk to escape scalar local plateaus.
+            // Bounded non-reversing equal-or-better (de <= 0) sparsity- and low-height-preferring walk to escape scalar local plateaus.
             if (maxPlateauSteps > 0 && curErr > 0)
             {
                 Span<int> deltas = stackalloc int[p];
-                var plateauMoves = new List<(int De, int ZeroPref, int Tie, int Pos, int Val)>(512);
+                var plateauMoves = new List<(int De, int ZeroPref, int BalDelta, int Tie, int Pos, int Val)>(512);
                 int lastPos = -1;
                 for (int pStep = 0; pStep < maxPlateauSteps && curErr > 0; pStep++)
                 {
@@ -118,6 +121,7 @@ internal static partial class RankGpu
                         if (j == lastPos)
                             continue;
                         int curV = y[j];
+                        int curBal = Math.Min(curV, p - curV);
                         ScoreCoordinateValues(y, p, res, j, inv, deltas);
                         for (int v = 0; v < p; v++)
                         {
@@ -125,7 +129,7 @@ internal static partial class RankGpu
                                 continue;
                             int de = deltas[v];
                             if (de <= 0)
-                                plateauMoves.Add((de, v == 0 ? 0 : 1, rng.Next(), j, v));
+                                plateauMoves.Add((de, v == 0 ? 0 : 1, Math.Min(v, p - v) - curBal, rng.Next(), j, v));
                         }
                     }
                     if (plateauMoves.Count == 0)
@@ -136,7 +140,7 @@ internal static partial class RankGpu
                     int cap = Math.Min(plateauMoves.Count, hasDual ? 96 : 256);
                     for (int mi = 0; mi < cap; mi++)
                     {
-                        var (de, _, _, pos, val) = plateauMoves[mi];
+                        var (de, _, _, _, pos, val) = plateauMoves[mi];
                         int prev = y[pos];
                         y[pos] = val;
                         if (CandidatePreservesClean(y, pos))
@@ -208,6 +212,7 @@ internal static partial class RankGpu
                     int shearTried = 0;
                     Span<int> saveB = stackalloc int[16];
                     Span<int> saveC = stackalloc int[16];
+                    Span<(int NnzDelta, int BalDelta, int S)> shearOpts = stackalloc (int, int, int)[16];
                     for (int pi = 0; pi < propPairs.Count && shearTried < 10 && curErr > 0; pi++)
                     {
                         var (t1, t2, a, lam) = propPairs[(startIdx + pi) % propPairs.Count];
@@ -232,31 +237,40 @@ internal static partial class RankGpu
                         y.AsSpan(offC2, 16).CopyTo(saveC);
 
                         bool acceptedShear = false;
-                        for (int sTry = 1; sTry < p; sTry++)
+                        int shearOptCount = 0;
+                        for (int sTry = 1; sTry < p && shearOptCount < shearOpts.Length; sTry++)
                         {
                             int s = 1 + (sTry - 1 + pi) % (p - 1);
                             int sLam = s * lam % p;
-                            int nnzDelta = 0;
+                            int nnzDelta = 0, balDelta = 0;
                             for (int c = 0; c < 16; c++)
                             {
-                                int nb1 = (saveB[c] + s * y[offB2 + c]) % p;
-                                int nc2 = Mod(saveC[c] - sLam * y[offC1 + c], p);
-                                if (nb1 == 0 && saveB[c] != 0)
+                                int ob1 = saveB[c], oc2 = saveC[c];
+                                int nb1 = (ob1 + s * y[offB2 + c]) % p;
+                                int nc2 = Mod(oc2 - sLam * y[offC1 + c], p);
+                                if (nb1 == 0 && ob1 != 0)
                                     nnzDelta--;
-                                else if (nb1 != 0 && saveB[c] == 0)
+                                else if (nb1 != 0 && ob1 == 0)
                                     nnzDelta++;
-                                if (nc2 == 0 && saveC[c] != 0)
+                                if (nc2 == 0 && oc2 != 0)
                                     nnzDelta--;
-                                else if (nc2 != 0 && saveC[c] == 0)
+                                else if (nc2 != 0 && oc2 == 0)
                                     nnzDelta++;
-                                y[offB1 + c] = nb1;
-                                y[offC2 + c] = nc2;
+                                balDelta += Math.Min(nb1, p - nb1) - Math.Min(ob1, p - ob1);
+                                balDelta += Math.Min(nc2, p - nc2) - Math.Min(oc2, p - oc2);
                             }
-                            if (nnzDelta > 2)
+                            if (nnzDelta <= 2)
+                                shearOpts[shearOptCount++] = (nnzDelta, balDelta, s);
+                        }
+                        shearOpts[..shearOptCount].Sort();
+                        for (int si = 0; si < shearOptCount; si++)
+                        {
+                            int s = shearOpts[si].S;
+                            int sLam = s * lam % p;
+                            for (int c = 0; c < 16; c++)
                             {
-                                saveB.CopyTo(y.AsSpan(offB1, 16));
-                                saveC.CopyTo(y.AsSpan(offC2, 16));
-                                continue;
+                                y[offB1 + c] = (saveB[c] + s * y[offB2 + c]) % p;
+                                y[offC2 + c] = Mod(saveC[c] - sLam * y[offC1 + c], p);
                             }
                             shearTried++;
                             bool cleanOk = FullFeasible(y, p);

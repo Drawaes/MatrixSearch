@@ -383,14 +383,6 @@ internal static partial class RankGpu
                 return false;
             }
 
-            static bool NonZeroTop(int[] src, ReadOnlySpan<byte> dBuf, int off, int r, int ax, int mod, int fibre)
-            {
-                for (int t = 0; t < r; t++)
-                    if ((src[Width * t + 16 * ax + fibre] + dBuf[off + t]) % mod != 0)
-                        return true;
-                return false;
-            }
-
             static void WriteColumnTop(int[] src, ReadOnlySpan<byte> dBuf, int keepSlots, int r, int ax, int mod, int fibre, int q, Span<int> dest)
             {
                 if (q < 0)
@@ -434,7 +426,24 @@ internal static partial class RankGpu
                 return true;
             }
 
+            static int ScoreTopBalancedHeight(int[] src, ReadOnlySpan<byte> dBuf, int off, int r, int ax, int mod, int fibre, out bool anyNonZero)
+            {
+                anyNonZero = false;
+                int h = 0;
+                for (int t = 0; t < r; t++)
+                {
+                    int v = (src[Width * t + 16 * ax + fibre] + dBuf[off + t]) % mod;
+                    if (v != 0)
+                    {
+                        anyNonZero = true;
+                        h += Math.Min(v, mod - v);
+                    }
+                }
+                return h;
+            }
+
             // Fast path: topScores[i * keep .. + kept] are pre-sorted ascending on GPU.
+            // Among GPU proposals tied at the minimum strictly-improving score, prefer lower balanced residue height.
             int[]? changed = null;
             Span<int> firstScores = stackalloc int[16];
             int chosenScoreSum = 0;
@@ -444,18 +453,22 @@ internal static partial class RankGpu
                 bool origNz = NonZeroOrig(x, rank, axis, i);
                 int bestQ = origNz ? -1 : -2;
                 int bestSc = origNz ? origFibreScore[i] : int.MaxValue;
+                int bestHeight = int.MaxValue;
                 int sBase = i * keep;
                 int dBase = sBase * rank;
                 for (int q = 0; q < kept; q++)
                 {
                     int sc = topScores[sBase + q];
-                    if (sc >= bestSc)
+                    if (sc > bestSc || (bestQ < 0 && sc >= bestSc))
                         break;
-                    if (NonZeroTop(x, topDelta, dBase + q * rank, rank, axis, p, i))
+                    int h = ScoreTopBalancedHeight(x, topDelta, dBase + q * rank, rank, axis, p, i, out bool nz);
+                    if (!nz)
+                        continue;
+                    if (sc < bestSc || h < bestHeight)
                     {
                         bestSc = sc;
                         bestQ = q;
-                        break;
+                        bestHeight = h;
                     }
                 }
                 if (bestQ >= 0)

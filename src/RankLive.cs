@@ -282,7 +282,13 @@ internal static partial class RankGpu
             if (FieldResidual(x, p).Any(v => v != 0))
                 throw new InvalidDataException("Bad modular endpoint");
             ModularHits++;
-            string key = $"{p}-{string.Concat(x.Chunk(48).Select(t => Convert.ToHexString(t.Select(v => (byte)v).ToArray())).Order(StringComparer.Ordinal))}";
+            int[] keySource = x;
+            if (p > 2 && p != 4 && x.Length % Width == 0)
+            {
+                keySource = x.ToArray();
+                CanonicalizeProductGaugeHeight(keySource, p);
+            }
+            string key = $"{p}-{string.Concat(keySource.Chunk(48).Select(t => Convert.ToHexString(t.Select(v => (byte)v).ToArray())).Order(StringComparer.Ordinal))}";
             if (Attempted.Contains(key))
                 return null;
             Attempted = Attempted.TakeLast(31).Append(key).ToArray();

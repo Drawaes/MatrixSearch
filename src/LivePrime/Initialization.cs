@@ -308,6 +308,7 @@ internal static partial class RankGpu
                     UpdateFeasibleChampions(lane, lane.Best, lane.Errors, out _);
             }
             ImportCleanLowerSeeds();
+            RunInitialCrossPrimeCleanTransfer();
             if (Skip47)
             {
                 foreach (var lane in PrimeLanes)

@@ -31,6 +31,9 @@ internal static partial class RankGpu
             CleanCpuPolishRuns,
             CleanCpuPolishAttempts,
             CleanCpuPolishGains,
+            CrossPrimeTransfersTried,
+            CrossPrimeFourLawPreserved,
+            CrossPrimeGains,
             PrimeStalePrefetchRebuilt,
             PrimeStaleContinuations,
             primeHostMs = new
