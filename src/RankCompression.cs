@@ -65,14 +65,38 @@ internal static partial class RankGpu
         double.IsFinite(item.Loss) && item.Loss >= 0 && Math.Abs(Loss(item.Factors) - item.Loss) <= 1e-9 * Math.Max(1, item.Loss) &&
         ValidTrace(item);
 
-    private static Candidate[][] ImportWarmStarts(List<string> paths, int[] ranks, Progress[] history, bool explore,
+    // Imports need the elite coefficients and a small part of each rank's history.
+    // Skip the live scheduler and worker populations while reading the source stream.
+    private sealed class SeedHistory
+    {
+        public HashSet<ulong> Tested { get; init; } = [];
+        public FieldState[] Fields { get; init; } = CreateFieldStates();
+    }
+
+    private sealed class SeedFile
+    {
+        public required Candidate?[][] Elites { get; init; }
+        public Options? Options { get; init; }
+        public SeedHistory[]? History { get; init; }
+        public ArchiveMark? Archive { get; init; }
+    }
+
+    private static SeedFile ReadSeedFile(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        SeedFile? source = JsonSerializer.Deserialize<SeedFile>(stream);
+        if (source?.Elites == null || source.Elites.Any(group => group == null))
+            throw new InvalidDataException("Missing checkpoint population");
+        return source;
+    }
+
+    private static Candidate[][] ImportWarmStarts(IReadOnlyList<string> paths, int[] ranks, Progress[] history, bool explore,
         int sweeps = 0, double penalty = 0)
     {
         List<Candidate>[] pools = ranks.Select(_ => new List<Candidate>()).ToArray();
         foreach (string path in paths)
         {
-            Checkpoint source = JsonSerializer.Deserialize<Checkpoint>(File.ReadAllText(path))
-                ?? throw new InvalidDataException("Missing warm-start checkpoint");
+            SeedFile source = ReadSeedFile(path);
             bool matched = false;
             foreach (Candidate item in source.Elites.SelectMany(group => group.OfType<Candidate>()))
             {
@@ -84,7 +108,9 @@ internal static partial class RankGpu
             }
             if (!matched) throw new ArgumentException("Warm-start checkpoint has no matching rank");
             if (!explore || source.History == null) continue;
-            if (source.History.Length != source.Options.Ranks.Length) throw new InvalidDataException("Invalid warm-start history");
+            if (source.Options?.Ranks == null || source.History.Length != source.Options.Ranks.Length ||
+                source.History.Any(entry => entry?.Fields == null || entry.Tested == null))
+                throw new InvalidDataException("Invalid warm-start history");
             for (int i = 0; i < source.History.Length; i++)
             {
                 int slot = Array.IndexOf(ranks, source.Options.Ranks[i]);
@@ -124,8 +150,7 @@ internal static partial class RankGpu
 
     private static void ImportParents(string path, int[] ranks, Progress[] history)
     {
-        Checkpoint source = JsonSerializer.Deserialize<Checkpoint>(File.ReadAllText(path))
-            ?? throw new InvalidDataException("Missing parent checkpoint");
+        SeedFile source = ReadSeedFile(path);
         bool matched = false;
         foreach (Candidate?[] group in source.Elites)
         {

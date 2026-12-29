@@ -5,6 +5,9 @@ internal static partial class RankGpu
     private const int StagedFraction = 4096, DyadicFraction = 8192;
     private static bool IsStaged(int policy) => (policy & (SavedLimit | StagedFraction | 4)) == (StagedFraction | 4);
 
+    private static FieldState[] CreateFieldStates() =>
+        FieldPrimes.Select(p => new FieldState { Modulus = p }).ToArray();
+
     internal sealed partial class Progress
     {
         public Island Sparse { get; set; } = new();
@@ -12,7 +15,7 @@ internal static partial class RankGpu
         public Island Dense { get; set; } = new();
         public Island Dyadic { get; set; } = new();
         public Refinement Jacobian { get; set; } = new();
-        public FieldState[] Fields { get; set; } = FieldPrimes.Select(p => new FieldState { Modulus = p }).ToArray();
+        public FieldState[] Fields { get; set; } = CreateFieldStates();
         public long Starts { get; set; }
         public long Deletions { get; set; }
         public long Reductions { get; set; }

@@ -236,200 +236,39 @@ internal static partial class RankGpu
         using FileStream file = new(Path.Combine(directory, "run.lock"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
         File.Copy(DefaultSource, Path.Combine(directory, "source.json"));
         Options options = new(20261213, 1024, 256, PortfolioRanks, DefaultSource, Portfolio: true, Explore: true);
-        Program.Save(Path.Combine(directory, "checkpoint.json"), new Checkpoint(options, 0,
+        Program.SaveCheckpoint(Path.Combine(directory, "checkpoint.json"), new Checkpoint(options, 0,
             PortfolioRanks.Select(_ => Array.Empty<Candidate>()).ToArray(), 0, PortfolioRanks.Select(_ => new Progress()).ToArray()));
     }
 
     internal static void Run(string[] args)
     {
-        bool blind = args[0] == "rank-gpu-blind";
-        bool useLive = false, skip47 = false;
-        bool portfolio = !blind;
-        string directory = blind ? "results/rank-blind" : "results/rank-gpu";
-        string? sourcePath = blind ? null : DefaultSource;
-        List<string> parentPaths = [];
-        List<string> warmPaths = [];
-        List<string> injections = [];
-        int[] ranks = blind ? [48] : PortfolioRanks;
-        int seed = 20261213, walks = 1024, sweeps = 256, rounds = int.MaxValue;
-        double minutes = 15, penalty = 0;
-        DateTime? deadline = null;
-        bool resume = false, customized = false, explore = !blind;
-        int symmetrySeconds = 0;
-        bool useCore = false;
-        for (int index = 1; index < args.Length; index++)
-        {
-            string option = args[index];
-            if (blind && option is "--rank" or "--source" or "--parents" or "--warm-start") throw new ArgumentException("The blind benchmark fixes rank 48 and forbids source formulas");
-            if (option == "--resume") { resume = true; continue; }
-            if (option == "--core" && !blind) { useCore = true; continue; }
-            if (option == "--live" && !blind) { useLive = true; continue; }
-            if (option == "--skip-47" && !blind) { skip47 = true; continue; }
-            if (++index >= args.Length) throw new ArgumentException($"Missing value for {option}");
-            string value = args[index];
-            if (option == "--symmetry-seconds" && !blind)
-            {
-                symmetrySeconds = int.Parse(value);
-                if (symmetrySeconds <= 0) throw new ArgumentOutOfRangeException(nameof(symmetrySeconds));
-                continue;
-            }
-            if (option is not ("--minutes" or "--days" or "--until-utc" or "--rounds" or "--output" or "--inject")) customized = true;
-            switch (option)
-            {
-                case "--rank":
-                    portfolio = value == "portfolio";
-                    ranks = portfolio ? PortfolioRanks : ParseRanks(value);
-                    break;
-                case "--explore" when !blind:
-                    explore = value switch { "on" => true, "off" => false, _ => throw new ArgumentException("Use --explore on or off") };
-                    break;
-                case "--seed": seed = int.Parse(value); break;
-                case "--walks": walks = int.Parse(value); break;
-                case "--sweeps": sweeps = int.Parse(value); break;
-                case "--source": sourcePath = value == "none" ? null : value; break;
-                case "--parents": parentPaths.Add(value); break;
-                case "--warm-start": warmPaths.Add(value); break;
-                case "--inject" when !blind: injections.Add(value); break;
-                case "--minutes": minutes = double.Parse(value); break;
-                case "--days": minutes = 1440 * double.Parse(value); break;
-                case "--until-utc": deadline = DateTimeOffset.Parse(value).UtcDateTime; break;
-                case "--penalty": penalty = double.Parse(value); break;
-                case "--rounds": rounds = int.Parse(value); break;
-                case "--output": directory = value; break;
-                default: throw new ArgumentException($"Unknown rank-gpu option {option}");
-            }
-        }
-        if (resume && customized) throw new ArgumentException("Resume uses the checkpoint's solver settings");
-        if (!resume && injections.Count > 0) throw new ArgumentException("--inject requires --resume");
-        if (walks is < 4 or > 8192 || sweeps is < 1 or > 4096 || rounds < 1 || !double.IsFinite(minutes) || minutes <= 0 ||
-            minutes >= (DateTime.MaxValue - DateTime.UtcNow).TotalMinutes ||
-            !(penalty >= 0 && penalty <= 1))
-            throw new ArgumentOutOfRangeException(nameof(args));
-        directory = Path.GetFullPath(directory);
+        RunArguments request = ParseRunArguments(args);
+        string directory = request.Directory;
         Directory.CreateDirectory(directory);
-        if (!resume && Directory.EnumerateFileSystemEntries(directory).Any()) throw new InvalidOperationException("Choose an empty output directory or --resume");
-        using FileStream runLock = new(Path.Combine(directory, "run.lock"), resume ? FileMode.OpenOrCreate : FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        string checkpointPath = Path.Combine(directory, "checkpoint.json"), sourceCopy = Path.Combine(directory, "source.json");
-        Checkpoint checkpoint;
-        bool fallback = false;
-        if (resume)
-        {
-            checkpoint = LoadCheckpoint(checkpointPath, out fallback);
-            if (checkpoint.Options.Blind != blind || blind && (checkpoint.Options.Explore || checkpoint.Options.Source != null || checkpoint.Options.WarmStarts is { Length: > 0 } ||
-                !checkpoint.Options.Ranks.SequenceEqual(new[] { 48 })))
-                throw new InvalidDataException("Benchmark and search checkpoints are separate");
-            if (checkpoint.Options.Portfolio && !checkpoint.Options.Ranks.SequenceEqual(PortfolioRanks))
-                throw new InvalidDataException("Unexpected portfolio ranks");
-            if (checkpoint.Options.Walks is < 4 or > 8192 || checkpoint.Options.Sweeps is < 1 or > 4096 ||
-                checkpoint.Options.Ranks.Length is < 1 or > 15 || checkpoint.Options.Ranks.Any(rank => rank is < 34 or > 48) ||
-                checkpoint.Options.Ranks.Distinct().Count() != checkpoint.Options.Ranks.Length ||
-                !(checkpoint.Options.Penalty >= 0 && checkpoint.Options.Penalty <= 1) ||
-                checkpoint.Elites.Length != checkpoint.Options.Ranks.Length || checkpoint.Rounds < 0)
-                throw new InvalidDataException("Invalid rank checkpoint");
-            for (int slot = 0; slot < checkpoint.Elites.Length; slot++)
-            {
-                Candidate?[] elites = checkpoint.Elites[slot];
-                if (elites.Length > PopulationLimit) throw new InvalidDataException("Invalid rank population");
-                foreach (Candidate? elite in elites)
-                    if (elite != null && !ValidCandidate(elite, checkpoint.Options.Ranks[slot]))
-                        throw new InvalidDataException("Invalid saved candidate");
-            }
-            if (!checkpoint.Options.Portfolio && Directory.EnumerateFiles(directory, "improvement-*.json").Any())
-                throw new InvalidOperationException("This run already saved an exact candidate");
-        }
-        else
-        {
-            if (ranks.Length == 1 && ranks[0] == 48) sourcePath = null;
-            if (sourcePath != null) File.Copy(sourcePath, sourceCopy);
-            Progress[] initial = ranks.Select(_ => new Progress()).ToArray();
-            foreach (string path in parentPaths) ImportParents(path, ranks, initial);
-            Candidate[][] imported = ImportWarmStarts(warmPaths, ranks, initial, explore, sweeps, penalty);
-            checkpoint = new(new(seed, walks, sweeps, ranks, sourcePath, penalty, portfolio, blind, warmPaths.ToArray(), explore), 0, imported, 0, initial);
-        }
+        if (!request.Resume && Directory.EnumerateFileSystemEntries(directory).Any())
+            throw new InvalidOperationException("Choose an empty output directory or --resume");
+        using FileStream runLock = new(Path.Combine(directory, "run.lock"),
+            request.Resume ? FileMode.OpenOrCreate : FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        string checkpointPath = Path.Combine(directory, "checkpoint.json");
+        string sourceCopy = Path.Combine(directory, "source.json");
+        Checkpoint checkpoint = OpenRunCheckpoint(request, checkpointPath, sourceCopy, out bool fallback);
         Options settings = checkpoint.Options;
-        LiveState? live = checkpoint.Live ?? (useLive ? new LiveState() : null);
-        if (skip47 && live == null) throw new ArgumentException("--skip-47 requires a live campaign");
-        if (skip47) live!.Allocation.Exclude47();
-        skip47 = live?.Allocation.Skip47 == true;
-        if (live != null && (useCore || symmetrySeconds > 0 || !settings.Portfolio || !settings.Explore || blind))
+        LiveState? live = checkpoint.Live ?? (request.Live ? new LiveState() : null);
+        if (request.Skip47 && live == null) throw new ArgumentException("--skip-47 requires a live campaign");
+        if (request.Skip47) live!.Allocation.Exclude47();
+        bool skip47 = live?.Allocation.Skip47 == true;
+        if (live != null && (request.Core || request.SymmetrySeconds > 0 || !settings.Portfolio || !settings.Explore || settings.Blind))
             throw new ArgumentException("--live requires an exploratory portfolio without --core or a symmetry trial");
         Budget budget = checkpoint.Schedule ?? new();
         if (settings.Portfolio) budget.Restore(checkpoint.Rounds - (checkpoint.History?.FirstOrDefault()?.Core?.Rounds ?? 0));
         double[]? source = settings.Source == null ? null : Load(sourceCopy);
-        if (symmetrySeconds > 0 && (!settings.Portfolio || !settings.Explore || source?.Length != 48 * Width))
+        if (request.SymmetrySeconds > 0 && (!settings.Portfolio || !settings.Explore || source?.Length != 48 * Width))
             throw new ArgumentException("Symmetry trials require the exploratory portfolio and a rank-48 source");
         Candidate[][] population = checkpoint.Elites.Select(group => group.OfType<Candidate>().OrderBy(item => item.Loss).ToArray()).ToArray();
-        Progress[] history = checkpoint.History ?? settings.Ranks.Select(_ => new Progress
+        Progress[] history = RestoreRunHistory(checkpoint, directory, request.Core);
+        if (request.Injections.Length > 0)
         {
-            Starts = (long)checkpoint.Rounds * settings.Walks,
-            Deletions = (long)checkpoint.Rounds * ((settings.Walks + 3) / 4),
-            Probes = (long)checkpoint.Rounds * (settings.Walks / 4)
-        }).ToArray();
-        if (history.Length != population.Length || history.Any(item => !(item.Gain >= 0 && item.Gain <= 1) ||
-            item.Starts < 0 || item.Deletions < 0 || item.Reductions < 0 || item.Probes < 0 || (item.LearnedMask & ~0xeee) != 0))
-            throw new InvalidDataException("Invalid rank allocation history");
-        if (useCore) history[0].Core ??= new();
-        if (history[0].Core is { } corePlan)
-        {
-            if (!settings.Portfolio || !settings.Explore || settings.Ranks[0] != 47)
-                throw new InvalidOperationException("Core search requires the exploratory rank portfolio");
-            history[0].Core = UpgradeCore(corePlan);
-            ValidateCore(history[0].Core!);
-            history[0].Core = Wide.CertifyParents(RefreshSpacePool(history[0].Core!));
-        }
-        for (int slot = 0; slot < history.Length; slot++)
-        {
-            if (history[slot].PairOrder is { } savedOrder && !savedOrder.Order().SequenceEqual(Enumerable.Range(0, settings.Ranks[slot])))
-                throw new InvalidDataException("Invalid pairing order");
-            Progress item = history[slot];
-            if (!(item.StructuralCredit is >= 0 and <= 1) || item.WindowFits < 0 || item.WindowVisits < item.WindowFits)
-                throw new InvalidDataException("Invalid structural allocation history");
-            UpgradeTiers(item);
-            if (item.LastWave < -1 || item.LastWave > item.Visits || item.PeakAttempts < 0 ||
-                item.PeakConversions < 0 || item.PeakConversions > item.PeakAttempts ||
-                item.LastPeakVisit < 0 || item.LastPeakVisit > item.Visits || item.Breakthroughs < 0 ||
-                item.WaveStarts < 0 || item.WaveWins < 0 || item.JacobianBatches < 0 ||
-                !(item.JacobianMs >= 0 && double.IsFinite(item.JacobianMs)) ||
-                !ValidRefinement(item.Jacobian) || !ValidRefinement(item.Secondary))
-                throw new InvalidDataException("Invalid saved refinement state");
-            if (item.PendingWave is Wave w && (w.Remaining is < 1 or > 3 || !(w.Gain > 0 && w.Gain <= 1) ||
-                !ValidCandidate(w.Seed, settings.Ranks[slot]))) throw new InvalidDataException("Invalid saved propagation seed");
-            if (item.TierCursor < 0 || item.TierCursor >= NormLimits.Length || item.DryBatches < 0 ||
-                !double.IsFinite(item.Credit) || !(item.YieldRate >= 0 && item.YieldRate <= 1) ||
-                !(item.LongYield >= 0 && item.LongYield <= 1) || item.Extensions < 0 || item.Archived < 0 ||
-                item.Arms.Length != 3 || item.Arms.Any(a => a == null || a.Starts < 0 || a.Wins < 0 ||
-                a.Wins > a.Starts || a.DescendantWins < 0 || a.DryStarts < 0 || a.DryStarts > a.Starts ||
-                !(a.Reward >= 0 && a.Reward <= 1) ||
-                !(a.LongReward >= 0 && a.LongReward <= 1)))
-                throw new InvalidDataException("Invalid adaptive allocation");
-            if (!ValidFields(item.Fields, settings.Ranks[slot])) throw new InvalidDataException("Invalid modular population");
-            ValidateResearch(item, settings.Ranks[slot]);
-            ValidateOrbitFits(item, settings.Ranks[slot]);
-            if (item.OrbitFields.Length > 40 || item.OrbitTurns < 0 ||
-               item.OrbitFields.DistinctBy(w => (w.Prime, w.Plan)).Count() != item.OrbitFields.Length)
-                throw new InvalidDataException("Bad orbit field history");
-            foreach (var walk in item.OrbitFields) ValidateOrbitWalk(walk);
-            RestoreLocal(item);
-            RestoreObjectives(item);
-            RestoreFrontier(item);
-            if (settings.Ranks[slot] == 47 && item.Audits.Length == 0)
-                ImportReleaseProgress(item, Path.Combine(directory, "release-progress-47.json"));
-            RestoreAudits(item, settings.Ranks[slot]);
-            if (settings.Ranks[slot] == 47)
-                ImportTenProgress(item, Path.Combine(directory, "release-progress-10.json"));
-            if (!ValidIsland(item.Sparse, settings.Ranks[slot], SparseMode) || !ValidIsland(item.Cyclic, settings.Ranks[slot], CyclicMode) ||
-                !ValidIsland(item.Dense, settings.Ranks[slot], DenseMode) || !ValidIsland(item.Dyadic, settings.Ranks[slot], DyadicMode))
-                throw new InvalidDataException("Invalid independent population");
-            if (item.Visits < 0 || item.Stale < 0 || item.ConsecutiveTraps < 0 || item.Parents.Count > ParentLimit ||
-                item.Tiers.Length != NormLimits.Length || item.Tiers.Any(tier => tier == null || tier.Starts < 0 ||
-                    tier.Stale < 0 || !ValidRefinement(tier.Jacobian) || !double.IsFinite(tier.RefinementRate) || tier.RefinementRate < 0 ||
-                    !double.IsFinite(tier.Gain) || tier.Gain is < 0 or > 1) ||
-                item.Parents.Any(entry => !ValidParent(entry, settings.Ranks[slot])))
-                throw new InvalidDataException("Invalid saved compression state");
-        }
-        if (injections.Count > 0)
-        {
-            Candidate[][] extra = ImportWarmStarts(injections, settings.Ranks, settings.Ranks.Select(_ => new Progress()).ToArray(), false);
+            Candidate[][] extra = ImportWarmStarts(request.Injections, settings.Ranks, settings.Ranks.Select(_ => new Progress()).ToArray(), false);
             for (int slot = 0; slot < population.Length; slot++)
             {
                 if (extra[slot].Length == 0) continue;
@@ -446,9 +285,9 @@ internal static partial class RankGpu
         int? verifiedRank = recovered?.Length / Width;
         if (recovered != null) source = Promote(recovered, completed, population, history, verifiedRank != checkpoint.Solved);
         using StartIndex? archive = settings.Explore ? new(directory, checkpoint.Archive, settings.Ranks, history) : null;
-        if (!resume || archive != null && checkpoint.Archive == null)
+        if (!request.Resume || archive != null && checkpoint.Archive == null)
         {
-            Program.Save(checkpointPath, checkpoint with { Archive = archive?.Mark, History = history, Elites = population });
+            Program.SaveCheckpoint(checkpointPath, checkpoint with { Archive = archive?.Mark, History = history, Elites = population });
             if (archive != null) File.Delete(Path.Combine(directory, StartIndex.FileName + ".import"));
         }
         RecordStore? records = settings.Portfolio && archive != null ? new(directory, archive.Mark.Id, settings.Seed) : null;
@@ -478,7 +317,7 @@ internal static partial class RankGpu
             Console.WriteLine($"Verified rank {rank} at round {completed}");
         }
         bool verifiedControl = false;
-        if (resume && settings.Ranks.Contains(48) && File.Exists(Path.Combine(directory, "best.json")))
+        if (request.Resume && settings.Ranks.Contains(48) && File.Exists(Path.Combine(directory, "best.json")))
         {
             if (settings.Ranks.Length == 1) throw new InvalidOperationException("This run already saved an exact control");
             DyadicGpuSearch.Verify(directory);
@@ -486,8 +325,9 @@ internal static partial class RankGpu
         }
         ConsoleCancelEventHandler handler = (_, eventArgs) => { eventArgs.Cancel = true; Volatile.Write(ref cancelled, true); };
         DateTime started = DateTime.UtcNow;
-        SymmetryTrial? trial = symmetrySeconds > 0 && verifiedRank == null ? new(started, symmetrySeconds) : null;
-        if (deadline != null) minutes = Math.Max(0, (deadline.Value - started).TotalMinutes);
+        SymmetryTrial? trial = request.SymmetrySeconds > 0 && verifiedRank == null ? new(started, request.SymmetrySeconds) : null;
+        DateTime? deadline = request.DeadlineUtc;
+        double minutes = deadline is DateTime until ? Math.Max(0, (until - started).TotalMinutes) : request.Minutes;
         int deferredReports = 0;
         bool reported = false;
         void Status(string phase, string? error = null)
@@ -518,7 +358,7 @@ internal static partial class RankGpu
                     actualPercent = 100 * budget.Milliseconds[track] / Math.Max(1e-9, budget.Milliseconds.Sum())
                 }) : null,
                 allocation = order.Select(slot => new { rank = settings.Ranks[slot], history = Summary(history[slot]), populationSize = population[slot].Length }),
-                blindBenchmark = blind ? (verifiedControl ? "passed" : phase == "running" ? "running" : "unsolved") : null,
+                blindBenchmark = settings.Blind ? (verifiedControl ? "passed" : phase == "running" ? "running" : "unsolved") : null,
                 verifiedRank,
                 verifiedControl,
                 scheduledRanks = skip47 ? scheduledRanks.Where(r => r < 47).ToArray() : scheduledRanks,
@@ -587,7 +427,7 @@ internal static partial class RankGpu
             while (live?.TakeWorkerProof() is { } pendingProof) PromoteLive(pendingProof);
             Status("running");
             double nextReport = 0, nextCoreStatus = 0;
-            while (!Finished() && completed - checkpoint.Rounds < rounds && timer.Elapsed.TotalMinutes < minutes &&
+            while (!Finished() && completed - checkpoint.Rounds < request.Rounds && timer.Elapsed.TotalMinutes < minutes &&
                 (deadline == null || DateTime.UtcNow < deadline) && !Volatile.Read(ref cancelled) && !File.Exists(stop))
             {
                 int? previousRank = verifiedRank;
