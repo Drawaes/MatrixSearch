@@ -8,7 +8,7 @@ The [production portfolio](../../docs/rank-search.md#live-portfolio) uses the be
 
 For the production CUDA and CPU controls, follow the [live route tests](../../docs/rank-search.md#live-route-tests). The standalone benchmark commands use their own batch sizes and search budgets.
 
-From the project root use .NET 11. Each project has its own command line and tests.
+Use .NET 11 from the repository root. Build all twelve experiments with `dotnet build tools/Discovery/Discovery.slnx` or run an individual project. The [SAT benchmark](Sat/README.md) targets Windows x64.
 
 - [Inverse pairs and equivariant Gram systems](Symmetry/README.md)
 - [Integral subgroup catalog and FP64 orbit optimization](Catalog/README.md)
@@ -24,27 +24,27 @@ From the project root use .NET 11. Each project has its own command line and tes
 
 ## CUDA commands
 
-Run [BuildGpu.cmd](BuildGpu.cmd) from PowerShell on the Windows CUDA 13.4 and Visual Studio 2022 installation configured in the script. It targets sm_120 and writes a separate executable and library in the benchmark area. It leaves the campaign executable and checkpoints unchanged. Use fresh output directories. Rerunning the benchmark with the same output path replaces its log and named candidates.
+Run the [build app](../../Build.cs) with `--discovery` on Windows or Linux. It detects the GPU architecture and writes an isolated executable, tables and CUDA library under `results/discovery-audit/Gpu/bin/`. The [build guide](../../docs/running.md#build-and-test) lists the prerequisites. Use fresh output directories. Reusing an output path replaces the log and named candidates.
 
 ```powershell
-tools/Discovery/BuildGpu.cmd
+dotnet run --file Build.cs -- --discovery
 $gpu = 'results/discovery-audit/Gpu'
-$app = "$gpu/bin/MatrixSearch.exe"
-& $app rank-discovery --walks 8192 --steps 128 --batch 2048 --rounds 24 --seed 9421 --out "$gpu/confirm"
+$app = "$gpu/bin/MatrixSearch.dll"
+dotnet $app rank-discovery --walks 8192 --steps 128 --batch 2048 --rounds 24 --seed 9421 --out "$gpu/confirm"
 foreach ($seed in 9422,9423) {
-  & $app rank-discovery --walks 8192 --steps 128 --batch 2048 --rounds 24 --seed $seed --out "$gpu/extra-$seed" --extra tools/Discovery/Sat/F3Six.txt
+  dotnet $app rank-discovery --walks 8192 --steps 128 --batch 2048 --rounds 24 --seed $seed --out "$gpu/extra-$seed" --extra tools/Discovery/Sat/F3Six.txt
 }
-& $app rank-polish "$gpu/polish" 128 80
-& $app rank-polish "$gpu/cross" 4 512 results/discovery-audit
+dotnet $app rank-polish "$gpu/polish" 128 80
+dotnet $app rank-polish "$gpu/cross" 4 512 results/discovery-audit
 dotnet run --project tools/Discovery/GpuCatalog -- results/discovery-audit/GpuCatalog 128 256
 $env:DOTNET_PROCESSOR_COUNT = '2'
 dotnet build tools/Discovery/Complex
 $complex = 'tools/Discovery/Complex/bin/ComplexSearch.dll'
 dotnet $complex results/discovery-audit/LongQR 1 98304 0 qr elite
 dotnet $complex verify results/discovery-audit/LongQR
-& $app rank-polish "$gpu/long-cross" 4 512 results/discovery-audit LongQR
+dotnet $app rank-polish "$gpu/long-cross" 4 512 results/discovery-audit LongQR
 dotnet run --file tools/Discovery/Replay.cs
-& $app rank-discovery --binary-alt results/discovery-audit/Segre/binary.json --walks 65536 --steps 192 --out "$gpu/family"
+dotnet $app rank-discovery --binary-alt results/discovery-audit/Segre/binary.json --walks 65536 --steps 192 --out "$gpu/family"
 dotnet run --file tools/Discovery/BinaryCertificates.cs
 dotnet run --file tools/Discovery/BinaryCertificates.cs -- --verify
 ```

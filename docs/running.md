@@ -24,10 +24,12 @@ docker run --rm --gpus all -v "$PWD:/src" -w /src matrixsearch dotnet bin/Matrix
 
 - For a build without CUDA, run `dotnet run --file Build.cs -- --managed-only`.
 - To select a different GPU architecture, append `-- --arch sm_90` to the build command, replacing `sm_90` with your target.
+- The build runs up to four CUDA compilers concurrently, allowing one per logical CPU and 2 GiB of memory. Set `MATRIX_CUDA_JOBS=1` for serial compilation or choose a different positive limit.
+- To build the [discovery experiments](../tools/Discovery/README.md#cuda-commands) separately, run `dotnet run --file Build.cs -- --discovery`.
 
 Run `dotnet bin/MatrixSearch.dll --help` for the command list and `dotnet bin/MatrixSearch.dll rank-gpu --help` for search options. Use the repository root as the working directory so the solver can find the reference inputs under `fixtures/`.
 
-Keep `bin/tables/` beside `MatrixSearch.dll`. The solver verifies each of the seven external tables against its expected SHA-256 digest on first use. On Windows and Linux, `Build.cs` publishes the matching SAT worker in `bin/LiveSat/`. Copy the whole build directory when moving the application to another machine with the same OS and architecture. A standalone `dotnet publish MatrixSearch.csproj` includes the managed application and tables. Use `Build.cs` to include the SAT worker and native CUDA libraries.
+Keep `bin/tables/` beside `MatrixSearch.dll`. The solver verifies each of the seven external tables against its expected SHA-256 digest on first use. On Windows and Linux, `Build.cs` publishes the matching SAT worker in `bin/LiveSat/`. Copy the whole build directory when moving the application to another machine with the same OS and architecture. A standalone `dotnet publish MatrixSearch.csproj` includes the managed application, tables and both license files. Use `Build.cs` to include the SAT worker and native CUDA libraries.
 
 ### Managed checks and benchmarks
 
@@ -41,6 +43,8 @@ dotnet tools/ChecksDefect/bin/ChecksDefect.dll --lower-cpu
 dotnet tools/ChecksQuotient/bin/ChecksQuotient.dll --allocation
 dotnet run --project tools/ChecksSat -c Release --no-build
 ```
+
+Build the standalone [rank experiments](../tools/Rank47/Rank47.slnx) or [discovery tools](../tools/Discovery/Discovery.slnx) with `dotnet build tools/Rank47/Rank47.slnx` or `dotnet build tools/Discovery/Discovery.slnx`. Some experiment commands require local archives or native libraries.
 
 Set `DOTNET_EnableHWIntrinsic=0` in the test process environment to exercise the scalar paths. Clear it before benchmarking the native instruction set.
 

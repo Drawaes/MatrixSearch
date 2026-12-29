@@ -1,0 +1,14 @@
+<Solution>
+  <Project Path="Border/Border.csproj" />
+  <Project Path="Catalog/Catalog.csproj" />
+  <Project Path="Complex/ComplexSearch.csproj" />
+  <Project Path="Continuation/Continuation.csproj" />
+  <Project Path="Gauge/Gauge.csproj" />
+  <Project Path="GpuCatalog/GpuCatalog.csproj" />
+  <Project Path="Learning/Learning.csproj" />
+  <Project Path="ModularCatalog/ModularCatalog.csproj" />
+  <Project Path="Quadratic/Quadratic.csproj" />
+  <Project Path="Sat/Sat.csproj" />
+  <Project Path="Segre/Segre.csproj" />
+  <Project Path="Symmetry/Symmetry.csproj" />
+</Solution>

@@ -6,12 +6,19 @@ using System.Text.RegularExpressions;
 
 if (args is ["--help"] or ["-h"])
 {
-    Console.WriteLine("dotnet run --file Build.cs -- [--managed-only | --arch sm_120]");
-    Console.WriteLine("Builds managed tools on all hosts. Windows and Linux also build LiveSat and, unless --managed-only is specified, CUDA libraries.");
+    Console.WriteLine("""
+        dotnet run --file Build.cs -- [--managed-only | [--discovery] [--arch sm_120]]
+        Windows and Linux build LiveSat and CUDA libraries. Use --managed-only to skip CUDA.
+        --discovery builds only the isolated discovery benchmark and its CUDA library.
+        Set MATRIX_CUDA_JOBS to limit concurrent CUDA compiler processes.
+        """);
     return 0;
 }
 bool windows = OperatingSystem.IsWindows();
 bool linux = OperatingSystem.IsLinux();
+bool discovery = args is ["--discovery", ..];
+if (discovery)
+    args = args[1..];
 bool managedOnly = args is ["--managed-only"];
 string? liveSatRid = (windows, linux, RuntimeInformation.OSArchitecture) switch
 {
@@ -28,7 +35,7 @@ string arch = args switch
     ["--arch", var value] when value.StartsWith("sm_") && value.Length > 3 => value,
     _ => ""
 };
-if (arch.Length == 0)
+if (arch.Length == 0 || discovery && managedOnly)
 {
     Console.Error.WriteLine("Invalid build options. Use --help for usage.");
     return 2;
@@ -39,18 +46,27 @@ try
     Directory.SetCurrentDirectory(SourceRoot());
     // A developer command prompt can otherwise redirect outputs into bin/x64.
     Environment.SetEnvironmentVariable("Platform", "AnyCPU");
-    if (!cuda && args is ["--arch", _])
-        throw new PlatformNotSupportedException("--arch selects a Windows or Linux CUDA build. Omit it for a CPU build.");
+    if (!cuda && (discovery || args is ["--arch", _]))
+        throw new PlatformNotSupportedException("--arch and --discovery select a Windows or Linux CUDA build.");
 
     string[] checks = ["-c", "Release", "-warnaserror", "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"];
-    Run("dotnet", ["build", "MatrixSearch.csproj", .. checks]);
-    Run("dotnet", ["build", "tools/Rank47/Corrections/Research/Research.csproj", .. checks]);
-    string target = Run("dotnet", ["msbuild", "MatrixSearch.csproj", "-nologo",
-        "-getProperty:TargetDir", "-p:Configuration=Release"], capture: true);
+    string target;
+    if (discovery)
+    {
+        target = Path.GetFullPath("results/discovery-audit/Gpu/bin");
+        Run("dotnet", ["build", "MatrixSearch.csproj", "-o", target, .. checks]);
+    }
+    else
+    {
+        Run("dotnet", ["build", "MatrixSearch.csproj", .. checks]);
+        Run("dotnet", ["build", "tools/Rank47/Corrections/Research/Research.csproj", .. checks]);
+        target = Run("dotnet", ["msbuild", "MatrixSearch.csproj", "-nologo",
+            "-getProperty:TargetDir", "-p:Configuration=Release"], capture: true);
+    }
     if (!Path.IsPathFullyQualified(target) || !File.Exists(Path.Combine(target, "MatrixSearch.dll")))
         throw new InvalidDataException($"Invalid build directory '{target}'");
 
-    if (liveSatRid is not null)
+    if (!discovery && liveSatRid is not null)
     {
         // The isolated SAT process needs the apphost and native solver libraries of its host.
         const string sat = "tools/LiveSat/LiveSat.csproj";
@@ -68,8 +84,11 @@ try
     if (!Path.IsPathFullyQualified(nvcc))
         nvcc = Locate(nvcc) ?? throw new FileNotFoundException($"Install the CUDA toolkit or set CUDACXX. '{nvcc}' is not on PATH.");
 
-    string[] modules = ["trajectory","circuits","scaled","field","complex_varpro","discovery",
-        "search","benchmark","flips","dyadic","rank","repair","support","core","orders"];
+    string[] modules = discovery ? ["discovery"] :
+    [
+        "trajectory", "circuits", "scaled", "field", "complex_varpro", "discovery",
+        "search", "benchmark", "flips", "dyadic", "rank", "repair", "support", "core", "orders"
+    ];
     // nvcc launches cmd.exe internally. A long developer PATH can exceed its
     // 8191-character limit once the Visual Studio tools are added.
     string? compiler = null;
@@ -83,21 +102,27 @@ try
         LoadCompilerEnvironment(compiler);
         Console.WriteLine($"MSVC environment {Environment.GetEnvironmentVariable("VCToolsInstallDir")} SDK {Environment.GetEnvironmentVariable("WindowsSDKVersion")}");
     }
-    Console.WriteLine($"Building {modules.Length} CUDA modules for {arch} with {compiler ?? nvcc}");
-    foreach (string module in modules)
+    // Each module has a separate translation unit and output. Bound both the
+    // number of host compilers and the memory used by concurrent nvcc jobs.
+    int jobs = Math.Min(modules.Length, CudaJobs());
+    Console.WriteLine($"Building {modules.Length} CUDA modules for {arch} with {compiler ?? nvcc} ({jobs} concurrent)");
+    Parallel.ForEach(modules, new ParallelOptions { MaxDegreeOfParallelism = jobs }, module =>
     {
         string name = module switch { "complex_varpro" => "complex", "search" => "cuda", "benchmark" => "bench", _ => module };
         // Linux resolves LibraryImport("matrix_x") to libmatrix_x.so beside the application.
         List<string> flags = windows
             ? ["-ccbin", compiler!, "-O3", "-std=c++17", $"-arch={arch}", "--shared", "-Xcompiler", "/MD"]
             : ["-O3", "-std=c++17", $"-arch={arch}", "--shared", "-Xcompiler", "-fPIC"];
-        if (Environment.GetEnvironmentVariable("MATRIX_PTXAS_VERBOSE") == "1") flags.Add("-Xptxas=-v");
+        if (Environment.GetEnvironmentVariable("MATRIX_PTXAS_VERBOSE") == "1")
+            flags.Add("-Xptxas=-v");
         flags.Add($"native/{module}.cu");
-        if (module == "discovery") flags.Add("native/discovery_polish.cu");
+        if (module == "discovery")
+            flags.Add("native/discovery_polish.cu");
         flags.AddRange(["-o", Path.Combine(target, windows ? $"matrix_{name}.dll" : $"libmatrix_{name}.so")]);
-        if (module is "benchmark" or "search") flags.Add("-lcublas");
+        if (module is "benchmark" or "search")
+            flags.Add("-lcublas");
         Run(nvcc, flags);
-    }
+    });
     return 0;
 }
 catch (Exception ex)
@@ -107,6 +132,19 @@ catch (Exception ex)
 }
 
 static string SourceRoot([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
+
+static int CudaJobs()
+{
+    if (Environment.GetEnvironmentVariable("MATRIX_CUDA_JOBS") is { Length: > 0 } value)
+    {
+        if (!int.TryParse(value, out int jobs) || jobs < 1)
+            throw new ArgumentException("MATRIX_CUDA_JOBS must be a positive integer.");
+        return jobs;
+    }
+
+    long memorySlots = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (2L << 30);
+    return (int)Math.Clamp(Math.Min(Environment.ProcessorCount, memorySlots), 1, 4);
+}
 
 static string Run(string file, IEnumerable<string> args, bool capture = false)
 {
