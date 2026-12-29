@@ -526,7 +526,7 @@ Implementing dual-frame $216$-subproblem bitset tracking and flat/window cover c
 
 ### Lower-rank follow-up
 
-The [four-hour campaign at ranks 40–46](../../docs/research-log.md#four-hours-on-lower-ranks) restored joint repairs at rank 42. Its best structurally feasible result fell from 67 to 27 errors. Across the retained lower-rank records, 20 distinct candidates passed the active-product counts on all 216 restrictions in both bases. Every one had a restricted leg span below four somewhere. See [the block replay](../../docs/research-log.md#active-products-and-exact-blocks) for the difference between covering a block and computing it correctly.
+The [four-hour campaign at ranks 40–46](../../docs/research-log.md#four-hours-on-lower-ranks) restored joint repairs at rank 42. Its best structurally feasible result fell from 67 to 27 errors. Across the retained lower-rank records, 20 distinct candidates passed the active-product counts on all 216 restrictions in both bases. Every one had a restricted leg span below four somewhere. See [the block replay](../../docs/research-log.md#active-products-and-exact-blocks) for the difference between covering a block and computing it correctly, and see [subsequent four-law, projected-support and cross-prime campaigns](../../docs/research-log.md#quotient-projected-supports-multi-frame-shears-and-cross-prime-transfer) together with the [quotient-projected support and shear theorem](../../docs/theorems/projected-bilinear-obstruction-and-multi-frame-shears.md) and [Witt-jet lifting, projective height and Puiseux degeneration theorem](../../docs/theorems/witt-jet-lifting-projective-height-and-valued-degenerations.md) for the dual-frame `0 / 0 / 0 / 0` archives across ranks 40–46.
 
 ### Repair and scheduling controls
 
@@ -540,6 +540,8 @@ Run from the repository root after rebuilding the CUDA libraries and LiveSat wit
 dotnet run --file tools/Rank47/Corrections/Profiles.cs
 dotnet run --file tools/Rank47/Corrections/Loops.cs
 dotnet run --file tools/Rank47/Corrections/Subproblems216.cs
+dotnet run --file tools/Rank47/Corrections/ProjectedSupportCheck.cs
+dotnet run --file tools/Rank47/Corrections/WittJetAndHeightCheck.cs
 dotnet run --file tools/Rank47/Corrections/Span.cs
 dotnet run --file tools/Rank47/Corrections/Planes.cs
 dotnet run --file tools/Rank47/Corrections/Intrinsic.cs -- --degree 10
