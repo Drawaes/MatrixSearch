@@ -224,6 +224,10 @@ Simultaneous four-criterion optimization ([`BlockNeed4Law` / `IsBlockClean4Law`]
 
 ---
 
+## Implementation limits
+
+The [fixed-support search](../../src/Subproblems/SupportCover.cs) uses one 128-bit mask per product and fixed axis. It counts every invisible and cold coordinate. If more than 128 non-cold invisible coordinates remain, it solves the covering problem on the first 128. The resulting lower bound applies to the full set. In this case `IsExact` is false and `UpperBound` is the product count plus one, indicating that the search has no certified full cover. For inputs that fit in the masks, budget exhaustion can also leave distinct lower and upper bounds.
+
 ## Verification
 
 Run on CPU from a fresh checkout with the `.NET 11` SDK:

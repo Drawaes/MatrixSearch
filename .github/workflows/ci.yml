@@ -30,6 +30,9 @@ jobs:
           global-json-file: global.json
       - name: Build the solver and SAT worker
         run: dotnet run --file Build.cs -- --managed-only
+      - name: Start the deployed worker and close its input
+        shell: bash
+        run: ./bin/LiveSat/LiveSat --worker < /dev/null
       - name: Build checks, tests and benchmarks
         run: dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
       - name: Test

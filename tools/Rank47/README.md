@@ -1,6 +1,6 @@
 # Rank-47 results and handoff
 
-The [core proofs and verifiers](../../proofs/) run from a fresh checkout. References to ZIP archives and campaign directories below document historical runs and require local copies.
+The [core proofs and verifiers](../../proofs/) run from a fresh checkout. See [managed checks and benchmarks](../../docs/running.md#managed-checks-and-benchmarks) for the CPU tests, and [status and verification](../../docs/rank-search.md#status-and-verification) for live checkpoint requirements. References to ZIP archives and campaign directories below document historical runs and require local copies.
 
 In a live `--skip-47` campaign, `live.scheduler.lowerGpu` reports estimated GPU milliseconds for ranks 40–46, including mixed symmetry and repair batches. Field selection uses these estimates to balance the [rank targets](../../docs/rank-search.md#scheduling-and-recovery). Compare the same checkpoint intervals when measuring rates. The CPU-only `dotnet run --project tools/ChecksDefect -- --worker-results` control checks delivery of exact modular endpoints across a checkpoint.
 

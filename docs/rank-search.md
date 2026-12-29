@@ -10,7 +10,7 @@ The deployment snapshot at round 35,312,447 attributes 16.946% of historical dev
 
 ## Live portfolio
 
-Run `dotnet run --file Build.cs` from the root. The build targets Windows x64 or Linux x64 and arm64, .NET 11 and the CUDA architecture reported by the driver (`sm_120` without one). It also restores the locked SAT packages and builds `tools/LiveSat`. The search uses [reference formulas](../fixtures/) and optionally reads previous benchmark inputs under `results/discovery-audit`, the exported orbit matrices under `tools/Discovery/GpuCatalog/templates`, the signed seeds under `tools/Discovery/Sat` and the binary factors in the pinned schemes submodule. Run the executable from the repository root.
+Run `dotnet run --file Build.cs` from the root. The build targets Windows x64 or Linux x64 and arm64, .NET 11 and the CUDA architecture reported by the driver (`sm_120` without one). The build deploys the [solver tables](../MatrixSearch.csproj) in `bin/tables/` and the host SAT worker in `bin/LiveSat/`. The search uses [reference formulas](../fixtures/) and optionally reads previous benchmark inputs under `results/discovery-audit`, the exported orbit matrices under `tools/Discovery/GpuCatalog/templates`, the signed seeds under `tools/Discovery/Sat` and the binary factors in the pinned schemes submodule. Run the executable from the repository root.
 
 ```powershell
 $app = 'bin/MatrixSearch.exe'
@@ -260,7 +260,9 @@ In `live.research.trajectories[].Device`, the arrays list 64 continuation lanes,
 
 ### Status and verification
 
-Read `campaign.json` for the supervisor, `status.json` for progress and `checkpoint.json` for restart state. The live worker requests a checkpoint after its first round, at intervals of at least 45 seconds, on promotion and at orderly shutdown. Check `savedRounds` before relying on a restart point. The worker retains the previous checkpoint and start index. Keep these files together with the records and source formula.
+Read `campaign.json` for the supervisor, `status.json` for progress and `checkpoint.json` for restart state. The live worker requests a checkpoint after its first round, at intervals of at least 45 seconds, on promotion and at orderly shutdown. Check `savedRounds` before relying on a restart point. The [checkpoint writer](../src/RankCheckpoint.cs) commits pending start fingerprints before recording the SQLite row count. A live save drains the prime workers and serializes a compact JSON snapshot before the next round can mutate the search state. A background task writes and flushes those bytes, rotates the previous file into `checkpoint.previous.json` and publishes the saved round number. All coefficients and counters in checkpoint JSON must be finite. Keep the two checkpoints, `starts.sqlite`, the records and the source formula together.
+
+The [resume path](../src/RankStartup.cs) validates the saved settings, population and history. The [warm-start reader](../src/RankCompression.cs) imports elite factors and relevant per-rank history. It reuses tested starts only when the sweep count and penalty agree. The live scheduler stays with its original campaign.
 
 - `deferredReports` counts intermediate status replacements blocked on Windows in this process. The previous report remains readable until the next successful update. The worker requires successful publication of initial and terminal reports and checkpoints.
 - `live.usage` measures time since worker initialization. `workerCpuSeconds` and `satCpuSeconds` include the search process and its SAT children respectively. The worker divides their sum by `elapsedSeconds` for `averageCores`, then normalizes by `logicalProcessors` for `cpuPercent`. `kernelWallPercent` divides recorded CUDA kernel time by the same elapsed time. Use hardware counters for GPU utilization or power. These measurements reset on worker restart.
@@ -312,27 +314,21 @@ dotnet run --project tools/ChecksDefect -- --gpu-ab
 
 #### Full route suite
 
-Run `dotnet run --file Build.cs` first. From the repository root in PowerShell, use the same CUDA library and SAT executable as the production worker. The tests use the pinned submodules and discovery inputs. The SAT tests create and terminate isolated worker processes.
+Build the CUDA libraries first so the [device checks](../tools/SearchChecks.props) copy the host libraries from `bin/`. Run the checks from the repository root with the pinned submodules and discovery inputs. The SAT tests create and terminate isolated worker processes.
 
 ```powershell
-$release = 'bin'
+dotnet run --file Build.cs
+if ($LASTEXITCODE) { throw "Build failed" }
+dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+if ($LASTEXITCODE) { throw "Checks build failed" }
 New-Item -ItemType Directory -Force tmp/FixWalk | Out-Null
 foreach ($name in 'Circuit','CircuitDevice','Span','Diversity','Wide','Beam','Family','Expansion','Complement','ResidualDiversity','Arc','Crossing','TrajectoryDevice','Continuation','Collective','NullEscape','Poles','Pipeline','SharedResidual','Constrained','Scaled','Equivalence','Quotient','GpuComplex','Reconstruction','Border','Complex','Polish','Orbits','Sat','Defect','Walk') {
-    $project = "Checks$name"
-    $out = "tmp/checks/$name"
-    dotnet build "tools/$project/$project.csproj" -o $out -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
-    if ($LASTEXITCODE) { throw "$name build failed" }
-    Copy-Item "$release/matrix_discovery.dll","$release/matrix_complex.dll","$release/matrix_scaled.dll","$release/matrix_circuits.dll","$release/matrix_trajectory.dll" $out -Force
-    if ($name -eq 'Sat') {
-        New-Item -ItemType Directory -Force "$out/LiveSat" | Out-Null
-        Copy-Item 'tools/LiveSat/bin/win-x64/*' "$out/LiveSat" -Force
-    }
-    & "$out/$project.exe"
+    dotnet run --project "tools/Checks$name" -c Release --no-build
     if ($LASTEXITCODE) { throw "$name checks failed" }
 }
 ```
 
-Run `tmp/checks/Quotient/ChecksQuotient.exe --bridge` for reverse depth, restart and join checks. Run `tmp/checks/Scaled/ChecksScaled.exe --gpu` for device repair. Use `tmp/checks/Constrained/ChecksConstrained.exe <checkpoint.json> --scheduler` for feasibility, replay and scheduler checks. The walk checker accepts `--capture 16384` for timing and `--replay <transition.json>` for a single journal entry. Create `tmp/R7Walk` before exporting a replay there.
+Run `dotnet run --project tools/ChecksQuotient -- --bridge` for reverse depth, restart and join checks. Run `dotnet run --project tools/ChecksScaled -- --gpu` for device repair. Use `dotnet run --project tools/ChecksConstrained -- <checkpoint.json> --scheduler` for feasibility, replay and scheduler checks. The walk checker accepts `--capture 16384` for timing and `--replay <transition.json>` for a single journal entry. Create `tmp/R7Walk` before exporting a replay there.
 
 Use `tmp/checks/Walk/ChecksWalk.exe --squares 128` for aligned starts and `tmp/checks/Walk/ChecksWalk.exe --supports` for rank-49 exchanges and replay. Run `tmp/checks/CircuitDevice/ChecksCircuitDevice.exe --exact <quotient.sqlite>` on a copy of the graph to compare CPU and GPU support sets, fallback counts and timings by batch size. `tmp/checks/Wide/ChecksWide.exe` checks the circuit fixture, span selection, cache and restart. Pass a copy of `quotient.sqlite` as its sole argument to include up to 192 reverse arrivals and check multi-exchange witnesses.
 
