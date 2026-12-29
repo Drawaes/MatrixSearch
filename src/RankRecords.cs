@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
 {
     private static string Previous(string path)=>Path.ChangeExtension(path,"previous.json");
 
-    private static Checkpoint LoadCheckpoint(string path,out bool fallback)
+    internal static Checkpoint LoadCheckpoint(string path,out bool fallback)
     {
         static Checkpoint Read(string file)
         {

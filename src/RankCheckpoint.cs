@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 internal static unsafe partial class RankGpu
 {
     internal sealed partial class Progress
@@ -28,46 +30,93 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed class CheckpointWriter(string path, int initialRound) : IDisposable
+    internal sealed class CheckpointWriter(string path, int initialRound) : IDisposable
     {
-        private Task pending = Task.CompletedTask;
-        private int queued = initialRound;
-        private int saved = initialRound;
-        private double lastTime;
-        public int Saved => Volatile.Read(ref saved);
+        private static readonly JsonSerializerOptions Compact = new(Program.Json) { WriteIndented = false };
+        private Task _pending = Task.CompletedTask;
+        private MemoryStream? _liveSnapshot;
+        private int _queued = initialRound;
+        private int _saved = initialRound;
+        private double _lastTime;
+
+        public int Saved => Volatile.Read(ref _saved);
 
         public void Save(Checkpoint state, bool final = false)
         {
-            if (pending.IsCompleted || final) pending.GetAwaiter().GetResult();
-            if (!final && (!pending.IsCompleted ||
-                (state.Live!=null ? lastTime>0 && state.Seconds-lastTime<45 :
-                state.Seconds-lastTime<5 && (state.History?[0].Core!=null || state.Rounds-queued<8))))return;
-            // The CPU audit can finish after the last GPU round was queued.
-            // A final snapshot must include its cursor and newly proven sizes.
-            pending.GetAwaiter().GetResult();
+            if (!final && !_pending.IsCompleted)
+                return;
+            _pending.GetAwaiter().GetResult();
+
+            // Always include the final CPU proof and cursor, even within a save interval.
+            if (!final && !Due(state))
+                return;
             state.History?[0].Index?.Commit();
-            Budget? budget = state.Schedule;
-            Checkpoint frozen = state with
+            _pending = QueueSnapshot(state);
+            _queued = state.Rounds;
+            _lastTime = state.Seconds;
+            if (final)
+                _pending.GetAwaiter().GetResult();
+        }
+
+        private bool Due(Checkpoint state)
+        {
+            double elapsed = state.Seconds - _lastTime;
+            if (state.Live != null)
+                return _lastTime <= 0 || elapsed >= 45;
+            return elapsed >= 5 || (state.History?[0].Core == null && state.Rounds - _queued >= 8);
+        }
+
+        private Task QueueSnapshot(Checkpoint state)
+        {
+            string? backup = state.Options.Portfolio ? Previous(path) : null;
+            int round = state.Rounds;
+            if (state.Live is { } live)
+            {
+                // Serialize mutable state once on the dispatch thread. The writer owns
+                // these bytes until _pending completes, including retries and rotation.
+                live.CollectPrimeWorkers(finish: true);
+                var buffer = _liveSnapshot ??= new MemoryStream();
+                buffer.SetLength(0);
+                JsonSerializer.Serialize(buffer, state, Compact);
+                var bytes = buffer.GetBuffer().AsMemory(0, checked((int)buffer.Length));
+                return Task.Run(() =>
+                {
+                    Program.SaveCheckpoint(path, bytes, backup);
+                    Volatile.Write(ref _saved, round);
+                });
+            }
+
+            // Non-live populations can share immutable factor arrays. Keep serialization
+            // on the background thread and capture only the mutable search counters.
+            var budget = state.Schedule;
+            var frozen = state with
             {
                 Elites = state.Elites.ToArray(),
-                Live = state.Live?.Freeze(),
-                History = state.History!.Select(h => h.Snapshot()).ToArray(),
+                History = state.History?.Select(h => h.Snapshot()).ToArray(),
                 Schedule = budget == null ? null : new Budget
                 {
-                    Milliseconds = budget.Milliseconds.ToArray(), Targets = budget.Targets.ToArray(),
+                    Milliseconds = budget.Milliseconds.ToArray(),
+                    Targets = budget.Targets.ToArray(),
                     Batches = budget.Batches.ToArray()
                 }
             };
-            queued = frozen.Rounds;
-            lastTime = state.Seconds;
-            pending = Task.Run(() =>
+            return Task.Run(() =>
             {
-                Program.Save(path, frozen, frozen.Options.Portfolio ? Previous(path) : null);
-                Volatile.Write(ref saved, frozen.Rounds);
+                Program.Save(path, frozen, backup);
+                Volatile.Write(ref _saved, round);
             });
-            if (final) pending.GetAwaiter().GetResult();
         }
 
-        public void Dispose() => pending.GetAwaiter().GetResult();
+        public void Dispose()
+        {
+            try
+            {
+                _pending.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                _liveSnapshot?.Dispose();
+            }
+        }
     }
 }
