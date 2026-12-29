@@ -57,6 +57,8 @@ internal static partial class RankGpu
             internal long BaselineSatRequests = -1;
             [JsonIgnore]
             internal ulong LastCleanPolishedHash;
+            [JsonIgnore]
+            internal int CleanPolishWaves;
 
             internal long SessionPrimeVisits => BaselinePrimeVisits < 0 ? 0 : Math.Max(0, Visits - BaselinePrimeVisits);
             internal long SessionJointVisits => BaselineJointVisits < 0 ? 0 : Math.Max(0, JointVisits - BaselineJointVisits);
@@ -127,6 +129,13 @@ internal static partial class RankGpu
             public int CleanBestInvisibleErrors { get; set; } = 4097;
             public int CleanBestNonlinearCover { get; set; } = 99;
             public int CleanBestNormalWeight { get; set; } = 4097;
+            public int CleanBestShearFailures { get; set; } = 9;
+            public int CleanFirstFailingShear { get; set; } = -1;
+            public int[] CleanStructBest { get; set; } = [];
+            public int CleanStructErrors { get; set; } = 4097;
+            public int CleanStructTargetHoles { get; set; } = 64;
+            public int CleanStructExactBlocks { get; set; }
+            public int CleanStructShearFailures { get; set; } = 9;
             public int[] CleanAlt { get; set; } = [];
             public int CleanAltErrors { get; set; } = 4097;
             public int CleanAltExactBlocks { get; set; }
@@ -233,7 +242,10 @@ internal static partial class RankGpu
                     bool cleanAboveBlockCeil = HasActiveProtectedClean && CleanBestErrors > BlockErrorCeiling(Rank);
                     if (HasActiveProtectedClean && (cleanAboveBlockCeil ? ((turn / 6) & 1) == 1 : (turn / 6) % 3 == 2))
                     {
-                        bool useAlt = CleanAlt.Length == width && CleanExploreBudget > 0 && (((turn / 12) & 3) == 3);
+                        long cPick = (turn / 12) & 3;
+                        if (cPick == 2 && CleanStructBest.Length == width && CleanExploreBudget > 0)
+                            return (13, CleanStructBest, CleanStructErrors);
+                        bool useAlt = CleanAlt.Length == width && CleanExploreBudget > 0 && cPick == 3;
                         return useAlt ? (15, CleanAlt, CleanAltErrors) : (14, CleanBest, CleanBestErrors);
                     }
                     bool hasDistinctExact = ExactBlockBest.Length == width && !ExactBlockBest.AsSpan().SequenceEqual(FeasibleBest);
@@ -271,6 +283,8 @@ internal static partial class RankGpu
                 if (HasActiveProtectedClean)
                 {
                     TryAddOption(14, CleanBest, CleanBestErrors);
+                    if (CleanStructBest.Length == width && (CleanStructErrors <= BlockErrorCeiling(Rank) || CleanExploreBudget > 0))
+                        TryAddOption(13, CleanStructBest, CleanStructErrors);
                     if (CleanAlt.Length == width && (CleanAltErrors <= BlockErrorCeiling(Rank) || CleanExploreBudget > 0) &&
                         ((recruitTurn & 1) == 1))
                         TryAddOption(15, CleanAlt, CleanAltErrors);

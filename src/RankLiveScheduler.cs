@@ -14,7 +14,7 @@ internal static partial class RankGpu
 
     internal sealed partial class LiveState
     {
-        private static readonly string[] Engines = ["walk", "defect", "polish", "orbit", "als", "complex", "scaled", "prime", "signed"];
+        private static readonly string[] Engines = ["walk", "defect", "polish", "orbit", "als", "complex", "scaled", "prime", "signed", "joint"];
         public LiveScaled Scaled { get; set; } = new();
         // Keep a second donor at each cap outside the known Lab trace
         // profile. This is a scheduling heuristic, never a rejection test.
@@ -28,9 +28,9 @@ internal static partial class RankGpu
         internal bool Skip47 => Allocation.Skip47;
         internal static readonly int[] Caps = [.. NormLimits, 4096];
         public int? ScheduleRound { get; set; }
-        public double[] Device { get; set; } = new double[18];
-        public double[] Wall { get; set; } = new double[9];
-        public long[] Batches { get; set; } = new long[18];
+        public double[] Device { get; set; } = new double[20];
+        public double[] Wall { get; set; } = new double[10];
+        public long[] Batches { get; set; } = new long[20];
         public long[] Repairs { get; set => field = UpgradeRepairs(value); } = new long[4];
         public int[] RepairBest { get; set => field = value.Length == 3 ? [.. value, 4097] : value; } = [4097, 4097, 4097, 4097];
         public long RepairRequests { get; set; }
@@ -48,13 +48,13 @@ internal static partial class RankGpu
         internal void UpgradeScheduler()
         {
             int n = Wall.Length;
-            if (n is < 5 or > 9 || Device.Length != 2 * n || Batches.Length != 2 * n || Allocation.Targets.Length != (n >= 7 ? 9 : n))
+            if (n is < 5 or > 10 || Device.Length != 2 * n || Batches.Length != 2 * n || Allocation.Targets.Length != (n >= 7 ? 10 : n))
                 throw new InvalidDataException("Inconsistent live allocation dimensions");
-            if (n < 9)
+            if (n < 10)
             {
-                Device = [.. Device, .. new double[18 - 2 * n]];
-                Batches = [.. Batches, .. new long[18 - 2 * n]];
-                Wall = [.. Wall, .. new double[9 - n]];
+                Device = [.. Device, .. new double[20 - 2 * n]];
+                Batches = [.. Batches, .. new long[20 - 2 * n]];
+                Wall = [.. Wall, .. new double[10 - n]];
                 if (n < 7)
                 {
                     bool skip = Skip47;
@@ -132,12 +132,21 @@ internal static partial class RankGpu
         private static int Prime(long step) => (step % 5) switch { 0 => 3, 1 => 5, 3 => 101, _ => 7 };
         private static int ProposalSeed(int campaignSeed, int slot, long projection) =>
             unchecked(campaignSeed + slot * 1000000007 + (int)projection * 1640531527) & int.MaxValue;
-        private static int JointBatchSeed(int campaignSeed, int slot, long batchCount) =>
-            unchecked(campaignSeed + slot * 1000000007 + (int)(batchCount >> 3) * 1640531527 + 0x3c6ef372) & int.MaxValue;
+        private static int JointBatchSeed(int campaignSeed, int slot, long jointBatchIndex) =>
+            unchecked(campaignSeed + slot * 1000000007 + (int)jointBatchIndex * 1640531527 + 0x3c6ef372) & int.MaxValue;
         private int NextPrimeStageSeed(int campaignSeed, int slot) =>
             unchecked(campaignSeed + slot * 1000000007 + (int)(primeStageSeq++) * 1640531527 + 0x27d4eb2f) & int.MaxValue;
         private int NextSignedStageSeed(int campaignSeed) =>
             unchecked(campaignSeed + (int)(signedStageSeq++) * 1640531527 + 0x517cc1b7) & int.MaxValue;
+
+        private void PrefetchJoint(int campaignSeed, int? verified)
+        {
+            for (int s = Skip47 || verified == 47 ? 1 : 0; s < 2; s++)
+            {
+                long target = Batches[18 + s];
+                Defect.StageJointBatch(s, 47 - s, JointBatchSeed(campaignSeed, s, target), 6, 4096, PrimeLanes);
+            }
+        }
 
         private void PrefetchFieldEngines(int campaignSeed, int? verified)
         {
@@ -146,6 +155,7 @@ internal static partial class RankGpu
                     StagePrimeBatch(s, 47 - s, NextPrimeStageSeed(campaignSeed, s), 16, 2048);
             if (stagedSigned == null)
                 StageSignedBatch(NextSignedStageSeed(campaignSeed), 6, 4096, 4096);
+            PrefetchJoint(campaignSeed, verified);
         }
 
         private void PrefetchDefect(int campaignSeed, int? verified)
@@ -156,15 +166,6 @@ internal static partial class RankGpu
                     long next = Projections[i] + offset;
                     Defect.StageBatch(2 * i + (int)(next & 1), Prime(next), 47 - i, ProposalSeed(campaignSeed, i, next), 8192);
                 }
-            for (int s = Skip47 || verified == 47 ? 1 : 0; s < 2; s++)
-            {
-                long b = Batches[2 + s];
-                if ((b & 7) is 0 or >= 2)
-                {
-                    long target = (b & 7) == 0 ? b : ((b >> 3) + 1) << 3;
-                    Defect.StageJointBatch(s, 47 - s, JointBatchSeed(campaignSeed, s, target), 6, 4096, PrimeLanes);
-                }
-            }
             PrefetchFieldEngines(campaignSeed, verified);
         }
 
@@ -181,20 +182,19 @@ internal static partial class RankGpu
         private int ReadyEngine(int slot, int campaignSeed, int? verified)
         {
             int engine = Engine(verified);
+            if (engine == 9)
+            {
+                PrefetchJoint(campaignSeed, verified);
+                return Defect.JointPreparing(slot) ? Allocation.ReadyAlternative(9) : 9;
+            }
             if (engine != 1)
                 return engine;
 
             PrefetchDefect(campaignSeed, verified);
-            bool preparing;
-            if (Batches[2 + slot] % 8 == 0)
-                preparing = Defect.JointPreparing(slot);
-            else
-            {
-                long step = Projections[slot];
-                preparing = Defect.Preparing(Prime(step), 47 - slot, 8192, 2 * slot + (int)(step & 1),
-                    ProposalSeed(campaignSeed, slot, step));
-            }
-            return preparing ? Allocation.ReadyAlternative() : engine;
+            long step = Projections[slot];
+            bool preparing = Defect.Preparing(Prime(step), 47 - slot, 8192, 2 * slot + (int)(step & 1),
+                ProposalSeed(campaignSeed, slot, step));
+            return preparing ? Allocation.ReadyAlternative(1) : engine;
         }
 
         private double GraphStep(int round)
@@ -274,20 +274,6 @@ internal static partial class RankGpu
                     }
                 case 1:
                     {
-                        if (Batches[index] % 8 == 0)
-                        {
-                            long gains = Defect.JointGains;
-                            var joint = Defect.ConsumeOrRunJointBatch(slot, rank, JointBatchSeed(settings.Seed, slot, Batches[index]), batchSize: 6, trials: 4096, feasibleLanes: PrimeLanes);
-                            if (joint.Ms > 0 || joint.Hit != null)
-                            {
-                                jointBatch = true;
-                                ms = joint.Ms;
-                                reward = Defect.JointGains - gains;
-                                hit = Lift(joint.Hit, joint.P, verified ?? 48);
-                                DefectMs += watch.Elapsed.TotalMilliseconds;
-                                break;
-                            }
-                        }
                         long step = Projections[slot]++;
                         int p = Prime(step);
                         if (Batches[index] % 6 == 0)
@@ -304,6 +290,19 @@ internal static partial class RankGpu
                         ms = Defect.KernelMs - before;
                         DefectMs += watch.Elapsed.TotalMilliseconds;
                         hit ??= Lift(x, p, verified ?? 48);
+                        break;
+                    }
+                case 9:
+                    {
+                        long gains = Defect.JointGains;
+                        var joint = Defect.ConsumeOrRunJointBatch(slot, rank,
+                            JointBatchSeed(settings.Seed, slot, Batches[index]),
+                            batchSize: 6, trials: 4096, feasibleLanes: PrimeLanes);
+                        jointBatch = true;
+                        ms = joint.Ms;
+                        reward = Defect.JointGains - gains;
+                        hit = Lift(joint.Hit, joint.P, verified ?? 48);
+                        DefectMs += watch.Elapsed.TotalMilliseconds;
                         break;
                     }
                 case 2:
@@ -354,7 +353,7 @@ internal static partial class RankGpu
             double elapsed = watch.Elapsed.TotalMilliseconds;
             Wall[engine] += elapsed;
             // Correct a timing misprediction before the next dispatch.
-            if (engine == 1 && hit == null)
+            if (engine is 1 or 9 && hit == null)
                 PrefetchDefect(settings.Seed, verified);
             if (fresh.Count != 0)
             {

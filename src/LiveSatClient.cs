@@ -51,7 +51,8 @@ internal sealed class LiveSatClient(string? workerPath = null) : IDisposable
     }
 
     // One caller owns the pipes until the entire reply has been checked.
-    internal int[] Repair(int[] original, int p, int seed, int milliseconds, byte[]? loop = null, bool blockExplore = false)
+    internal int[] Repair(int[] original, int p, int seed, int milliseconds, byte[]? loop = null,
+        bool blockExplore = false, bool cleanGuard = false)
     {
         if (p is not (2 or 3 or 5 or 7 or 11 or 13))
             throw new ArgumentOutOfRangeException(nameof(p));
@@ -59,6 +60,7 @@ internal sealed class LiveSatClient(string? workerPath = null) : IDisposable
             throw new ArgumentOutOfRangeException(nameof(milliseconds));
         int rank = original.Length / 48;
         bool useBlockExplore = blockExplore && loop == null && p is 7 or 11 or 13;
+        bool useCleanGuard = cleanGuard && !useBlockExplore && loop == null && p is 7 or 11 or 13;
         bool invalid = loop == null
             ? original.Length % 48 != 0 || rank is < 40 or > 47 || (p == 2 && rank != 47)
             : p is not (7 or 11 or 13) || original.Length % 8 != 0 || original.Length is < 8 or > 512 || loop.Length != 128 + 4096 * 16;
@@ -84,7 +86,7 @@ internal sealed class LiveSatClient(string? workerPath = null) : IDisposable
                     Start();
                 Stream input = child!.StandardInput.BaseStream, output = child.StandardOutput.BaseStream;
                 // Sync pipe writes can block too. Keep both directions under the same deadline.
-                reply = Task.Run(() => Exchange(input, output, original, p, seed, milliseconds, loop, useBlockExplore));
+                reply = Task.Run(() => Exchange(input, output, original, p, seed, milliseconds, loop, useBlockExplore, useCleanGuard));
             }
             // A synchronous timed wait also works when all pool threads are busy.
             int wait = (int)Math.Min(int.MaxValue, milliseconds + 1500L);
@@ -143,12 +145,13 @@ internal sealed class LiveSatClient(string? workerPath = null) : IDisposable
     // Ordinary requests fit in a single pipe write. Send the larger loop matrix
     // directly and reuse the small frame buffer to receive all reply vectors.
     internal static (int[] Values, int[][] Variants) Exchange(Stream input, Stream output, int[] original, int p,
-        int seed, int milliseconds, byte[]? loop, bool blockExplore = false)
+        int seed, int milliseconds, byte[]? loop, bool blockExplore = false, bool cleanGuard = false)
     {
         int rank = original.Length / 48;
         int wire = (rank, p) switch
         {
             _ when loop != null => -(10000 + p),
+            _ when cleanGuard => -(30000 + 100 * rank + p),
             _ when blockExplore => -(20000 + 100 * rank + p),
             (_, 2) => -2,
             (47, <= 7) => p,

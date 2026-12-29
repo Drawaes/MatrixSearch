@@ -2,6 +2,11 @@ internal static partial class RankGpu
 {
     sealed partial class LiveState
     {
+        public double PrimePrepWaitMs { get; set; }
+        public double PrimePackMs { get; set; }
+        public double PrimePostProcessMs { get; set; }
+        public double PrimeCommitMs { get; set; }
+
         internal (int[]? Hit, double Ms, double Reward) PrimeStep(int rank, int seed, int trials = 512) =>
             PrimeBatchStep(rank, seed, 1, trials);
 
@@ -14,6 +19,7 @@ internal static partial class RankGpu
 
         private unsafe (int[]? Hit, double Ms, double Reward) CommitAndExecutePrimeBatch(PreparedPrimeBatch batch, Action? beforeLaunch)
         {
+            long packStart = System.Diagnostics.Stopwatch.GetTimestamp();
             var plan = batch.Plan;
             var slots = plan.Slots;
             var inputs = batch.Inputs;
@@ -96,6 +102,7 @@ internal static partial class RankGpu
             }
 
             // Cue background preparation of the next field batch while CUDA executes this one.
+            PrimePackMs += System.Diagnostics.Stopwatch.GetElapsedTime(packStart).TotalMilliseconds;
             beforeLaunch?.Invoke();
 
             float batchMs;
@@ -111,6 +118,7 @@ internal static partial class RankGpu
                     throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
             }
 
+            long postStart = System.Diagnostics.Stopwatch.GetTimestamp();
             byte[] topDelta = buf.TopDelta;
             int[] topScores = buf.TopScores;
             int[] topCounts = buf.TopCounts;
@@ -173,23 +181,33 @@ internal static partial class RankGpu
                 var sub216 = Evaluate216(y, p, lane.BasisInv, res);
                 bool isFourLawClean = sub216.DeficientBlocks == 0 && sub216.SpanDeficientBlocks == 0 &&
                     sub216.PairedDeficientBlocks == 0 && sub216.LocalRankSumDeficientBlocks == 0;
-                if (!isFourLawClean && !MayImproveAnyChampionOrPareto(lane, in sub216, err))
+                if (!MayImproveAnyChampionOrPareto(lane, in sub216, err))
                 {
-                    outputs[s] = (y, null, err, abs, false, null, null, null);
+                    // Protected Clean Archive updates need only sub216 and res; skip 64x64 cross-flattening
+                    // and 256x2R replacement-bound eliminations on non-champion clean plateau steps.
+                    outputs[s] = isFourLawClean
+                        ? (y, res, err, abs, true, null, null, sub216)
+                        : (y, null, err, abs, false, null, null, null);
                     return;
                 }
                 int[] cfRanks = CrossFlatteningRanks(y, p, res);
                 int cfMin = cfRanks.Min();
                 int targetHoles = CountTargetHoles(res);
                 int maxUseful = lane.ComputeMaxUsefulRepairBound(err, cfMin, in sub216, targetHoles);
-                int? rep = maxUseful > 0 ? MinReplacementBoundBounded(y, p, res, cfMin, maxUseful, lane.BasisInv, sub216) : null;
+                int fastLb = Math.Max(1, Math.Max((64 - cfMin + 3) / 4,
+                    Math.Max(sub216.DeficientBlocks > 0 ? 7 - sub216.MinActive : 0, sub216.MaxCoLoopNeed)));
+                int? rep = maxUseful <= 0 ? null
+                    : maxUseful < 48 && fastLb > maxUseful ? fastLb
+                    : MinReplacementBoundBounded(y, p, res, cfMin, maxUseful, lane.BasisInv, sub216);
                 outputs[s] = (y, res, err, abs, true, cfRanks, rep, sub216);
             }
             if (count == 1)
                 ProcessSlot(0);
             else
                 Parallel.For(0, count, ProcessSlot);
+            PrimePostProcessMs += System.Diagnostics.Stopwatch.GetElapsedTime(postStart).TotalMilliseconds;
 
+            long commitStart = System.Diagnostics.Stopwatch.GetTimestamp();
             double perMs = batchMs / count, totalReward = 0;
             int[]? hit = null;
             for (int s = 0; s < count; s++)
@@ -244,6 +262,9 @@ internal static partial class RankGpu
 
             // Periodically sweep unsymmetrized 64x64 direct-sum BA = I_64 affine kernels
             // on tight-leg (sum rk = 64) CrossBest / FeasibleBest candidates off the GPU dispatch thread.
+            PrimeCommitMs += System.Diagnostics.Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds;
+            if ((PrimeDispatches & 63) < 16)
+                TryScheduleNeglectedCleanPolish();
             CollectTightLoopStep(finish: false);
             hit ??= TakeWorkerProof();
             if (hit == null && count >= 16 && (PrimeDispatches & 127) < 16 && tightLoopWork == null)

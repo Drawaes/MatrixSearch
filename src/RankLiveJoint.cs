@@ -47,6 +47,10 @@ internal static partial class RankGpu
         public long JointMultiRatioMismatch { get; set; }
         public long JointMultiAdaptiveTried { get; set; }
         public long JointMultiAdaptiveKept { get; set; }
+        public long JointMultiProjTested { get; set; }
+        public long JointMultiProjInitialPass { get; set; }
+        public long JointMultiProjFinalPass { get; set; }
+        public long JointMultiProjReselections { get; set; }
         public long JointMultiWitnessesBeforeHelper { get; set; }
         public long JointMultiWitnessesCleared { get; set; }
         public long JointMultiWitnessesAfterGpu { get; set; }

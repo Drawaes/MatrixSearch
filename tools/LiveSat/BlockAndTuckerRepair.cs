@@ -218,6 +218,217 @@ internal static partial class LiveRepair
             spanDefCount, worstSpanBlock, worstSpanActive);
     }
 
+    // Verify global FullFeasible invariants (16D leg spans, R paired-column ranks, >=64 matrix-rank sums)
+    // and all four local <2, 2, 2> laws across all 216 restricted subproblems so clean-guarded CP-SAT
+    // repairs never discard structural admissibility in exchange for unusable off-manifold score drops.
+    internal static bool PreservesFourLawAndFeasible(ReadOnlySpan<int> x, int p)
+    {
+        int n = x.Length / 48;
+        if (n < 7 || x.Length != 48 * n || p < 2)
+            return false;
+        Span<int> inv = stackalloc int[p];
+        for (int v = 1; v < p; v++)
+            inv[v] = InvP(v, p);
+
+        // 1. Check all 216 restricted <2, 2, 2> subproblems for activity>=7, 4D span, >=8 local 2x2 rank sum, and >=7 16D paired rank.
+        Span<int> act = stackalloc int[64];
+        Span<int> spanBasis = stackalloc int[16];
+        Span<int> spanPiv = stackalloc int[4];
+        Span<int> pairBasis = stackalloc int[7 * 16];
+        Span<int> pairPiv = stackalloc int[7];
+        Span<int> vec16 = stackalloc int[16];
+        Span<int> vec4 = stackalloc int[4];
+
+        for (int b = 0; b < 216; b++)
+        {
+            var bc = SubCoords216[b];
+            var c0 = bc[0];
+            var c1 = bc[1];
+            var c2 = bc[2];
+            int ac = 0, rkSum0 = 0, rkSum1 = 0, rkSum2 = 0;
+            for (int t = 0; t < n; t++)
+            {
+                int bt = 48 * t;
+                int a00 = ModP(x[bt + c0[0]], p), a01 = ModP(x[bt + c0[1]], p), a10 = ModP(x[bt + c0[2]], p), a11 = ModP(x[bt + c0[3]], p);
+                if ((a00 | a01 | a10 | a11) == 0)
+                    continue;
+                int b00 = ModP(x[bt + 16 + c1[0]], p), b01 = ModP(x[bt + 16 + c1[1]], p), b10 = ModP(x[bt + 16 + c1[2]], p), b11 = ModP(x[bt + 16 + c1[3]], p);
+                if ((b00 | b01 | b10 | b11) == 0)
+                    continue;
+                int w00 = ModP(x[bt + 32 + c2[0]], p), w01 = ModP(x[bt + 32 + c2[1]], p), w10 = ModP(x[bt + 32 + c2[2]], p), w11 = ModP(x[bt + 32 + c2[3]], p);
+                if ((w00 | w01 | w10 | w11) == 0)
+                    continue;
+                act[ac++] = t;
+                rkSum0 += (a00 * a11 - a01 * a10) % p != 0 ? 2 : 1;
+                rkSum1 += (b00 * b11 - b01 * b10) % p != 0 ? 2 : 1;
+                rkSum2 += (w00 * w11 - w01 * w10) % p != 0 ? 2 : 1;
+            }
+            if (ac < 7 || rkSum0 < 8 || rkSum1 < 8 || rkSum2 < 8)
+                return false;
+
+            for (int a = 0; a < 3; a++)
+            {
+                var ca = bc[a];
+                int sDim = 0;
+                for (int idx = 0; idx < ac && sDim < 4; idx++)
+                {
+                    int off = 48 * act[idx] + 16 * a;
+                    vec4[0] = ModP(x[off + ca[0]], p);
+                    vec4[1] = ModP(x[off + ca[1]], p);
+                    vec4[2] = ModP(x[off + ca[2]], p);
+                    vec4[3] = ModP(x[off + ca[3]], p);
+                    for (int r = 0; r < sDim; r++)
+                    {
+                        int f = vec4[spanPiv[r]];
+                        if (f == 0)
+                            continue;
+                        for (int j = 0; j < 4; j++)
+                            vec4[j] = ModP(vec4[j] - f * spanBasis[4 * r + j], p);
+                    }
+                    for (int j = 0; j < 4; j++)
+                    {
+                        if (vec4[j] == 0)
+                            continue;
+                        int sc = inv[vec4[j]];
+                        for (int k = 0; k < 4; k++)
+                            spanBasis[4 * sDim + k] = vec4[k] * sc % p;
+                        spanPiv[sDim++] = j;
+                        break;
+                    }
+                }
+                if (sDim < 4)
+                    return false;
+
+                var cb = bc[(a + 1) % 3];
+                var cc = bc[(a + 2) % 3];
+                int pDim = 0;
+                for (int idx = 0; idx < ac && pDim < 7; idx++)
+                {
+                    int offB = 48 * act[idx] + 16 * ((a + 1) % 3);
+                    int offC = 48 * act[idx] + 16 * ((a + 2) % 3);
+                    for (int u = 0; u < 4; u++)
+                    {
+                        int bv = ModP(x[offB + cb[u]], p);
+                        for (int v = 0; v < 4; v++)
+                            vec16[4 * u + v] = bv == 0 ? 0 : bv * ModP(x[offC + cc[v]], p) % p;
+                    }
+                    for (int r = 0; r < pDim; r++)
+                    {
+                        int f = vec16[pairPiv[r]];
+                        if (f == 0)
+                            continue;
+                        for (int j = 0; j < 16; j++)
+                            vec16[j] = ModP(vec16[j] - f * pairBasis[16 * r + j], p);
+                    }
+                    for (int j = 0; j < 16; j++)
+                    {
+                        if (vec16[j] == 0)
+                            continue;
+                        int sc = inv[vec16[j]];
+                        for (int k = 0; k < 16; k++)
+                            pairBasis[16 * pDim + k] = vec16[k] * sc % p;
+                        pairPiv[pDim++] = j;
+                        break;
+                    }
+                }
+                if (pDim < 7)
+                    return false;
+            }
+        }
+
+        // 2. Check global matrix-rank sums >= 64, 16D leg spans, and full paired-column independence.
+        int[] globalPairBasis = new int[n * 256];
+        int[] globalPairPiv = new int[n];
+        Span<int> row256 = stackalloc int[256];
+        Span<int> legBasis = stackalloc int[256];
+        Span<int> legPiv = stackalloc int[16];
+        Span<int> m4 = stackalloc int[16];
+
+        for (int a = 0; a < 3; a++)
+        {
+            int matRankSum = 0, legDim = 0, gpDim = 0;
+            int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
+            for (int t = 0; t < n; t++)
+            {
+                int offA = 48 * t + 16 * a;
+                bool anyA = false;
+                for (int c = 0; c < 16; c++)
+                {
+                    int av = ModP(x[offA + c], p);
+                    m4[c] = av;
+                    vec16[c] = av;
+                    if (av != 0)
+                        anyA = true;
+                }
+                if (!anyA)
+                    return false;
+                matRankSum += Rank4ModSmall(m4, 4, p);
+
+                if (legDim < 16)
+                {
+                    for (int r = 0; r < legDim; r++)
+                    {
+                        int f = vec16[legPiv[r]];
+                        if (f == 0)
+                            continue;
+                        for (int j = 0; j < 16; j++)
+                            vec16[j] = ModP(vec16[j] - f * legBasis[16 * r + j], p);
+                    }
+                    for (int j = 0; j < 16; j++)
+                    {
+                        if (vec16[j] == 0)
+                            continue;
+                        int sc = inv[vec16[j]];
+                        for (int k = 0; k < 16; k++)
+                            legBasis[16 * legDim + k] = vec16[k] * sc % p;
+                        legPiv[legDim++] = j;
+                        break;
+                    }
+                }
+
+                int offB = 48 * t + 16 * bAx, offC = 48 * t + 16 * cAx;
+                for (int u = 0; u < 16; u++)
+                {
+                    int bv = ModP(x[offB + u], p);
+                    if (bv == 0)
+                    {
+                        row256.Slice(16 * u, 16).Clear();
+                        continue;
+                    }
+                    for (int v = 0; v < 16; v++)
+                        row256[16 * u + v] = bv * ModP(x[offC + v], p) % p;
+                }
+                for (int r = 0; r < gpDim; r++)
+                {
+                    int f = row256[globalPairPiv[r]];
+                    if (f == 0)
+                        continue;
+                    int bOff = 256 * r;
+                    for (int j = 0; j < 256; j++)
+                        row256[j] = ModP(row256[j] - f * globalPairBasis[bOff + j], p);
+                }
+                bool inserted = false;
+                for (int j = 0; j < 256; j++)
+                {
+                    if (row256[j] == 0)
+                        continue;
+                    int sc = inv[row256[j]];
+                    int dst = 256 * gpDim;
+                    for (int k = 0; k < 256; k++)
+                        globalPairBasis[dst + k] = row256[k] * sc % p;
+                    globalPairPiv[gpDim++] = j;
+                    inserted = true;
+                    break;
+                }
+                if (!inserted)
+                    return false;
+            }
+            if (matRankSum < 64 || legDim < 16 || gpDim < n)
+                return false;
+        }
+        return true;
+    }
+
     // Ensure every deficient or span-deficient <2, 2, 2> block has >= 7 potentially active products
     // and editable support open across all 4 coordinates on span-deficient blocks.
     private static void EnsureWindowCovers216Blocks(int[] x, int[] terms, bool[] mask, BlockScan scan, Random rng)

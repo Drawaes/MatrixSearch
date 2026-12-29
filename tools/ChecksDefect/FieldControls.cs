@@ -17,7 +17,7 @@ internal static unsafe partial class DefectChecks
         Require(before is > 0 and <= 24 && state.Repairs.Length == 4 && pool.Starts.Length >= 4, "field checkpoint");
         int alternates = state.Alternate.Count(c => c != null);
         state.UpgradeScheduler();
-        Require(state.Device.Length == 18 && state.Batches.Length == 18 && state.Allocation.Targets.Length == 9 &&
+        Require(state.Device.Length == 20 && state.Batches.Length == 20 && state.Allocation.Targets.Length == 10 &&
             Math.Abs(state.Allocation.Targets.Sum() - 100) < 1e-8, "scheduler resume");
         Console.WriteLine($"Alternate donors {alternates} to {state.Alternate.Count(c => c != null)}");
         state.ImportOrbits();

@@ -9,30 +9,30 @@ internal static partial class RankGpu
         private const double WindowDurationMs = 8000;
         public double GraphWallMs { get; set; }
         public double GraphKernelMs { get; set; }
-        private static readonly double[] Baseline = [15, 26, 1.5, 1.5, .5, 1.5, 5, 31, 18];
-        private static readonly double[] Floors = [9, 15, .5, .5, .25, .5, 0, 18, 10];
-        // Leave room for field feedback. Numerical, scaled and ordinary defect
-        // batches spend their entire device budget on rank 46.
-        private static readonly double[] LowerBaseline = [0, 14, 1, 1, .5, 1.5, 2, 52, 28];
-        private static readonly double[] LowerFloors = [0, 9, .5, .5, .25, .5, 0, 26, 18];
+        private static readonly double[] Baseline = [15, 11, 1.5, 1.5, .5, 1.5, 5, 31, 18, 15];
+        private static readonly double[] Floors = [9, 6, .5, .5, .25, .5, 0, 18, 10, 9];
+        // Separate ordinary rank-46 defect pools (engine 1) from multi-rank 40-46
+        // joint and block-recruitment repair (engine 9) so joint gains reward joint directly.
+        private static readonly double[] LowerBaseline = [0, 4, 1, 1, .5, 1.5, 2, 52, 20, 18];
+        private static readonly double[] LowerFloors = [0, 2, .5, .5, .25, .5, 0, 28, 12, 11];
         public int? FirstRound { get; set; }
         public long Windows { get; set; }
         public long ScaledUntilWindow { get; set; }
         public double[] Targets { get; set; } = [.. Baseline];
-        public double[] Credit { get; set; } = new double[9];
-        public double[] Work { get; set; } = new double[9];
-        public double[] Host { get; set; } = new double[9];
-        public double[] WindowMs { get; set; } = new double[9];
-        public double[] WindowCost { get; set; } = new double[9];
-        public double[] Signal { get; set; } = new double[9];
-        public double[] Rate { get; set; } = new double[9];
-        public double[] LifetimeReward { get; set; } = new double[9];
+        public double[] Credit { get; set; } = new double[10];
+        public double[] Work { get; set; } = new double[10];
+        public double[] Host { get; set; } = new double[10];
+        public double[] WindowMs { get; set; } = new double[10];
+        public double[] WindowCost { get; set; } = new double[10];
+        public double[] Signal { get; set; } = new double[10];
+        public double[] Rate { get; set; } = new double[10];
+        public double[] LifetimeReward { get; set; } = new double[10];
         public int[] Nontrivial
         {
             get;
             set => field = value.Length == 6 ? [.. value, 4097, 4097] : value;
         } = Enumerable.Repeat(4097, 8).ToArray();
-        public long[] TierRecords { get; set; } = new long[9];
+        public long[] TierRecords { get; set; } = new long[10];
         public bool Promoted { get; set; }
         public bool Skip47 { get; set; }
         private bool WalkDisabled => Promoted || Skip47;
@@ -46,7 +46,7 @@ internal static partial class RankGpu
             Rebalance();
         }
 
-        public double[] Assisted { get; set; } = new double[9];
+        public double[] Assisted { get; set; } = new double[10];
         public long CpuRecords { get; set; }
 
         void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
@@ -54,7 +54,7 @@ internal static partial class RankGpu
             // Extend the ledger while preserving partial windows and credits.
             if (Targets.Length >= 7)
             {
-                static T[] Grow<T>(T[] a) => a.Length is 7 or 8 ? [.. a, .. new T[9 - a.Length]] : a;
+                static T[] Grow<T>(T[] a) => a.Length is >= 7 and < 10 ? [.. a, .. new T[10 - a.Length]] : a;
                 Targets = Grow(Targets);
                 Credit = Grow(Credit);
                 Work = Grow(Work);
@@ -71,6 +71,10 @@ internal static partial class RankGpu
             // CPU-only graph work. Discard that deficit, keeping the history.
             if (Credit.Length == Baseline.Length && Credit[0] < -WindowDurationMs)
                 Array.Clear(Credit);
+            // Cap inherited virtual credit on resume to one allocation window so
+            // multi-hour checkpoints never carry hundreds of seconds of stale backlog.
+            for (int i = 0; i < Credit.Length; i++)
+                Credit[i] = Math.Clamp(Credit[i], -WindowDurationMs, WindowDurationMs);
             if (Targets.Length == Baseline.Length)
                 Rebalance();
         }
@@ -113,13 +117,18 @@ internal static partial class RankGpu
             return best;
         }
 
-        internal int ReadyAlternative()
+        internal int ReadyAlternative(int blocked = 1)
         {
-            int best = WalkDisabled ? 2 : 0;
-            for (int i = 2; i < Baseline.Length; i++)
-                if (Credit[i] > Credit[best])
+            int first = WalkDisabled ? 1 : 0;
+            int best = -1;
+            for (int i = first; i < Baseline.Length; i++)
+            {
+                if (i == blocked)
+                    continue;
+                if (best < 0 || Credit[i] > Credit[best])
                     best = i;
-            return best;
+            }
+            return best >= 0 ? best : 2;
         }
 
         public void Charge(int engine, double ms, double wall, double reward)
@@ -140,7 +149,7 @@ internal static partial class RankGpu
                 throw new InvalidDataException("Invalid allocation sample");
             // Limit CPU preparation charges, retaining the full wall time
             // for throughput estimates and the kernel/wall diagnostics.
-            double cost = graph ? ms : engine is 1 or 7 or 8 && ms > 0 ? Math.Clamp(wall, ms, 1.35 * ms) : Math.Max(wall, ms);
+            double cost = graph ? ms : engine is 1 or 7 or 8 or 9 && ms > 0 ? Math.Clamp(wall, ms, 1.35 * ms) : Math.Max(wall, ms);
             for (int i = 0; i < Baseline.Length; i++)
                 Credit[i] += cost * Targets[i] / 100;
             Credit[engine] -= cost;

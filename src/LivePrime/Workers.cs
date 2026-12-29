@@ -6,12 +6,21 @@ internal static partial class RankGpu
     {
         public long CleanCpuPolishQueued { get; set; }
         public long CleanCpuPolishRuns { get; set; }
+        public long CleanCpuPolishAttempts { get; set; }
         public long CleanCpuPolishGains { get; set; }
         public long PrimeStalePrefetchRebuilt { get; set; }
         public long PrimeStaleContinuations { get; set; }
 
+        private readonly record struct CleanPolishOutcome(
+            PrimeLane Lane,
+            int[] BestErrorX,
+            int BestErrors,
+            int[]? BestStructX,
+            int BestStructErrors,
+            int Attempts);
+
         internal readonly Queue<(PrimeLane Lane, int[] SnapshotX, int[] BasisSnap, int Seed)> cleanPolishPending = new();
-        private readonly ConcurrentQueue<(PrimeLane Lane, int[] ImprovedX, int ImprovedErr)> cleanPolishDone = new();
+        private readonly ConcurrentQueue<CleanPolishOutcome> cleanPolishDone = new();
         private readonly object cleanPolishGate = new();
         internal Task? cleanPolishWorker;
         private int cleanPolishSeedCounter = 413;
@@ -24,7 +33,7 @@ internal static partial class RankGpu
             return h == 0 ? 1UL : h;
         }
 
-        internal void EnqueueCleanCpuPolish(PrimeLane lane, int[] snapshot, int errors)
+        internal void EnqueueCleanCpuPolish(PrimeLane lane, int[] snapshot, int errors, bool allowRevisit = false)
         {
             if (directory.Length == 0 || snapshot.Length != lane.Rank * Width || errors <= 0)
                 return;
@@ -33,14 +42,40 @@ internal static partial class RankGpu
             ulong h = HashFactors64(snapshot);
             lock (cleanPolishGate)
             {
-                if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64)
+                if (cleanPolishPending.Count >= 64)
                     return;
+                if (lane.LastCleanPolishedHash == h && (!allowRevisit || lane.CleanPolishWaves >= 2))
+                    return;
+                if (lane.LastCleanPolishedHash != h)
+                    lane.CleanPolishWaves = 1;
+                else
+                    lane.CleanPolishWaves++;
                 lane.LastCleanPolishedHash = h;
                 cleanPolishSeedCounter = unchecked(cleanPolishSeedCounter + 157);
                 cleanPolishPending.Enqueue((lane, snapshot.ToArray(), lane.BasisInv.ToArray(), cleanPolishSeedCounter));
                 CleanCpuPolishQueued++;
                 cleanPolishWorker ??= Task.Run(RunCleanCpuPolishLoop);
             }
+        }
+
+        // Schedule a second multi-seed polish pass on neglected four-law clean records when the background polisher is idle.
+        internal void TryScheduleNeglectedCleanPolish()
+        {
+            if (directory.Length == 0)
+                return;
+            lock (cleanPolishGate)
+            {
+                if (cleanPolishPending.Count > 0 || cleanPolishWorker != null)
+                    return;
+            }
+            var candidate = PrimeLanes
+                .Where(l => (!Skip47 || l.Rank <= 46) && l.Rank >= 40 &&
+                    l.CleanBest.Length == l.Rank * Width && l.CleanBestErrors > 0 && l.CleanPolishWaves < 2)
+                .OrderBy(l => l.CleanPolishWaves)
+                .ThenBy(l => l.CleanBestErrors)
+                .FirstOrDefault();
+            if (candidate != null)
+                EnqueueCleanCpuPolish(candidate, candidate.CleanBest, candidate.CleanBestErrors, allowRevisit: true);
         }
 
         private void RunCleanCpuPolishLoop()
@@ -57,10 +92,130 @@ internal static partial class RankGpu
                         return;
                     }
                 }
-                bool improved = PolishCleanRecordCpu(item.SnapshotX, item.Lane.P, item.BasisSnap, item.Seed,
-                    out int[] impX, out int impErr, maxDescentSteps: 48, maxPlateauSteps: 36);
-                cleanPolishDone.Enqueue((item.Lane, improved ? impX : [], improved ? impErr : -1));
+
+                var (bestX, bestErr, structX, structErr, attempts) = RunMultiAttemptCleanPolish(
+                    item.SnapshotX, item.Lane.P, item.BasisSnap, item.Seed);
+                cleanPolishDone.Enqueue(new(item.Lane, bestX, bestErr, structX, structErr, attempts));
             }
+        }
+
+        // Run four randomized CPU polish tries per queued record, escalating productive records to eight tries
+        // (mixing working-frame and passing unit-shear frames) and retaining disagreed structural winners separately.
+        private static (int[] BestX, int BestErr, int[]? StructX, int StructErr, int Attempts) RunMultiAttemptCleanPolish(
+            int[] snapshotX, int p, int[] basisSnap, int baseSeed)
+        {
+            int[] startRes = FieldResidual(snapshotX, p);
+            int startErr = startRes.Length - startRes.AsSpan().Count(0);
+            int bestErr = startErr;
+            int[] bestX = [];
+            int bestXTargetHoles = CountTargetHoles(startRes);
+            int bestXExactBlocks = Evaluate216(snapshotX, p, basisSnap, startRes).ExactBlocks;
+            int bestXShearFail = EvaluateShearPanel8(snapshotX, p, out _);
+
+            int[]? structX = null;
+            int structErr = 4097, structHoles = bestXTargetHoles, structExact = bestXExactBlocks, structShear = bestXShearFail;
+
+            bool idBasis = basisSnap.Length != 48 || IsIdentityFrame48(basisSnap);
+            int maxAttempts = 4;
+            int attemptsRun = 0;
+            int cleanCeil = CleanErrorCeiling(snapshotX.Length / Width);
+
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                int seed = unchecked(baseSeed + attempt * 7919);
+                int[] probeSource = attempt >= 4 && bestX.Length == snapshotX.Length ? bestX : snapshotX;
+                bool useShear = idBasis && (attempt & 1) == 1 && attempt > 0;
+                int[]? candX = null;
+                int candErr = -1;
+
+                if (useShear && TrySelectPassingUnitShear(probeSource, p, basisSnap, seed,
+                    out int[] shearedIn, out int[] shearedBasis, out var shear))
+                {
+                    attemptsRun++;
+                    if (PolishCleanRecordCpu(shearedIn, p, shearedBasis, seed, out int[] polSheared, out _,
+                        maxDescentSteps: 48, maxPlateauSteps: 36))
+                    {
+                        int[] restored = new int[probeSource.Length];
+                        ApplyElementaryShear(polSheared, restored, p, shear.Axis, shear.I, shear.J, -shear.Scale);
+                        if (FullFeasible(restored, p))
+                        {
+                            int[] rRes = FieldResidual(restored, p);
+                            var rSub = Evaluate216(restored, p, basisSnap, rRes);
+                            if (rSub.DeficientBlocks == 0 && rSub.SpanDeficientBlocks == 0 &&
+                                rSub.PairedDeficientBlocks == 0 && rSub.LocalRankSumDeficientBlocks == 0)
+                            {
+                                candX = restored;
+                                candErr = rRes.Length - rRes.AsSpan().Count(0);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    attemptsRun++;
+                    if (PolishCleanRecordCpu(probeSource, p, basisSnap, seed, out int[] polDirect, out int errDirect,
+                        maxDescentSteps: 48, maxPlateauSteps: 36))
+                    {
+                        candX = polDirect;
+                        candErr = errDirect;
+                    }
+                }
+
+                if (candX == null || candErr < 0)
+                    continue;
+                if (candErr == 0)
+                    return (candX, 0, null, -1, attemptsRun);
+
+                int[] cRes = FieldResidual(candX, p);
+                int cHoles = CountTargetHoles(cRes);
+                int cExact = Evaluate216(candX, p, basisSnap, cRes).ExactBlocks;
+                int cShear = EvaluateShearPanel8(candX, p, out _);
+
+                if (candErr < bestErr)
+                {
+                    // If the outgoing bestX had superior target-hole, exact-block, or shear-panel metrics, keep it in structX.
+                    if (bestX.Length == snapshotX.Length &&
+                        (bestXTargetHoles < cHoles || bestXExactBlocks > cExact || bestXShearFail < cShear) &&
+                        IsBetterStruct(bestXTargetHoles, bestXExactBlocks, bestXShearFail, bestErr,
+                            structHoles, structExact, structShear, structErr))
+                    {
+                        structX = bestX;
+                        structErr = bestErr;
+                        structHoles = bestXTargetHoles;
+                        structExact = bestXExactBlocks;
+                        structShear = bestXShearFail;
+                    }
+
+                    bestErr = candErr;
+                    bestX = candX;
+                    bestXTargetHoles = cHoles;
+                    bestXExactBlocks = cExact;
+                    bestXShearFail = cShear;
+                    if (maxAttempts < 8)
+                        maxAttempts = 8;
+                }
+                else if (candErr <= cleanCeil &&
+                    (cHoles < bestXTargetHoles || cExact > bestXExactBlocks || cShear < bestXShearFail) &&
+                    IsBetterStruct(cHoles, cExact, cShear, candErr, structHoles, structExact, structShear, structErr))
+                {
+                    structX = candX;
+                    structErr = candErr;
+                    structHoles = cHoles;
+                    structExact = cExact;
+                    structShear = cShear;
+                }
+            }
+
+            if (structX != null &&
+                !(structHoles < bestXTargetHoles || structExact > bestXExactBlocks || structShear < bestXShearFail))
+            {
+                structX = null;
+                structErr = -1;
+            }
+            return (bestX, bestX.Length == snapshotX.Length ? bestErr : -1, structX, structX != null ? structErr : -1, attemptsRun);
+
+            static bool IsBetterStruct(int hA, int exA, int shA, int errA, int hB, int exB, int shB, int errB) =>
+                hA < hB || (hA == hB && (exA > exB || (exA == exB && (shA < shB || (shA == shB && errA < errB)))));
         }
 
         internal void CollectCleanCpuPolish(bool finish)
@@ -75,18 +230,28 @@ internal static partial class RankGpu
             while (cleanPolishDone.TryDequeue(out var done))
             {
                 CleanCpuPolishRuns++;
-                if (done.ImprovedErr == 0)
+                CleanCpuPolishAttempts += done.Attempts;
+                if (done.BestErrors == 0)
                 {
-                    QueueWorkerHit(done.ImprovedX, done.Lane.P);
+                    QueueWorkerHit(done.BestErrorX, done.Lane.P);
                     CleanCpuPolishGains++;
+                    continue;
                 }
-                else if (done.ImprovedErr > 0 && done.ImprovedX.Length == done.Lane.Rank * Width)
+
+                bool anyGain = false;
+                if (done.BestErrors > 0 && done.BestErrorX.Length == done.Lane.Rank * Width)
                 {
-                    done.Lane.LastCleanPolishedHash = HashFactors64(done.ImprovedX);
-                    AcceptJointFeasible(done.Lane, done.ImprovedX, done.ImprovedErr, out bool rec, precheckedFeasible: true);
-                    if (rec)
-                        CleanCpuPolishGains++;
+                    done.Lane.LastCleanPolishedHash = HashFactors64(done.BestErrorX);
+                    AcceptJointFeasible(done.Lane, done.BestErrorX, done.BestErrors, out bool rec, precheckedFeasible: true);
+                    anyGain |= rec;
                 }
+                if (done.BestStructX is { Length: > 0 } sX && sX.Length == done.Lane.Rank * Width && done.BestStructErrors > 0)
+                {
+                    AcceptJointFeasible(done.Lane, sX, done.BestStructErrors, out bool sRec, precheckedFeasible: true);
+                    anyGain |= sRec;
+                }
+                if (anyGain)
+                    CleanCpuPolishGains++;
             }
         }
 

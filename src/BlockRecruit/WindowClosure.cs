@@ -130,16 +130,18 @@ internal static partial class RankGpu
             Span<byte> delta = stackalloc byte[cols];
             int remNormal;
             byte[] upper = ArrayPool<byte>.Shared.Rent(cols * (cols + 1));
+            bool reducedOk;
             try
             {
-                if (!ReduceWindow(x, p, starts, axes, blocks, upper.AsSpan(0, cols * (cols + 1)), delta,
-                    out remNormal, out linearConsistent))
-                    return false;
+                reducedOk = ReduceWindow(x, p, starts, axes, blocks, upper.AsSpan(0, cols * (cols + 1)), delta,
+                    out remNormal, out linearConsistent);
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(upper);
             }
+            if (!reducedOk)
+                return TrySparseWindowCoordinateDescent(x, p, starts, axes, blocks, accept, out solvedX, out solvedErrors);
             if (remNormal == 0 && delta.IndexOfAnyExcept((byte)0) < 0)
             {
                 solvedErrors = 0;
@@ -168,10 +170,126 @@ internal static partial class RankGpu
             if (actualErr != remNormal)
                 throw new InvalidDataException($"Exact window LU replay mismatch ({actualErr} != {remNormal})");
             if (actualErr > 0 && (!HasProducts(cand) || accept?.Invoke(cand) == false))
-                return false;
+                return TrySparseWindowCoordinateDescent(x, p, starts, axes, blocks, accept, out solvedX, out solvedErrors);
 
             solvedX = cand;
             solvedErrors = actualErr;
+            return true;
+        }
+
+        // True iff every nonzero residual entry lies in the row support of at least one unlocked
+        // single-leg column of the window (starts, axes). Any uncovered residual entry makes A*delta = R inconsistent.
+        internal static bool WindowCoversAllResidualCells(ReadOnlySpan<int> x, int p, ReadOnlySpan<int> res,
+            ReadOnlySpan<int> starts, ReadOnlySpan<int> axes, int[]?[][]? blocks)
+        {
+            int w = starts.Length;
+            if (w == 0)
+                return false;
+            for (int u = 0; u < 4096; u++)
+            {
+                if (Mod(res[u], p) == 0)
+                    continue;
+                int i0 = u >> 8, i1 = (u >> 4) & 15, i2 = u & 15;
+                bool covered = false;
+                for (int s = 0; s < w; s++)
+                {
+                    int ax = axes[s];
+                    int ca = ax == 0 ? i0 : ax == 1 ? i1 : i2;
+                    if (blocks?[s]?[16 * ax + ca] is { Length: 0 })
+                        continue;
+                    if (blocks?[s]?[16 * ax + ca] != null)
+                    {
+                        covered = true;
+                        break;
+                    }
+                    int start = starts[s];
+                    int bAx = (ax + 1) % 3, cAx = (ax + 2) % 3;
+                    int cb = bAx == 0 ? i0 : bAx == 1 ? i1 : i2;
+                    int cc = cAx == 0 ? i0 : cAx == 1 ? i1 : i2;
+                    if (Mod(x[start + 16 * bAx + cb], p) != 0 && Mod(x[start + 16 * cAx + cc], p) != 0)
+                    {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (!covered)
+                    return false;
+            }
+            return true;
+        }
+
+        // Sparse L0 coordinate + 2-column pair descent on an inconsistent fixed-axis window:
+        // lexicographic Gaussian elimination forces ~300 early pivot coordinates to zero and pours
+        // fill-in into non-pivot cells, whereas sparse L0 updates harvest genuine partial error drops.
+        private static bool TrySparseWindowCoordinateDescent(int[] x, int p, ReadOnlySpan<int> starts,
+            ReadOnlySpan<int> axes, int[]?[][]? blocks, Func<int[], bool>? accept,
+            out int[] solvedX, out int solvedErrors)
+        {
+            solvedX = x;
+            solvedErrors = -1;
+            int w = starts.Length;
+            if (w == 0 || p is < 2 or > 15)
+                return false;
+
+            int[] cand = x.ToArray();
+            int[] res = FieldResidual(cand, p);
+            int startErr = res.Length - res.AsSpan().Count(0);
+            if (startErr == 0)
+                return false;
+            int curErr = startErr;
+            Span<int> inv = stackalloc int[p];
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
+            Span<int> deltas = stackalloc int[p];
+
+            for (int step = 0; step < 12 && curErr > 0; step++)
+            {
+                int bestPos = -1, bestVal = -1, bestDe = 0;
+                for (int s = 0; s < w; s++)
+                {
+                    int ax = axes[s];
+                    int baseOff = starts[s] + 16 * ax;
+                    for (int c = 0; c < 16; c++)
+                    {
+                        if (blocks?[s]?[16 * ax + c] != null)
+                            continue;
+                        int pos = baseOff + c;
+                        int curV = Mod(cand[pos], p);
+                        ScoreCoordinateValues(cand, p, res, pos, inv, deltas);
+                        for (int nv = 0; nv < p; nv++)
+                        {
+                            if (nv == curV)
+                                continue;
+                            if (deltas[nv] < bestDe)
+                            {
+                                bestDe = deltas[nv];
+                                bestPos = pos;
+                                bestVal = nv;
+                            }
+                        }
+                    }
+                }
+                if (bestPos < 0)
+                    break;
+
+                int prev = cand[bestPos];
+                cand[bestPos] = bestVal;
+                if (!HasProducts(cand) || (accept != null && !accept(cand)))
+                {
+                    cand[bestPos] = prev;
+                    break;
+                }
+                ApplySingleCoordResidualDelta(cand, p, res, bestPos, prev, bestVal);
+                curErr += bestDe;
+            }
+
+            if (curErr >= startErr)
+                return false;
+            int verifiedErr = CountFieldErrors(cand, p);
+            if (verifiedErr != curErr || verifiedErr >= startErr)
+                return false;
+            solvedX = cand;
+            solvedErrors = verifiedErr;
             return true;
         }
 
