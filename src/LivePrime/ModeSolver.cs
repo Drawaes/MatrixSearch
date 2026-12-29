@@ -487,7 +487,7 @@ internal static unsafe partial class RankGpu
             }
             if (!anyChangedCol && prep.InputKnownFeasible)
                 return (x, chosenScoreSum >= 0 ? chosenScoreSum : CountFieldErrors(x, p), 0, true);
-            return AbsorbAndRefillCore(y, p, chosenScoreSum);
+            return AbsorbAndRefillCore(y, p, chosenScoreSum, ownsFactors: true);
         }
 
         internal static (int[] X, int Errors, float Ms) ModeStep(int[] x, int p, int axis, int seed, int trials)

@@ -1,554 +1,238 @@
-internal static unsafe partial class RankGpu
+using System.Buffers;
+
+internal static partial class RankGpu
 {
     sealed partial class LiveState
     {
         internal static (int[] X, int Errors, int Absorbed) AbsorbAndRefill(int[] x, int p)
         {
-            var (y, err, abs, _) = AbsorbAndRefillCore(x, p, knownErrors: -1);
-            return (y, err, abs);
+            var (y, errors, absorbed, _) = AbsorbAndRefillCore(x, p, knownErrors: -1, ownsFactors: false);
+            return (y, errors, absorbed);
         }
 
-        // Exact paired-column absorption + residual coordinate-fibre refill.
-        // Dependent paired columns L_r^{(b)} \otimes L_r^{(c)} are absorbed into
-        // the independent pivot products' third leg with zero tensor change;
-        // if the residual already lies in the reduced paired span, solve for an
-        // exact lower-rank closure immediately, otherwise refill freed slots
-        // with independent residual fibres and restore any missing leg dimension.
-        private static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) AbsorbAndRefillCore(int[] x, int p, int knownErrors)
+        // A mode step owns its output. Archive callers must keep the original factors intact.
+        private static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) AbsorbAndRefillCore(
+            int[] x, int p, int knownErrors, bool ownsFactors)
         {
             if (FullFeasible(x, p))
-            {
-                int err = knownErrors >= 0 ? knownErrors : CountFieldErrors(x, p);
-                return (x, err, 0, true);
-            }
-            int n = x.Length / Width;
-            int[] y = x.ToArray();
-            int totalAbsorbed = 0;
-            int stride = n + 16;
-            int[] rref = new int[256 * stride];
-            int[] pivCols = new int[n], activeSlots = new int[n], bPiv = new int[n];
-            bool[] isPiv = new bool[n], rowIsPiv = new bool[n];
-            int[] basis = new int[n * 256];
-            Span<int> tmpPair = stackalloc int[256];
-            Span<int> rowBuf = stackalloc int[256];
-            Span<bool> hasA = stackalloc bool[16], hasB = stackalloc bool[16], hasC = stackalloc bool[16];
+                return (x, knownErrors >= 0 ? knownErrors : CountFieldErrors(x, p), 0, true);
 
-            bool InsertPair(ReadOnlySpan<int> pairVec, Span<int> buf, ref int bCount, bool commit)
+            int[] y = ownsFactors ? x : (int[])x.Clone();
+            int rank = y.Length / Width;
+            int cells = 256 * (rank + 16);
+            int[] rented = ArrayPool<int>.Shared.Rent(cells);
+            try
             {
-                pairVec.CopyTo(buf);
-                for (int q = 0; q < bCount; q++)
-                {
-                    int pc = bPiv[q], f = buf[pc];
-                    if (f == 0) continue;
-                    int bOff = q * 256;
-                    for (int j = pc; j < 256; j++) buf[j] = Mod(buf[j] - f * basis[bOff + j], p);
-                }
-                int np = -1;
-                for (int j = 0; j < 256; j++) if (buf[j] != 0) { np = j; break; }
-                if (np < 0) return false;
-                if (commit)
-                {
-                    int inv = Reciprocal(buf[np], p);
-                    int bOff = bCount * 256;
-                    Array.Clear(basis, bOff, 256);
-                    for (int j = np; j < 256; j++) basis[bOff + j] = buf[j] * inv % p;
-                    bPiv[bCount++] = np;
-                }
-                return true;
+                int errors = RefillInPlace(y, p, rented.AsSpan(0, cells), out int absorbed);
+                return (y, errors, absorbed, false);
             }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(rented);
+            }
+        }
 
+        private static int RefillInPlace(int[] y, int p, Span<int> matrix, out int absorbed)
+        {
+            Span<int> residual = stackalloc int[4096];
+            Span<int> inverse = p <= 256 ? stackalloc int[p] : new int[p];
+            for (int i = 1; i < p; ++i)
+                inverse[i] = Reciprocal(i, p);
+
+            absorbed = 0;
             for (int pass = 0; pass < 6; pass++)
             {
-                bool anyChanged = false;
-                for (int a = 0; a < 3; a++)
-                {
-                    int b = (a + 1) % 3, c = (a + 2) % 3;
-                    Array.Clear(rref);
-                    Array.Clear(isPiv);
-                    for (int t = 0; t < n; t++)
-                        for (int j = 0; j < 16; j++)
-                        {
-                            int bj = y[Width * t + 16 * b + j];
-                            if (bj == 0) continue;
-                            for (int k = 0; k < 16; k++)
-                                rref[(16 * j + k) * stride + t] = bj * y[Width * t + 16 * c + k] % p;
-                        }
+                int before = absorbed;
+                for (int axis = 0; axis < 3; axis++)
+                    if (AbsorbAxis(y, p, axis, matrix, residual, ref absorbed))
+                        return 0;
 
-                    int rk = 0;
-                    for (int col = 0; col < n && rk < 256; col++)
-                    {
-                        int piv = rk;
-                        while (piv < 256 && rref[piv * stride + col] == 0) piv++;
-                        if (piv == 256) continue;
-                        if (piv != rk)
-                            for (int j = col; j < n; j++) (rref[rk * stride + j], rref[piv * stride + j]) = (rref[piv * stride + j], rref[rk * stride + j]);
-                        int inv = Reciprocal(rref[rk * stride + col], p);
-                        for (int j = col; j < n; j++) rref[rk * stride + j] = rref[rk * stride + j] * inv % p;
-                        for (int i = 0; i < 256; i++)
-                        {
-                            if (i == rk || rref[i * stride + col] == 0) continue;
-                            int f = rref[i * stride + col];
-                            for (int j = col; j < n; j++) rref[i * stride + j] = Mod(rref[i * stride + j] - f * rref[rk * stride + j], p);
-                        }
-                        pivCols[rk] = col;
-                        isPiv[col] = true;
-                        rk++;
-                    }
-                    if (rk == n) continue;
+                // Restoring a missing coordinate can introduce dependencies on other axes.
+                bool changed = before != absorbed;
+                for (int axis = 0; axis < 3; axis++)
+                    changed |= RestoreLegSpan(y, p, axis, residual, inverse);
 
-                    int[] res = FieldResidual(y, p);
-                    int beforeErr = res.Count(v => v != 0);
-                    if (beforeErr == 0) return (y, 0, totalAbsorbed, false);
-
-                    for (int r = 0; r < n; r++)
-                    {
-                        if (isPiv[r]) continue;
-                        for (int idx = 0; idx < rk; idx++)
-                        {
-                            int alpha = rref[idx * stride + r];
-                            if (alpha == 0) continue;
-                            int s = pivCols[idx];
-                            for (int h = 0; h < 16; h++)
-                                y[Width * s + 16 * a + h] = (y[Width * s + 16 * a + h] + alpha * y[Width * r + 16 * a + h]) % p;
-                        }
-                        Array.Clear(y, Width * r, Width);
-                        totalAbsorbed++;
-                    }
-                    for (int idx = 0; idx < rk; idx++)
-                    {
-                        int s = pivCols[idx];
-                        if (!y.AsSpan(Width * s + 16 * a, 16).ContainsAnyExcept(0))
-                        {
-                            Array.Clear(y, Width * s, Width);
-                            isPiv[s] = false;
-                            totalAbsorbed++;
-                        }
-                    }
-
-                    res = FieldResidual(y, p);
-                    if (res.Count(v => v != 0) != beforeErr)
-                        throw new InvalidDataException("Paired absorption mismatch");
-
-                    int activeCount = 0;
-                    for (int s = 0; s < n; s++) if (isPiv[s]) activeSlots[activeCount++] = s;
-
-                    // Check if the reduced activeCount < n paired span already solves T_4 exactly!
-                    if (activeCount > 0)
-                    {
-                        int augCols = activeCount + 16;
-                        Array.Clear(rref);
-                        for (int idx = 0; idx < activeCount; idx++)
-                        {
-                            int s = activeSlots[idx];
-                            for (int j = 0; j < 16; j++)
-                                for (int k = 0; k < 16; k++)
-                                    rref[(16 * j + k) * stride + idx] = y[Width * s + 16 * b + j] * y[Width * s + 16 * c + k] % p;
-                        }
-                        for (int pair = 0; pair < 256; pair++)
-                            for (int i = 0; i < 16; i++)
-                                rref[pair * stride + activeCount + i] = res[Index47(a, i, pair)];
-
-                        int ark = 0;
-                        bool inconsistent = false;
-                        for (int col = 0; col < augCols && ark < 256; col++)
-                        {
-                            int piv = ark;
-                            while (piv < 256 && rref[piv * stride + col] == 0) piv++;
-                            if (piv == 256) continue;
-                            if (col >= activeCount) { inconsistent = true; break; }
-                            if (piv != ark)
-                                for (int j = col; j < augCols; j++) (rref[ark * stride + j], rref[piv * stride + j]) = (rref[piv * stride + j], rref[ark * stride + j]);
-                            int inv = Reciprocal(rref[ark * stride + col], p);
-                            for (int j = col; j < augCols; j++) rref[ark * stride + j] = rref[ark * stride + j] * inv % p;
-                            for (int i = 0; i < 256; i++)
-                            {
-                                if (i == ark || rref[i * stride + col] == 0) continue;
-                                int f = rref[i * stride + col];
-                                for (int j = col; j < augCols; j++) rref[i * stride + j] = Mod(rref[i * stride + j] - f * rref[ark * stride + j], p);
-                            }
-                            ark++;
-                        }
-                        if (!inconsistent && ark == activeCount)
-                        {
-                            for (int idx = 0; idx < activeCount; idx++)
-                            {
-                                int s = activeSlots[idx];
-                                for (int i = 0; i < 16; i++)
-                                    y[Width * s + 16 * a + i] = (y[Width * s + 16 * a + i] + rref[idx * stride + activeCount + i]) % p;
-                            }
-                            if (CountFieldErrors(y, p) == 0) return (y, 0, totalAbsorbed, false);
-                        }
-                    }
-
-                    int bCount = 0;
-                    for (int idx = 0; idx < activeCount; idx++)
-                    {
-                        int s = activeSlots[idx];
-                        for (int j = 0; j < 16; j++)
-                            for (int k = 0; k < 16; k++)
-                                tmpPair[16 * j + k] = y[Width * s + 16 * b + j] * y[Width * s + 16 * c + k] % p;
-                        InsertPair(tmpPair, rowBuf, ref bCount, commit: true);
-                    }
-                    hasB.Clear();
-                    hasC.Clear();
-                    LegColumnPivots(y, b, p, hasB);
-                    LegColumnPivots(y, c, p, hasC);
-                    int curSumB = AxisMatrixRankSum(y, b, p);
-                    int curSumC = AxisMatrixRankSum(y, c, p);
-                    int curSumA = AxisMatrixRankSum(y, a, p);
-
-                    for (int r = 0; r < n; r++)
-                    {
-                        if (isPiv[r]) continue;
-                        int bestPair = -1, bestScore = int.MinValue, bestGain = 0;
-                        for (int pair = 0; pair < 256; pair++)
-                        {
-                            int gain = 0;
-                            for (int i = 0; i < 16; i++)
-                                if (res[Index47(a, i, pair)] != 0) gain++;
-                            int missBonus = (!hasB[pair / 16] ? 1 : 0) + (!hasC[pair % 16] ? 1 : 0);
-                            int score = gain > 0 ? 1024 * missBonus + gain : -100 + missBonus;
-                            if (score <= bestScore) continue;
-                            tmpPair.Clear();
-                            tmpPair[pair] = 1;
-                            if (!InsertPair(tmpPair, rowBuf, ref bCount, commit: false)) continue;
-                            bestScore = score;
-                            bestPair = pair;
-                            bestGain = gain;
-                        }
-                        if (bestPair >= 0)
-                        {
-                            int j0 = bestPair / 16, k0 = bestPair % 16;
-                            int j1 = -1, k1 = -1;
-                            bool wantB2 = curSumB < 64, wantC2 = curSumC < 64;
-                            if (wantB2 || wantC2)
-                            {
-                                for (int jj = 0; jj < 16 && (wantB2 ? j1 < 0 : true); jj++)
-                                {
-                                    int candJ = wantB2 ? jj : j0;
-                                    if (wantB2 && (candJ / 4 == j0 / 4 || candJ % 4 == j0 % 4)) continue;
-                                    for (int kk = 0; kk < 16; kk++)
-                                    {
-                                        int candK = wantC2 ? kk : k0;
-                                        if (wantC2 && (candK / 4 == k0 / 4 || candK % 4 == k0 % 4)) continue;
-                                        tmpPair.Clear();
-                                        tmpPair[16 * j0 + k0] = 1;
-                                        if (wantB2) tmpPair[16 * candJ + k0] = 1;
-                                        if (wantC2) tmpPair[16 * j0 + candK] = 1;
-                                        if (wantB2 && wantC2) tmpPair[16 * candJ + candK] = 1;
-                                        if (InsertPair(tmpPair, rowBuf, ref bCount, commit: false))
-                                        {
-                                            if (wantB2) j1 = candJ;
-                                            if (wantC2) k1 = candK;
-                                            break;
-                                        }
-                                        if (!wantC2) break;
-                                    }
-                                    if ((wantB2 ? j1 >= 0 : true) && (wantC2 ? k1 >= 0 : true)) break;
-                                    if (!wantB2) break;
-                                }
-                            }
-                            tmpPair.Clear();
-                            tmpPair[16 * j0 + k0] = 1;
-                            if (j1 >= 0) tmpPair[16 * j1 + k0] = 1;
-                            if (k1 >= 0) tmpPair[16 * j0 + k1] = 1;
-                            if (j1 >= 0 && k1 >= 0) tmpPair[16 * j1 + k1] = 1;
-                            InsertPair(tmpPair, rowBuf, ref bCount, commit: true);
-                            hasB[j0] = true;
-                            hasC[k0] = true;
-                            y[Width * r + 16 * b + j0] = 1;
-                            y[Width * r + 16 * c + k0] = 1;
-                            if (j1 >= 0) { y[Width * r + 16 * b + j1] = 1; hasB[j1] = true; curSumB += 2; }
-                            else curSumB++;
-                            if (k1 >= 0) { y[Width * r + 16 * c + k1] = 1; hasC[k1] = true; curSumC += 2; }
-                            else curSumC++;
-                            if (bestGain > 0 && j1 < 0 && k1 < 0)
-                            {
-                                for (int i = 0; i < 16; i++)
-                                {
-                                    int id = Index47(a, i, bestPair);
-                                    y[Width * r + 16 * a + i] = res[id];
-                                    res[id] = 0;
-                                }
-                                if (curSumA < 64 && MatrixRank4x4(y.AsSpan(Width * r + 16 * a, 16), p) == 1)
-                                {
-                                    int nzIdx = Array.FindIndex(y, Width * r + 16 * a, 16, v => v != 0) - (Width * r + 16 * a);
-                                    int offIdx = 4 * ((nzIdx / 4 + 1) % 4) + ((nzIdx % 4 + 1) % 4);
-                                    y[Width * r + 16 * a + offIdx] = 1;
-                                }
-                            }
-                            else
-                            {
-                                int i0 = r % 16;
-                                y[Width * r + 16 * a + i0] = 1;
-                                if (curSumA < 64)
-                                {
-                                    int i1 = 4 * ((i0 / 4 + 1) % 4) + ((i0 % 4 + 1) % 4);
-                                    y[Width * r + 16 * a + i1] = 1;
-                                }
-                                for (int jj = 0; jj < 16; jj++)
-                                {
-                                    int bj = y[Width * r + 16 * b + jj];
-                                    if (bj == 0) continue;
-                                    for (int kk = 0; kk < 16; kk++)
-                                    {
-                                        int ck = y[Width * r + 16 * c + kk];
-                                        if (ck == 0) continue;
-                                        for (int ii = 0; ii < 16; ii++)
-                                        {
-                                            int ai = y[Width * r + 16 * a + ii];
-                                            if (ai == 0) continue;
-                                            int id = Index47(a, ii, 16 * jj + kk);
-                                            res[id] = Mod(res[id] - ai * bj * ck, p);
-                                        }
-                                    }
-                                }
-                            }
-                            curSumA += MatrixRank4x4(y.AsSpan(Width * r + 16 * a, 16), p);
-                            anyChanged = true;
-                        }
-                    }
-                }
-
-                for (int a = 0; a < 3; a++)
-                {
-                    hasA.Clear();
-                    int spanRk = LegColumnPivots(y, a, p, hasA);
-                    if (spanRk == 16) continue;
-                    int b = (a + 1) % 3, c = (a + 2) % 3;
-                    int[] order = Enumerable.Range(0, n).OrderByDescending(t =>
-                        y.AsSpan(Width * t + 16 * b, 16).ToArray().Count(v => v != 0) *
-                        y.AsSpan(Width * t + 16 * c, 16).ToArray().Count(v => v != 0)).ToArray();
-                    // Find spanRk pivot rows of (L^{(a)})^T in priority order so spare rows take missing coordinates.
-                    int[] tr = new int[16 * n];
-                    for (int i = 0; i < 16; i++)
-                        for (int idx = 0; idx < n; idx++)
-                            tr[i * n + idx] = y[Width * order[idx] + 16 * a + i];
-                    Array.Clear(rowIsPiv);
-                    int rrk = 0;
-                    for (int col = 0; col < n && rrk < 16; col++)
-                    {
-                        int piv = rrk;
-                        while (piv < 16 && tr[piv * n + col] == 0) piv++;
-                        if (piv == 16) continue;
-                        if (piv != rrk)
-                            for (int j = col; j < n; j++) (tr[rrk * n + j], tr[piv * n + j]) = (tr[piv * n + j], tr[rrk * n + j]);
-                        int inv = Reciprocal(tr[rrk * n + col], p);
-                        for (int j = col; j < n; j++) tr[rrk * n + j] = tr[rrk * n + j] * inv % p;
-                        for (int i = 0; i < 16; i++)
-                        {
-                            if (i == rrk || tr[i * n + col] == 0) continue;
-                            int f = tr[i * n + col];
-                            for (int j = col; j < n; j++) tr[i * n + j] = Mod(tr[i * n + j] - f * tr[rrk * n + j], p);
-                        }
-                        rowIsPiv[order[col]] = true;
-                        rrk++;
-                    }
-                    int[] res = FieldResidual(y, p);
-                    int freeCursor = n - 1;
-                    for (int col = 0; col < 16; col++)
-                    {
-                        if (hasA[col]) continue;
-                        while (freeCursor >= 0 && rowIsPiv[order[freeCursor]]) freeCursor--;
-                        if (freeCursor < 0) break;
-                        int t = order[freeCursor--];
-                        int bestVal = 1, bestDelta = int.MaxValue;
-                        for (int val = 1; val < p; val++)
-                        {
-                            int deltaErr = 0;
-                            for (int j = 0; j < 16; j++)
-                            {
-                                int bj = y[Width * t + 16 * b + j];
-                                if (bj == 0) continue;
-                                for (int k = 0; k < 16; k++)
-                                {
-                                    int prod = val * bj * y[Width * t + 16 * c + k] % p;
-                                    if (prod == 0) continue;
-                                    int cur = res[Index47(a, col, 16 * j + k)];
-                                    if (cur == 0) deltaErr++;
-                                    else if (cur == prod) deltaErr--;
-                                }
-                            }
-                            if (deltaErr < bestDelta) { bestDelta = deltaErr; bestVal = val; }
-                        }
-                        int h = Width * t + 16 * a + col;
-                        y[h] = (y[h] + bestVal) % p;
-                        for (int j = 0; j < 16; j++)
-                        {
-                            int bj = y[Width * t + 16 * b + j];
-                            if (bj == 0) continue;
-                            for (int k = 0; k < 16; k++)
-                            {
-                                int prod = bestVal * bj * y[Width * t + 16 * c + k] % p;
-                                if (prod == 0) continue;
-                                int id = Index47(a, col, 16 * j + k);
-                                res[id] = Mod(res[id] - prod, p);
-                            }
-                        }
-                        anyChanged = true;
-                    }
-                }
-
-                // Step 3: Preserve matrix-rank sums >= 64 on every mode by lifting
-                // non-pivot rank-1 4x4 factors to rank 2 (for n >= 40, 2n - 80 >= 0
-                // guarantees enough non-pivot rank-1 rows without disturbing the 16-row span basis).
+                // Leave one pass to restore paired ranks after a matrix-rank lift.
                 if (pass < 5)
-                {
-                    for (int a = 0; a < 3; a++)
-                    {
-                        int sumA = AxisMatrixRankSum(y, a, p);
-                        if (sumA >= 64) continue;
-                        int need = 64 - sumA;
-                        int b = (a + 1) % 3, c = (a + 2) % 3;
-                        int[] rkA = new int[n], otherRk = new int[n];
-                        for (int t = 0; t < n; t++)
-                        {
-                            rkA[t] = MatrixRank4x4(y.AsSpan(Width * t + 16 * a, 16), p);
-                            otherRk[t] = MatrixRank4x4(y.AsSpan(Width * t + 16 * b, 16), p) +
-                                MatrixRank4x4(y.AsSpan(Width * t + 16 * c, 16), p);
-                        }
-                        // Put rank >= 2 rows first so they preferentially form the 16-row span basis,
-                        // leaving high-(rkB + rkC) rank-1 rows free to be lifted to rank 2.
-                        int[] order = Enumerable.Range(0, n)
-                            .OrderByDescending(t => rkA[t] >= 2 ? 1 : 0)
-                            .ThenBy(t => otherRk[t])
-                            .ToArray();
-                        int[] tr = new int[16 * n];
-                        for (int i = 0; i < 16; i++)
-                            for (int idx = 0; idx < n; idx++)
-                                tr[i * n + idx] = y[Width * order[idx] + 16 * a + i];
-                        Array.Clear(rowIsPiv);
-                        int rrk = 0;
-                        for (int col = 0; col < n && rrk < 16; col++)
-                        {
-                            int piv = rrk;
-                            while (piv < 16 && tr[piv * n + col] == 0) piv++;
-                            if (piv == 16) continue;
-                            if (piv != rrk)
-                                for (int j = col; j < n; j++) (tr[rrk * n + j], tr[piv * n + j]) = (tr[piv * n + j], tr[rrk * n + j]);
-                            int inv = Reciprocal(tr[rrk * n + col], p);
-                            for (int j = col; j < n; j++) tr[rrk * n + j] = tr[rrk * n + j] * inv % p;
-                            for (int i = 0; i < 16; i++)
-                            {
-                                if (i == rrk || tr[i * n + col] == 0) continue;
-                                int f = tr[i * n + col];
-                                for (int j = col; j < n; j++) tr[i * n + j] = Mod(tr[i * n + j] - f * tr[rrk * n + j], p);
-                            }
-                            rowIsPiv[order[col]] = true;
-                            rrk++;
-                        }
-
-                        var freeRank1 = Enumerable.Range(0, n)
-                            .Where(t => !rowIsPiv[t] && rkA[t] <= 1)
-                            .OrderByDescending(t => otherRk[t])
-                            .ToList();
-                        if (freeRank1.Count == 0) continue;
-
-                        int[] res = FieldResidual(y, p);
-                        for (int step = 0; step < need && freeRank1.Count > 0; step++)
-                        {
-                            int bestT = -1, bestCol1 = -1, bestVal = 1, bestScore = int.MaxValue;
-                            int scan = Math.Min(freeRank1.Count, 24);
-                            for (int idx = 0; idx < scan; idx++)
-                            {
-                                int t = freeRank1[idx];
-                                int baseOff = Width * t + 16 * a;
-                                int nz = -1;
-                                for (int h = 0; h < 16; h++) if (y[baseOff + h] != 0) { nz = h; break; }
-                                if (nz < 0)
-                                {
-                                    bestT = t;
-                                    bestCol1 = 0;
-                                    bestVal = 1;
-                                    break;
-                                }
-                                int r0 = nz / 4, c0 = nz % 4;
-                                int otherBonus = otherRk[t] >= 3 ? -2 : 0;
-                                for (int r1 = 0; r1 < 4; r1++)
-                                {
-                                    if (r1 == r0) continue;
-                                    for (int c1 = 0; c1 < 4; c1++)
-                                    {
-                                        if (c1 == c0) continue;
-                                        int col1 = 4 * r1 + c1;
-                                        for (int val = 1; val < p; val++)
-                                        {
-                                            int deltaErr = 0, targetHits = 0, targetBroken = 0;
-                                            for (int j = 0; j < 16; j++)
-                                            {
-                                                int bj = y[Width * t + 16 * b + j];
-                                                if (bj == 0) continue;
-                                                for (int k = 0; k < 16; k++)
-                                                {
-                                                    int prod = val * bj * y[Width * t + 16 * c + k] % p;
-                                                    if (prod == 0) continue;
-                                                    int id = Index47(a, col1, 16 * j + k);
-                                                    int cur = res[id];
-                                                    if (cur == 0)
-                                                    {
-                                                        deltaErr++;
-                                                        if (TargetTensor4[id] != 0) targetBroken++;
-                                                    }
-                                                    else if (cur == prod)
-                                                    {
-                                                        deltaErr--;
-                                                        if (TargetTensor4[id] != 0) targetHits++;
-                                                    }
-                                                }
-                                            }
-                                            // Reward net recovery of missing target monomials while penalizing
-                                            // replacement holes punched into already-exact target monomials.
-                                            int sc = 4 * deltaErr - 12 * (targetHits - targetBroken) + 6 * targetBroken + otherBonus;
-                                            if (sc < bestScore)
-                                            {
-                                                bestScore = sc;
-                                                bestT = t;
-                                                bestCol1 = col1;
-                                                bestVal = val;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (bestT < 0) break;
-                            int tOff = Width * bestT + 16 * a;
-                            if (rkA[bestT] == 0)
-                            {
-                                y[tOff] = 1;
-                                y[tOff + 5] = 1;
-                                step++;
-                            }
-                            else
-                            {
-                                y[tOff + bestCol1] = (y[tOff + bestCol1] + bestVal) % p;
-                                for (int j = 0; j < 16; j++)
-                                {
-                                    int bj = y[Width * bestT + 16 * b + j];
-                                    if (bj == 0) continue;
-                                    for (int k = 0; k < 16; k++)
-                                    {
-                                        int prod = bestVal * bj * y[Width * bestT + 16 * c + k] % p;
-                                        if (prod == 0) continue;
-                                        int id = Index47(a, bestCol1, 16 * j + k);
-                                        res[id] = Mod(res[id] - prod, p);
-                                    }
-                                }
-                            }
-                            freeRank1.Remove(bestT);
-                            anyChanged = true;
-                        }
-                    }
-                }
-                if (!anyChanged) break;
+                    for (int axis = 0; axis < 3; axis++)
+                        changed |= RestoreRankSum(y, p, axis, residual, inverse);
+                if (!changed)
+                    break;
             }
-            if (!HasProducts(y))
+
+            for (int offset = 0; offset < y.Length; offset += 16)
+                if (!y.AsSpan(offset, 16).ContainsAnyExcept(0))
+                    y[offset + offset / Width % 16] = 1;
+            return CountFieldErrors(y, p);
+        }
+
+        // Absorb each dependent B ⊗ C column into the A legs at the pivots. This
+        // preserves all tensor entries, even if the resulting A leg vanishes.
+        // A true return signals an exact solution at or below the requested rank.
+        private static bool AbsorbAxis(int[] y, int p, int a, Span<int> matrix, Span<int> residual, ref int absorbed)
+        {
+            int n = y.Length / Width;
+            int b = (a + 1) % 3, c = (a + 2) % 3;
+            Span<int> pivots = n <= 64 ? stackalloc int[n] : new int[n];
+            Span<bool> active = n <= 64 ? stackalloc bool[n] : new bool[n];
+            active.Clear();
+            Span<int> paired = matrix[..(256 * n)];
+            paired.Clear();
+            for (int t = 0; t < n; t++)
+                WritePairColumn(y, t, b, c, p, paired, n, t);
+
+            int rank = ReducePairs(paired, n, n, p, pivots);
+            if (rank == n)
+                return false;
+
+            FieldResidual(y, p, residual);
+            if (!residual.ContainsAnyExcept(0))
+                return true;
+
+            foreach (int slot in pivots[..rank])
+                active[slot] = true;
+
+            for (int t = 0; t < n; t++)
             {
-                for (int t = 0; t < n; t++)
-                    for (int a = 0; a < 3; a++)
-                        if (!y.AsSpan(Width * t + 16 * a, 16).ContainsAnyExcept(0))
-                            y[Width * t + 16 * a + (t % 16)] = 1;
+                if (active[t])
+                    continue;
+
+                for (int i = 0; i < rank; i++)
+                {
+                    int scale = paired[i * n + t];
+                    if (scale == 0)
+                        continue;
+                    int dest = Width * pivots[i] + 16 * a;
+                    int source = Width * t + 16 * a;
+                    for (int h = 0; h < 16; h++)
+                        y[dest + h] = (y[dest + h] + scale * y[source + h]) % p;
+                }
+                y.AsSpan(Width * t, Width).Clear();
             }
-            return (y, CountFieldErrors(y, p), totalAbsorbed, false);
+
+            int count = 0;
+            foreach (int t in pivots[..rank])
+            {
+                if (y.AsSpan(Width * t + 16 * a, 16).ContainsAnyExcept(0))
+                    pivots[count++] = t;
+                else
+                {
+                    y.AsSpan(Width * t, Width).Clear();
+                    active[t] = false;
+                }
+            }
+            absorbed += n - count;
+
+            // Keep the original residual for the exact test. A change here is a solver error.
+            Span<int> after = stackalloc int[4096];
+            FieldResidual(y, p, after);
+            if (!after.SequenceEqual(residual))
+                throw new InvalidDataException("Paired absorption changed the tensor.");
+
+            if (count > 0 && TryCloseReducedSpan(y, p, a, pivots[..count], matrix, residual))
+                return true;
+
+            RefillAxis(y, p, a, active, matrix, residual);
+            return false;
+        }
+
+        private static void WritePairColumn(ReadOnlySpan<int> y, int term, int b, int c, int p,
+            Span<int> matrix, int stride, int column)
+        {
+            var left = y.Slice(Width * term + 16 * b, 16);
+            var right = y.Slice(Width * term + 16 * c, 16);
+            for (int j = 0; j < 16; j++)
+            {
+                int factor = left[j];
+                if (factor == 0)
+                    continue;
+                for (int k = 0; k < 16; k++)
+                    matrix[(16 * j + k) * stride + column] = factor * right[k] % p;
+            }
+        }
+
+        // Row reduce [B ⊙ C | R] in place. Full-rank, unaugmented inputs need only
+        // forward elimination. In all other cases the top rows give the coefficients.
+        private static int ReducePairs(Span<int> matrix, int columns, int stride, int p, Span<int> pivots)
+        {
+            int rank = 0;
+            for (int column = 0; column < columns && rank < 256; column++)
+            {
+                int pivot = rank;
+                while (pivot < 256 && matrix[pivot * stride + column] == 0)
+                    pivot++;
+                if (pivot == 256)
+                    continue;
+
+                var row = matrix.Slice(rank * stride, stride);
+                if (pivot != rank)
+                {
+                    var other = matrix.Slice(pivot * stride, stride);
+                    for (int j = column; j < stride; j++)
+                        (row[j], other[j]) = (other[j], row[j]);
+                }
+                int inv = Reciprocal(row[column], p);
+                if (inv != 1)
+                    for (int j = column; j < stride; j++)
+                        row[j] = row[j] * inv % p;
+
+                for (int i = rank + 1; i < 256; i++)
+                    EliminatePair(matrix.Slice(i * stride, stride), row, column, p);
+                pivots[rank++] = column;
+            }
+
+            if (rank != stride)
+                for (int i = rank - 1; i > 0; i--)
+                {
+                    var row = matrix.Slice(i * stride, stride);
+                    for (int j = 0; j < i; j++)
+                        EliminatePair(matrix.Slice(j * stride, stride), row, pivots[i], p);
+                }
+            return rank;
+        }
+
+        private static void EliminatePair(Span<int> destination, ReadOnlySpan<int> row, int pivot, int p)
+        {
+            int f = destination[pivot];
+            if (f == 0)
+                return;
+            destination[pivot] = 0;
+            for (int j = pivot + 1; j < destination.Length; j++)
+                destination[j] = Mod(destination[j] - f * row[j], p);
+        }
+
+        private static bool TryCloseReducedSpan(int[] y, int p, int a, ReadOnlySpan<int> slots,
+            Span<int> matrix, ReadOnlySpan<int> residual)
+        {
+            int n = slots.Length;
+            int stride = n + 16;
+            var aug = matrix[..(256 * stride)];
+            aug.Clear();
+            for (int i = 0; i < n; i++)
+                WritePairColumn(y, slots[i], (a + 1) % 3, (a + 2) % 3, p, aug, stride, i);
+            for (int pair = 0; pair < 256; pair++)
+            {
+                var row = aug.Slice(pair * stride, stride);
+                for (int i = 0; i < 16; i++)
+                    row[n + i] = residual[Index47(a, i, pair)];
+                // A zero row on the left cannot produce a nonzero residual.
+                if (row[n..].ContainsAnyExcept(0) && !row[..n].ContainsAnyExcept(0))
+                    return false;
+            }
+
+            Span<int> pivots = stackalloc int[256];
+            if (ReducePairs(aug, n, stride, p, pivots) != n || aug[(n * stride)..].ContainsAnyExcept(0))
+                return false;
+
+            for (int i = 0; i < n; i++)
+            {
+                int offset = Width * slots[i] + 16 * a;
+                for (int j = 0; j < 16; j++)
+                    y[offset + j] = (y[offset + j] + aug[i * stride + n + j]) % p;
+            }
+            if (CountFieldErrors(y, p) != 0)
+                throw new InvalidDataException("Exact paired solve failed tensor replay.");
+            return true;
         }
     }
 }
