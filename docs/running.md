@@ -262,16 +262,18 @@ dotnet format style MatrixSearch.csproj --diagnostics IDE0005 --verify-no-change
 
 ### Kernel replay
 
-Set `MATRIX_FIELD_CAPTURE=<directory>` during a live search to record the first 32 `field_modes_batch` calls, or `MATRIX_DEFECT_CAPTURE=<directory>` to record the first 32 `discover_defect3` calls, then replay them against a built `matrix_field` or `matrix_discovery` library. The replay reports the CUDA event time of each call and a hash of its outputs, so two builds of a library can be compared for identical results.
+Set `MATRIX_FIELD_CAPTURE=<directory>` during a live search to record the first 32 `field_modes_batch` calls, `MATRIX_DEFECT_CAPTURE=<directory>` to record the first 32 `discover_defect3` calls, or `MATRIX_WALK_CAPTURE=<directory>` to record the first 400 `discover_walk_capture` calls, then replay them against a built library. The replay reports the CUDA event time of each call and a hash of its outputs, so two builds of the library can be compared for identical results.
 
 ```sh
 MATRIX_FIELD_CAPTURE=results/field-capture dotnet bin/MatrixSearch.dll rank-gpu --resume --live --minutes 1 --output results/live-check
 dotnet run --file tools/KernelReplay.cs -- field results/field-capture --library bin
 MATRIX_DEFECT_CAPTURE=results/defect-capture dotnet bin/MatrixSearch.dll rank-gpu --resume --live --minutes 1 --output results/live-check
 dotnet run --file tools/KernelReplay.cs -- defect results/defect-capture --library bin
+MATRIX_WALK_CAPTURE=results/walk-capture dotnet bin/MatrixSearch.dll rank-gpu --resume --live --minutes 1 --output results/live-check
+dotnet run --file tools/KernelReplay.cs -- walk results/walk-capture --library bin --iterations 3
 ```
 
-Pass `--only field-003` to time one batch and `--dump results/replay` to write its raw outputs.
+Pass `--only field-003` to time one batch and `--dump results/replay` to write its raw outputs. A walk segment continues from device state left by the earlier segments of its thread, so the walk replay runs each thread's recorded sequence in order, once per iteration on a fresh thread, and hashes only what a call determines: the packed states, the per-walk statistics, the sampled walk IDs with the hit list sorted, and the counters. The snapshot winners and first-return positions depend on which walk gets there first and stay out of the hash.
 
 ## Sources
 
