@@ -606,7 +606,7 @@ internal static partial class RankGpu
             string? primeOrigin = null;
             int[] x;
             bool routeExtra = (index == 3 && Repairs[index] % 6 != 0) ||
-                (index is 0 or 1 && Repairs[index] % 8 is 1 or 2 or 3 or 6 or 7) ||
+                (index is 0 or 1 && (lowerOnly ? Repairs[index] % 8 != 0 : Repairs[index] % 8 is 1 or 2 or 3 or 6 or 7)) ||
                 (index == 2 && (lowerOnly || Repairs[index] % 2 == 1));
             if (routeExtra && NextExtra(lowerOnly) is { } extra)
             {
@@ -642,17 +642,20 @@ internal static partial class RankGpu
                     TrapRepairs[index]++;
                 x = Array.ConvertAll(entry.Factors, b => (int)b);
             }
-            bool useBlockExplore = primeOrigin != null && partial < 0 && prime is 7 or 11 or 13 &&
-                Repairs[index] % 3 == 1 &&
-                Evaluate216SingleFrame(x, default, p: prime) is var satSub &&
+            bool isPrimeReq = primeOrigin != null && partial < 0 && prime is 7 or 11 or 13;
+            var satSub = isPrimeReq ? Evaluate216SingleFrame(x, default, p: prime) : default;
+            bool useBlockExplore = isPrimeReq && Repairs[index] % 3 == 1 &&
                 (satSub.DeficientBlocks > 0 || satSub.SpanDeficientBlocks > 0);
+            bool useCleanGuard = isPrimeReq && !useBlockExplore &&
+                satSub.DeficientBlocks == 0 && satSub.SpanDeficientBlocks == 0 &&
+                satSub.PairedDeficientBlocks == 0 && satSub.LocalRankSumDeficientBlocks == 0;
             RepairRequests++;
             var solver = solvers[index];
             sat[index] = Task.Run(() =>
             {
                 int m = prime == 2 ? 4 : prime;
                 int errors = CountFieldErrors(x, m);
-                var y = solver.Repair(x, prime, seed, 3000, blockExplore: useBlockExplore);
+                var y = solver.Repair(x, prime, seed, 3000, blockExplore: useBlockExplore, cleanGuard: useCleanGuard);
                 bool changed = !x.AsSpan().SequenceEqual(y);
                 int after = changed ? CountFieldErrors(y, m) : errors;
                 return new SatResult(index, prime, y, errors, after, changed, solver.TakeBinaryVariants(), island, primeOrigin, partial);

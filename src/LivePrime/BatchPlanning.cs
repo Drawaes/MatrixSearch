@@ -81,8 +81,10 @@ internal static partial class RankGpu
                         case 6 when lane.HasActiveProtectedClean:
                             if (visit % 3 == 0 || cleanAnchoredInSession.Contains(lane))
                             {
-                                bool useCleanAlt = lane.CleanAlt.Length == r * Width && lane.CleanExploreBudget > 0 && (((cycle / 8) & 3) == 3);
-                                anchor = useCleanAlt ? lane.CleanAlt : lane.CleanBest;
+                                long cleanSlot = (cycle / 8) & 3;
+                                bool useStruct = lane.CleanStructBest.Length == r * Width && lane.CleanExploreBudget > 0 && cleanSlot == 2;
+                                bool useCleanAlt = lane.CleanAlt.Length == r * Width && lane.CleanExploreBudget > 0 && cleanSlot == 3;
+                                anchor = useStruct ? lane.CleanStructBest : useCleanAlt ? lane.CleanAlt : lane.CleanBest;
                                 anchorKnownFeasible = true;
                                 cleanGuard = true;
                             }
@@ -269,14 +271,22 @@ internal static partial class RankGpu
             if ((uint)slot < 2 && stagedPrime[slot] is { } task)
             {
                 stagedPrime[slot] = null;
+                long waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var prepared = task.GetAwaiter().GetResult();
+                PrimePrepWaitMs += System.Diagnostics.Stopwatch.GetElapsedTime(waitStart).TotalMilliseconds;
                 if (prepared.Plan.Rank == rank && prepared.Plan.Trials == trials)
                 {
+                    long refreshStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     prepared = ValidateOrRefreshPrefetchedContinuations(prepared);
+                    PrimePrepWaitMs += System.Diagnostics.Stopwatch.GetElapsedTime(refreshStart).TotalMilliseconds;
                     return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
                 }
             }
-            return PrimeBatchStep(rank, seed, batchCount, trials, beforeLaunch);
+            long syncStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            var syncPlan = PlanPrimeJobsReadOnly(rank, seed, batchCount, trials);
+            var syncPrepared = BuildPreparedPrimeBatch(syncPlan);
+            PrimePrepWaitMs += System.Diagnostics.Stopwatch.GetElapsedTime(syncStart).TotalMilliseconds;
+            return CommitAndExecutePrimeBatch(syncPrepared, beforeLaunch);
         }
 
         private PreparedPrimeBatch ValidateOrRefreshPrefetchedContinuations(PreparedPrimeBatch prepared)

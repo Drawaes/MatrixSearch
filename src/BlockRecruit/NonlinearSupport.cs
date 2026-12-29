@@ -1,22 +1,37 @@
+using System.Numerics;
+
 internal static partial class RankGpu
 {
     sealed partial class LiveState
     {
         private readonly record struct NonlinearSlot(int Prod, int FixedAxis, UInt128 LegalMask);
         private sealed record NonlinearSupport(List<NonlinearSlot> Slots, int RequiredCount,
-            int[] LegCounts, List<int>[] Assignments);
+            int[] LegCounts, List<int>[] Assignments, bool ProjectedTested = false,
+            bool InitialProjectedCompatible = false, bool FinalProjectedCompatible = false,
+            int ProjectedReselections = 0);
 
         // Reserve a distinct product for each required pair of editable legs. Additional
-        // products can then cover witness rows without reusing a reserved product.
+        // products cover witness rows with linearly independent fixed legs, then quotient
+        // projection upgrades incompatible supports using separator contractions.
         private static NonlinearSupport? SelectNonlinearSupport(int[] baseX, int p, int[]? evalBasis,
             ReadOnlySpan<bool> lockedCol48, MultiWitnessProfile mw, NonlinearCoverProfile initCover,
-            int[] invCells, bool initClean, bool allowPartialCover, Random rng, out int selectedSupportCovered)
+            int[] invCells, bool initClean, bool allowPartialCover, Random rng, out int selectedSupportCovered) =>
+            SelectNonlinearSupport(baseX, p, evalBasis, lockedCol48, mw, initCover, invCells,
+                initClean, allowPartialCover, rng, null, out selectedSupportCovered);
+
+        private static NonlinearSupport? SelectNonlinearSupport(int[] baseX, int p, int[]? evalBasis,
+            ReadOnlySpan<bool> lockedCol48, MultiWitnessProfile mw, NonlinearCoverProfile initCover,
+            int[] invCells, bool initClean, bool allowPartialCover, Random rng, int[]? precomputedResidual,
+            out int selectedSupportCovered)
         {
             int n = baseX.Length / Width, m = mw.Witnesses.Length, invCount = invCells.Length;
+            int[] res = precomputedResidual ?? FieldResidual(baseX, p);
+            int errCount = res.Length - res.AsSpan().Count(0);
             int targetK = TargetNonlinearProductWidth(n, initCover.SelectedCover.Length, rng, initClean, allowPartialCover);
-            var chosen = new List<NonlinearSlot>(targetK);
+            var chosen = new List<NonlinearSlot>(Math.Max(targetK, 14));
             ulong usedProds = 0;
             UInt128 coveredInvisible = UInt128.Zero;
+            using var projState = new IncrementalProjectionState(baseX, p, res);
 
             foreach (var (prod, fixedAx) in initCover.SelectedCover)
             {
@@ -51,6 +66,7 @@ internal static partial class RankGpu
                 chosen.Add(new(prod, fixedAx, legalMask));
                 usedProds |= 1UL << prod;
                 coveredInvisible |= legalMask;
+                projState.AddSlot(prod, fixedAx);
             }
             int reqCoverSlots = chosen.Count;
             selectedSupportCovered = (int)UInt128.PopCount(coveredInvisible);
@@ -102,38 +118,54 @@ internal static partial class RankGpu
                     legNnzAll[3 * t + a] = cnt;
                 }
 
+            static bool HasUnlockedNonFixedLegs(int fAx, ReadOnlySpan<bool> cols)
+            {
+                int a1 = (fAx + 1) % 3, a2 = (fAx + 2) % 3;
+                bool ok1 = false, ok2 = false;
+                for (int c = 0; c < 16; c++)
+                {
+                    if (!cols[16 * a1 + c])
+                        ok1 = true;
+                    if (!cols[16 * a2 + c])
+                        ok2 = true;
+                }
+                return ok1 && ok2;
+            }
+
+            Span<bool> axisEditable = stackalloc bool[3];
+            for (int fAx = 0; fAx < 3; fAx++)
+                axisEditable[fAx] = HasUnlockedNonFixedLegs(fAx, lockedCol48);
+
             var (ancMask, ancNeed) = DetectPartialAncestorConstraint(baseX, p, evalBasis);
             while (chosen.Count < targetK)
             {
                 int bestT = -1, bestFixed = -1, bestSc = int.MinValue;
-                for (int t = 0; t < n; t++)
+                for (int pass = 0; pass < 2 && bestT < 0; pass++)
                 {
-                    if (((usedProds >> t) & 1UL) != 0)
-                        continue;
-                    int ancBonus = ancNeed > 0 && ((ancMask >> t) & 1UL) != 0 ? 12 : 0;
-                    for (int fAx = 0; fAx < 3; fAx++)
+                    for (int t = 0; t < n; t++)
                     {
-                        int hits = slotWitnessHits[3 * t + fAx];
-                        if (hits <= 0)
+                        if (((usedProds >> t) & 1UL) != 0)
                             continue;
-                        int a1 = (fAx + 1) % 3, a2 = (fAx + 2) % 3;
-                        bool ok1 = false, ok2 = false;
-                        for (int c = 0; c < 16; c++)
+                        int ancBonus = ancNeed > 0 && ((ancMask >> t) & 1UL) != 0 ? 12 : 0;
+                        for (int fAx = 0; fAx < 3; fAx++)
                         {
-                            if (!lockedCol48[16 * a1 + c])
-                                ok1 = true;
-                            if (!lockedCol48[16 * a2 + c])
-                                ok2 = true;
-                        }
-                        if (!ok1 || !ok2)
-                            continue;
-                        int spillPen = legNnzAll[3 * t + fAx] * (1 + Math.Min(legNnzAll[3 * t + a1], legNnzAll[3 * t + a2]));
-                        int sc = 16 * hits + ancBonus - spillPen + rng.Next(8);
-                        if (sc > bestSc)
-                        {
-                            bestSc = sc;
-                            bestT = t;
-                            bestFixed = fAx;
+                            if (!axisEditable[fAx])
+                                continue;
+                            int hits = slotWitnessHits[3 * t + fAx];
+                            if (hits <= 0)
+                                continue;
+                            if (pass == 0 && !projState.HasIndependentFixedLeg(t, fAx))
+                                continue;
+                            int a1 = (fAx + 1) % 3, a2 = (fAx + 2) % 3;
+                            int axisDepth = BitOperations.PopCount(projState.PivotMasks[fAx]);
+                            int spillPen = legNnzAll[3 * t + fAx] * (1 + Math.Min(legNnzAll[3 * t + a1], legNnzAll[3 * t + a2]));
+                            int sc = 16 * hits + 12 * axisDepth + ancBonus - spillPen + rng.Next(8);
+                            if (sc > bestSc)
+                            {
+                                bestSc = sc;
+                                bestT = t;
+                                bestFixed = fAx;
+                            }
                         }
                     }
                 }
@@ -141,12 +173,106 @@ internal static partial class RankGpu
                     break;
                 chosen.Add(new(bestT, bestFixed, UInt128.Zero));
                 usedProds |= 1UL << bestT;
+                projState.AddSlot(bestT, bestFixed);
             }
             if (chosen.Count == 0)
                 return null;
+
+            // Test relaxed bilinear quotient feasibility and upgrade incompatible supports
+            // using original-coordinate separator contractions (Theorem 1(3)).
+            bool fullProj = !allowPartialCover || initClean || errCount <= 48;
+            var eval = projState.Evaluate(reachOnly: !fullProj);
+            bool initCompat = eval.Compatible;
+            int reselections = 0;
+            if (!eval.Compatible && eval.Separator.Length > 0)
+            {
+                int maxCompatibleWidth = Math.Clamp(n - 10, chosen.Count, fullProj ? 16 : 8);
+                int maxSteps = fullProj ? Math.Max(16, maxCompatibleWidth - chosen.Count + 4) : 4;
+                var activeProj = projState;
+                IncrementalProjectionState? rebuiltProj = null;
+                try
+                {
+                    for (int step = 0; step < maxSteps && !eval.Compatible && eval.Separator.Length > 0; step++)
+                    {
+                        int bestT = -1, bestFixed = -1, bestSc = int.MinValue;
+                        for (int t = 0; t < n; t++)
+                        {
+                            if (((usedProds >> t) & 1UL) != 0)
+                                continue;
+                            int ancBonus = ancNeed > 0 && ((ancMask >> t) & 1UL) != 0 ? 12 : 0;
+                            for (int fAx = 0; fAx < 3; fAx++)
+                            {
+                                if (!axisEditable[fAx] || !activeProj.HasIndependentFixedLeg(t, fAx))
+                                    continue;
+                                int contr = CountUnlockedSeparatorContractions(baseX, p, t, fAx, eval.Separator, lockedCol48);
+                                if (contr <= 0)
+                                    continue;
+                                int a1 = (fAx + 1) % 3, a2 = (fAx + 2) % 3;
+                                int axisDepth = BitOperations.PopCount(activeProj.PivotMasks[fAx]);
+                                int spillPen = legNnzAll[3 * t + fAx] * (1 + Math.Min(legNnzAll[3 * t + a1], legNnzAll[3 * t + a2]));
+                                int sc = 128 * axisDepth + 24 * Math.Min(contr, 16) + 10 * slotWitnessHits[3 * t + fAx] + ancBonus - spillPen + rng.Next(8);
+                                if (sc > bestSc)
+                                {
+                                    bestSc = sc;
+                                    bestT = t;
+                                    bestFixed = fAx;
+                                }
+                            }
+                        }
+                        if (bestT < 0)
+                            break;
+
+                        if (chosen.Count < maxCompatibleWidth)
+                        {
+                            chosen.Add(new(bestT, bestFixed, UInt128.Zero));
+                            usedProds |= 1UL << bestT;
+                            activeProj.AddSlot(bestT, bestFixed);
+                            reselections++;
+                            eval = activeProj.Evaluate(reachOnly: !fullProj);
+                        }
+                        else if (chosen.Count > reqCoverSlots)
+                        {
+                            int weakIdx = reqCoverSlots, weakSc = int.MaxValue;
+                            for (int sl = reqCoverSlots; sl < chosen.Count; sl++)
+                            {
+                                var (wt, wf, _) = chosen[sl];
+                                int wa1 = (wf + 1) % 3, wa2 = (wf + 2) % 3;
+                                int wPen = legNnzAll[3 * wt + wf] * (1 + Math.Min(legNnzAll[3 * wt + wa1], legNnzAll[3 * wt + wa2]));
+                                int wSc = 16 * slotWitnessHits[3 * wt + wf] - wPen;
+                                if (wSc < weakSc)
+                                {
+                                    weakSc = wSc;
+                                    weakIdx = sl;
+                                }
+                            }
+                            usedProds &= ~(1UL << chosen[weakIdx].Prod);
+                            chosen[weakIdx] = new(bestT, bestFixed, UInt128.Zero);
+                            usedProds |= 1UL << bestT;
+                            rebuiltProj?.Dispose();
+                            rebuiltProj = new IncrementalProjectionState(baseX, p, res);
+                            for (int sl = 0; sl < chosen.Count; sl++)
+                                rebuiltProj.AddSlot(chosen[sl].Prod, chosen[sl].FixedAxis);
+                            activeProj = rebuiltProj;
+                            reselections++;
+                            eval = activeProj.Evaluate(reachOnly: !fullProj);
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+                }
+                finally
+                {
+                    rebuiltProj?.Dispose();
+                }
+            }
+
             var assigned = AssignInvisibleCells(chosen, reqCoverSlots, coveredInvisible, invCells, legNnzAll,
                 allowPartialCover, rng);
-            return new(chosen, reqCoverSlots, legNnzAll, assigned);
+            return new(chosen, reqCoverSlots, legNnzAll, assigned, ProjectedTested: true,
+                InitialProjectedCompatible: initCompat, FinalProjectedCompatible: eval.Compatible,
+                ProjectedReselections: reselections);
         }
 
         // Assign each invisible cell to one product. Reuse coordinates already open

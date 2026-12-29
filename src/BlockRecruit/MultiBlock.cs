@@ -26,7 +26,16 @@ internal static partial class RankGpu
             if (sub.DeficientBlocks == 0 && sub.SpanDeficientBlocks == 0 &&
                 sub.PairedDeficientBlocks == 0 && sub.LocalRankSumDeficientBlocks == 0)
             {
-                unappliedFrame = basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48) && (seed & 3) == 0;
+                bool hasNonIdBasis = basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48);
+                unappliedFrame = hasNonIdBasis && (seed & 3) == 0;
+                if (!hasNonIdBasis && (seed & 3) == 1 &&
+                    TryHealFailingPanelShearOnClean(sourceX, p, seed, rng, out int[] healedClean, out int[] healedIds))
+                {
+                    targetBlocks = [0, 215];
+                    workX = healedClean;
+                    windowIds = healedIds;
+                    return windowIds.Length > 0;
+                }
                 int[] x = unappliedFrame ? UnapplyBasisFrame(sourceX, basisInv48!, p) : sourceX.ToArray();
                 var basis = unappliedFrame ? null : basisInv48;
                 targetBlocks = [0, 215];
@@ -94,6 +103,47 @@ internal static partial class RankGpu
             protectedExactBlocks = kept;
             unappliedFrame = wantOrig;
             return true;
+        }
+
+        // Attack basis-hidden structural defects on an identity-frame 0/0/0/0 parent by applying
+        // its first failing signed shear from ShearPanel8, repairing the exposed block deficits,
+        // and inverting the shear back to working coordinates while preserving working-frame 0/0/0/0.
+        private static bool TryHealFailingPanelShearOnClean(int[] sourceX, int p, int seed, Random rng,
+            out int[] healedX, out int[] windowIds)
+        {
+            healedX = sourceX;
+            windowIds = [];
+            int preFailures = EvaluateShearPanel8(sourceX, p, out int failIdx);
+            if (preFailures <= 0 || failIdx < 0)
+                return false;
+
+            var (axis, i, j, sign) = ShearPanel8[failIdx];
+            int[] sheared = new int[sourceX.Length];
+            ApplyElementaryShear(sourceX, sheared, p, axis, i, j, sign);
+            int[] shearBasisInv = ComposeShearBasisInv48(null, p, axis, i, j, sign);
+
+            bool opened = TryOpenPairedAndRankSumDeficits(sheared, p, shearBasisInv, [], true,
+                maxOpenSteps: 16, maxPolishSteps: 28, rng, out int[] fixedSheared, out ulong edited);
+            if (!opened)
+                return false;
+
+            int[] restored = new int[sourceX.Length];
+            ApplyElementaryShear(fixedSheared, restored, p, axis, i, j, -sign);
+            if (!FullFeasible(restored, p))
+                return false;
+            int[] inv = new int[p];
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
+            for (int b = 0; b < 216; b++)
+                if (!IsBlockClean4Law(restored, p, b, inv))
+                    return false;
+
+            if (TryCompensatedCleanSwapPolish(restored, p, null, maxSteps: 16, rng, out int[] swapped))
+                restored = swapped;
+
+            healedX = restored;
+            windowIds = RecruitWindowIds(restored, p, edited, 16, rng);
+            return windowIds.Length > 0;
         }
 
         private static int PrimaryTarget(SubproblemSummary sub) =>

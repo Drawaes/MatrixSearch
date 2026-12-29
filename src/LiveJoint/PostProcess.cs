@@ -20,22 +20,25 @@ internal static partial class RankGpu
             if (state.MultiNonlinearApplied && state.MultiBaseWitnesses is { Length: > 0 } witnesses)
                 result.WitnessesCleared = LiveState.CountAnnihilatedWitnesses(witnesses, residual, st.P);
 
-            if (errors == 0 || !HasZeroInvisibleResidual(st.X, st.P, residual))
+            if (errors == 0)
                 return;
-            if (state.MultiNonlinearApplied && errors <= Math.Max(64, st.Parent.Errors))
+            bool zeroInvisible = HasZeroInvisibleResidual(st.X, st.P, residual);
+            if (zeroInvisible && state.MultiNonlinearApplied && errors <= Math.Max(64, st.Parent.Errors))
             {
                 result.ObstructionTested = true;
                 result.Unobstructed = !LiveState.GetJacobianObstructionWitness(st.X, st.P, residual).Obstructed;
             }
 
-            bool tryClosure = (state.ExactMode && state.ExactDispatchedFirstPassViable && errors <= 64) ||
-                ((state.ExactMode || state.MultiNonlinearApplied) && errors <= 36);
-            if (!tryClosure)
-                return;
-            result.ClosureTried = true;
-            if (LiveState.TrySolveExactWindowLinearClosure(st.X, st.P, st.Starts, st.Axes, st.Blocks, st.Accept,
-                out int[] candidate, out result.ImprovedErrors, out result.Consistent))
-                result.Improved = candidate;
+            bool windowCovers = zeroInvisible && LiveState.WindowCoversAllResidualCells(st.X, st.P, residual, st.Starts, st.Axes, st.Blocks);
+            bool tryExactClosure = windowCovers && ((state.ExactMode && state.ExactDispatchedFirstPassViable && errors <= 64) ||
+                ((state.ExactMode || state.MultiNonlinearApplied) && errors <= 48));
+            if (tryExactClosure)
+            {
+                result.ClosureTried = true;
+                if (LiveState.TrySolveExactWindowLinearClosure(st.X, st.P, st.Starts, st.Axes, st.Blocks, st.Accept,
+                    out int[] candidate, out result.ImprovedErrors, out result.Consistent))
+                    result.Improved = candidate;
+            }
         }
 
         private static bool HasZeroInvisibleResidual(int[] x, int prime, int[] res)

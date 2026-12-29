@@ -115,6 +115,7 @@ internal static partial class RankGpu
             var prevBlockBest = lane.BlockBest;
             var prevExactBest = lane.ExactBlockBest;
             var prevCleanBest = lane.CleanBest;
+            var prevCleanStruct = lane.CleanStructBest;
             var prevCleanAlt = lane.CleanAlt;
             lane.BlockBest = [];
             lane.BlockBestDeficient = 217;
@@ -140,6 +141,13 @@ internal static partial class RankGpu
             lane.CleanBestInvisibleErrors = 4097;
             lane.CleanBestNonlinearCover = 99;
             lane.CleanBestNormalWeight = 4097;
+            lane.CleanBestShearFailures = 9;
+            lane.CleanFirstFailingShear = -1;
+            lane.CleanStructBest = [];
+            lane.CleanStructErrors = 4097;
+            lane.CleanStructTargetHoles = 64;
+            lane.CleanStructExactBlocks = 0;
+            lane.CleanStructShearFailures = 9;
             lane.CleanAlt = [];
             lane.CleanAltErrors = 4097;
             lane.CleanAltExactBlocks = 0;
@@ -153,7 +161,7 @@ internal static partial class RankGpu
             long savedLastGain = lane.LastGain;
             int savedStagnantStreak = lane.StagnantJointStreak;
             int savedCleanBudget = lane.CleanExploreBudget;
-            foreach (var cand in new[] { lane.FeasibleBest, prevBlockBest, prevExactBest, lane.CrossBest, lane.RepairBest, prevCleanBest, prevCleanAlt })
+            foreach (var cand in new[] { lane.FeasibleBest, prevBlockBest, prevExactBest, lane.CrossBest, lane.RepairBest, prevCleanBest, prevCleanStruct, prevCleanAlt })
             {
                 if (cand.Length != w)
                     continue;
@@ -180,6 +188,7 @@ internal static partial class RankGpu
             lane.CleanExploreBudget = savedCleanBudget;
             lane.LastGain = savedLastGain;
             lane.StagnantJointStreak = savedStagnantStreak;
+            RevalidateCleanStructBest(lane, prevCleanBest, prevCleanStruct);
             RevalidateCleanAlt(lane, prevCleanBest, prevCleanAlt);
         }
 

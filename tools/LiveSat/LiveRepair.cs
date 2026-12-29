@@ -26,12 +26,19 @@ internal static partial class LiveRepair
                     continue;
                 }
                 bool extended = wire == -2;
-                bool blockExplore = wire <= -20000;
+                bool cleanGuard = wire <= -30000;
+                bool blockExplore = !cleanGuard && wire <= -20000;
                 int p, rank;
                 if (extended)
                 {
                     p = 2;
                     rank = 47;
+                }
+                else if (cleanGuard)
+                {
+                    int code = -wire - 30000;
+                    rank = code / 100;
+                    p = code % 100;
                 }
                 else if (blockExplore)
                 {
@@ -54,7 +61,7 @@ internal static partial class LiveRepair
                     rank = 47;
                     p = wire;
                 }
-                if (rank is < 40 or > 47 || (p == 2 && (rank != 47 || blockExplore)) || p is not (2 or 3 or 5 or 7 or 11 or 13) || budget <= 0)
+                if (rank is < 40 or > 47 || (p == 2 && (rank != 47 || blockExplore || cleanGuard)) || p is not (2 or 3 or 5 or 7 or 11 or 13) || budget <= 0)
                     throw new InvalidDataException("Invalid LiveSat request");
                 var bytes = frame[..(rank * 48)];
                 input.BaseStream.ReadExactly(bytes);
@@ -68,7 +75,7 @@ internal static partial class LiveRepair
                 List<int[]> variants = [];
                 var x = p == 2
                     ? binary.Search(original, Target, Residual(original, 2), new Random(seed), Stopwatch.StartNew(), budget, variants)
-                    : SearchOdd(original, p, seed, budget, blockExplore);
+                    : SearchOdd(original, p, seed, budget, blockExplore, cleanGuard);
                 WriteVector(output, x, bytes);
                 if (extended)
                 {
@@ -141,13 +148,14 @@ internal static partial class LiveRepair
         return count;
     }
 
-    private static int[] SearchOdd(int[] original, int p, int seed, int budget, bool blockExplore = false)
+    private static int[] SearchOdd(int[] original, int p, int seed, int budget, bool blockExplore = false, bool cleanGuard = false)
     {
         var watch = Stopwatch.StartNew();
         var rng = new Random(seed);
         int[] current = original;
         var residual = new int[Target.Length];
         int score = FillResidual(current, p, residual);
+        bool enforceClean = cleanGuard && score > 0 && p >= 7 && PreservesFourLawAndFeasible(current, p);
         // Limit each client's share with four concurrent field clients.
         int capacity = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
         if (blockExplore && score > 0 && p >= 3 && watch.ElapsedMilliseconds + 50 < budget)
@@ -170,7 +178,7 @@ internal static partial class LiveRepair
         }
         if (score == 1 && budget > 15)
             return Plateau(current, residual, p, rng, watch, budget);
-        if (!blockExplore && score > 1 && budget >= 250)
+        if (!blockExplore && !enforceClean && score > 1 && budget >= 250)
         {
             // Basis.Change scores serially. Restore the chosen candidate's residual
             // before the slice workers start reading it.
@@ -208,6 +216,8 @@ internal static partial class LiveRepair
                     int improved = next.Count(v => v != 0);
                     if (improved >= count)
                         throw new InvalidDataException("Invalid slice assignment");
+                    if (enforceClean && improved > 0 && !PreservesFourLawAndFeasible(trial, p))
+                        continue;
                     (y, d, count) = (trial, next, improved);
                     if (count <= 1)
                         Volatile.Write(ref done, 1);
@@ -276,6 +286,8 @@ internal static partial class LiveRepair
             int count = next.Count(d => d != 0);
             if (count >= score || Audit.Check("live", candidate, p) != count)
                 throw new InvalidDataException("Invalid CP-SAT assignment");
+            if (enforceClean && count > 0 && !PreservesFourLawAndFeasible(candidate, p))
+                continue;
             current = candidate;
             residual = next;
             score = count;

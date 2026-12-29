@@ -96,6 +96,13 @@ internal static partial class RankGpu
                         JointMultiAdaptiveTried++;
                     if (coverage.AdaptiveKept)
                         JointMultiAdaptiveKept++;
+                    if (coverage.ProjectedTested)
+                        JointMultiProjTested++;
+                    if (coverage.ProjectedInitialCompatible)
+                        JointMultiProjInitialPass++;
+                    if (coverage.ProjectedCompatible)
+                        JointMultiProjFinalPass++;
+                    JointMultiProjReselections += coverage.ProjectedReselections;
                     JointMultiWitnessesBeforeHelper += state.MultiWitnessesBeforeHelper;
                     JointMultiWitnessesCleared += state.MultiWitnessesCleared;
                     if (state.MultiNonlinearStillObstructed)

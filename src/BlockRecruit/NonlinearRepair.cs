@@ -18,7 +18,11 @@ internal static partial class RankGpu
             int HomogeneousQuiet = 0,
             HomogeneousCheck FullCheck = default,
             bool AdaptiveTried = false,
-            bool AdaptiveKept = false);
+            bool AdaptiveKept = false,
+            bool ProjectedTested = false,
+            bool ProjectedInitialCompatible = false,
+            bool ProjectedCompatible = false,
+            int ProjectedReselections = 0);
 
         private readonly record struct NonlinearScore(int Errors, int Invisible, int Cold, int Cleared,
             bool FullCover, int Covered, int Exact, HomogeneousCheck Check)
@@ -142,7 +146,7 @@ internal static partial class RankGpu
                 return false;
 
             var support = SelectNonlinearSupport(baseX, p, evalBasis, lockedCol48, mw, initCover, invCells,
-                initClean, allowPartialCover, rng, out int selectedSupportCovered);
+                initClean, allowPartialCover, rng, res, out int selectedSupportCovered);
             if (support == null)
             {
                 coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered, 0, 0);
@@ -156,9 +160,10 @@ internal static partial class RankGpu
             int[] cand = new int[baseX.Length];
             int[] cRes = new int[4096];
             int initErr = res.Length - res.AsSpan().Count(0);
+            int pivotBudget = Math.Max(k + 2, (16 * k - reqCoverSlots) / 4);
             int primaryMSolve = initClean
-                ? Math.Min(m, Math.Max(2, k))
-                : Math.Min(m, Math.Max(Math.Max(4, reqCoverSlots), k + 1));
+                ? Math.Min(m, Math.Max(4, Math.Min(mw.NormalWeight, pivotBudget)))
+                : Math.Min(m, Math.Max(Math.Max(4, reqCoverSlots), Math.Min(mw.NormalWeight, pivotBudget)));
             bool checkFullSub = initClean || initSub.PairedDeficientBlocks <= 8;
             int[]? bestCand = null;
             int[]? bestRes = null;
@@ -237,13 +242,17 @@ internal static partial class RankGpu
 
             if (bestCand == null || bestRes == null || bestUsedMask == 0)
             {
-                coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered, 0, 0);
+                coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered, 0, 0,
+                    ProjectedTested: support.ProjectedTested, ProjectedInitialCompatible: support.InitialProjectedCompatible,
+                    ProjectedCompatible: support.FinalProjectedCompatible, ProjectedReselections: support.ProjectedReselections);
                 return false;
             }
             if (!allowPartialCover && !best.FullCover)
             {
                 coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered,
-                    Math.Max(0, best.Covered), Math.Max(0, best.Exact));
+                    Math.Max(0, best.Covered), Math.Max(0, best.Exact),
+                    ProjectedTested: support.ProjectedTested, ProjectedInitialCompatible: support.InitialProjectedCompatible,
+                    ProjectedCompatible: support.FinalProjectedCompatible, ProjectedReselections: support.ProjectedReselections);
                 return false;
             }
 
@@ -261,7 +270,9 @@ internal static partial class RankGpu
             bool finalComplete = initCover.ColdErrors == 0 && invCount == initCover.InvisibleErrors &&
                 finalActualContrib == initCover.InvisibleErrors;
             coverageMetrics = new(initCover.InvisibleErrors, initCover.ColdErrors, selectedSupportCovered,
-                finalActualContrib, finalExactCleared, finalHomQuiet, quotient!.Check(bestRes), adaptiveTried, adaptiveKept);
+                finalActualContrib, finalExactCleared, finalHomQuiet, quotient!.Check(bestRes), adaptiveTried, adaptiveKept,
+                support.ProjectedTested, support.InitialProjectedCompatible, support.FinalProjectedCompatible,
+                support.ProjectedReselections);
             if (!allowPartialCover && !finalComplete)
             {
                 escapedX = baseX;

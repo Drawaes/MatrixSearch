@@ -226,8 +226,8 @@ internal static unsafe partial class QuotientChecks
         blocked.Credit[3] = 2;
         Check(blocked.ReadyAlternative() == 3, "deferred promoted walk");
         var budget = new LiveAllocation();
-        double[] durations = [80, 5, 128, 100, 55, 36, 27, 26, 15];
-        int[] count = new int[9];
+        double[] durations = [80, 5, 128, 100, 55, 36, 27, 26, 15, 22];
+        int[] count = new int[10];
         for (int i = 0; i < 6000; i++)
         {
             int k = budget.Next(false);
@@ -238,6 +238,10 @@ internal static unsafe partial class QuotientChecks
         Check(Math.Abs(budget.Targets.Sum() - 100) < 1e-8 && budget.Credit.All(v => Math.Abs(v) < 300), "allocation deficit");
         var resume = JsonSerializer.Deserialize<LiveAllocation>(JsonSerializer.SerializeToUtf8Bytes(budget))!;
         Check(budget.Next(false) == resume.Next(false), "allocation resume");
+        var capped = JsonSerializer.Deserialize<LiveAllocation>(
+            """{"Windows":120,"Targets":[0,14,1,1,0.5,1.5,2,52,28],"Credit":[0,343000,-290000,0,0,0,0,-53000,0]}""")!;
+        Check(capped.Targets.Length == 10 && Math.Abs(capped.Credit[1] - 8000) < 1e-9 &&
+            Math.Abs(capped.Credit[2] + 8000) < 1e-9, "9-engine migration or resume credit cap failed");
         for (int i = 0; i < 2500; i++)
         {
             int k = resume.Next(true);
@@ -255,8 +259,8 @@ internal static unsafe partial class QuotientChecks
             loaded.GraphKernelMs == .125 && loaded.LifetimeReward[0] == .5, "graph kernel accounting");
         // Small kernels with 2.4 ms of unconditionally scheduled graph work
         // per round used to dispatch just prime and defect after warmup.
-        double[] kernel = [80, 3.3, 128, 100, 55, 36, 5, .49, 8];
-        double[] host = [95, 12.3, 142, 104, 60, 40, 7, 1.15, 10];
+        double[] kernel = [80, 3.3, 128, 100, 55, 36, 5, .49, 8, 9.5];
+        double[] host = [95, 12.3, 142, 104, 60, 40, 7, 1.15, 10, 14.0];
         Array.Clear(count);
         for (int i = 0; i < 30000; i++)
         {
