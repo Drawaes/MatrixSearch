@@ -83,12 +83,12 @@ internal static partial class RankGpu
             }
         }
 
-        private static ReadOnlySpan<int> ReducedCoordinates(ReadOnlySpan<int> x, int p)
+        private static ReadOnlySpan<int> ReducedCoordinates(ReadOnlySpan<int> x, int p, Span<int> scratch = default)
         {
             if (p < 2 || !x.ContainsAnyExceptInRange(0, p - 1))
                 return x;
             // Build all activity masks from residues. Nonzero multiples of p are absent.
-            int[] reduced = new int[x.Length];
+            Span<int> reduced = scratch.Length >= x.Length ? scratch[..x.Length] : GC.AllocateUninitializedArray<int>(x.Length);
             for (int i = 0; i < reduced.Length; i++)
                 reduced[i] = Mod(x[i], p);
             return reduced;

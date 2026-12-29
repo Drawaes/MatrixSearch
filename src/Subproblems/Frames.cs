@@ -71,7 +71,7 @@ internal static partial class RankGpu
         {
             int[] orig = new int[y.Length];
             if (IsIdentityFrame48(basisInv48))
-                ReducedCoordinates(y, p).CopyTo(orig);
+                ReducedCoordinates(y, p, orig).CopyTo(orig);
             else
                 RestoreOriginalFrame(y, basisInv48, p, orig);
             return orig;
@@ -80,9 +80,10 @@ internal static partial class RankGpu
         private static void RestoreOriginalFrame(ReadOnlySpan<int> y, int[] basisInv48, int p, Span<int> orig)
         {
             // Reduce before multiplying so signed representatives cannot overflow
-            // the four-term sums. Canonical inputs reuse their existing storage.
-            y = ReducedCoordinates(y, p);
-            var hInverse = ReducedCoordinates(basisInv48, p);
+            // the four-term sums. Each matrix is consumed into tmp before we
+            // write its output, so signed inputs can use orig as scratch.
+            y = ReducedCoordinates(y, p, orig);
+            var hInverse = ReducedCoordinates(basisInv48, p, stackalloc int[Width]);
             Span<int> hForward = stackalloc int[48];
             for (int a = 0; a < 3; a++)
                 Invert4x4Mod(hInverse.Slice(16 * a, 16), hForward.Slice(16 * a, 16), p);
