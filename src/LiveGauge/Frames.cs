@@ -11,7 +11,7 @@ internal static partial class LiveGauge
         public static Vec operator *(Vec x, double a) => new(x.A * a, x.B * a, x.C * a, x.D * a);
     }
 
-    private static Vec Multiply(Vec[] columns, Vec v) =>
+    private static Vec Multiply(ReadOnlySpan<Vec> columns, Vec v) =>
         columns[0] * v.A + columns[1] * v.B + columns[2] * v.C + columns[3] * v.D;
 
     private static Vec TransposeMultiply(Vec[] columns, Vec v) =>
@@ -55,7 +55,7 @@ internal static partial class LiveGauge
 
         // One-sided Jacobi SVD keeps the small singular values of almost rank-one
         // legs accurate without forming a Gram matrix. Input legs have peak 1.
-        private void AddLeg(Vec[] leg, int i, int j)
+        private void AddLeg(ReadOnlySpan<Vec> leg, int i, int j)
         {
             Span<Vec> u = stackalloc Vec[4];
             leg.CopyTo(u);
@@ -98,7 +98,7 @@ internal static partial class LiveGauge
 
         // Adjacent legs cancel their shared basis. For a nearly rank-one product
         // its largest column and the projected row supply the two directions.
-        private void AddProduct(Vec[] a, Vec[] b, int i, int j)
+        private void AddProduct(ReadOnlySpan<Vec> a, ReadOnlySpan<Vec> b, int i, int j)
         {
             Span<Vec> ab = stackalloc Vec[4];
             int pivot = 0;
@@ -142,7 +142,7 @@ internal static partial class LiveGauge
                 pool[worst] = line;
         }
 
-        internal Frames(Vec[][] legs, bool products)
+        internal Frames(ReadOnlySpan<Leg> legs, bool products)
         {
             for (int a = 0; a < legs.Length; a++)
             {
@@ -225,17 +225,16 @@ internal static partial class LiveGauge
             return columns;
         }
 
-        internal double[]? Canonical(Vec[][] legs, double[] peaks)
+        internal bool TryCanonical(ReadOnlySpan<Leg> legs, ReadOnlySpan<double> peaks, Span<double> result)
         {
             Vec[][] basis = new Vec[3][], inverse = new Vec[3][];
             for (int i = 0; i < 3; i++)
             {
                 if (Basis(i) is not { } b || Inverse(b) is not { } inv)
-                    return null;
+                    return false;
                 basis[i] = b;
                 inverse[i] = inv;
             }
-            double[] result = new double[legs.Length * 16];
             for (int k = 0; k < legs.Length; k++)
                 for (int c = 0; c < 4; c++)
                 {
@@ -243,7 +242,7 @@ internal static partial class LiveGauge
                     for (int r = 0; r < 4; r++)
                         result[16 * k + 4 * r + c] = v[r];
                 }
-            return result;
+            return true;
         }
     }
 }

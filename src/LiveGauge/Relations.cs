@@ -2,6 +2,8 @@ using System.Numerics;
 
 internal static partial class LiveGauge
 {
+    private const int MaxHeight = 65536;
+
     // For a normalized leg x, a lattice vector has the form
     // (q, q round(M x_1) - M p_1, ..., q round(M x_k) - M p_k).
     // Use a few coordinates to propose q, then check every coordinate.
@@ -9,6 +11,11 @@ internal static partial class LiveGauge
     internal static int Lattice(double[] x, double tolerance)
     {
         ArgumentNullException.ThrowIfNull(x);
+        return Lattice(x.AsSpan(), tolerance);
+    }
+
+    private static int Lattice(ReadOnlySpan<double> x, double tolerance)
+    {
         long m = (long)Math.Ceiling(1 / tolerance);
         Span<long> values = stackalloc long[4];
         int count = 0;
@@ -91,7 +98,7 @@ internal static partial class LiveGauge
             }
         }
         var result = BigInteger.Abs(b[0][0]);
-        return result <= 65536 ? (int)result : 0;
+        return result <= MaxHeight ? (int)result : 0;
     }
 
     private static (long P, int Q) Fraction(double value, double epsilon, int limit)
@@ -113,23 +120,23 @@ internal static partial class LiveGauge
         return (0, 0);
     }
 
-    internal static int Height(double[] ratios, double epsilon, ref int latticeBudget)
+    internal static int Height(ReadOnlySpan<double> ratios, double epsilon, ref int latticeBudget)
     {
         // Try cheap convergents first. A short simultaneous relation can fit
         // even when separate convergents have an excessive common denominator.
         int h = 1;
         foreach (double v in ratios)
         {
-            int den = Fraction(v, epsilon, 65536).Q;
+            int den = Fraction(v, epsilon, MaxHeight).Q;
             long lcm = (long)h / (long)BigInteger.GreatestCommonDivisor(h, den) * den;
-            if (lcm is 0 or > 65536)
+            if (lcm is 0 or > MaxHeight)
             {
                 h = 0;
                 break;
             }
             h = (int)lcm;
         }
-        bool Fits(int q)
+        static bool Fits(ReadOnlySpan<double> ratios, double epsilon, int q)
         {
             if (q <= 0)
                 return false;
@@ -138,18 +145,68 @@ internal static partial class LiveGauge
                     return false;
             return true;
         }
-        if (Fits(h))
+        if (Fits(ratios, epsilon, h))
             return h;
         if (latticeBudget == 0)
             return 0;
+        // Count even a provable miss against the same per-candidate work limit.
         latticeBudget--;
+        if (!MayFitTogether(ratios, epsilon))
+            return 0;
         int q = Lattice(ratios, epsilon);
-        return Fits(q) ? q : 0;
+        return Fits(ratios, epsilon, q) ? q : 0;
+    }
+
+    // Any accepted normalized coordinate x satisfies |qx - p| <= q * epsilon
+    // up to the rounding of p/q. Quantize x to a fraction with 32 bits and
+    // allow a full extra unit for both roundings. Discarding the high word
+    // removes p. Shifting by the tolerance turns the wraparound interval
+    // about zero into [0, 2 * q * tolerance].
+    internal static bool MayFitTogether(ReadOnlySpan<double> ratios, double epsilon)
+    {
+        // At 1e-7 the upper endpoint is at most 2 * 65536 * 431.
+        // The filter loses selectivity at coarser tolerances.
+        if (!Vector.IsHardwareAccelerated || !(epsilon > 0 && epsilon <= 1e-7))
+            return true;
+
+        const double scale = 1L << 32;
+        uint margin = 1 + (uint)Math.Ceiling(epsilon * scale);
+        Span<uint> samples = stackalloc uint[4];
+        int n = 0;
+        foreach (double v in ratios)
+        {
+            double x = Math.Abs(v);
+            if (!(x > epsilon && x < 1 - epsilon))
+                continue;
+            uint fixedPoint = unchecked((uint)(long)Math.Round(x * scale));
+            if (samples[..n].Contains(fixedPoint))
+                continue;
+            samples[n++] = fixedPoint;
+            if (n == samples.Length)
+                break;
+        }
+        if (n == 0)
+            return true;
+        samples[n..].Clear();
+        var a = new Vector<uint>(unchecked(samples[0] + margin));
+        var b = new Vector<uint>(unchecked(samples[1] + margin));
+        var c = new Vector<uint>(unchecked(samples[2] + margin));
+        var d = new Vector<uint>(unchecked(samples[3] + margin));
+        var width = new Vector<uint>(2 * margin);
+        var q = Vector<uint>.Indices + Vector<uint>.One;
+        var step = new Vector<uint>((uint)Vector<uint>.Count);
+        for (int i = 0; i < MaxHeight; i += Vector<uint>.Count, q += step)
+        {
+            var largest = Vector.Max(Vector.Max(q * a, q * b), Vector.Max(q * c, q * d));
+            if (Vector.LessThanOrEqualAny(largest, q * width))
+                return true;
+        }
+        return false;
     }
 
     // Distribute the reduced weight across the three legs. In particular,
     // a denominator can divide Scale^3 even if it does not divide Scale.
-    private static bool Pack(int[] term, BigInteger numerator, BigInteger denominator, Span<int> output)
+    private static bool Pack(ReadOnlySpan<int> term, BigInteger numerator, BigInteger denominator, Span<int> output)
     {
         if (numerator <= 0 || denominator <= 0)
             return false;

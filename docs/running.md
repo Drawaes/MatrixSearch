@@ -48,10 +48,17 @@ Build the standalone [rank experiments](../tools/Rank47/Rank47.slnx) or [discove
 
 Set `DOTNET_EnableHWIntrinsic=0` in the test process environment to exercise the scalar paths. Clear it before benchmarking the native instruction set.
 
-The [BenchmarkDotNet suite](../benchmarks/MatrixSearch.Benchmarks/) measures field residuals, feasibility checks, repair preparation, symmetry packing and real and complex QR refinement. Run it in Release mode on an idle machine. The short job provides a quick check. Omit `--job short` for a longer measurement. Compare the runtime, instruction set, elapsed time and allocated bytes per operation in `BenchmarkDotNet.Artifacts/results/`.
+The [BenchmarkDotNet suite](../benchmarks/MatrixSearch.Benchmarks/) measures field residuals, feasibility checks, repair preparation, symmetry packing, QR refinement and rational reconstruction. Run it in Release mode on an idle machine. The short job provides a quick check. Omit `--job short` for a longer measurement. Compare the runtime, instruction set, elapsed time and allocated bytes per operation in `BenchmarkDotNet.Artifacts/results/`.
 
 ```sh
 dotnet run --project benchmarks/MatrixSearch.Benchmarks -c Release -- --filter '*' --job short
+```
+
+To profile a live search, read `pid` from its `status.json` and attach `dotnet-trace` to that process. The trace covers the managed search process. Each SAT worker has its own process and request deadline. When a profiler launches the search, the worker starts without waiting for the parent's diagnostic port to resume it.
+
+```powershell
+$searchId = (Get-Content -Raw results/live-new/status.json | ConvertFrom-Json).pid
+dotnet-trace collect --process-id $searchId --profile dotnet-sampled-thread-time,gc-verbose --duration 00:00:01:00
 ```
 
 ### CPU proof checks

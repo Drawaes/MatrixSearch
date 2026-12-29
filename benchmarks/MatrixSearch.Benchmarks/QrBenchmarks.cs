@@ -3,7 +3,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace MatrixSearch.Benchmarks;
 
-/// <summary>Householder projection and short L-BFGS refinement from the same rank-46 input.</summary>
+/// <summary>Projection, refinement and rational recovery from the same rank-46 input.</summary>
 [MemoryDiagnoser]
 public class QrBenchmarks
 {
@@ -33,4 +33,8 @@ public class QrBenchmarks
     /// <summary>Start a fresh complex trajectory on each call, with a four-step budget.</summary>
     [Benchmark]
     public double ComplexRefinement() => LiveQR.Refine(_real, _imaginary, steps: 4, Ridge).Relative;
+
+    /// <summary>Attempt bounded rational recovery of the perturbed real input.</summary>
+    [Benchmark]
+    public int[]? RationalRecovery() => LiveGauge.Recover(_real);
 }
