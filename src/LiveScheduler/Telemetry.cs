@@ -41,6 +41,8 @@ internal static partial class RankGpu
             FlatExactLive,
             FlatExactFailed,
             FlatExactPruned,
+            FlatExactExtended,
+            FlatExactSingular,
             FlatWindowTried,
             FlatWindowDead,
             FlatWindowUndecided,
