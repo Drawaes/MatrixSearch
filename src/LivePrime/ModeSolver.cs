@@ -20,6 +20,17 @@ internal static partial class RankGpu
             public int[] TopCounts = new int[16 * 16];
             public int[] TopScores = new int[16 * 16 * PrimeTopKeep];
             public byte[] TopDelta = new byte[16 * 16 * PrimeTopKeep * 48];
+            public int[] DeltaStarts = new int[16];
+            public int[][] Residuals = new int[16][];
+
+            // Each parallel slot owns its residual until serial champion selection
+            // finishes. The archive retains factors and scores only.
+            public int[] ComputeResidual(int slot, int[] factors, int p)
+            {
+                int[] residual = Residuals[slot] ??= GC.AllocateUninitializedArray<int>(4096);
+                FieldResidual(factors, p, residual);
+                return residual;
+            }
 
             public static void Ensure<T>(ref T[] array, int needed)
             {
@@ -116,6 +127,21 @@ internal static partial class RankGpu
                 inputKnownFeasible, cleanGuard, evalBasis);
         }
 
+        // Insertion sort preserves fibre order for equal scores in both directions.
+        private static void OrderFibres(ReadOnlySpan<int> scores, Span<int> order, bool descending)
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                int j = i;
+                while (j > 0 && (descending ? scores[order[j - 1]] < scores[i] : scores[order[j - 1]] > scores[i]))
+                {
+                    order[j] = order[j - 1];
+                    j--;
+                }
+                order[j] = i;
+            }
+        }
+
         internal static (int[] X, int Errors, int Absorbed, bool PrecheckedFeasible) PostProcessModeSystemTop(
             ModePrepared prep, ReadOnlySpan<byte> topDelta, ReadOnlySpan<int> topScores, ReadOnlySpan<int> topCounts, bool absorb)
         {
@@ -166,7 +192,8 @@ internal static partial class RankGpu
                     int[] yClean = x.ToArray();
                     int curTotalErr = 0;
                     for (int i = 0; i < 16; i++) curTotalErr += origFibreScore[i];
-                    int[] fOrder = Enumerable.Range(0, 16).OrderByDescending(i => origFibreScore[i]).ToArray();
+                    Span<int> fOrder = stackalloc int[16];
+                    OrderFibres(origFibreScore, fOrder, descending: true);
                     Span<int> savedCol = stackalloc int[rank];
                     Span<int> hRightAxis = stackalloc int[16];
                     if (!idBasis)
@@ -175,7 +202,7 @@ internal static partial class RankGpu
                     Span<int> origTouchWeight = stackalloc int[16];
                     Span<int> origAffBlocks = stackalloc int[216];
                     Span<ulong> origBlockSeen = stackalloc ulong[4];
-                    int[]? savedOrigCols = idBasis ? null : new int[16 * rank];
+                    Span<int> savedOrigCols = idBasis ? [] : stackalloc int[16 * rank];
                     int strictAccepted = 0, plateauAccepted = 0, plateauTries = 0;
 
                     foreach (int i in fOrder)
@@ -211,7 +238,7 @@ internal static partial class RankGpu
                                     origTouchWeight[ti] = w;
                                     int baseSave = ti * rank, baseAxis = 16 * axis + oc;
                                     for (int t = 0; t < rank; t++)
-                                        savedOrigCols![baseSave + t] = origClean![Width * t + baseAxis];
+                                        savedOrigCols[baseSave + t] = origClean![Width * t + baseAxis];
                                     var ob = CoordToBlocks216[baseAxis];
                                     for (int bi = 0; bi < ob.Length; bi++)
                                     {
@@ -275,8 +302,8 @@ internal static partial class RankGpu
                                     {
                                         int dMod = topDelta[off + t] % p;
                                         origClean![Width * t + baseAxis] = dMod == 0
-                                            ? savedOrigCols![baseSave + t]
-                                            : (savedOrigCols![baseSave + t] + w * dMod) % p;
+                                            ? savedOrigCols[baseSave + t]
+                                            : (savedOrigCols[baseSave + t] + w * dMod) % p;
                                     }
                                 }
                                 for (int bi = 0; bi < origAffCount; bi++)
@@ -300,7 +327,7 @@ internal static partial class RankGpu
                                 {
                                     int baseSave = ti * rank, baseAxis = 16 * axis + origTouchCoord[ti];
                                     for (int t = 0; t < rank; t++)
-                                        origClean![Width * t + baseAxis] = savedOrigCols![baseSave + t];
+                                        origClean![Width * t + baseAxis] = savedOrigCols[baseSave + t];
                                 }
                             }
                         }
@@ -335,7 +362,7 @@ internal static partial class RankGpu
                     dest[t] = (src[Width * t + 16 * ax + fibre] + dBuf[off + t]) % mod;
             }
 
-            static bool TryInsert(ReadOnlySpan<int> vec, Span<int> row, int[] basis, int[] pivCol, ref int basisCount, int r, int mod)
+            static bool TryInsert(ReadOnlySpan<int> vec, Span<int> row, Span<int> basis, Span<int> pivCol, ref int basisCount, int r, int mod)
             {
                 vec.CopyTo(row);
                 for (int q = 0; q < basisCount; q++)
@@ -350,16 +377,16 @@ internal static partial class RankGpu
                 if (np < 0) return false;
                 int inv = Reciprocal(row[np], mod);
                 int dst = basisCount * r;
-                Array.Clear(basis, dst, r);
+                // Elimination reads each row only from its pivot onward.
                 for (int j = np; j < r; j++) basis[dst + j] = row[j] * inv % mod;
                 pivCol[basisCount++] = np;
                 return true;
             }
 
             // Fast path: topScores[i * keep .. + kept] are pre-sorted ascending on GPU.
-            int[] y = x.ToArray();
+            int[]? changed = null;
+            Span<int> firstScores = stackalloc int[16];
             int chosenScoreSum = 0;
-            bool anyChangedCol = false;
             for (int i = 0; i < 16; i++)
             {
                 int kept = topCounts[i];
@@ -387,55 +414,44 @@ internal static partial class RankGpu
                         int pos = Width * t + 16 * axis + i;
                         int oldV = x[pos];
                         int newV = (oldV + topDelta[off + t]) % p;
-                        y[pos] = newV;
-                        if (newV != oldV) anyChangedCol = true;
+                        if (newV == oldV) continue;
+                        changed ??= x.ToArray();
+                        changed[pos] = newV;
                     }
                 }
+                firstScores[i] = bestSc;
                 chosenScoreSum += bestSc < int.MaxValue ? bestSc : origFibreScore[i];
             }
 
+            bool dependent = LegRank(changed ?? x, axis, p) < 16;
+            if (changed is null && absorb && prep.InputKnownFeasible && !dependent && HasProducts(x))
+                return (x, chosenScoreSum, 0, true);
+            int[] y = changed ?? x.ToArray();
+
             // If any fibre dependencies occurred, select a 16-dimensional column transversal.
-            if (LegRank(y, axis, p) < 16)
+            if (dependent)
             {
                 chosenScoreSum = -1;
-                var lists = new (int Score, int Q)[16][];
-                for (int i = 0; i < 16; i++)
-                {
-                    int kept = topCounts[i];
-                    var items = new List<(int Score, int Q)>(kept + 1);
-                    bool origNz = NonZeroOrig(x, rank, axis, i);
-                    int origSc = origFibreScore[i];
-                    bool origInserted = !origNz;
-                    int sBase = i * keep;
-                    int dBase = sBase * rank;
-                    for (int q = 0; q < kept; q++)
-                    {
-                        int sc = topScores[sBase + q];
-                        if (!origInserted && origSc <= sc)
-                        {
-                            items.Add((origSc, -1));
-                            origInserted = true;
-                        }
-                        if (NonZeroTop(x, topDelta, dBase + q * rank, rank, axis, p, i))
-                            items.Add((sc, q));
-                    }
-                    if (!origInserted) items.Add((origSc, -1));
-                    lists[i] = [.. items];
-                }
-                int[] fibreOrder = Enumerable.Range(0, 16)
-                    .OrderBy(i => lists[i].Length > 0 ? lists[i][0].Score : 9999).ToArray();
-                int[] basis = new int[16 * rank];
-                int[] pivCol = new int[16];
+                Span<int> fibreOrder = stackalloc int[16];
+                OrderFibres(firstScores, fibreOrder, descending: false);
+                Span<int> basis = stackalloc int[16 * rank];
+                Span<int> pivCol = stackalloc int[16];
                 int basisCount = 0;
                 Span<int> colVec = stackalloc int[rank];
                 Span<int> work = stackalloc int[rank];
 
                 foreach (int i in fibreOrder)
                 {
+                    // Merge the original column into the sorted GPU choices on
+                    // demand. It wins ties. TryInsert rejects zero columns too.
                     bool placed = false;
-                    foreach (var cand in lists[i])
+                    int q = 0, kept = topCounts[i];
+                    bool pendingOriginal = true;
+                    while (pendingOriginal || q < kept)
                     {
-                        WriteColumnTop(x, topDelta, keep, rank, axis, p, i, cand.Q, colVec);
+                        bool original = pendingOriginal && (q == kept || origFibreScore[i] <= topScores[i * keep + q]);
+                        if (original) pendingOriginal = false;
+                        WriteColumnTop(x, topDelta, keep, rank, axis, p, i, original ? -1 : q++, colVec);
                         if (TryInsert(colVec, work, basis, pivCol, ref basisCount, rank, p))
                         {
                             for (int t = 0; t < rank; t++) y[Width * t + 16 * axis + i] = colVec[t];
@@ -445,9 +461,9 @@ internal static partial class RankGpu
                     }
                     if (!placed)
                     {
-                        if (lists[i].Length > 0)
-                            WriteColumnTop(x, topDelta, keep, rank, axis, p, i, lists[i][0].Q, colVec);
-                        else colVec.Clear();
+                        // The fast path already placed the cheapest nonzero
+                        // column in y, or kept a zero column if none existed.
+                        for (int t = 0; t < rank; t++) colVec[t] = y[t * Width + 16 * axis + i];
                         for (int t = 0; t < rank; t++)
                         {
                             int old = colVec[t];
@@ -461,14 +477,12 @@ internal static partial class RankGpu
                         }
                     }
                 }
-                anyChangedCol = true;
             }
 
             // Changing an all-zero row of a rank-16 R x 16 matrix preserves rank 16.
             if (!HasProducts(y))
             {
                 chosenScoreSum = -1;
-                anyChangedCol = true;
                 for (int t = 0; t < rank; t++)
                 {
                     int off = Width * t + 16 * axis;
@@ -485,8 +499,6 @@ internal static partial class RankGpu
                 int err = chosenScoreSum >= 0 ? chosenScoreSum : CountFieldErrors(y, p);
                 return (y, err, 0, false);
             }
-            if (!anyChangedCol && prep.InputKnownFeasible)
-                return (x, chosenScoreSum >= 0 ? chosenScoreSum : CountFieldErrors(x, p), 0, true);
             return AbsorbAndRefillCore(y, p, chosenScoreSum, ownsFactors: true);
         }
 

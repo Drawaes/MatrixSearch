@@ -68,8 +68,10 @@ internal static partial class RankGpu
             PrimeTopBuffers.Ensure(ref buf.TopCounts, totalSides);
             PrimeTopBuffers.Ensure(ref buf.TopScores, topScoresLen);
             PrimeTopBuffers.Ensure(ref buf.TopDelta, topDeltaLen);
+            PrimeTopBuffers.Ensure(ref buf.DeltaStarts, count);
+            PrimeTopBuffers.Ensure(ref buf.Residuals, count);
 
-            Span<int> deltaStarts = count <= 64 ? stackalloc int[count] : new int[count];
+            int[] deltaStarts = buf.DeltaStarts;
             int offCur = 0, termCur = 0, deltaCur = 0;
             for (int s = 0; s < count; s++)
             {
@@ -106,7 +108,6 @@ internal static partial class RankGpu
                 if (rc != 0) throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
             }
 
-            int[] deltaStartsArr = deltaStarts.ToArray();
             byte[] topDelta = buf.TopDelta;
             int[] topScores = buf.TopScores;
             int[] topCounts = buf.TopCounts;
@@ -118,7 +119,7 @@ internal static partial class RankGpu
                 int p = lane.P, kp = preps[s].Keep, r = preps[s].Rank;
                 var (y, err, abs, preFeas) = PostProcessModeSystemTop(
                     preps[s],
-                    topDelta.AsSpan(deltaStartsArr[s], 16 * kp * r),
+                    topDelta.AsSpan(deltaStarts[s], 16 * kp * r),
                     topScores.AsSpan(s * 16 * kp, 16 * kp),
                     topCounts.AsSpan(s * 16, 16),
                     absorb: true);
@@ -148,7 +149,7 @@ internal static partial class RankGpu
                         Evaluate216FastGate(y, p, lane.BasisInv, out int dFast, out int sFast);
                         if (dFast == 0 && sFast == 0 && (preFeas || FullFeasible(y, p)))
                         {
-                            int[] cRes = FieldResidual(y, p);
+                            int[] cRes = buf.ComputeResidual(s, y, p);
                             var cSub = Evaluate216(y, p, lane.BasisInv, cRes);
                             if (cSub.PairedDeficientBlocks == 0 && cSub.LocalRankSumDeficientBlocks == 0)
                             {
@@ -165,7 +166,7 @@ internal static partial class RankGpu
                     outputs[s] = (y, null, err, abs, false, null, null, null);
                     return;
                 }
-                int[] res = FieldResidual(y, p);
+                int[] res = buf.ComputeResidual(s, y, p);
                 var sub216 = Evaluate216(y, p, lane.BasisInv, res);
                 bool isFourLawClean = sub216.DeficientBlocks == 0 && sub216.SpanDeficientBlocks == 0 &&
                     sub216.PairedDeficientBlocks == 0 && sub216.LocalRankSumDeficientBlocks == 0;
