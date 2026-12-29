@@ -12,12 +12,14 @@ internal static partial class RankGpu
         {
             seededX = x.ToArray();
             int n = seededX.Length / Width;
-            if (n == 0 || ids.Length == 0 || p < 2) return false;
+            if (n == 0 || ids.Length == 0 || p < 2)
+                return false;
 
             Span<int> slotOf = stackalloc int[64];
             slotOf.Slice(0, n).Fill(-1);
             for (int k = 0; k < ids.Length; k++)
-                if ((uint)ids[k] < (uint)n) slotOf[ids[k]] = k;
+                if ((uint)ids[k] < (uint)n)
+                    slotOf[ids[k]] = k;
 
             bool anyChanged = false;
             for (int pass = 0; pass < 3; pass++)
@@ -32,23 +34,29 @@ internal static partial class RankGpu
                         bool h0 = false, h1 = false, h2 = false;
                         for (int c = 0; c < 4; c++)
                         {
-                            if (Mod(seededX[Width * t + bc[0][c]], p) != 0) h0 = true;
-                            if (Mod(seededX[Width * t + 16 + bc[1][c]], p) != 0) h1 = true;
-                            if (Mod(seededX[Width * t + 32 + bc[2][c]], p) != 0) h2 = true;
+                            if (Mod(seededX[Width * t + bc[0][c]], p) != 0)
+                                h0 = true;
+                            if (Mod(seededX[Width * t + 16 + bc[1][c]], p) != 0)
+                                h1 = true;
+                            if (Mod(seededX[Width * t + 32 + bc[2][c]], p) != 0)
+                                h2 = true;
                         }
                         int k = slotOf[t];
                         if (k < 0)
                         {
-                            if (h0 && h1 && h2) mc++;
+                            if (h0 && h1 && h2)
+                                mc++;
                         }
                         else
                         {
                             int e = axes[k];
                             bool frozenOk = e switch { 0 => h1 && h2, 1 => h2 && h0, _ => h0 && h1 };
-                            if (frozenOk) mc++;
+                            if (frozenOk)
+                                mc++;
                         }
                     }
-                    if (mc >= 7) continue;
+                    if (mc >= 7)
+                        continue;
 
                     int need = 7 - mc;
                     for (int tier = 1; tier >= 0 && need > 0; tier--)
@@ -61,12 +69,16 @@ internal static partial class RankGpu
                             bool hf1 = false, hf2 = false;
                             for (int c = 0; c < 4; c++)
                             {
-                                if (Mod(seededX[Width * t + 16 * f1 + bc[f1][c]], p) != 0) hf1 = true;
-                                if (Mod(seededX[Width * t + 16 * f2 + bc[f2][c]], p) != 0) hf2 = true;
+                                if (Mod(seededX[Width * t + 16 * f1 + bc[f1][c]], p) != 0)
+                                    hf1 = true;
+                                if (Mod(seededX[Width * t + 16 * f2 + bc[f2][c]], p) != 0)
+                                    hf2 = true;
                             }
-                            if (hf1 && hf2) continue;
+                            if (hf1 && hf2)
+                                continue;
                             int haveFrozen = (hf1 ? 1 : 0) + (hf2 ? 1 : 0);
-                            if (haveFrozen != tier) continue;
+                            if (haveFrozen != tier)
+                                continue;
                             if (!hf1)
                             {
                                 seededX[Width * t + 16 * f1 + bc[f1][0]] = 1 + rng.Next(p - 1);
@@ -83,10 +95,12 @@ internal static partial class RankGpu
                         }
                     }
                 }
-                if (!passSeeded) break;
+                if (!passSeeded)
+                    break;
             }
 
-            if (!anyChanged) return false;
+            if (!anyChanged)
+                return false;
             if (!FullFeasible(seededX, p))
                 (seededX, _, _) = AbsorbAndRefill(seededX, p);
             return FullFeasible(seededX, p);
@@ -108,7 +122,8 @@ internal static partial class RankGpu
             linearConsistent = false;
             int w = starts.Length;
             int cols = 16 * w;
-            if (w == 0 || cols > 384 || p is < 2 or > 15) return false;
+            if (w == 0 || cols > 384 || p is < 2 or > 15)
+                return false;
 
             // At width 24 the upper factor is 148 KB. It need only survive the
             // solve, so return the buffer before invoking any user callback.
@@ -135,11 +150,13 @@ internal static partial class RankGpu
             for (int j = 0; j < cols; j++)
             {
                 int v = delta[j];
-                if (v == 0) continue;
+                if (v == 0)
+                    continue;
                 int slot = j / 16, rem = j % 16;
                 int start = starts[slot], col = 16 * axes[slot] + rem;
                 int[]? image = blocks?[slot]?[col];
-                if (image == null) cand[start + col] = (Mod(cand[start + col], p) + v) % p;
+                if (image == null)
+                    cand[start + col] = (Mod(cand[start + col], p) + v) % p;
                 else
                 {
                     for (int u = 0; u < image.Length; u++)
@@ -169,9 +186,11 @@ internal static partial class RankGpu
             upper.Clear();
             delta.Clear();
             Span<byte> inverse = stackalloc byte[16];
-            for (int v = 1; v < p; v++) inverse[v] = (byte)Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inverse[v] = (byte)Reciprocal(v, p);
             Span<byte> mod = stackalloc byte[256];
-            for (int i = 0; i < mod.Length; i++) mod[i] = (byte)(i % p);
+            for (int i = 0; i < mod.Length; i++)
+                mod[i] = (byte)(i % p);
 
             Span<short> pivotAtCell = stackalloc short[4096];
             pivotAtCell.Fill(-1);
@@ -184,12 +203,14 @@ internal static partial class RankGpu
             {
                 if (j == cols)
                 {
-                    if (rank == 0) return false;
+                    if (rank == 0)
+                        return false;
                     int[] residual = FieldResidual(x, p);
                     for (int i = 0; i < work.Length; i++)
                     {
                         work[i] = (byte)residual[i];
-                        if (work[i] != 0) initial++;
+                        if (work[i] != 0)
+                            initial++;
                     }
                     if (initial == 0)
                     {
@@ -201,7 +222,8 @@ internal static partial class RankGpu
                 {
                     int slot = j / 16, axis = axes[slot], coord = j % 16;
                     int[]? image = blocks?[slot]?[16 * axis + coord];
-                    if (image is { Length: 0 }) continue;
+                    if (image is { Length: 0 })
+                        continue;
                     work.Clear();
                     if (image == null)
                         AddWindowColumn(x, p, starts[slot], axis, coord, 1, work);
@@ -217,7 +239,8 @@ internal static partial class RankGpu
                 for (int cell = 0; cell < work.Length; cell++)
                 {
                     int advance = work[cell..].IndexOfAnyExcept((byte)0);
-                    if (advance < 0) break;
+                    if (advance < 0)
+                        break;
                     cell += advance;
                     byte factor = work[cell];
                     int r = pivotAtCell[cell];
@@ -245,7 +268,8 @@ internal static partial class RankGpu
             }
 
             consistent = remaining == 0;
-            if (remaining >= initial) return false;
+            if (remaining >= initial)
+                return false;
             for (int r = rank - 1; r >= 0; r--)
             {
                 int row = r * stride;
@@ -264,7 +288,8 @@ internal static partial class RankGpu
         private static ushort[] PackPivotTail(ReadOnlySpan<byte> work, int start, int scale, ReadOnlySpan<byte> mod)
         {
             int count = work.Length - start - work[start..].Count((byte)0);
-            if (count == 0) return [];
+            if (count == 0)
+                return [];
             var packed = new ushort[count];
             int cell = start;
             for (int j = 0; j < count; j++)
@@ -283,11 +308,13 @@ internal static partial class RankGpu
             for (int j = 0; j < 16; j++)
             {
                 int b = Mod(x[left + j], p);
-                if (b == 0) continue;
+                if (b == 0)
+                    continue;
                 for (int k = 0; k < 16; k++)
                 {
                     int c = Mod(x[right + k], p);
-                    if (c == 0) continue;
+                    if (c == 0)
+                        continue;
                     int cell = Index47(axis, coordinate, (j << 4) | k);
                     work[cell] = (byte)((work[cell] + scale * b * c) % p);
                 }

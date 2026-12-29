@@ -29,8 +29,10 @@ internal static partial class RankGpu
                 root = f;
                 seen.Add(Key(Pack(f), p));
                 Visit(f, 0, true, 257);
-                foreach (PathResult end in Ends) Replay(end);
-                if (Best != null) Replay(Best);
+                foreach (PathResult end in Ends)
+                    Replay(end);
+                if (Best != null)
+                    Replay(Best);
             }
 
             private void Replay(PathResult result)
@@ -45,7 +47,8 @@ internal static partial class RankGpu
                     if (f.Length > 47 * Width && f.Length < root.Length && result.Factors.Length < f.Length)
                         Intermediates.Add(f);
                 }
-                if (!f.AsSpan().SequenceEqual(result.Factors)) throw new InvalidDataException("Reduction replay mismatch");
+                if (!f.AsSpan().SequenceEqual(result.Factors))
+                    throw new InvalidDataException("Reduction replay mismatch");
             }
 
             private void Visit(int[] f, int depth, bool probe, int previous)
@@ -60,10 +63,14 @@ internal static partial class RankGpu
                 Stats.Orientations += 3;
                 Stats.Relations += a.Relations.Count;
                 Stats.MultiTerm += a.Relations.Count(r => r.Weight > 2);
-                if (a.Distance == 1) Stats.OneAway++;
-                if (a.Distance > 0) Stats.BestPositive = Math.Min(Stats.BestPositive, a.Distance);
-                if (path.Count > 0 && path[^1].Shear != null && a.Distance < previous) Stats.Improvements++;
-                if (path.Count > 0 && path[^1].Relation is { Cell: >= 0 } && a.Distance == 0) Stats.ResidualClosures++;
+                if (a.Distance == 1)
+                    Stats.OneAway++;
+                if (a.Distance > 0)
+                    Stats.BestPositive = Math.Min(Stats.BestPositive, a.Distance);
+                if (path.Count > 0 && path[^1].Shear != null && a.Distance < previous)
+                    Stats.Improvements++;
+                if (path.Count > 0 && path[^1].Relation is { Cell: >= 0 } && a.Distance == 0)
+                    Stats.ResidualClosures++;
                 if (f.Length > 47 * Width && (Best == null || f.Length < Best.Factors.Length ||
                     f.Length == Best.Factors.Length && (a.Distance < Best.Distance ||
                     a.Distance == Best.Distance && path.Count > Best.Path.Length)))
@@ -71,19 +78,24 @@ internal static partial class RankGpu
 
                 void Follow(int[] g, Edit step)
                 {
-                    if (!seen.Add(Key(Pack(g), p))) return;
+                    if (!seen.Add(Key(Pack(g), p)))
+                        return;
                     Verify(g, p, denominator);
-                    if (step.Relation is { Cell: >= 0 }) Stats.ResidualMoves++;
+                    if (step.Relation is { Cell: >= 0 })
+                        Stats.ResidualMoves++;
                     path.Add(step);
                     int next = depth + (g.Length < f.Length ? 1 : 0);
                     if (g.Length < f.Length)
                     {
                         Stats.Collapses++;
-                        if (p == 0) Stats.GridCollapses++;
+                        if (p == 0)
+                            Stats.GridCollapses++;
                         Stats.MaxDepth = Math.Max(Stats.MaxDepth, next);
-                        if (next > 1) Stats.MultiStep++;
+                        if (next > 1)
+                            Stats.MultiStep++;
                     }
-                    if (g.Length <= 47 * Width) Ends.Add(new(g, 0, path.ToArray()));
+                    if (g.Length <= 47 * Width)
+                        Ends.Add(new(g, 0, path.ToArray()));
                     if (nodes < 18 && g.Length >= 47 * Width)
                         Visit(g, next, step.Relation is { Cell: >= 0 } && path.Count < 3, a.Distance);
                     path.RemoveAt(path.Count - 1);
@@ -92,8 +104,10 @@ internal static partial class RankGpu
                 if (a.Move is { } move)
                 {
                     Stats.Shears++;
-                    if (move.Weight > 2) Stats.MultiShears++;
-                    if (move.Score <= 256) Stats.Targeted++;
+                    if (move.Weight > 2)
+                        Stats.MultiShears++;
+                    if (move.Score <= 256)
+                        Stats.Targeted++;
                     Follow(search.Apply(f, move), new(null, -1, move));
                 }
                 if (a.Distance == 1 && a.OneAway is { } residual && path.Count < 3)
@@ -101,7 +115,8 @@ internal static partial class RankGpu
                     int tried = 0;
                     for (int i = 0; i < residual.Coefficients.Length && tried < 3; i++)
                     {
-                        if (residual.Coefficients[i] == 0) continue;
+                        if (residual.Coefficients[i] == 0)
+                            continue;
                         Follow(search.Collapse(f, residual, i), new(residual, i, null));
                         tried++;
                     }
@@ -110,10 +125,13 @@ internal static partial class RankGpu
                 {
                     for (int i = 0; i < relation.Coefficients.Length; i++)
                     {
-                        if (relation.Coefficients[i] == 0) continue;
-                        if (seen.Count >= 64) return;
+                        if (relation.Coefficients[i] == 0)
+                            continue;
+                        if (seen.Count >= 64)
+                            return;
                         var child = p == 0 ? search.GridCollapse(f, relation, i) : search.Collapse(f, relation, i);
-                        if (child != null) Follow(child, new(relation, i, null));
+                        if (child != null)
+                            Follow(child, new(relation, i, null));
                     }
                 }
             }
@@ -127,7 +145,8 @@ internal static partial class RankGpu
             List<Parent> continuations, Journal? journal = null)
         {
             int p = Routes[route].P;
-            if (fresh.Count == 0) return null;
+            if (fresh.Count == 0)
+                return null;
             int den = p == 0 && Routes[route].Rank == 48 ? 16 : 1;
             long tick = Stopwatch.GetTimestamp();
             var samples = fresh.OrderBy(x => x.Data.Length).Take(4)
@@ -167,10 +186,13 @@ internal static partial class RankGpu
                 foreach (var intermediate in job.Intermediates)
                 {
                     var bytes = Pack(intermediate);
-                    if (!observed.Add(Key(bytes, p))) continue;
+                    if (!observed.Add(Key(bytes, p)))
+                        continue;
                     Reduction.IntermediateOffers++;
-                    if (p == 2 && intermediate.Length <= 54 * Width) ObserveBinary(source, intermediate, false, journal);
-                    else fresh.Add(new Parent(MemoryMarshal.AsBytes(bytes.AsSpan()).ToArray(), 0, null));
+                    if (p == 2 && intermediate.Length <= 54 * Width)
+                        ObserveBinary(source, intermediate, false, journal);
+                    else
+                        fresh.Add(new Parent(MemoryMarshal.AsBytes(bytes.AsSpan()).ToArray(), 0, null));
                 }
             }
             var pick = jobs.Select((job, i) => (job.Best, i)).Where(x => x.Best != null)
@@ -185,8 +207,10 @@ internal static partial class RankGpu
                     var bytes = MemoryMarshal.AsBytes(Pack(best.Factors).AsSpan()).ToArray();
                     result = new(bytes, Changed(Unpack(result), best.Factors), null);
                     fresh.Add(result);
-                    if (journal?.Independent == true) journal.TrackReduction(result, samples[pick.i]);
-                    if (p == 2 && best.Factors.Length <= 54 * Width) continuations.Add(result);
+                    if (journal?.Independent == true)
+                        journal.TrackReduction(result, samples[pick.i]);
+                    if (p == 2 && best.Factors.Length <= 54 * Width)
+                        continuations.Add(result);
                 }
             }
             Reduction.CpuMs += Stopwatch.GetElapsedTime(tick).TotalMilliseconds;

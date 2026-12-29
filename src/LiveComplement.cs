@@ -7,7 +7,8 @@ internal static class LiveComplement
     private static double Dot(ReadOnlySpan<double> a, ReadOnlySpan<double> b)
     {
         double sum = 0;
-        for (int i = 0; i < a.Length; i++) sum += a[i] * b[i];
+        for (int i = 0; i < a.Length; i++)
+            sum += a[i] * b[i];
         return sum;
     }
 
@@ -15,17 +16,18 @@ internal static class LiveComplement
     {
         Array.Clear(r);
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        for (int k = 0; k < 4; k++)
-            r[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                    r[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
         for (int t = 0; t < x.Length; t += 48)
-        for (int i = 0; i < 16; i++)
-        for (int j = 0; j < 16; j++)
-        {
-            double ab = x[t + i] * x[t + 16 + j];
-            int row = i * 256 + j * 16;
-            for (int k = 0; k < 16; k++) r[row + k] -= ab * x[t + 32 + k];
-        }
+            for (int i = 0; i < 16; i++)
+                for (int j = 0; j < 16; j++)
+                {
+                    double ab = x[t + i] * x[t + 16 + j];
+                    int row = i * 256 + j * 16;
+                    for (int k = 0; k < 16; k++)
+                        r[row + k] -= ab * x[t + 32 + k];
+                }
         return Dot(r, r);
     }
 
@@ -35,30 +37,35 @@ internal static class LiveComplement
         for (int i = 0; i < samples.Length && pool.Count < 20; i++)
         {
             var raw = samples[i];
-            if (raw == null || raw.Length is not (46 * 48 or 47 * 48)) continue;
+            if (raw == null || raw.Length is not (46 * 48 or 47 * 48))
+                continue;
             var x = raw.ToArray();
             if (!RankGaugeFit.Balance(x, 0) || !(LiveFamily.Norm(x) is >= 1 - 1e-10 and <= 4096 + 1e-10)
-                || pool.Any(p => p.X.AsSpan().SequenceEqual(x))) continue;
+                || pool.Any(p => p.X.AsSpan().SequenceEqual(x)))
+                continue;
             var residual = new double[4096];
             double loss = Measure(raw, residual);
-            if (loss > 0 && double.IsFinite(loss)) pool.Add(new(i, x, residual, loss));
+            if (loss > 0 && double.IsFinite(loss))
+                pool.Add(new(i, x, residual, loss));
         }
 
         pool.Sort((a, b) => a.Loss.CompareTo(b.Loss));
         List<Pair> pairs = [];
         for (int i = 0; i < pool.Count; i++)
-        for (int j = i + 1; j < pool.Count; j++)
-        {
-            var a = pool[i];
-            var b = pool[j];
-            if (a.X.Length != b.X.Length) continue;
-            double cross = Dot(a.Residual, b.Residual);
-            double cosine = Math.Clamp(cross / Math.Sqrt(a.Loss * b.Loss), -1, 1);
-            if (cosine >= 1 - 1e-12) continue;
-            // Optimal fraction in tensor space. This only seeds the constrained fit.
-            double fraction = Math.Clamp((a.Loss - cross) / (a.Loss + b.Loss - 2 * cross), 0, .5);
-            pairs.Add(new(a, b, cosine, fraction));
-        }
+            for (int j = i + 1; j < pool.Count; j++)
+            {
+                var a = pool[i];
+                var b = pool[j];
+                if (a.X.Length != b.X.Length)
+                    continue;
+                double cross = Dot(a.Residual, b.Residual);
+                double cosine = Math.Clamp(cross / Math.Sqrt(a.Loss * b.Loss), -1, 1);
+                if (cosine >= 1 - 1e-12)
+                    continue;
+                // Optimal fraction in tensor space. This only seeds the constrained fit.
+                double fraction = Math.Clamp((a.Loss - cross) / (a.Loss + b.Loss - 2 * cross), 0, .5);
+                pairs.Add(new(a, b, cosine, fraction));
+            }
 
         var rng = new Random(seed);
         Result? best = null;
@@ -70,16 +77,20 @@ internal static class LiveComplement
         {
             var x = pair.A.X;
             var map = LiveFamily.Assign(x, pair.B.X, out double similarity);
-            if (similarity < .8) continue;
+            if (similarity < .8)
+                continue;
             var d = Difference(x, pair.B.X, map);
-            if (Dot(d, d) < 1e-24 * Dot(x, x)) continue;
+            if (Dot(d, d) < 1e-24 * Dot(x, x))
+                continue;
             int start = rng.Next(3);
             foreach (double fraction in new[] { pair.Fraction > 0 ? pair.Fraction : .25, 0 })
             {
                 var z = x.ToArray();
-                for (int i = 0; i < z.Length; i++) z[i] += fraction * d[i];
+                for (int i = 0; i < z.Length; i++)
+                    z[i] += fraction * d[i];
                 double loss = Measure(z, r);
-                if (fraction > 0) Consider();
+                if (fraction > 0)
+                    Consider();
                 for (int pass = 0; pass < 2; pass++)
                 {
                     // Joint steps capture cancellation across legs, but their
@@ -88,7 +99,8 @@ internal static class LiveComplement
                     var trial = new double[z.Length];
                     for (double scale = 1; scale >= .25; scale *= .5)
                     {
-                        for (int i = 0; i < z.Length; i++) trial[i] = z[i] + scale * step[i];
+                        for (int i = 0; i < z.Length; i++)
+                            trial[i] = z[i] + scale * step[i];
                         double next = Measure(trial, r);
                         if (next < loss)
                         {
@@ -108,7 +120,8 @@ internal static class LiveComplement
                 for (int pass = 0; pass < 3; pass++)
                 {
                     var step = Fit(z, d, r, (start + pass) % 3);
-                    for (int i = 0; i < z.Length; i++) z[i] += step[i];
+                    for (int i = 0; i < z.Length; i++)
+                        z[i] += step[i];
                     loss = Measure(z, r);
                     Consider();
                 }
@@ -116,9 +129,11 @@ internal static class LiveComplement
                 void Consider()
                 {
                     trials++;
-                    if (!(loss < pair.A.Loss * bestRatio)) return;
+                    if (!(loss < pair.A.Loss * bestRatio))
+                        return;
                     var candidate = z.ToArray();
-                    if (!RankGaugeFit.Balance(candidate, 0) || !(LiveFamily.Norm(candidate) is >= 1 and <= 4096)) return;
+                    if (!RankGaugeFit.Balance(candidate, 0) || !(LiveFamily.Norm(candidate) is >= 1 and <= 4096))
+                        return;
                     double relative = LiveBorder.FamilyError(candidate);
                     double ratio = 64 * relative * relative / pair.A.Loss;
                     if (ratio < bestRatio)
@@ -128,7 +143,8 @@ internal static class LiveComplement
                     }
                 }
             }
-            if (++fitted == 4) break;
+            if (++fitted == 4)
+                break;
         }
         return best == null ? null : best with { Trials = trials };
     }
@@ -143,14 +159,18 @@ internal static class LiveComplement
             for (int l = 0; l < 48; l += 16)
             {
                 double c = Dot(x.AsSpan(t + l, 16), y.AsSpan(src + l, 16));
-                if (Math.Abs(c) < low) (low, weakest) = (Math.Abs(c), l);
+                if (Math.Abs(c) < low)
+                    (low, weakest) = (Math.Abs(c), l);
                 double sign = Math.CopySign(1, c);
                 parity *= sign;
-                for (int i = l; i < l + 16; i++) d[t + i] = sign * y[src + i];
+                for (int i = l; i < l + 16; i++)
+                    d[t + i] = sign * y[src + i];
             }
-            for (int i = weakest; i < weakest + 16; i++) d[t + i] *= parity;
+            for (int i = weakest; i < weakest + 16; i++)
+                d[t + i] *= parity;
         }
-        for (int i = 0; i < d.Length; i++) d[i] -= x[i];
+        for (int i = 0; i < d.Length; i++)
+            d[i] -= x[i];
         return d;
     }
 
@@ -174,8 +194,8 @@ internal static class LiveComplement
             var c = columns.AsSpan(t + 32, 16);
             double sum = 0;
             for (int i = 0; i < 16; i++)
-            for (int j = 0; j < 16; j++)
-                sum += a[i] * b[j] * Dot(c, residual.AsSpan(i * 256 + j * 16, 16));
+                for (int j = 0; j < 16; j++)
+                    sum += a[i] * b[j] * Dot(c, residual.AsSpan(i * 256 + j * 16, 16));
             for (int q = 0; q <= p; q++)
             {
                 int u = 48 * q;
@@ -190,9 +210,11 @@ internal static class LiveComplement
         for (int p = n - 1; p >= 0; p--)
         {
             rhs[p] /= lower[p * n + p];
-            for (int q = 0; q < p; q++) rhs[q] -= lower[p * n + q] * rhs[p];
+            for (int q = 0; q < p; q++)
+                rhs[q] -= lower[p * n + q] * rhs[p];
             int l = 16 * Leg(p);
-            for (int i = l; i < l + 16; i++) step[i] = rhs[p] * d[i];
+            for (int i = l; i < l + 16; i++)
+                step[i] = rhs[p] * d[i];
         }
         return step;
     }

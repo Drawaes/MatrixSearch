@@ -20,7 +20,8 @@ internal static partial class RankGpu
             if (state.MultiNonlinearApplied && state.MultiBaseWitnesses is { Length: > 0 } witnesses)
                 result.WitnessesCleared = LiveState.CountAnnihilatedWitnesses(witnesses, residual, st.P);
 
-            if (errors == 0 || !HasZeroInvisibleResidual(st.X, st.P, residual)) return;
+            if (errors == 0 || !HasZeroInvisibleResidual(st.X, st.P, residual))
+                return;
             if (state.MultiNonlinearApplied && errors <= Math.Max(64, st.Parent.Errors))
             {
                 result.ObstructionTested = true;
@@ -29,7 +30,8 @@ internal static partial class RankGpu
 
             bool tryClosure = (state.ExactMode && state.ExactDispatchedFirstPassViable && errors <= 64) ||
                 ((state.ExactMode || state.MultiNonlinearApplied) && errors <= 36);
-            if (!tryClosure) return;
+            if (!tryClosure)
+                return;
             result.ClosureTried = true;
             if (LiveState.TrySolveExactWindowLinearClosure(st.X, st.P, st.Starts, st.Axes, st.Blocks, st.Accept,
                 out int[] candidate, out result.ImprovedErrors, out result.Consistent))
@@ -41,7 +43,8 @@ internal static partial class RankGpu
             int nProd = x.Length / Width;
             for (int u = 0; u < 4096; u++)
             {
-                if (Mod(res[u], prime) == 0) continue;
+                if (Mod(res[u], prime) == 0)
+                    continue;
                 int i0 = u >> 8, i1 = (u >> 4) & 15, i2 = u & 15;
                 bool has2 = false;
                 for (int t = 0; t < nProd; t++)
@@ -50,9 +53,14 @@ internal static partial class RankGpu
                     int cnt = (Mod(x[bt + i0], prime) != 0 ? 1 : 0) +
                         (Mod(x[bt + 16 + i1], prime) != 0 ? 1 : 0) +
                         (Mod(x[bt + 32 + i2], prime) != 0 ? 1 : 0);
-                    if (cnt >= 2) { has2 = true; break; }
+                    if (cnt >= 2)
+                    {
+                        has2 = true;
+                        break;
+                    }
                 }
-                if (!has2) return false;
+                if (!has2)
+                    return false;
             }
             return true;
         }
@@ -67,8 +75,10 @@ internal static partial class RankGpu
                 int k = batch.LiveMap[i];
                 CheckAfterPass(batch.ActiveStates[k], batch.Progress[k], ref results[i]);
             }
-            if (results.Length == 1) Check(0);
-            else Parallel.For(0, results.Length, Check);
+            if (results.Length == 1)
+                Check(0);
+            else
+                Parallel.For(0, results.Length, Check);
 
             for (int i = 0; i < results.Length; i++)
             {
@@ -80,7 +90,8 @@ internal static partial class RankGpu
                 if (result.ClosureTried)
                 {
                     JointExactLuTried++;
-                    if (result.Consistent) JointExactLuConsistent++;
+                    if (result.Consistent)
+                        JointExactLuConsistent++;
                     if (result.Improved != null)
                     {
                         if (result.ImprovedErrors == 0)
@@ -94,12 +105,15 @@ internal static partial class RankGpu
                     }
                 }
 
-                if (result.Errors < state.BeforeCudaErrors) JointPrepRecoveries++;
+                if (result.Errors < state.BeforeCudaErrors)
+                    JointPrepRecoveries++;
                 if (state.MultiNonlinearApplied && state.MultiBaseWitnesses is { Length: > 0 })
                 {
                     JointMultiWitnessesAfterGpu += result.WitnessesCleared;
-                    if (result.ObstructionTested) JointMultiPostGpuObstructionTested++;
-                    if (result.Unobstructed) JointMultiPostGpuUnobstructed++;
+                    if (result.ObstructionTested)
+                        JointMultiPostGpuObstructionTested++;
+                    if (result.Unobstructed)
+                        JointMultiPostGpuUnobstructed++;
                 }
                 CommitWindowOutcome(st, state, batch.Jobs[k].Target, finalErrors);
             }

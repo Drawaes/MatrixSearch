@@ -54,13 +54,16 @@ internal static partial class RankGpu
         public void Dispose()
         {
             Walk.Graph.Dispose();
-            foreach (var solver in solvers) solver.Dispose();
+            foreach (var solver in solvers)
+                solver.Dispose();
         }
         private const string AuditRoot = "results/discovery-audit";
         private const int Steps = 768;
         private sealed record RefinementResult(string Key, Stream Value, Candidate? Parent, int[]? Proof);
         private sealed record Recovery(double[] Refined, Candidate Parent, int[]? Exact);
-        private sealed record SatResult(int Slot, int P, int[] Values, int Original, int Errors, bool Changed, int[][] Variants, int Island, string? PrimeOrigin = null, int Partial = -1, int LoopIndex = -1, int[]? LoopZ = null, int[]? LoopSectors = null, int LoopTensorErrors = 4097);
+        private sealed record SatResult(int Slot, int P, int[] Values, int Original, int Errors, bool Changed, int[][] Variants,
+            int Island, string? PrimeOrigin = null, int Partial = -1, int LoopIndex = -1,
+            int[]? LoopZ = null, int[]? LoopSectors = null, int LoopTensorErrors = 4097);
 
         // Checkpoint the field endpoint before Lift records its deduplication key. Only a caller
         // that can deliver the returned proof to the solution writer may consume the endpoint.
@@ -82,7 +85,8 @@ internal static partial class RankGpu
         internal int[]? TakeWorkerProof(int ceiling = 48)
         {
             while (PendingWorkerHits.TryDequeue(out var hit))
-                if (Lift(hit.Factors, hit.P, ceiling) is { } proof) return proof;
+                if (Lift(hit.Factors, hit.P, ceiling) is { } proof)
+                    return proof;
             return null;
         }
         public LiveState Freeze()
@@ -137,7 +141,8 @@ internal static partial class RankGpu
         public void Initialize(Candidate[][] population, int round, string path, int? verifiedRank = null)
         {
             InitializeState(population, round, path);
-            if (!Skip47 && verifiedRank == null) SeedLab(population, round);
+            if (!Skip47 && verifiedRank == null)
+                SeedLab(population, round);
             usage = new RankLiveUsage(Device.Sum());
         }
 
@@ -145,7 +150,8 @@ internal static partial class RankGpu
         // starting points once. Validate the entire set before changing state.
         internal void SeedLab(Candidate[][] population, int round)
         {
-            if (LabSeeded) return;
+            if (LabSeeded)
+                return;
             var seeds = new List<Candidate>();
             foreach (int cap in new[] { 3300, 3900, 4096 })
             {
@@ -178,7 +184,8 @@ internal static partial class RankGpu
         {
             directory = path;
             InitializeSchedule(population, round);
-            if (!Skip47) Defect.ImportStarts();
+            if (!Skip47)
+                Defect.ImportStarts();
             ImportOrbits();
             // A new checkout has no historical orbit or GPU populations.
             if (!CatalogSeeded && Directory.Exists(AuditRoot + "/ModularCatalog"))
@@ -189,29 +196,37 @@ internal static partial class RankGpu
                     var e = doc.RootElement;
                     if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty("Blocks", out var blocks) ||
                         !e.TryGetProperty("P", out var prime) || prime.GetInt32() is not (5 or 7 or 101) ||
-                        e.GetProperty("Rank").GetInt32() is not (46 or 47) || e.GetProperty("Fifth").GetBoolean()) continue;
-                    if (Skip47 && e.GetProperty("Rank").GetInt32() == 47) continue;
+                        e.GetProperty("Rank").GetInt32() is not (46 or 47) || e.GetProperty("Fifth").GetBoolean())
+                        continue;
+                    if (Skip47 && e.GetProperty("Rank").GetInt32() == 47)
+                        continue;
                     int p = prime.GetInt32();
                     int[] x = blocks.EnumerateArray().SelectMany(b => b.GetProperty("Factors").Deserialize<int[]>()!
                         .Select((v, i) => i % 48 < 16 ? v * b.GetProperty("Weight").GetInt32() % p : v)).ToArray();
-                    if (!HasProducts(x)) continue;
-                    if (CountFieldErrors(x, p) != e.GetProperty("Errors").GetInt32()) throw new InvalidDataException(filename);
-                    Defect.Seed(x, p); CatalogImports++;
+                    if (!HasProducts(x))
+                        continue;
+                    if (CountFieldErrors(x, p) != e.GetProperty("Errors").GetInt32())
+                        throw new InvalidDataException(filename);
+                    Defect.Seed(x, p);
+                    CatalogImports++;
                 }
                 CatalogSeeded = true;
             }
-            if (Seeded) return;
+            if (Seeded)
+                return;
             FirstRound = round;
             foreach (int rank in new[] { 47, 46 })
             {
-                if (Skip47 && rank == 47) continue;
+                if (Skip47 && rank == 47)
+                    continue;
                 int slot = 47 - rank;
                 var current = population[slot];
                 var imported = new List<Candidate>();
                 foreach (int group in new[] { 2, 3 })
                 {
                     string input = $"{AuditRoot}/Gpu/long-cross/best-{rank}-1-{group}.json";
-                    if (!File.Exists(input)) continue;
+                    if (!File.Exists(input))
+                        continue;
                     using var j = JsonDocument.Parse(File.ReadAllBytes(input));
                     double[] f = j.RootElement.GetProperty("factors").Deserialize<double[]>()!;
                     if (f.Length != 48 * rank || !double.IsFinite(Loss(f)) || Math.Abs(Loss(f) - j.RootElement.GetProperty("loss").GetDouble()) > 1e-9)
@@ -227,13 +242,15 @@ internal static partial class RankGpu
                         foreach (bool projection in new[] { true, false })
                         {
                             string input = $"{AuditRoot}/Gpu/{tag}/search-{p}-{rank}-{projection}.json";
-                            if (!File.Exists(input)) continue;
+                            if (!File.Exists(input))
+                                continue;
                             using var json = JsonDocument.Parse(File.ReadAllBytes(input));
                             var parents = json.RootElement.GetProperty("parents").Deserialize<int[][]>()!;
                             var final = json.RootElement.GetProperty("final").Deserialize<int[]>()!;
                             foreach (int i in Enumerable.Range(0, parents.Length).OrderBy(j => final[j] / 32).Take(2).Append(0).Distinct())
                             {
-                                if (!HasProducts(parents[i])) continue;
+                                if (!HasProducts(parents[i]))
+                                    continue;
                                 Defect.Seed(parents[i], p);
                             }
                         }
@@ -244,7 +261,8 @@ internal static partial class RankGpu
                     }
                 }
             }
-            if (!Skip47) Defect.Seed(File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c => c - '0').ToArray(), 3);
+            if (!Skip47)
+                Defect.Seed(File.ReadAllText("tools/Discovery/Sat/F3Two.txt").Trim().Select(c => c - '0').ToArray(), 3);
             Seeded = true;
         }
         private static Candidate Make(double[] f, int round, Candidate? parent, string name) =>
@@ -257,12 +275,16 @@ internal static partial class RankGpu
         }
         private int[]? Lift(int[]? x, int p, int ceiling)
         {
-            if (x == null || x.Length >= ceiling * 48) return null;
-            if (p == 0) return Exact(x) ? x : throw new Exception("Invalid exact live identity");
-            if (FieldResidual(x, p).Any(v => v != 0)) throw new InvalidDataException("Bad modular endpoint");
+            if (x == null || x.Length >= ceiling * 48)
+                return null;
+            if (p == 0)
+                return Exact(x) ? x : throw new Exception("Invalid exact live identity");
+            if (FieldResidual(x, p).Any(v => v != 0))
+                throw new InvalidDataException("Bad modular endpoint");
             ModularHits++;
             string key = $"{p}-{string.Concat(x.Chunk(48).Select(t => Convert.ToHexString(t.Select(v => (byte)v).ToArray())).Order(StringComparer.Ordinal))}";
-            if (Attempted.Contains(key)) return null;
+            if (Attempted.Contains(key))
+                return null;
             Attempted = Attempted.TakeLast(31).Append(key).ToArray();
             Program.Save(Path.Combine(directory, $"field-{p}-{ModularHits}.json"), new { p, x });
             if (p == 2 && !RankBinary.Liftable(x, 4, out _, out _))
@@ -273,15 +295,18 @@ internal static partial class RankGpu
             }
             Lifts++;
             var proof = LiftField(x, p == 4 ? 2 : p, out _, fromMod4: p == 4, publish: Publish);
-            if (proof != null && !Exact(proof)) throw new InvalidDataException("Bad lift");
+            if (proof != null && !Exact(proof))
+                throw new InvalidDataException("Bad lift");
             return proof;
         }
 
         internal int[]? Collect(int slot, int round, List<Candidate> candidates, bool finish)
         {
             CollectPrimeWorkers(finish);
-            if (TakeWorkerProof() is { } workerHit) return workerHit;
-            if (CollectLoops(finish) is { } loopHit) return loopHit;
+            if (TakeWorkerProof() is { } workerHit)
+                return workerHit;
+            if (CollectLoops(finish) is { } loopHit)
+                return loopHit;
             int beforeGpu = candidates.Count;
             var gpu = CollectGpu(slot, round, candidates, finish);
             if (candidates.Count > beforeGpu)
@@ -293,10 +318,13 @@ internal static partial class RankGpu
                 Allocation.Signal[5] += reward;
                 Allocation.LifetimeReward[5] += reward;
             }
-            if (gpu != null) return gpu;
+            if (gpu != null)
+                return gpu;
             CollectAnalysis(slot, round, candidates, finish);
-            if (CollectResearch(slot, finish) is { } found) return found;
-            if (CollectExploration(slot, round, candidates, finish) is { } exact) return exact;
+            if (CollectResearch(slot, finish) is { } found)
+                return found;
+            if (CollectExploration(slot, round, candidates, finish) is { } exact)
+                return exact;
             if (refine[slot] is { } q && (finish || q.IsCompleted))
             {
                 refine[slot] = null;
@@ -305,9 +333,12 @@ internal static partial class RankGpu
                     var item = q.GetAwaiter().GetResult();
                     var s = item.Value;
                     Iterations[slot] += Steps;
-                    if (!double.IsFinite(s.Relative) || !double.IsFinite(Loss(s.Real))) throw new ArithmeticException("Nonfinite QR");
-                    if (item.Proof != null) return item.Proof;
-                    if (s.Imaginary != null) ComplexGauges[slot]++;
+                    if (!double.IsFinite(s.Relative) || !double.IsFinite(Loss(s.Real)))
+                        throw new ArithmeticException("Nonfinite QR");
+                    if (item.Proof != null)
+                        return item.Proof;
+                    if (s.Imaginary != null)
+                        ComplexGauges[slot]++;
                     if (CombinedNorm(s) <= 4096)
                     {
                         Streams[item.Key] = s;
@@ -322,7 +353,11 @@ internal static partial class RankGpu
                         NormRejects++;
                     }
                 }
-                catch (ArithmeticException e) { NumericalFailures++; Failure(e); }
+                catch (ArithmeticException e)
+                {
+                    NumericalFailures++;
+                    Failure(e);
+                }
             }
             if (recovery[slot] is { } g && (finish || g.IsCompleted))
             {
@@ -331,25 +366,39 @@ internal static partial class RankGpu
                 {
                     var result = g.GetAwaiter().GetResult();
                     var c = Make(result.Refined, round, result.Parent, "schedule refinement");
-                    ScheduleTrials[slot]++; GaugeTrials[slot]++;
-                    if (c.Loss < result.Parent.Loss && NormRatio(c.Factors) <= 4096) { ScheduleGains[slot]++; candidates.Add(c); }
+                    ScheduleTrials[slot]++;
+                    GaugeTrials[slot]++;
+                    if (c.Loss < result.Parent.Loss && NormRatio(c.Factors) <= 4096)
+                    {
+                        ScheduleGains[slot]++;
+                        candidates.Add(c);
+                    }
                     if (result.Exact != null)
                     {
-                        if (!Exact(result.Exact)) throw new InvalidDataException("Bad gauge output");
+                        if (!Exact(result.Exact))
+                            throw new InvalidDataException("Bad gauge output");
                         return result.Exact;
                     }
                 }
-                catch (ArithmeticException e) { NumericalFailures++; Failure(e); }
+                catch (ArithmeticException e)
+                {
+                    NumericalFailures++;
+                    Failure(e);
+                }
             }
             for (int j = 0; j < sat.Length; j++)
             {
-                if (sat[j] is not { } task || (!finish && !task.IsCompleted)) continue;
+                if (sat[j] is not { } task || (!finish && !task.IsCompleted))
+                    continue;
                 sat[j] = null;
                 SatResult result;
-                try { result = task.GetAwaiter().GetResult(); }
+                try
+                { result = task.GetAwaiter().GetResult(); }
                 catch (Exception e) when (e is IOException or TimeoutException or JsonException)
                 {
-                    SatFailures++; Failure(e); continue;
+                    SatFailures++;
+                    Failure(e);
+                    continue;
                 }
                 SatRuns++;
                 int index = result.Slot;
@@ -357,21 +406,30 @@ internal static partial class RankGpu
                 int rank = result.Values.Length / Width;
                 string route = $"F{result.P}/R{rank}";
                 SatRoutes[route] = SatRoutes.GetValueOrDefault(route) + 1;
-                if (result.Values.Length == 46 * Width) Sat46++;
-                if (result.Values.Length < 47 * Width) SatLower++;
-                if (result.P != 2 || result.Changed) RepairBest[index] = Math.Min(result.Errors, RepairBest[index]);
-                if (result.P == 3) SatBest = Math.Min(result.Errors, SatBest ?? 4097);
+                if (result.Values.Length == 46 * Width)
+                    Sat46++;
+                if (result.Values.Length < 47 * Width)
+                    SatLower++;
+                if (result.P != 2 || result.Changed)
+                    RepairBest[index] = Math.Min(result.Errors, RepairBest[index]);
+                if (result.P == 3)
+                    SatBest = Math.Min(result.Errors, SatBest ?? 4097);
                 foreach (var variant in result.Variants)
                 {
                     BinaryVariants++;
-                    if (Walk.Graph.Observe(-1, variant, true) && Lift(variant, 2, 48) is { } proof) return proof;
+                    if (Walk.Graph.Observe(-1, variant, true) && Lift(variant, 2, 48) is { } proof)
+                        return proof;
                 }
-                if (!result.Changed) continue;
-                if (result.Errors < result.Original) SatGains++;
-                else if (result.Errors == result.Original) RepairTies[index]++;
+                if (!result.Changed)
+                    continue;
+                if (result.Errors < result.Original)
+                    SatGains++;
+                else if (result.Errors == result.Original)
+                    RepairTies[index]++;
                 if (result.Errors == 0)
                 {
-                    if (Lift(result.Values, result.P == 2 ? 4 : result.P, 48) is { } repaired) return repaired;
+                    if (Lift(result.Values, result.P == 2 ? 4 : result.P, 48) is { } repaired)
+                        return repaired;
                     continue;
                 }
                 if (result.P != 2 && HasProducts(result.Values))
@@ -396,15 +454,19 @@ internal static partial class RankGpu
                         }
                         else if (result.Errors <= result.Original)
                         {
-                            if (result.Errors <= 20) OfferOrbit(result.P, result.PrimeOrigin, result.Values, result.Errors);
-                            else AddPrime(result.P, result.PrimeOrigin, result.Values, result.Errors);
+                            if (result.Errors <= 20)
+                                OfferOrbit(result.P, result.PrimeOrigin, result.Values, result.Errors);
+                            else
+                                AddPrime(result.P, result.PrimeOrigin, result.Values, result.Errors);
                         }
                     }
                     else
                     {
-                        if (result.Island >= 0) Defect.ReturnStart(result.Island, result.Values, result.Errors);
+                        if (result.Island >= 0)
+                            Defect.ReturnStart(result.Island, result.Values, result.Errors);
                         Defect.Seed(result.Values, result.P);
-                        if (!Skip47 && result.Errors == 1 && !Walk.Offers.Any(o => o.P == result.P)) Walk.Offer(result.P, result.Values);
+                        if (!Skip47 && result.Errors == 1 && !Walk.Offers.Any(o => o.P == result.P))
+                            Walk.Offer(result.P, result.Values);
                     }
                 }
             }
@@ -439,9 +501,11 @@ internal static partial class RankGpu
             {
                 var lane = lanes[i];
                 lane.EnsureSessionBaselines();
-                if (lane.Rank != rank || !Eligible(lane)) continue;
+                if (lane.Rank != rank || !Eligible(lane))
+                    continue;
                 rankReq += sat ? lane.SessionSatRequests : lane.JointVisits;
-                if (picked?.Contains(lane) == true) rankReq++;
+                if (picked?.Contains(lane) == true)
+                    rankReq++;
             }
             var atRank = lanes.Where(l => l.Rank == rank && Available(l)).ToArray();
             if (atRank.Length == 0)
@@ -474,8 +538,10 @@ internal static partial class RankGpu
                     .OrderBy(l => l.FeasibleErrors + 2 * Math.Min(l.FeasibleDeficientBlocks, l.BlockBestDeficient)
                         - 4 * Math.Max(0, l.CrossBestMinRank - l.Rank) - l.ExactBlockBestCount))
                 {
-                    if (!qualified.Contains(extra)) qualified.Add(extra);
-                    if (qualified.Count >= Math.Min(6, atRank.Length)) break;
+                    if (!qualified.Contains(extra))
+                        qualified.Add(extra);
+                    if (qualified.Count >= Math.Min(6, atRank.Length))
+                        break;
                 }
             }
 
@@ -515,11 +581,13 @@ internal static partial class RankGpu
                     l.IsPriorityFrontier ? 0 : 1,
                     l.FeasibleBest.Length > 0 ? 0 : 1,
                     l.FeasibleBest.Length > 0 ? l.FeasibleErrors : l.Errors, l.Rank, l.P));
-            if (lane == null) return null;
+            if (lane == null)
+                return null;
             long req = lane.SatRequests++;
             lane.RecentSatRequests++;
             if ((ExtraRequests & 127) == 0)
-                foreach (var pl in PrimeLanes) pl.RecentSatRequests >>= 1;
+                foreach (var pl in PrimeLanes)
+                    pl.RecentSatRequests >>= 1;
             bool canFeasible = lane.FeasibleBest.Length == lane.Rank * Width &&
                 (Skip47 || lane.FeasibleErrors <= 40 || (lane.BlockBest.Length == lane.Rank * Width && lane.BlockBestDeficient == 0 && lane.BlockBestErrors <= 64));
             bool canRaw = lane.Best.Length == lane.Rank * Width && lane.Errors is > 0 and <= 24 &&
@@ -532,7 +600,8 @@ internal static partial class RankGpu
         public long BinaryVariants { get; set; }
         private void RepairWindow(int seed, int index, bool lowerOnly)
         {
-            if ((index == 3 && Repairs[index] % 6 == 2 || index is 0 or 1 && Repairs[index] % 8 == 5) && StartLoopRepair(index, seed)) return;
+            if ((index == 3 && Repairs[index] % 6 == 2 || index is 0 or 1 && Repairs[index] % 8 == 5) && StartLoopRepair(index, seed))
+                return;
             int prime = Primes[index], island = -1, partial = -1;
             string? primeOrigin = null;
             int[] x;
@@ -545,19 +614,23 @@ internal static partial class RankGpu
             }
             else if (prime == 2)
             {
-                if (lowerOnly) return;
+                if (lowerOnly)
+                    return;
                 x = Walk.Graph.RepairParent(seed);
             }
             else
             {
                 var banks = Defect.Pools.Where(s => s.P == prime &&
                     (s.Archive.Length + s.Pending.Count + s.Starts.Length) > 0).ToArray();
-                if (banks.Length == 0) return;
+                if (banks.Length == 0)
+                    return;
                 int target = lowerOnly || Repairs[index] % 4 == 3 ? 46 : 47;
-                if (lowerOnly && !banks.Any(s => s.Rank == 46)) return;
+                if (lowerOnly && !banks.Any(s => s.Rank == 46))
+                    return;
                 var pool = banks.FirstOrDefault(s => s.Rank == target) ?? banks[0];
                 var all = pool.Archive.Concat(pool.Pending).OrderBy(e => e.Errors).ToArray();
-                if (all.Length == 0 && pool.Starts.Length == 0) return;
+                if (all.Length == 0 && pool.Starts.Length == 0)
+                    return;
                 var diverse = all.Where(e => !e.Demoted).Take(12).ToArray();
                 var traps = all.Where(e => e.Trap).Take(6).ToArray();
                 if (prime == 7 && (all.Length == 0 || Repairs[index] % 3 == 1) && pool.Starts.Length > 0)
@@ -565,7 +638,8 @@ internal static partial class RankGpu
                 var entry = island >= 0 ? pool.Starts[island] :
                     traps.Length > 0 && Repairs[index] % 5 == 0 ? traps[seed % traps.Length] :
                     diverse.Length == 0 || Repairs[index] % 5 == 2 ? all[seed % all.Length] : diverse[seed % diverse.Length];
-                if (entry.Trap) TrapRepairs[index]++;
+                if (entry.Trap)
+                    TrapRepairs[index]++;
                 x = Array.ConvertAll(entry.Factors, b => (int)b);
             }
             bool useBlockExplore = primeOrigin != null && partial < 0 && prime is 7 or 11 or 13 &&
@@ -587,7 +661,8 @@ internal static partial class RankGpu
 
         internal static double CombinedNorm(Stream s)
         {
-            if (s.Imaginary == null) return NormRatio(s.Real);
+            if (s.Imaginary == null)
+                return NormRatio(s.Real);
             double sum = 0;
             for (int i = 0; i < s.Real.Length; i += Width)
             {
@@ -595,7 +670,8 @@ internal static partial class RankGpu
                 for (int j = i; j < i + Width; j += 16)
                 {
                     double norm = 0;
-                    for (int k = j; k < j + 16; k++) norm += s.Real[k] * s.Real[k] + s.Imaginary[k] * s.Imaginary[k];
+                    for (int k = j; k < j + 16; k++)
+                        norm += s.Real[k] * s.Real[k] + s.Imaginary[k] * s.Imaginary[k];
                     product *= norm;
                 }
                 sum += Math.Sqrt(product);
@@ -605,10 +681,13 @@ internal static partial class RankGpu
 
         private void Launch(int slot, int seed, Candidate[] parents, bool allowSat, bool lowerOnly)
         {
-            if (allowSat) for (int i = 0; i < sat.Length; i++)
-                if (sat[i] == null && (Skip47 || !lowerOnly || Primes[i] != 2)) RepairWindow(seed ^ (i * 0x1ab23c7), i, lowerOnly);
+            if (allowSat)
+                for (int i = 0; i < sat.Length; i++)
+                    if (sat[i] == null && (Skip47 || !lowerOnly || Primes[i] != 2))
+                        RepairWindow(seed ^ (i * 0x1ab23c7), i, lowerOnly);
             StartResearch(slot, seed);
-            if (parents.Length == 0) return;
+            if (parents.Length == 0)
+                return;
             StartExploration(slot, seed ^ 0x29be71d, parents);
             int rank = 47 - slot;
             if (refine[slot] == null)
@@ -630,13 +709,15 @@ internal static partial class RankGpu
                     {
                         double amplitude = lane == 4 ? .025 : .001;
                         real[j] += amplitude * (random.NextDouble() - .5);
-                        if (im != null) im[j] = .02 * (random.NextDouble() - .5);
+                        if (im != null)
+                            im[j] = .02 * (random.NextDouble() - .5);
                     }
                     current = new(real, im, ridge, 0);
                     StreamParents[key] = parent;
                     if (!(CombinedNorm(current) <= 4096))
                     {
-                        for (int j = 0; j < real.Length; j++) real[j] = .5 * (random.NextDouble() - .5);
+                        for (int j = 0; j < real.Length; j++)
+                            real[j] = .5 * (random.NextDouble() - .5);
                     }
                     LaneAges[slot * 5 + lane] = 0;
                     sessions[slot].Remove(key);
@@ -653,12 +734,17 @@ internal static partial class RankGpu
                         if (!cache.TryGetValue(key, out var session))
                             cache[key] = session = new LiveQR.Session(input.Real, input.Imaginary, input.Ridge);
                         var v = session.Advance(Steps);
-                        if (!complex) return new RefinementResult(key, new(v.Real, null, ridge, v.Relative), origin, null);
+                        if (!complex)
+                            return new RefinementResult(key, new(v.Real, null, ridge, v.Relative), origin, null);
                         var adjusted = LiveComplex.Recover(v.Real, v.Imaginary);
                         return new RefinementResult(key, new(adjusted.Real, adjusted.Imaginary, ridge, adjusted.Relative),
                             origin, adjusted.Proof);
                     }
-                    catch { cache.Remove(key); throw; }
+                    catch
+                    {
+                        cache.Remove(key);
+                        throw;
+                    }
                 });
             }
             if (recovery[slot] == null)
@@ -690,23 +776,28 @@ internal static partial class RankGpu
                 while (Walk.Pending.Count > 0)
                 {
                     var factors = Walk.Step(0, 1, out int field);
-                    if (Lift(factors, field, 48) is { } exact) proofs.Add(exact);
+                    if (Lift(factors, field, 48) is { } exact)
+                        proofs.Add(exact);
                 }
             }
             for (int slot = Skip47 ? 1 : 0; slot < 2; slot++)
             {
                 List<Candidate> last = [];
-                while (Collect(slot, round, last, true) is { } proof) proofs.Add(proof);
+                while (Collect(slot, round, last, true) is { } proof)
+                    proofs.Add(proof);
                 foreach (var c in last)
                 {
-                    if (Reconstruct(c.Factors) is { } exact && Exact(exact)) proofs.Add(exact);
+                    if (Reconstruct(c.Factors) is { } exact && Exact(exact))
+                        proofs.Add(exact);
                 }
                 Remember(slot, last);
-                if (last.Count > 0) population[slot] = SelectPopulation(population[slot].Concat(last), history[slot]);
+                if (last.Count > 0)
+                    population[slot] = SelectPopulation(population[slot].Concat(last), history[slot]);
             }
             // A late SAT or orbit result can enqueue fresh polish during the last Collect.
             CollectPrimeWorkers(finish: true);
-            while (TakeWorkerProof() is { } proof) proofs.Add(proof);
+            while (TakeWorkerProof() is { } proof)
+                proofs.Add(proof);
             return proofs;
         }
     }

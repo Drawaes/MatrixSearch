@@ -76,7 +76,8 @@ internal static partial class RankGpu
 
         internal void ImportPartial()
         {
-            if (Targets.Length != 0) return;
+            if (Targets.Length != 0)
+                return;
             using var file = File.OpenRead("fixtures/partial.json");
             using var doc = JsonDocument.Parse(file);
             var targets = new List<PartialTarget>();
@@ -85,7 +86,8 @@ internal static partial class RankGpu
                 int id = row.GetProperty("index").GetInt32();
                 var raw = row.GetProperty("terms").Deserialize<int[][][]>()!
                     .SelectMany(term => term.SelectMany(leg => leg)).ToArray();
-                if (raw.Length != 47 * Width) throw new InvalidDataException("Partial target length");
+                if (raw.Length != 47 * Width)
+                    throw new InvalidDataException("Partial target length");
                 foreach (int p in new[] { 7, 11, 13 })
                 {
                     byte[] f = Array.ConvertAll(raw, v => (byte)Mod(v, p));
@@ -127,7 +129,8 @@ internal static partial class RankGpu
         internal void StageJointBatch(int slot, int rank, int seed, int batchSize, int trials,
             IReadOnlyList<LiveState.PrimeLane>? feasibleLanes)
         {
-            if ((uint)slot >= 2 || stagedJoint[slot] != null) return;
+            if ((uint)slot >= 2 || stagedJoint[slot] != null)
+                return;
             var (requestedCount, jobs) = PlanJointJobsReadOnly(rank, seed, batchSize, feasibleLanes, slotBias: slot);
             stagedJoint[slot] = Task.Run(() => BuildPreparedJointBatch(rank, requestedCount, jobs, trials));
         }

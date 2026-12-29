@@ -22,7 +22,8 @@ internal static partial class RankGpu
                 order[t] = t;
                 int count = 0;
                 for (int a = 0; a < 3; a++)
-                    if (job.Parent.Factors[Width * t + 16 * a + ((cell >> (8 - 4 * a)) & 15)] != 0) count++;
+                    if (job.Parent.Factors[Width * t + 16 * a + ((cell >> (8 - 4 * a)) & 15)] != 0)
+                        count++;
                 touches[t] = (byte)count;
             }
             rng.Shuffle(order);
@@ -35,13 +36,15 @@ internal static partial class RankGpu
                     {
                         ids[pos++] = t;
                         touches[t] = byte.MaxValue;
-                        if (pos == width / 2) break;
+                        if (pos == width / 2)
+                            break;
                     }
             foreach (int t in order)
                 if (touches[t] != byte.MaxValue)
                 {
                     ids[pos++] = t;
-                    if (pos == width) break;
+                    if (pos == width)
+                        break;
                 }
             return ids;
         }
@@ -126,9 +129,12 @@ internal static partial class RankGpu
                 {
                     int[] other = LiveState.SelectQuotientWindowCore(profile, job.P, width, rng, out _, diversify: true);
                     ulong candidate = ToMask(other);
-                    if (lane.SeenRecentWindow(candidate)) continue;
-                    if (fallback == 0) fallback = candidate;
-                    if (Screen(job.Parent, job.P, candidate, out _)) continue;
+                    if (lane.SeenRecentWindow(candidate))
+                        continue;
+                    if (fallback == 0)
+                        fallback = candidate;
+                    if (Screen(job.Parent, job.P, candidate, out _))
+                        continue;
                     ids = other;
                     mask = candidate;
                     viable = true;
@@ -156,7 +162,8 @@ internal static partial class RankGpu
         private static ulong ToMask(ReadOnlySpan<int> ids)
         {
             ulong bits = 0;
-            for (int i = 0; i < ids.Length; i++) bits |= 1UL << ids[i];
+            for (int i = 0; i < ids.Length; i++)
+                bits |= 1UL << ids[i];
             return bits;
         }
 
@@ -175,17 +182,23 @@ internal static partial class RankGpu
             viableMask = 0;
             ulong full = n == 64 ? ulong.MaxValue : (1UL << n) - 1;
             ulong outside = full & ~baseMask;
-            if (baseMask == 0 || outside == 0 || maxSwaps <= 0) return false;
+            if (baseMask == 0 || outside == 0 || maxSwaps <= 0)
+                return false;
             Span<int> inBits = stackalloc int[BitOperations.PopCount(baseMask)];
             Span<int> outBits = stackalloc int[BitOperations.PopCount(outside)];
             int inCount = 0, outCount = 0;
-            for (ulong b = baseMask; b != 0; b &= b - 1) inBits[inCount++] = BitOperations.TrailingZeroCount(b);
-            for (ulong b = outside; b != 0; b &= b - 1) outBits[outCount++] = BitOperations.TrailingZeroCount(b);
+            for (ulong b = baseMask; b != 0; b &= b - 1)
+                inBits[inCount++] = BitOperations.TrailingZeroCount(b);
+            for (ulong b = outside; b != 0; b &= b - 1)
+                outBits[outCount++] = BitOperations.TrailingZeroCount(b);
             for (int i = 1; i < outCount; i++)
             {
                 int ot = outBits[i], ok = 8 * prof.ResidualRowTouch[ot] + prof.Touch[ot], j = i - 1;
                 while (j >= 0 && 8 * prof.ResidualRowTouch[outBits[j]] + prof.Touch[outBits[j]] < ok)
-                { outBits[j + 1] = outBits[j]; j--; }
+                {
+                    outBits[j + 1] = outBits[j];
+                    j--;
+                }
                 outBits[j + 1] = ot;
             }
             int addPool = Math.Min(outCount, Math.Max(6, outCount / 2));
@@ -194,7 +207,8 @@ internal static partial class RankGpu
                 int drop = inBits[rng.Next(inCount)];
                 int add = outBits[rng.Next(addPool)];
                 ulong cand = (baseMask & ~(1UL << drop)) | (1UL << add);
-                if (lane.SeenRecentWindow(cand)) continue;
+                if (lane.SeenRecentWindow(cand))
+                    continue;
                 if (!Screen(parent, p, cand, out _))
                 {
                     viableMask = cand;

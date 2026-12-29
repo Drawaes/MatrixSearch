@@ -101,7 +101,8 @@ public sealed class TiedColumnTests
             for (int i = 0; i < residual.Length; i++)
             {
                 int change = (system.Rhs[i] + p - residual[i]) % p;
-                if (change == 0) continue;
+                if (change == 0)
+                    continue;
                 int term = terms[cursor++];
                 Assert.Equal((i << 4) | change, term >> 4);
                 Assert.Equal(1, (term & 15) * change % p);

@@ -11,11 +11,13 @@ internal static partial class RankGpu
         for (int i = 0; i < 16; i++)
         {
             int[] row = new int[256];
-            for (int j = 0; j < row.Length; j++) row[j] = tensor[SliceIndex(axis, i, j / 16, j % 16)] % Prime;
+            for (int j = 0; j < row.Length; j++)
+                row[j] = tensor[SliceIndex(axis, i, j / 16, j % 16)] % Prime;
             for (int j = 0; j < row.Length; j++)
             {
                 long v = row[j];
-                if (v == 0) continue;
+                if (v == 0)
+                    continue;
                 if (pivots[j] is not { } other)
                 {
                     pivots[j] = row;
@@ -23,7 +25,8 @@ internal static partial class RankGpu
                     break;
                 }
                 long u = other[j];
-                for (int k = j; k < row.Length; k++) row[k] = (int)((row[k] * u - other[k] * v) % Prime);
+                for (int k = j; k < row.Length; k++)
+                    row[k] = (int)((row[k] * u - other[k] * v) % Prime);
             }
         }
         return rows.ToArray();
@@ -44,7 +47,11 @@ internal static partial class RankGpu
         int[] offsets = new int[1 << size];
         int next = 0;
         for (int m = 0; m < offsets.Length; m++)
-            if (BitOperations.PopCount((uint)m) == degree) { offsets[m] = next; next += b.Length; }
+            if (BitOperations.PopCount((uint)m) == degree)
+            {
+                offsets[m] = next;
+                next += b.Length;
+            }
 
         // Project the first mode using small integer coefficients. Identity
         // projection keeps sparse tensors sparse at their natural dimension.
@@ -55,7 +62,8 @@ internal static partial class RankGpu
             {
                 seed = seed * 16807 % 2147483647;
                 int weight = size == a.Length ? (i == x ? 1 : 0) : (int)(seed % 101) - 50;
-                if (weight == 0) continue;
+                if (weight == 0)
+                    continue;
                 for (int z = 0; z < c.Length; z++)
                     for (int y = 0; y < b.Length; y++)
                     {
@@ -71,7 +79,8 @@ internal static partial class RankGpu
         int rank = 0;
         for (int m = 1; m < offsets.Length; m++)
         {
-            if (BitOperations.PopCount((uint)m) != degree + 1) continue;
+            if (BitOperations.PopCount((uint)m) != degree + 1)
+                continue;
             for (int z = 0; z < c.Length; z++)
             {
                 Array.Clear(row);
@@ -80,23 +89,28 @@ internal static partial class RankGpu
                 {
                     int x = BitOperations.TrailingZeroCount((uint)bits);
                     int offset = offsets[m ^ (1 << x)];
-                    for (int y = 0; y < b.Length; y++) row[offset + y] = sign * data[x, z, y];
+                    for (int y = 0; y < b.Length; y++)
+                        row[offset + y] = sign * data[x, z, y];
                     sign = -sign;
                 }
                 for (int j = 0; j < cols; j++)
                 {
                     long v = row[j];
-                    if (v == 0) continue;
+                    if (v == 0)
+                        continue;
                     if (pivots[j] is { } pivot)
                     {
-                        foreach (var (index, w) in pivot) row[index] = (int)((row[index] - v * w) % Prime);
+                        foreach (var (index, w) in pivot)
+                            row[index] = (int)((row[index] - v * w) % Prime);
                         continue;
                     }
-                    if (++rank > (long)cutoff * divisor) return (rank + divisor - 1) / divisor;
+                    if (++rank > (long)cutoff * divisor)
+                        return (rank + divisor - 1) / divisor;
                     long inv = Inverse((int)v);
                     List<GridEntry> entries = [];
                     for (int k = j + 1; k < cols; k++)
-                        if (row[k] != 0) entries.Add(new(k, (int)(row[k] * inv % Prime)));
+                        if (row[k] != 0)
+                            entries.Add(new(k, (int)(row[k] * inv % Prime)));
                     pivots[j] = entries.ToArray();
                     break;
                 }
@@ -109,20 +123,24 @@ internal static partial class RankGpu
     {
         var supports = ModeSupports(tensor);
         int best = supports.Max(s => s.Length);
-        if (best > cutoff || best < 3) return best;
+        if (best > cutoff || best < 3)
+            return best;
         for (int size = 3; size <= Math.Min(best, maxSize); size++)
         {
             for (int axis = 0; axis < 3; axis++)
             {
                 int a = supports[axis].Length;
-                if (a < size || size % 2 == 0 && a > size + 1) continue;
+                if (a < size || size % 2 == 0 && a > size + 1)
+                    continue;
                 int b = supports[(axis + 1) % 3].Length, c = supports[(axis + 2) % 3].Length;
                 for (int k = (size - 1) / 2; k <= size / 2; k++)
                 {
                     long cols = ChooseCount(size, k) * b, rows = ChooseCount(size, k + 1) * c;
-                    if (Math.Max(rows, cols) > 1200 || Math.Min(rows, cols) <= best * ChooseCount(size - 1, k)) continue;
+                    if (Math.Max(rows, cols) > 1200 || Math.Min(rows, cols) <= best * ChooseCount(size - 1, k))
+                        continue;
                     best = Math.Max(best, WedgeBound(tensor, supports, axis, size, k, cutoff));
-                    if (best > cutoff) return best;
+                    if (best > cutoff)
+                        return best;
                 }
             }
         }

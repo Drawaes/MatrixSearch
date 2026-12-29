@@ -6,7 +6,8 @@ using Fit = LiveBorder.Fit;
 
 static void Require(bool condition, string message)
 {
-    if (!condition) throw new InvalidDataException(message);
+    if (!condition)
+        throw new InvalidDataException(message);
 }
 
 static bool Close(double a, double b) => Math.Abs(a - b) < 1e-9 * Math.Max(1, Math.Abs(b));
@@ -75,7 +76,8 @@ static void Rank47Controls()
                 {
                     int power = k + (r % 3 == 0 ? 3 - group.Length : 0);
                     int offset = (start + r / 3) * 144 + 48 * power + 16 * (r % 3);
-                    for (int j = 0; j < 16; j++) x[offset + j] = rows[r][j];
+                    for (int j = 0; j < 16; j++)
+                        x[offset + j] = rows[r][j];
                 }
             }
             start += blocks[group[0].ToString()].Length / 3;
@@ -192,7 +194,10 @@ RationalRootControls();
 Rank47Controls();
 var old = JsonSerializer.Deserialize<Fit>(JsonSerializer.Serialize(new
 {
-    Coefficients = School(1), Constant = 50, Linear = 20, Loss = 70
+    Coefficients = School(1),
+    Constant = 50,
+    Linear = 20,
+    Loss = 70
 }))!;
 Require(old.Degree == 1 && old.Loss == 0 && LiveBorder.Certificate(old) != null, "old checkpoint");
 
@@ -217,7 +222,8 @@ for (int d = 1; d <= 3; d++)
     // With the intermediate powers removed, E0=2 and E(2d)=1.
     // Balancing gives s^(4d)=2 and exactly one residual coordinate.
     var simple = Arc(d);
-    for (int k = 1; k < d; k++) simple[48 * k] = simple[stride + 48 * k] = 0;
+    for (int k = 1; k < d; k++)
+        simple[48 * k] = simple[stride + 48 * k] = 0;
     foreach (var item in Summary(LiveBorder.Replay(simple, d)).GetProperty("evaluations").EnumerateArray())
     {
         double epsilon = item.GetProperty("epsilon").GetDouble();

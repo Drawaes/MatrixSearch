@@ -14,13 +14,13 @@ internal static unsafe partial class ScaledChecks
     {
         var x = new int[64 * 48];
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        for (int k = 0; k < 4; k++)
-        {
-            int t = 48 * (16 * i + 4 * j + k);
-            x[t + 4 * i + j] = x[t + 16 + 4 * j + k] = 1;
-            x[t + 32 + 4 * k + i] = q;
-        }
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                {
+                    int t = 48 * (16 * i + 4 * j + k);
+                    x[t + 4 * i + j] = x[t + 16 + 4 * j + k] = 1;
+                    x[t + 32 + 4 * k + i] = q;
+                }
         return x;
     }
 
@@ -126,7 +126,10 @@ internal static unsafe partial class ScaledChecks
             int lo = g < 6 ? g * b.Cuts / 6 : b.Cuts + (g - 6) * (count - b.Cuts) / 2;
             int hi = g < 6 ? (g + 1) * b.Cuts / 6 : b.Cuts + (g - 5) * (count - b.Cuts) / 2;
             if (g >= 8)
-            { lo = 0; hi = b.Cuts; }
+            {
+                lo = 0;
+                hi = b.Cuts;
+            }
             if (lo == hi)
                 continue;
             bool precise = g is >= 8 and < 11 || (g < 6 && g % 2 == 1);
@@ -299,11 +302,11 @@ internal static unsafe partial class ScaledChecks
             CheckDevice(q);
         var scaled = new LiveScaled();
         for (int visit = 0; visit < 6; visit++)
-        for (int slot = 0; slot < 2; slot++)
-        {
-            var (ms, proof, _) = scaled.Step(slot, visit, 101 + visit, 64);
-            RequireScaled(ms >= 0 && (proof == null || Exact(proof)), "GPU step");
-        }
+            for (int slot = 0; slot < 2; slot++)
+            {
+                var (ms, proof, _) = scaled.Step(slot, visit, 101 + visit, 64);
+                RequireScaled(ms >= 0 && (proof == null || Exact(proof)), "GPU step");
+            }
         Console.WriteLine(JsonSerializer.Serialize(scaled.Summary()));
     }
 }

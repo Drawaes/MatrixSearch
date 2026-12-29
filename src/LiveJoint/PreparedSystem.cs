@@ -29,7 +29,8 @@ internal static partial class RankGpu
         if (knownSparseSupport != null)
         {
             rhs = new byte[4096];
-            foreach (int h in knownSparseSupport) rhs[h >> 8] = (byte)(h & 255);
+            foreach (int h in knownSparseSupport)
+                rhs[h >> 8] = (byte)(h & 255);
         }
         else
         {
@@ -40,7 +41,8 @@ internal static partial class RankGpu
                 rhs[i] = (byte)residual[i];
         }
         Span<int> inverse = stackalloc int[Math.Max(16, p)];
-        for (int v = 1; v < p; v++) inverse[v] = Reciprocal(v, p);
+        for (int v = 1; v < p; v++)
+            inverse[v] = Reciprocal(v, p);
         Span<ushort> editable = stackalloc ushort[starts.Length];
         int[] terms = TryGetEditableColumns(axes, images, blocks, editable)
             ? BuildJointColumns(x, p, starts, axes, editable, offsets, inverse)
@@ -53,16 +55,20 @@ internal static partial class RankGpu
     private static bool TryGetEditableColumns(int[] axes, int[][]? images, int[]?[][]? blocks, Span<ushort> editable)
     {
         editable.Fill(ushort.MaxValue);
-        if (images == null && blocks == null) return true;
+        if (images == null && blocks == null)
+            return true;
         for (int slot = 0; slot < editable.Length; slot++)
         {
             var map = blocks?[slot] ?? images;
-            if (map == null) continue;
+            if (map == null)
+                continue;
             for (int i = 0; i < 16; i++)
             {
                 var image = map[16 * axes[slot] + i];
-                if (image == null) continue;
-                if (image.Length > 0) return false;
+                if (image == null)
+                    continue;
+                if (image.Length > 0)
+                    return false;
                 editable[slot] &= (ushort)~(1 << i);
             }
         }
@@ -80,8 +86,10 @@ internal static partial class RankGpu
             int nzB = 0, nzC = 0;
             for (int j = 0; j < 16; j++)
             {
-                if (x[b + j] % p != 0) nzB++;
-                if (x[c + j] % p != 0) nzC++;
+                if (x[b + j] % p != 0)
+                    nzB++;
+                if (x[c + j] % p != 0)
+                    nzC++;
             }
             length += BitOperations.PopCount(editable[k]) * nzB * nzC;
         }
@@ -98,11 +106,13 @@ internal static partial class RankGpu
             for (int j = 0; j < 16; j++)
             {
                 int b = Mod(x[starts[k] + 16 * first + j], p);
-                if (b == 0) continue;
+                if (b == 0)
+                    continue;
                 for (int l = 0; l < 16; l++)
                 {
                     int c = Mod(x[starts[k] + 16 * second + l], p);
-                    if (c == 0) continue;
+                    if (c == 0)
+                        continue;
                     int product = b * c % p;
                     int cell = (j << (8 - 4 * first)) | (l << (8 - 4 * second));
                     pairs[count++] = (cell << 8) | (product << 4) | inverse[product];
@@ -113,7 +123,8 @@ internal static partial class RankGpu
                 if ((editable[k] & (1 << i)) != 0)
                 {
                     int shift = i << (16 - 4 * axis);
-                    for (int q = 0; q < count; q++) terms[cursor++] = shift | pairs[q];
+                    for (int q = 0; q < count; q++)
+                        terms[cursor++] = shift | pairs[q];
                 }
                 offsets[16 * k + i + 1] = cursor;
             }
@@ -131,7 +142,8 @@ internal static partial class RankGpu
         for (int i = 0; i < coefficients.Length; i++)
         {
             int skip = coefficients[i..].IndexOfAnyExcept(0);
-            if (skip < 0) break;
+            if (skip < 0)
+                break;
             i += skip;
 
             // S3 images can move the edited coordinate to a different leg.
@@ -168,7 +180,8 @@ internal static partial class RankGpu
         {
             int mask = 0;
             for (int i = 0; i < 16; i++)
-                if (x[16 * leg + i] != 0) mask |= 1 << i;
+                if (x[16 * leg + i] != 0)
+                    mask |= 1 << i;
             support[leg] = (ushort)mask;
         }
 
@@ -197,7 +210,8 @@ internal static partial class RankGpu
                         ? pool.Rent(terms.Length * 2)
                         : GC.AllocateUninitializedArray<int>(terms.Length * 2);
                     terms.AsSpan(0, cursor).CopyTo(larger);
-                    if (workspace == null) pool.Return(terms);
+                    if (workspace == null)
+                        pool.Return(terms);
                     terms = larger;
                 }
                 for (; groups != 0; groups &= groups - 1)
@@ -208,19 +222,22 @@ internal static partial class RankGpu
                         int id = (group << 6) + BitOperations.TrailingZeroCount(bits);
                         int v = sum[id] % p;
                         sum[id] = 0;
-                        if (v != 0) terms[cursor++] = (id << 8) | (v << 4) | inverse[v];
+                        if (v != 0)
+                            terms[cursor++] = (id << 8) | (v << 4) | inverse[v];
                     }
                     cells[group] = 0;
                 }
                 offsets[j + 1] = cursor;
             }
-            if (workspace == null) return terms.AsSpan(0, cursor).ToArray();
+            if (workspace == null)
+                return terms.AsSpan(0, cursor).ToArray();
             workspace.Terms = terms;
             return terms;
         }
         finally
         {
-            if (workspace == null) pool.Return(terms);
+            if (workspace == null)
+                pool.Return(terms);
         }
     }
 }

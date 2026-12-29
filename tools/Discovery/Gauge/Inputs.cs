@@ -27,7 +27,8 @@ internal static class Inputs
     private static double[] Source()
     {
         string raw = File.ReadAllText("results/orbit-rank48/best.json");
-        if (!Verify.Check(raw, 48)) throw new Exception("Source verification failed");
+        if (!Verify.Check(raw, 48))
+            throw new Exception("Source verification failed");
         using var doc = JsonDocument.Parse(raw);
         return doc.RootElement.GetProperty("Terms").EnumerateArray()
             .SelectMany(t => new[] { "U", "V", "W" }.SelectMany(key =>
@@ -53,11 +54,11 @@ internal static class Inputs
         ];
         var result = new List<double>();
         foreach (var a in terms)
-        foreach (var b in terms)
-        for (int leg = 0; leg < 12; leg += 4)
-        for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-            result.Add(a[leg + 2 * (i / 2) + j / 2] * b[leg + 2 * (i % 2) + j % 2]);
+            foreach (var b in terms)
+                for (int leg = 0; leg < 12; leg += 4)
+                    for (int i = 0; i < 4; i++)
+                        for (int j = 0; j < 4; j++)
+                            result.Add(a[leg + 2 * (i / 2) + j / 2] * b[leg + 2 * (i % 2) + j % 2]);
         return result.ToArray();
     }
 
@@ -70,7 +71,8 @@ internal static class Inputs
         const int denominator = 4 * 17 * 19;
         var exact = new Certificate(numerators.Chunk(48).Select(c =>
             new Product(c, 1, System.Numerics.BigInteger.Pow(denominator, 3))).ToArray());
-        if (!Verify.Check(exact.Serialize(), 48)) throw new Exception("Invalid rational family");
+        if (!Verify.Check(exact.Serialize(), 48))
+            throw new Exception("Invalid rational family");
         return numerators.Select(n => (double)n / denominator).ToArray();
     }
 
@@ -81,7 +83,8 @@ internal static class Inputs
         M Dense() => M.Build.Dense(4, 4, (_, _) => Draw());
         M Generate()
         {
-            if (condition == 0) return Dense();
+            if (condition == 0)
+                return Dense();
             M d = M.Build.DenseDiagonal(4, 4, i => Math.Pow(condition, i / 3.0 - 0.5));
             return Dense().QR().Q * d * Dense().QR().Q;
         }
@@ -116,7 +119,8 @@ internal static class Inputs
         {
             yield return Blind("dense", i, source, 0);
             double[] wrongWeight = (double[])source.Clone();
-            for (int j = 0; j < 16; j++) wrongWeight[j] *= 1.2;
+            for (int j = 0; j < 16; j++)
+                wrongWeight[j] *= 1.2;
             yield return Blind("repairWeight", i, wrongWeight, 10);
             yield return Blind("orthogonal", i, source, 1);
             yield return Blind("cond10", i, source, 10);
@@ -130,7 +134,8 @@ internal static class Inputs
             var deletion = Blind("delete", i, source, 10);
             yield return deletion with { X = deletion.X[..^48] };
             double[] altered = (double[])source.Clone();
-            for (int leg = 0; leg < 3; leg++) altered[48 * i % altered.Length + leg * 16 + i % 16] += 0.75;
+            for (int leg = 0; leg < 3; leg++)
+                altered[48 * i % altered.Length + leg * 16 + i % 16] += 0.75;
             yield return Blind("corrupt", i, altered, 10);
             var rng = new Random(7729 + i);
             yield return new("random", i, source.Select(_ => rng.NextDouble() - .5).ToArray());
@@ -147,17 +152,19 @@ internal static class Inputs
         var population = cp.RootElement.GetProperty("Elites").EnumerateArray()
             .SelectMany(a => a.EnumerateArray()).Where(e => e.GetProperty("Rank").GetInt32() >= 46).ToArray();
         foreach (string group in new[] { "bestNumerical", "boundedCandidates", "compactCandidates", "normCandidates" })
-        foreach (var item in status.RootElement.GetProperty(group).EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.Null) continue;
-            int rank = item.GetProperty("Rank").GetInt32();
-            if (rank is not (46 or 47)) continue;
-            int round = item.GetProperty("Round").GetInt32();
-            double loss = item.GetProperty(group == "bestNumerical" ? "squaredError" : "Loss").GetDouble();
-            var candidate = population.First(e => e.GetProperty("Rank").GetInt32() == rank &&
-                e.GetProperty("Round").GetInt32() == round && e.GetProperty("Loss").GetDouble() == loss);
-            string label = group == "normCandidates" ? "norm" + item.GetProperty("limit") : group;
-            yield return new(label, round, candidate.GetProperty("Factors").Deserialize<double[]>()!, Loss: loss);
-        }
+            foreach (var item in status.RootElement.GetProperty(group).EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Null)
+                    continue;
+                int rank = item.GetProperty("Rank").GetInt32();
+                if (rank is not (46 or 47))
+                    continue;
+                int round = item.GetProperty("Round").GetInt32();
+                double loss = item.GetProperty(group == "bestNumerical" ? "squaredError" : "Loss").GetDouble();
+                var candidate = population.First(e => e.GetProperty("Rank").GetInt32() == rank &&
+                    e.GetProperty("Round").GetInt32() == round && e.GetProperty("Loss").GetDouble() == loss);
+                string label = group == "normCandidates" ? "norm" + item.GetProperty("limit") : group;
+                yield return new(label, round, candidate.GetProperty("Factors").Deserialize<double[]>()!, Loss: loss);
+            }
     }
 }

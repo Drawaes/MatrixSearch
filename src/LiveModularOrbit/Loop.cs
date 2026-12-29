@@ -98,14 +98,17 @@ internal static partial class RankGpu
                             {
                                 int v = (a / 2 + a % 2) % 3;
                                 int[] g = group[rep][v];
-                                if (j == 1 && eigen[b] == null) g = ComposeActions(g, group[h][v]);
+                                if (j == 1 && eigen[b] == null)
+                                    g = ComposeActions(g, group[h][v]);
                                 int sign = j == 1 && eigen[b] == null && a % 2 == 0 && (sector.Signs[h] & (1 << (a / 2))) != 0 ? -1 : 1;
-                                for (int k = 0; k < 4; k++) maps[a][col, k] = sign * g[k];
+                                for (int k = 0; k < 4; k++)
+                                    maps[a][col, k] = sign * g[k];
                             }
                         }
                     }
                 }
-                if (col != 64) throw new InvalidDataException("Expected saturated matrix rank sum");
+                if (col != 64)
+                    throw new InvalidDataException("Expected saturated matrix rank sum");
             }
 
             [InlineArray(4)]
@@ -121,14 +124,14 @@ internal static partial class RankGpu
             private Column Vector(int[] z, int layer, int i)
             {
                 Column v = default;
-                if (eigen[owner[i]] is {} spaces)
+                if (eigen[owner[i]] is { } spaces)
                 {
                     int off = 24 * owner[i] + 4 * layer + 2 * (i - first[i]);
                     int[][] basis = spaces[(layer / 2 + layer % 2) % 3];
                     for (int k = 0; k < 4; k++)
                     {
                         int m = maps[layer][i, k];
-                        v[Math.Abs(m) - 1] = Mod(Math.Sign(m) * (z[off] * basis[0][k] + z[off+1] * basis[1][k]),p);
+                        v[Math.Abs(m) - 1] = Mod(Math.Sign(m) * (z[off] * basis[0][k] + z[off + 1] * basis[1][k]), p);
                     }
                     return v;
                 }
@@ -149,18 +152,20 @@ internal static partial class RankGpu
                 for (int vertex = 0; vertex < 3; vertex++)
                 {
                     int layer = vertex * 2, left = 24 * b + 4 * layer, right = 24 * b + 4 * ((layer + 5) % 6);
-                    if (eigen[b] is {} spaces)
+                    if (eigen[b] is { } spaces)
                     {
-                        PureDual(z,left,right,spaces[vertex],rng);
+                        PureDual(z, left, right, spaces[vertex], rng);
                         continue;
                     }
                     Array.Clear(z, right, 4);
                     for (int trial = 0; ; trial++)
                     {
-                        if (trial == 128) throw new InvalidDataException("No dual column");
+                        if (trial == 128)
+                            throw new InvalidDataException("No dual column");
                         Array.Clear(z, left, 4);
                         z[left + rng.Next(4)] = 1;
-                        if (trial >= 3) z[left + rng.Next(4)] = rng.Next(1, p);
+                        if (trial >= 3)
+                            z[left + rng.Next(4)] = rng.Next(1, p);
                         var u = Vector(z, layer, i);
                         if (d == 1)
                         {
@@ -173,12 +178,14 @@ internal static partial class RankGpu
                             for (int k = j + 1; k < 4 && !found; k++)
                             {
                                 int det = Mod(u[j] * v[k] - u[k] * v[j], p);
-                                if (det == 0) continue;
+                                if (det == 0)
+                                    continue;
                                 z[right + j] = Mod(v[k] * field.Inv[det], p);
                                 z[right + k] = Mod(-v[j] * field.Inv[det], p);
                                 found = true;
                             }
-                        if (found) break;
+                        if (found)
+                            break;
                     }
                 }
             }
@@ -201,7 +208,8 @@ internal static partial class RankGpu
                         for (int j = i; j < 4 && !found; j++)
                         {
                             int det = d == 1 ? u[i] : Mod(u[i] * v[j] - u[j] * v[i], p);
-                            if (det == 0) continue;
+                            if (det == 0)
+                                continue;
                             for (int k = 0; k < 4; k++)
                             {
                                 int val = d == 1 ? a[4 * i + k] : a[4 * i + k] * v[j] - a[4 * j + k] * v[i];
@@ -209,11 +217,14 @@ internal static partial class RankGpu
                             }
                             found = true;
                         }
-                    if (!found) continue;
+                    if (!found)
+                        continue;
                     Column r = Vector(z, layer + 1, t), s = d == 2 ? Vector(z, layer + 1, t + 1) : default;
                     int h = 0;
-                    while (h < 16 && (u[h / 4] * r[h % 4] + v[h / 4] * s[h % 4]) % p == a[h]) h++;
-                    if (h == 16) return true;
+                    while (h < 16 && (u[h / 4] * r[h % 4] + v[h / 4] * s[h % 4]) % p == a[h])
+                        h++;
+                    if (h == 16)
+                        return true;
                 }
                 return false;
             }
@@ -229,7 +240,8 @@ internal static partial class RankGpu
                 int spanDeficit = (16 - LiveState.LegRank(x, 0, p)) +
                     (16 - LiveState.LegRank(x, 1, p)) +
                     (16 - LiveState.LegRank(x, 2, p));
-                if (!checkPaired) return 64 * spanDeficit;
+                if (!checkPaired)
+                    return 64 * spanDeficit;
                 var pr = LiveState.PairedRanks(x, p);
                 int pairDeficit = (n - pr[0]) + (n - pr[1]) + (n - pr[2]);
                 return 64 * spanDeficit + 16 * pairDeficit;
@@ -258,9 +270,12 @@ internal static partial class RankGpu
                     bool matched = false;
                     foreach (int term in terms)
                     {
-                        if (!useSeed || eigen[b]!=null) break;
-                        if (!Factor(z, b, term, 0) || !Factor(z, b, term, 1) || !Factor(z, b, term, 2)) continue;
-                        if (!seen.Add(OrbitKey(z, b))) continue;
+                        if (!useSeed || eigen[b] != null)
+                            break;
+                        if (!Factor(z, b, term, 0) || !Factor(z, b, term, 1) || !Factor(z, b, term, 2))
+                            continue;
+                        if (!seen.Add(OrbitKey(z, b)))
+                            continue;
                         matched = true;
                         wasMatched[b] = true;
                         warm++;
@@ -270,9 +285,11 @@ internal static partial class RankGpu
                     {
                         for (int dup = 0; ; dup++)
                         {
-                            if (dup == 128) throw new InvalidDataException("Cannot sample a distinct orbit");
+                            if (dup == 128)
+                                throw new InvalidDataException("Cannot sample a distinct orbit");
                             Dual(z, b, rng);
-                            if (seen.Add(OrbitKey(z, b))) break;
+                            if (seen.Add(OrbitKey(z, b)))
+                                break;
                         }
                     }
                 }
@@ -284,7 +301,8 @@ internal static partial class RankGpu
                     for (int retry = 0; retry < 6 && bestPen > 0; retry++)
                     {
                         for (int b = 0; b < ids.Length; b++)
-                            if (!wasMatched[b]) Dual(candidate, b, rng);
+                            if (!wasMatched[b])
+                                Dual(candidate, b, rng);
                         int pen = StructuralPenalty(candidate, expanded);
                         if (pen < bestPen)
                         {
@@ -303,7 +321,8 @@ internal static partial class RankGpu
                 Span<int> block = stackalloc int[BlockLength(b)];
                 ExpandBlock(z, b, block);
                 var bytes = new byte[block.Length];
-                for (int h = 0; h < block.Length; h++) bytes[h] = (byte)block[h];
+                for (int h = 0; h < block.Length; h++)
+                    bytes[h] = (byte)block[h];
                 return Convert.ToBase64String(LiveDefect.CanonicalProducts(bytes, p));
             }
 
@@ -371,7 +390,8 @@ internal static partial class RankGpu
                         for (int k = first[j]; k < first[j] + size[j]; k++)
                         {
                             int left = Dot(f[64 + i], f[128 + k]);
-                            if (left == 0) continue;
+                            if (left == 0)
+                                continue;
                             for (int m = first[i]; m < first[i] + size[i]; m++)
                                 value += (long)left * Dot(f[192 + k], f[256 + m]) * Dot(f[320 + m], f[j]);
                         }
@@ -385,7 +405,8 @@ internal static partial class RankGpu
             {
                 int count = 0;
                 for (int h = 0; h < matrix.Length; h++)
-                    if (matrix[h] != Target(h)) count++;
+                    if (matrix[h] != Target(h))
+                        count++;
                 return count;
             }
 
@@ -423,25 +444,31 @@ internal static partial class RankGpu
                         for (int j = 0; j < 4; j++)
                         {
                             int v = row[j];
-                            if (v == 0) continue;
+                            if (v == 0)
+                                continue;
                             ref var pivot = ref pivots[j];
                             if (pivot[j] == 0)
                             {
-                                for (int k = j; k < 4; k++) pivot[k] = row[k] * field.Inv[v] % p;
+                                for (int k = j; k < 4; k++)
+                                    pivot[k] = row[k] * field.Inv[v] % p;
                                 break;
                             }
-                            for (int k = j; k < 4; k++) row[k] = Mod(row[k] - v * pivot[k], p);
+                            for (int k = j; k < 4; k++)
+                                row[k] = Mod(row[k] - v * pivot[k], p);
                         }
                     }
                 int count = 0;
-                for (int j = 0; j < 4; j++) if (pivots[j][j] == 0)
-                {
-                    Column v = default;
-                    v[j] = 1;
-                    for (int k = j - 1; k >= 0; k--) if (pivots[k][k] != 0)
-                        for (int h = k + 1; h < 4; h++) v[k] = Mod(v[k] - pivots[k][h] * v[h], p);
-                    directions[count++] = v;
-                }
+                for (int j = 0; j < 4; j++)
+                    if (pivots[j][j] == 0)
+                    {
+                        Column v = default;
+                        v[j] = 1;
+                        for (int k = j - 1; k >= 0; k--)
+                            if (pivots[k][k] != 0)
+                                for (int h = k + 1; h < 4; h++)
+                                    v[k] = Mod(v[k] - pivots[k][h] * v[h], p);
+                        directions[count++] = v;
+                    }
                 return count;
             }
 
@@ -487,9 +514,12 @@ internal static partial class RankGpu
                         for (int c = 0; c < 64; c++)
                         {
                             int rc = mat[64 * rIdx + c], cr = mat[64 * c + rIdx];
-                            if (rc != Target(64 * rIdx + c)) err++;
-                            if (cr != Target(64 * c + rIdx)) err++;
-                            if ((c < i0 || c >= i0 + d) && rc != 0 && rc * cr % p == 1) cloneHits++;
+                            if (rc != Target(64 * rIdx + c))
+                                err++;
+                            if (cr != Target(64 * c + rIdx))
+                                err++;
+                            if ((c < i0 || c >= i0 + d) && rc != 0 && rc * cr % p == 1)
+                                cloneHits++;
                         }
                     }
                     cloned[b] = dupOrbit || cloneHits > 0;
@@ -507,7 +537,8 @@ internal static partial class RankGpu
                         badErr[pos] = weight;
                     }
                 }
-                if (badCount == 0) return z;
+                if (badCount == 0)
+                    return z;
 
                 int[] best = z;
                 int bestComposite = int.MaxValue;
@@ -552,7 +583,8 @@ internal static partial class RankGpu
                             trial[left + k] = attempt < 6
                                 ? (trial[left + k] + (rng.Next(2) == 0 ? rng.Next(p) : 0)) % p
                                 : rng.Next(p);
-                        if (trial.AsSpan(left, 4).IndexOfAnyExcept(0) < 0) continue;
+                        if (trial.AsSpan(left, 4).IndexOfAnyExcept(0) < 0)
+                            continue;
 
                         sys.Clear();
                         for (int k = 0; k < 4; k++)
@@ -560,17 +592,21 @@ internal static partial class RankGpu
                             Array.Clear(trial, right, 4);
                             trial[right + k] = 1;
                             DiagonalBlock(trial, b, diag);
-                            for (int r = 0; r < eqs; r++) sys[r * 5 + k] = diag[r];
+                            for (int r = 0; r < eqs; r++)
+                                sys[r * 5 + k] = diag[r];
                         }
-                        for (int r = 0; r < d; r++) sys[(r * d + r) * 5 + 4] = 1;
+                        for (int r = 0; r < d; r++)
+                            sys[(r * d + r) * 5 + 4] = 1;
 
                         int rk = 0;
                         pivCol.Fill(-1);
                         for (int col = 0; col < 4 && rk < eqs; col++)
                         {
                             int piv = rk;
-                            while (piv < eqs && sys[piv * 5 + col] == 0) piv++;
-                            if (piv == eqs) continue;
+                            while (piv < eqs && sys[piv * 5 + col] == 0)
+                                piv++;
+                            if (piv == eqs)
+                                continue;
                             int inv = field.Inv[sys[piv * 5 + col]];
                             for (int c = col; c <= 4; c++)
                             {
@@ -580,7 +616,8 @@ internal static partial class RankGpu
                             }
                             for (int r = 0; r < eqs; r++)
                             {
-                                if (r == rk || sys[r * 5 + col] == 0) continue;
+                                if (r == rk || sys[r * 5 + col] == 0)
+                                    continue;
                                 int factor = sys[r * 5 + col];
                                 for (int c = col; c <= 4; c++)
                                     sys[r * 5 + c] = Mod(sys[r * 5 + c] - factor * sys[rk * 5 + c], p);
@@ -589,30 +626,47 @@ internal static partial class RankGpu
                         }
                         bool consistent = true;
                         for (int r = rk; r < eqs; r++)
-                            if (sys[r * 5 + 4] != 0) { consistent = false; break; }
-                        if (!consistent) continue;
+                            if (sys[r * 5 + 4] != 0)
+                            {
+                                consistent = false;
+                                break;
+                            }
+                        if (!consistent)
+                            continue;
 
                         sol.Clear();
                         isPiv.Clear();
-                        for (int r = 0; r < rk; r++) isPiv[pivCol[r]] = true;
-                        for (int c = 0; c < 4; c++) if (!isPiv[c]) sol[c] = rng.Next(p);
+                        for (int r = 0; r < rk; r++)
+                            isPiv[pivCol[r]] = true;
+                        for (int c = 0; c < 4; c++)
+                            if (!isPiv[c])
+                                sol[c] = rng.Next(p);
                         for (int r = 0; r < rk; r++)
                         {
                             int val = sys[r * 5 + 4];
                             for (int c = pivCol[r] + 1; c < 4; c++)
-                                if (!isPiv[c]) val = Mod(val - sys[r * 5 + c] * sol[c], p);
+                                if (!isPiv[c])
+                                    val = Mod(val - sys[r * 5 + c] * sol[c], p);
                             sol[pivCol[r]] = val;
                         }
-                        for (int k = 0; k < 4; k++) trial[right + k] = sol[k];
-                        if (trial.AsSpan(24 * b, 24).SequenceEqual(z.AsSpan(24 * b, 24))) continue;
+                        for (int k = 0; k < 4; k++)
+                            trial[right + k] = sol[k];
+                        if (trial.AsSpan(24 * b, 24).SequenceEqual(z.AsSpan(24 * b, 24)))
+                            continue;
                         DiagonalBlock(trial, b, diag);
                         bool ok = true;
                         for (int r = 0; r < d; r++)
                             for (int c = 0; c < d; c++)
-                                if (diag[r * d + c] != (r == c ? 1 : 0)) ok = false;
-                        if (ok) { built = true; break; }
+                                if (diag[r * d + c] != (r == c ? 1 : 0))
+                                    ok = false;
+                        if (ok)
+                        {
+                            built = true;
+                            break;
+                        }
                     }
-                    if (!built) continue;
+                    if (!built)
+                        continue;
                     int score = Errors(trial, mat) + StructuralPenalty(trial, expanded, checkPaired: sample < 2);
                     if (score < bestComposite)
                     {
@@ -653,9 +707,11 @@ internal static partial class RankGpu
                 for (int k = 0; k < 4; k++)
                 {
                     for (int b = 0; b < ids.Length; b++)
-                        for (int j = 0; j < 4; j++) y[b * 24 + 4 * layer + j] = j == k ? 1 : 0;
+                        for (int j = 0; j < 4; j++)
+                            y[b * 24 + 4 * layer + j] = j == k ? 1 : 0;
                     FillMatrix(y, value);
-                    for (int h = 0; h < value.Length; h++) columns[h][k] = value[h];
+                    for (int h = 0; h < value.Length; h++)
+                        columns[h][k] = value[h];
                 }
                 z.CopyTo(y, 0);
                 FillMatrix(z, value);
@@ -687,11 +743,15 @@ internal static partial class RankGpu
                         if (rem != 0)
                         {
                             zeroErr++;
-                            if (rem == oppositeInverse[m]) zeroClones++;
+                            if (rem == oppositeInverse[m])
+                                zeroClones++;
                         }
-                        if (kb >= 1) d0[m] = (byte)(Dot(columns[h], dirs[0]) % p);
-                        if (kb >= 2) d1[m] = (byte)(Dot(columns[h], dirs[1]) % p);
-                        if (kb >= 3) d2[m] = (byte)(Dot(columns[h], dirs[2]) % p);
+                        if (kb >= 1)
+                            d0[m] = (byte)(Dot(columns[h], dirs[0]) % p);
+                        if (kb >= 2)
+                            d1[m] = (byte)(Dot(columns[h], dirs[1]) % p);
+                        if (kb >= 3)
+                            d2[m] = (byte)(Dot(columns[h], dirs[2]) % p);
                     }
 
                     // Never disturb an orbit block whose rows/columns already match I_64.
@@ -708,21 +768,25 @@ internal static partial class RankGpu
 
                     for (int c2 = 0; c2 < lim2; c2++)
                     {
-                        if (c2 == 0) baseRem[..mCells].CopyTo(cur2);
-                        else for (int m = 0; m < mCells; m++)
-                        {
-                            int v = cur2[m] + d2[m];
-                            cur2[m] = (byte)(v >= p ? v - p : v);
-                        }
+                        if (c2 == 0)
+                            baseRem[..mCells].CopyTo(cur2);
+                        else
+                            for (int m = 0; m < mCells; m++)
+                            {
+                                int v = cur2[m] + d2[m];
+                                cur2[m] = (byte)(v >= p ? v - p : v);
+                            }
 
                         for (int c1 = 0; c1 < lim1; c1++)
                         {
-                            if (c1 == 0) cur2[..mCells].CopyTo(cur1);
-                            else for (int m = 0; m < mCells; m++)
-                            {
-                                int v = cur1[m] + d1[m];
-                                cur1[m] = (byte)(v >= p ? v - p : v);
-                            }
+                            if (c1 == 0)
+                                cur2[..mCells].CopyTo(cur1);
+                            else
+                                for (int m = 0; m < mCells; m++)
+                                {
+                                    int v = cur1[m] + d1[m];
+                                    cur1[m] = (byte)(v >= p ? v - p : v);
+                                }
 
                             for (int c0 = 0; c0 < p; c0++)
                             {
@@ -736,7 +800,8 @@ internal static partial class RankGpu
                                         if (v != 0)
                                         {
                                             err++;
-                                            if (v == oppositeInverse[m]) clones++;
+                                            if (v == oppositeInverse[m])
+                                                clones++;
                                         }
                                     }
                                 }
@@ -745,29 +810,36 @@ internal static partial class RankGpu
                                     for (int m = 0; m < mCells; m++)
                                     {
                                         int v = cur0[m] + d0[m];
-                                        if (v >= p) v -= p;
+                                        if (v >= p)
+                                            v -= p;
                                         cur0[m] = (byte)v;
                                         if (v != 0)
                                         {
                                             err++;
-                                            if (v == oppositeInverse[m]) clones++;
+                                            if (v == oppositeInverse[m])
+                                                clones++;
                                         }
                                     }
                                 }
 
-                                if ((c0 | c1 | c2) == 0 || err > zeroErr) continue;
+                                if ((c0 | c1 | c2) == 0 || err > zeroErr)
+                                    continue;
                                 int cost = err + 2 * clones;
                                 if (cost < bestCost || (cost == bestCost && err < bestErr))
                                 {
                                     bestCost = cost;
                                     bestErr = err;
-                                    best0 = c0; best1 = c1; best2 = c2;
+                                    best0 = c0;
+                                    best1 = c1;
+                                    best2 = c2;
                                     strictTies = 1;
                                 }
                                 else if (cost == bestCost && err == bestErr &&
                                     (err < zeroErr || clones < zeroClones) && rng.Next(++strictTies) == 0)
                                 {
-                                    best0 = c0; best1 = c1; best2 = c2;
+                                    best0 = c0;
+                                    best1 = c1;
+                                    best2 = c2;
                                 }
                             }
                         }
@@ -775,15 +847,22 @@ internal static partial class RankGpu
 
                     expectedTotal += bestErr * reps;
                     int offset = 24 * b + 4 * layer;
-                    if (best0 != 0) for (int k = 0; k < 4; k++) y[offset + k] = (y[offset + k] + best0 * dirs[0][k]) % p;
-                    if (best1 != 0) for (int k = 0; k < 4; k++) y[offset + k] = (y[offset + k] + best1 * dirs[1][k]) % p;
-                    if (best2 != 0) for (int k = 0; k < 4; k++) y[offset + k] = (y[offset + k] + best2 * dirs[2][k]) % p;
+                    if (best0 != 0)
+                        for (int k = 0; k < 4; k++)
+                            y[offset + k] = (y[offset + k] + best0 * dirs[0][k]) % p;
+                    if (best1 != 0)
+                        for (int k = 0; k < 4; k++)
+                            y[offset + k] = (y[offset + k] + best1 * dirs[1][k]) % p;
+                    if (best2 != 0)
+                        for (int k = 0; k < 4; k++)
+                            y[offset + k] = (y[offset + k] + best2 * dirs[2][k]) % p;
                 }
 
                 FillMatrix(y, value);
                 CheckDiagonal(value);
                 int actual = CountErrors(value);
-                if (actual != expectedTotal) throw new InvalidDataException("Factored loop replay");
+                if (actual != expectedTotal)
+                    throw new InvalidDataException("Factored loop replay");
                 return (y, actual);
             }
         }
@@ -792,7 +871,8 @@ internal static partial class RankGpu
         {
             int order = int.Parse(name[1..]);
             int free = (2 * rank - 64) / order, paired = 2 * (64 - rank) / order;
-            if (free * order + paired * order / 2 != rank) throw new InvalidDataException("Loop rank");
+            if (free * order + paired * order / 2 != rank)
+                throw new InvalidDataException("Loop rank");
             int maxSector = order == 4 ? 4 : 8;
             // Sixteenths has four stabilized sector-1 orbits under H4,
             // two each of sectors 1 and 6 under H8, and one each under H16.
@@ -819,7 +899,8 @@ internal static partial class RankGpu
                 for (int i = prefix; i < paired; i++)
                 {
                     int slot = (i - prefix) % bag.Length;
-                    if (slot == 0) rng.Shuffle(bag);
+                    if (slot == 0)
+                        rng.Shuffle(bag);
                     chosen[i] = bag[slot];
                 }
             }
@@ -905,7 +986,8 @@ internal static partial class RankGpu
                 int warm = 0;
                 int revErrors = useTensorRevisit ? revTensorLoop : lane.Errors;
                 lane.Current = revisit ? (useTensorRevisit ? revTensorZ : lane.BestZ) : plan.Draw(rng, out warm, useSeed);
-                if (revisit) lane.Revisits++;
+                if (revisit)
+                    lane.Revisits++;
                 lane.TrajBest = (int[])lane.Current.Clone();
                 lane.TrajErrors = revisit ? revErrors : 4097;
                 lane.CurrentErrors = revisit ? revErrors : 4097;
@@ -929,8 +1011,10 @@ internal static partial class RankGpu
             int axis = (int)(lane.Visits++ % 6);
             var (z, errors) = plan.Solve(lane.Current, axis, rng);
             lane.Current = z;
-            if (errors < lane.CurrentErrors) lane.LocalStall = 0;
-            else lane.LocalStall++;
+            if (errors < lane.CurrentErrors)
+                lane.LocalStall = 0;
+            else
+                lane.LocalStall++;
             lane.CurrentErrors = errors;
             if (errors < lane.TrajErrors)
             {
@@ -940,7 +1024,8 @@ internal static partial class RankGpu
             }
             else
             {
-                if (errors == lane.TrajErrors) lane.TrajBest = (int[])z.Clone();
+                if (errors == lane.TrajErrors)
+                    lane.TrajBest = (int[])z.Clone();
                 lane.TrajStall++;
             }
             int[] x = plan.Expand(z);
@@ -948,7 +1033,8 @@ internal static partial class RankGpu
             if ((full == 0) != (errors == 0) || x.Length != lane.Rank * Width || !HasProducts(x))
                 throw new InvalidDataException("Loop and tensor disagree");
             bool fullSpans = LegRank(x, 0, p) == 16 && LegRank(x, 1, p) == 16 && LegRank(x, 2, p) == 16;
-            if (fullSpans && full < lane.SpanMinTensor) lane.SpanMinTensor = full;
+            if (fullSpans && full < lane.SpanMinTensor)
+                lane.SpanMinTensor = full;
             bool fullFeasible = false;
             if (fullSpans && (full < lane.FeasibleMinTensor ||
                 full == lane.FeasibleMinTensor && errors < lane.FeasibleTensorBestLoop))

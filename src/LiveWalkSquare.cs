@@ -29,8 +29,10 @@ internal static partial class RankGpu
         {
             ulong d = x ^ y;
             int common = (d & Leg(0)) == 0 ? 1 : 0;
-            if ((d & Leg(1)) == 0) common++;
-            if ((d & Leg(2)) == 0) common++;
+            if ((d & Leg(1)) == 0)
+                common++;
+            if ((d & Leg(2)) == 0)
+                common++;
             return common >= 2;
         }
 
@@ -44,37 +46,54 @@ internal static partial class RankGpu
             {
                 ulong mask = Leg(a);
                 for (int i = 0; i < terms.Length; i++)
-                for (int j = 0; j < terms.Length; j++)
-                {
-                    ulong delta = (terms[i] ^ terms[j]) & mask;
-                    if (delta == 0 || ((terms[i] ^ terms[j]) & Leg((a + 1) % 3)) == 0 ||
-                        ((terms[i] ^ terms[j]) & Leg((a + 2) % 3)) == 0) continue;
-                    int witness = 0;
-                    while (witness < terms.Length && (terms[witness] & mask) != delta) witness++;
-                    if (witness == terms.Length) continue;
-                    for (int b = 0; b < 3; b++)
+                    for (int j = 0; j < terms.Length; j++)
                     {
-                        if (b == a) continue;
-                        var (x, y, z) = ExpandedPair(terms[i], terms[j], a, b);
-                        // Prefer links between different outer products and
-                        // a second exchange touching the first neighborhood.
-                        int score = i / 7 == j / 7 ? 0 : 1;
-                        if (first != null && (i == first.I || i == first.J || i == 49 ||
-                            j == first.I || j == first.J || j == 49 || witness == first.I ||
-                            witness == first.J || witness == 49)) score += 2;
-                        if (score < best) continue;
-                        bool clean = true;
-                        for (int k = 0; k < terms.Length; k++)
+                        ulong delta = (terms[i] ^ terms[j]) & mask;
+                        if (delta == 0 || ((terms[i] ^ terms[j]) & Leg((a + 1) % 3)) == 0 ||
+                            ((terms[i] ^ terms[j]) & Leg((a + 2) % 3)) == 0)
+                            continue;
+                        int witness = 0;
+                        while (witness < terms.Length && (terms[witness] & mask) != delta)
+                            witness++;
+                        if (witness == terms.Length)
+                            continue;
+                        for (int b = 0; b < 3; b++)
                         {
-                            if (k == i || k == j) continue;
-                            ulong t = terms[k];
-                            if (PairMerge(x, t) || PairMerge(y, t) || PairMerge(z, t)) { clean = false; break; }
+                            if (b == a)
+                                continue;
+                            var (x, y, z) = ExpandedPair(terms[i], terms[j], a, b);
+                            // Prefer links between different outer products and
+                            // a second exchange touching the first neighborhood.
+                            int score = i / 7 == j / 7 ? 0 : 1;
+                            if (first != null && (i == first.I || i == first.J || i == 49 ||
+                                j == first.I || j == first.J || j == 49 || witness == first.I ||
+                                witness == first.J || witness == 49))
+                                score += 2;
+                            if (score < best)
+                                continue;
+                            bool clean = true;
+                            for (int k = 0; k < terms.Length; k++)
+                            {
+                                if (k == i || k == j)
+                                    continue;
+                                ulong t = terms[k];
+                                if (PairMerge(x, t) || PairMerge(y, t) || PairMerge(z, t))
+                                {
+                                    clean = false;
+                                    break;
+                                }
+                            }
+                            if (!clean)
+                                continue;
+                            if (score > best)
+                            {
+                                best = score;
+                                ties = 0;
+                            }
+                            if (random.Next(++ties) == 0)
+                                choice = new(i, j, a, b, witness);
                         }
-                        if (!clean) continue;
-                        if (score > best) { best = score; ties = 0; }
-                        if (random.Next(++ties) == 0) choice = new(i, j, a, b, witness);
                     }
-                }
             }
             return choice ?? throw new InvalidDataException("No aligned Strassen exchange");
         }
@@ -99,11 +118,16 @@ internal static partial class RankGpu
         internal static ulong[] ReplaySupportPath(SquareStart start)
         {
             var terms = SquareRoot(start.Seed, start.Uniform);
-            foreach (var split in start.Warm ?? []) terms = ApplyAlignment(terms, split);
-            foreach (var step in start.Before ?? []) terms = ApplySupport(terms, step);
-            if (start.Moves.Length != 0 && terms.Length != 49) throw new InvalidDataException("Invalid prelaunch rank");
-            foreach (var move in start.Moves) terms = ApplyAlignment(terms, move);
-            foreach (var step in start.After ?? []) terms = ApplySupport(terms, step);
+            foreach (var split in start.Warm ?? [])
+                terms = ApplyAlignment(terms, split);
+            foreach (var step in start.Before ?? [])
+                terms = ApplySupport(terms, step);
+            if (start.Moves.Length != 0 && terms.Length != 49)
+                throw new InvalidDataException("Invalid prelaunch rank");
+            foreach (var move in start.Moves)
+                terms = ApplyAlignment(terms, move);
+            foreach (var step in start.After ?? [])
+                terms = ApplySupport(terms, step);
             return terms;
         }
 
@@ -112,7 +136,8 @@ internal static partial class RankGpu
             if (start.Moves.Length is < 1 or > 2 || start.Warm?.Length > 2)
                 throw new InvalidDataException("Invalid Strassen exchange count");
             var terms = ReplaySupportPath(start);
-            if (terms.Length != 49 + start.Moves.Length) throw new InvalidDataException("Invalid Strassen launch rank");
+            if (terms.Length != 49 + start.Moves.Length)
+                throw new InvalidDataException("Invalid Strassen launch rank");
             return RankBinary.Expand(terms);
         }
 

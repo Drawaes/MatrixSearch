@@ -62,7 +62,8 @@ public sealed class PrimeArithmeticTests
                     int j = (u >> (8 - 4 * ((axis + 1) % 3))) & 15;
                     int k = (u >> (8 - 4 * ((axis + 2) % 3))) & 15;
                     expected[256 * i + 16 * j + k] = (byte)residual[u];
-                    if (residual[u] != 0) scores[i]++;
+                    if (residual[u] != 0)
+                        scores[i]++;
                 }
                 Assert.Equal(expected, mode.Rhs);
                 Assert.Equal(scores, mode.OrigFibreScore);
@@ -104,14 +105,14 @@ public sealed class PrimeArithmeticTests
     {
         var result = new int[4096];
         for (int i = 0; i < 16; i++)
-        for (int j = 0; j < 16; j++)
-        for (int k = 0; k < 16; k++)
-        {
-            long value = i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4 ? 1 : 0;
-            for (int t = 0; t < x.Length; t += 48)
-                value = (value - (long)x[t + i] * x[t + 16 + j] % p * x[t + 32 + k]) % p;
-            result[256 * i + 16 * j + k] = (int)(value < 0 ? value + p : value);
-        }
+            for (int j = 0; j < 16; j++)
+                for (int k = 0; k < 16; k++)
+                {
+                    long value = i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4 ? 1 : 0;
+                    for (int t = 0; t < x.Length; t += 48)
+                        value = (value - (long)x[t + i] * x[t + 16 + j] % p * x[t + 32 + k]) % p;
+                    result[256 * i + 16 * j + k] = (int)(value < 0 ? value + p : value);
+                }
         return result;
     }
 }

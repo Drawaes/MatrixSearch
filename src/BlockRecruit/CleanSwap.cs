@@ -8,15 +8,19 @@ internal static partial class RankGpu
             int[] startX, int p, int[]? evalBasis, int maxSteps, Random rng, out int[] championX)
         {
             championX = startX;
-            if (p < 2 || startX.Length == 0 || startX.Length % Width != 0 || maxSteps <= 0) return false;
+            if (p < 2 || startX.Length == 0 || startX.Length % Width != 0 || maxSteps <= 0)
+                return false;
             bool hasDual = evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis);
 
             Span<int> inv = stackalloc int[p];
             Span<int> deltas = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             for (int b = 0; b < 216; b++)
-                if (!IsBlockClean4Law(startX, p, b, inv)) return false;
-            if (hasDual && !IsDualFrameClean4Law(startX, p, evalBasis)) return false;
+                if (!IsBlockClean4Law(startX, p, b, inv))
+                    return false;
+            if (hasDual && !IsDualFrameClean4Law(startX, p, evalBasis))
+                return false;
 
             int[] y = startX.ToArray();
             int[] champion = startX;
@@ -44,12 +48,15 @@ internal static partial class RankGpu
                     ScoreCoordinateValues(y, p, res, j, inv, deltas);
                     for (int v = 0; v < p; v++)
                     {
-                        if (v == curV) continue;
+                        if (v == curV)
+                            continue;
                         int delta = deltas[v];
-                        if (delta < 0) trial.Add((delta, j, v));
+                        if (delta < 0)
+                            trial.Add((delta, j, v));
                     }
                 }
-                if (trial.Count == 0) break;
+                if (trial.Count == 0)
+                    break;
                 trial.Sort();
 
                 // Store the two edits, not a copy of every intermediate tie winner.
@@ -65,7 +72,11 @@ internal static partial class RankGpu
                     bool legal1 = true;
                     var jBlocks = CoordToBlocks216[j % Width];
                     for (int bi = 0; bi < jBlocks.Length; bi++)
-                        if (!IsBlockClean4Law(y, p, jBlocks[bi], inv)) { legal1 = false; break; }
+                        if (!IsBlockClean4Law(y, p, jBlocks[bi], inv))
+                        {
+                            legal1 = false;
+                            break;
+                        }
                     if (legal1 && FullFeasible(y, p) && (!hasDual || IsDualFrameClean4Law(y, p, evalBasis)))
                     {
                         move = (j, val, -1, 0);
@@ -116,13 +127,20 @@ internal static partial class RankGpu
                                 var look = CoordBlockLookup216[off];
                                 bool coversAll = true;
                                 for (int bi = 1; bi < badList.Count; bi++)
-                                    if (look[badList[bi]] == 0) { coversAll = false; break; }
-                                if (!coversAll) continue;
+                                    if (look[badList[bi]] == 0)
+                                    {
+                                        coversAll = false;
+                                        break;
+                                    }
+                                if (!coversAll)
+                                    continue;
                                 int u = (a + 1) % 3, v = (a + 2) % 3;
                                 for (int z = 0; z < y.Length; z += Width)
                                 {
-                                    if (z + off == j) continue;
-                                    if (!Hits(z, u, bb[u]) || !Hits(z, v, bb[v])) continue;
+                                    if (z + off == j)
+                                        continue;
+                                    if (!Hits(z, u, bb[u]) || !Hits(z, v, bb[v]))
+                                        continue;
                                     candidates.Add(z + off);
                                 }
                             }
@@ -137,21 +155,32 @@ internal static partial class RankGpu
                             ScoreCoordinateValues(y, p, res, kPos, inv, deltas);
                             for (int val2 = 0; val2 < p; val2++)
                             {
-                                if (val2 == prior) continue;
+                                if (val2 == prior)
+                                    continue;
                                 int delta = de + deltas[val2];
-                                if (delta > bestAllow || delta > bestDelta) continue;
+                                if (delta > bestAllow || delta > bestDelta)
+                                    continue;
                                 y[kPos] = val2;
                                 bool good = true;
                                 for (int bi = 0; bi < badList.Count; bi++)
-                                    if (!IsBlockClean4Law(y, p, badList[bi], inv)) { good = false; break; }
+                                    if (!IsBlockClean4Law(y, p, badList[bi], inv))
+                                    {
+                                        good = false;
+                                        break;
+                                    }
                                 if (good)
                                 {
                                     for (int bi = 0; bi < kBlocks.Length; bi++)
-                                        if (!IsBlockClean4Law(y, p, kBlocks[bi], inv)) { good = false; break; }
+                                        if (!IsBlockClean4Law(y, p, kBlocks[bi], inv))
+                                        {
+                                            good = false;
+                                            break;
+                                        }
                                 }
                                 if (good && FullFeasible(y, p) && (!hasDual || IsDualFrameClean4Law(y, p, evalBasis)))
                                 {
-                                    if (delta < bestDelta) tie = 0;
+                                    if (delta < bestDelta)
+                                        tie = 0;
                                     if (rng.Next(++tie) == 0)
                                     {
                                         move = (j, val, kPos, val2);
@@ -163,17 +192,21 @@ internal static partial class RankGpu
                         }
                         ApplySingleCoordResidualDelta(y, p, res, j, val, first);
                         y[j] = first;
-                        if (bestDelta < 0 && move.First >= 0) break;
+                        if (bestDelta < 0 && move.First >= 0)
+                            break;
                     }
                 }
 
-                if (move.First < 0) break;
+                if (move.First < 0)
+                    break;
                 Apply(move.First, move.Value);
-                if (move.Second >= 0) Apply(move.Second, move.OtherValue);
+                if (move.Second >= 0)
+                    Apply(move.Second, move.OtherValue);
                 curErr += bestDelta;
                 if (curErr < record)
                 {
-                    if (ReferenceEquals(champion, startX)) champion = new int[y.Length];
+                    if (ReferenceEquals(champion, startX))
+                        champion = new int[y.Length];
                     y.CopyTo(champion, 0);
                     record = curErr;
                     lastGain = step;

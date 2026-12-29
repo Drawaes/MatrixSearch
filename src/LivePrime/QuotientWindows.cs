@@ -77,7 +77,8 @@ internal static partial class RankGpu
             var errCells = new List<int>(64);
             for (int u = 0; u < 4096; u++)
             {
-                if (residual[u] == 0) continue;
+                if (residual[u] == 0)
+                    continue;
                 errCells.Add(u);
                 int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
                 for (int t = 0; t < n; t++)
@@ -85,7 +86,8 @@ internal static partial class RankGpu
                     int m = (x[Width * t + u0] != 0 ? 1 : 0) +
                         (x[Width * t + 16 + u1] != 0 ? 1 : 0) +
                         (x[Width * t + 32 + u2] != 0 ? 1 : 0);
-                    if (m >= 2) touch[t] += m == 3 ? 3 : 1;
+                    if (m >= 2)
+                        touch[t] += m == 3 ? 3 : 1;
                 }
             }
             QuotientMode[] modes = [QuotientMode.Empty, QuotientMode.Empty, QuotientMode.Empty];
@@ -126,7 +128,8 @@ internal static partial class RankGpu
                         int m = (x[Width * t + u0] != 0 ? 1 : 0) +
                             (x[Width * t + 16 + u1] != 0 ? 1 : 0) +
                             (x[Width * t + 32 + u2] != 0 ? 1 : 0);
-                        if (m >= 2) focusTouch[t] += m == 3 ? 6 : 2;
+                        if (m >= 2)
+                            focusTouch[t] += m == 3 ? 6 : 2;
                     }
                 }
             }
@@ -158,7 +161,8 @@ internal static partial class RankGpu
 
             for (int trial = 0; trial < 2; trial++)
             {
-                for (int t = 0; t < n; t++) perm[t] = t;
+                for (int t = 0; t < n; t++)
+                    perm[t] = t;
                 if (trial == 1 && diversify)
                 {
                     rng.Shuffle(perm);
@@ -173,7 +177,11 @@ internal static partial class RankGpu
                     for (int i = 1; i < n; i++)
                     {
                         int pt = perm[i], kt = permKeys[pt], j = i - 1;
-                        while (j >= 0 && permKeys[perm[j]] > kt) { perm[j + 1] = perm[j]; j--; }
+                        while (j >= 0 && permKeys[perm[j]] > kt)
+                        {
+                            perm[j + 1] = perm[j];
+                            j--;
+                        }
                         perm[j + 1] = pt;
                     }
                 }
@@ -182,7 +190,8 @@ internal static partial class RankGpu
                 foreach (int a in modeOrder)
                 {
                     var (qm, rowsA, drop) = modes[a];
-                    if (drop == 0 || rowsA == 0) continue;
+                    if (drop == 0 || rowsA == 0)
+                        continue;
                     for (int h = 0; h < rowsA; h++)
                         for (int col = 0; col < n; col++)
                             work[h * n + col] = qm[h * n + perm[col]];
@@ -191,19 +200,25 @@ internal static partial class RankGpu
                     for (int col = 0; col < n && rk < rowsA; col++)
                     {
                         int piv = rk;
-                        while (piv < rowsA && work[piv * n + col] == 0) piv++;
-                        if (piv == rowsA) continue;
+                        while (piv < rowsA && work[piv * n + col] == 0)
+                            piv++;
+                        if (piv == rowsA)
+                            continue;
                         if (piv != rk)
-                            for (int j = col; j < n; j++) (work[rk * n + j], work[piv * n + j]) = (work[piv * n + j], work[rk * n + j]);
+                            for (int j = col; j < n; j++)
+                                (work[rk * n + j], work[piv * n + j]) = (work[piv * n + j], work[rk * n + j]);
                         int inv = Reciprocal(work[rk * n + col], p);
                         work[rk * n + col] = 1;
-                        for (int j = col + 1; j < n; j++) work[rk * n + j] = work[rk * n + j] * inv % p;
+                        for (int j = col + 1; j < n; j++)
+                            work[rk * n + j] = work[rk * n + j] * inv % p;
                         for (int i = 0; i < rowsA; i++)
                         {
-                            if (i == rk || work[i * n + col] == 0) continue;
+                            if (i == rk || work[i * n + col] == 0)
+                                continue;
                             int f = work[i * n + col];
                             work[i * n + col] = 0;
-                            for (int j = col + 1; j < n; j++) work[i * n + j] = Mod(work[i * n + j] - f * work[rk * n + j], p);
+                            for (int j = col + 1; j < n; j++)
+                                work[i * n + j] = Mod(work[i * n + j] - f * work[rk * n + j], p);
                         }
                         rk++;
                     }
@@ -213,7 +228,8 @@ internal static partial class RankGpu
                     {
                         ulong mask = 0;
                         for (int col = 0; col < n; col++)
-                            if (work[r * n + col] != 0) mask |= 1UL << perm[col];
+                            if (work[r * n + col] != 0)
+                                mask |= 1UL << perm[col];
                         cocircuits[r] = mask;
                     }
 
@@ -223,7 +239,8 @@ internal static partial class RankGpu
                         int bestRow = -1, bestAdd = int.MaxValue, bestWeight = int.MinValue;
                         for (int r = 0; r < rk; r++)
                         {
-                            if (usedRow[r]) continue;
+                            if (usedRow[r])
+                                continue;
                             int add = BitOperations.PopCount(cocircuits[r] & ~cover);
                             int w = rng.Next(rowJitter);
                             for (ulong bits = cocircuits[r]; bits != 0; bits &= bits - 1)
@@ -238,14 +255,16 @@ internal static partial class RankGpu
                                 bestRow = r;
                             }
                         }
-                        if (bestRow < 0) break;
+                        if (bestRow < 0)
+                            break;
                         usedRow[bestRow] = true;
                         cover |= cocircuits[bestRow];
                     }
                 }
 
                 int sz = BitOperations.PopCount(cover);
-                if (sz < minCoverSeen) minCoverSeen = sz;
+                if (sz < minCoverSeen)
+                    minCoverSeen = sz;
                 if (sz < bestCoverSize || (sz <= bestCoverSize + 1 && rng.Next(2) == 0))
                 {
                     bestCoverSize = sz;
@@ -267,7 +286,8 @@ internal static partial class RankGpu
                 int hs = 48 * residualRowTouch[t] + 4 * touch[t] + 12 * focusTouch[t] +
                     (((donorBonusMask >> t) & 1UL) != 0 ? 96 : 0);
                 hScores[t] = hs;
-                if (hs > maxH) maxH = hs;
+                if (hs > maxH)
+                    maxH = hs;
             }
             int jitterSpan = diversify ? Math.Max(220, maxH + 64) : Math.Max(112, (maxH * 3) / 4 + 24);
             int coverBonus = diversify ? maxH / 2 + 128 : 1_000_000;
@@ -283,7 +303,11 @@ internal static partial class RankGpu
             for (int i = 1; i < n; i++)
             {
                 int ct = candidates[i], kt = totalKeys[ct], j = i - 1;
-                while (j >= 0 && totalKeys[candidates[j]] < kt) { candidates[j + 1] = candidates[j]; j--; }
+                while (j >= 0 && totalKeys[candidates[j]] < kt)
+                {
+                    candidates[j + 1] = candidates[j];
+                    j--;
+                }
                 candidates[j + 1] = ct;
             }
 
@@ -292,7 +316,8 @@ internal static partial class RankGpu
             if (!diversify)
             {
                 ulong winMask = 0;
-                for (int i = 0; i < width; i++) winMask |= 1UL << candidates[i];
+                for (int i = 0; i < width; i++)
+                    winMask |= 1UL << candidates[i];
                 if (prof.Sub216.DeficientBlocks > 0)
                 {
                     ulong worstA = prof.Sub216.WorstActiveMask;
@@ -301,11 +326,13 @@ internal static partial class RankGpu
                     for (int outIdx = width; haveOut < needOut && outIdx < n; outIdx++)
                     {
                         int addT = candidates[outIdx];
-                        if (((worstA >> addT) & 1UL) != 0) continue;
+                        if (((worstA >> addT) & 1UL) != 0)
+                            continue;
                         for (int inIdx = width - 1; inIdx >= 0; inIdx--)
                         {
                             int dropT = candidates[inIdx];
-                            if (((worstA >> dropT) & 1UL) == 0) continue;
+                            if (((worstA >> dropT) & 1UL) == 0)
+                                continue;
                             (candidates[inIdx], candidates[outIdx]) = (candidates[outIdx], candidates[inIdx]);
                             winMask = (winMask & ~(1UL << dropT)) | (1UL << addT);
                             haveOut++;
@@ -320,11 +347,13 @@ internal static partial class RankGpu
                     for (int outIdx = width; haveCore < prof.AncestorMinDrops && outIdx < n; outIdx++)
                     {
                         int addT = candidates[outIdx];
-                        if (((core >> addT) & 1UL) == 0) continue;
+                        if (((core >> addT) & 1UL) == 0)
+                            continue;
                         for (int inIdx = width - 1; inIdx >= 0; inIdx--)
                         {
                             int dropT = candidates[inIdx];
-                            if (((core >> dropT) & 1UL) != 0) continue;
+                            if (((core >> dropT) & 1UL) != 0)
+                                continue;
                             (candidates[inIdx], candidates[outIdx]) = (candidates[outIdx], candidates[inIdx]);
                             winMask = (winMask & ~(1UL << dropT)) | (1UL << addT);
                             haveCore++;

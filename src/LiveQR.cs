@@ -39,7 +39,8 @@ internal static class LiveQR
                 throw new ArgumentException("Expected 1 to 48 terms of 48 coefficients each.", nameof(real));
             if (imaginary != null && imaginary.Length != real.Length)
                 throw new ArgumentException("Factor lengths differ.", nameof(imaginary));
-            if (!double.IsFinite(ridge) || ridge < 0) throw new ArgumentOutOfRangeException(nameof(ridge));
+            if (!double.IsFinite(ridge) || ridge < 0)
+                throw new ArgumentOutOfRangeException(nameof(ridge));
 
             realOnly = imaginary == null;
             this.ridge = ridge;
@@ -48,7 +49,8 @@ internal static class LiveQR
             for (int i = 0; i < best.Length; i++)
             {
                 best[i] = new(real[i], imaginary?[i] ?? 0);
-                if (!Complex.IsFinite(best[i])) throw new ArgumentException("Non-finite input coefficient.");
+                if (!Complex.IsFinite(best[i]))
+                    throw new ArgumentException("Non-finite input coefficient.");
             }
 
             qr = new Projection(n / 48, ridge);
@@ -61,7 +63,8 @@ internal static class LiveQR
                     double scale = 1 / Norm(x, b);
                     if (!(scale > 0) || !double.IsFinite(scale))
                         throw new ArithmeticException("Invalid A or B norm.");
-                    for (int i = b; i < b + 16; i++) x[i] *= scale;
+                    for (int i = b; i < b + 16; i++)
+                        x[i] *= scale;
                 }
                 Array.Clear(x, a + 32, 16);
             }
@@ -81,7 +84,8 @@ internal static class LiveQR
         internal (double[] Real, double[] Imaginary, double Relative) Advance(int steps)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(steps);
-            if (steps > 0) Minimize(steps);
+            if (steps > 0)
+                Minimize(steps);
             Complex[] result = qr.Factors;
             double relative = Replay(result);
             if (Math.Abs(relative - qr.Relative) > 1e-9 * Math.Max(1, relative))
@@ -128,21 +132,25 @@ internal static class LiveQR
                     alpha[j] = rho[j] * Dot(p, s[j]);
                     Axpy(p, y[j], -alpha[j]);
                 }
-                for (int i = 0; i < n; i++) p[i] *= gamma;
+                for (int i = 0; i < n; i++)
+                    p[i] *= gamma;
                 for (int i = begin; i < count; i++)
                 {
                     int j = i % Memory;
                     Axpy(p, s[j], alpha[j] - rho[j] * Dot(y[j], p));
                 }
                 double slope = Dot(p, g);
-                if (!(slope > 0) || !double.IsFinite(slope)) break;
+                if (!(slope > 0) || !double.IsFinite(slope))
+                    break;
                 double scale = Math.Min(1, 1 / Math.Sqrt(Dot(p, p)));
                 bool accepted = false;
                 for (int line = 0; line < 60 && remaining-- > 0; line++, scale *= 0.5)
                 {
-                    for (int i = 0; i < n; i++) trial[i] = x[i] - scale * p[i];
+                    for (int i = 0; i < n; i++)
+                        trial[i] = x[i] - scale * p[i];
                     double next = qr.Evaluate(trial, h);
-                    if (!(next < value && next <= value - 1e-4 * scale * slope)) continue;
+                    if (!(next < value && next <= value - 1e-4 * scale * slope))
+                        continue;
                     int j = count % Memory;
                     double sy = 0, yy = 0;
                     for (int i = 0; i < n; i++)
@@ -173,7 +181,8 @@ internal static class LiveQR
                 if (!accepted)
                 {
                     // Recover the last accepted projection after a rejected trial.
-                    if (!double.IsFinite(qr.Evaluate(x, g))) throw new ArithmeticException("Final QR failed.");
+                    if (!double.IsFinite(qr.Evaluate(x, g)))
+                        throw new ArithmeticException("Final QR failed.");
                     break;
                 }
             }
@@ -190,7 +199,8 @@ internal static class LiveQR
                 double term = Norm(x, a) * Norm(x, a + 16) * Norm(x, a + 32);
                 cost += ridge * term * term;
             }
-        if (!double.IsFinite(cost)) throw new ArithmeticException("Non-finite QR objective.");
+        if (!double.IsFinite(cost))
+            throw new ArithmeticException("Non-finite QR objective.");
         return cost;
     }
 
@@ -200,7 +210,8 @@ internal static class LiveQR
         if (re.Length != im.Length || re.IsEmpty || re.Length % 48 != 0)
             throw new ArgumentException("Expected complex triples");
         Span<Complex> x = re.Length <= 48 * 48 ? stackalloc Complex[re.Length] : new Complex[re.Length];
-        for (int i = 0; i < x.Length; i++) x[i] = new(re[i], im[i]);
+        for (int i = 0; i < x.Length; i++)
+            x[i] = new(re[i], im[i]);
         return Replay(x);
     }
 
@@ -218,10 +229,12 @@ internal static class LiveQR
                         real += term.Real;
                         imaginary += term.Imaginary;
                     }
-                    if (i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4) real -= 1;
+                    if (i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4)
+                        real -= 1;
                     total += real * real + imaginary * imaginary;
                 }
-        if (!double.IsFinite(total)) throw new ArithmeticException("Non-finite tensor residual.");
+        if (!double.IsFinite(total))
+            throw new ArithmeticException("Non-finite tensor residual.");
         return Math.Sqrt(total) / 8;
     }
 
@@ -340,7 +353,8 @@ internal static class LiveQR
                 for (int i = 0; i < 16; i++)
                     for (int j = 0; j < 16; j++)
                         h[t * rows + 16 * i + j] = x[48 * t + i] * x[48 * t + 16 + j];
-                if (ridge != 0) h[t * rows + 256 + t] = Math.Sqrt(ridge);
+                if (ridge != 0)
+                    h[t * rows + 256 + t] = Math.Sqrt(ridge);
             }
             for (int i = 0; i < 256; i++)
                 for (int k = 0; k < 16; k++)
@@ -352,9 +366,11 @@ internal static class LiveQR
                 Complex pivot = h[p];
                 int start = t & ~1;
                 Complex saved = start == t ? 0 : h[p - 1];
-                if (start != t) h[p - 1] = 0;
+                if (start != t)
+                    h[p - 1] = 0;
                 double norm = Math.Sqrt(Inner(h, a + start, h, a + start, rows - start).Real);
-                if (!(norm > 1e-14) || !double.IsFinite(norm)) return false;
+                if (!(norm > 1e-14) || !double.IsFinite(norm))
+                    return false;
                 double mag = Complex.Abs(pivot);
                 Complex diag = mag == 0 ? -norm : pivot * (-norm / mag);
                 h[p] = pivot - diag;
@@ -365,14 +381,16 @@ internal static class LiveQR
                     Complex s = beta * Inner(h, a + start, h, b, rows - start);
                     Add(h, b, h, a + start, rows - start, s);
                 }
-                if (start != t) h[p - 1] = saved;
+                if (start != t)
+                    h[p - 1] = saved;
                 h[p] = diag;
             }
             for (int t = rank - 1; t >= 0; t--)
                 for (int k = 0; k < 16; k++)
                 {
                     Complex s = h[(rank + k) * rows + t];
-                    for (int j = t + 1; j < rank; j++) s -= h[j * rows + t] * x[48 * j + 32 + k];
+                    for (int j = t + 1; j < rank; j++)
+                        s -= h[j * rows + t] * x[48 * j + 32 + k];
                     x[48 * t + 32 + k] = s / h[t * rows + t];
                 }
             return true;
@@ -388,15 +406,18 @@ internal static class LiveQR
                 for (int b = a; b < a + 32; b += 16)
                 {
                     scale[b] = 1 / Norm(x, b);
-                    if (!(scale[b] > 0) || !double.IsFinite(scale[b])) return double.PositiveInfinity;
-                    for (int i = b; i < b + 16; i++) f[i] = x[i] * scale[b];
+                    if (!(scale[b] > 0) || !double.IsFinite(scale[b]))
+                        return double.PositiveInfinity;
+                    for (int i = b; i < b + 16; i++)
+                        f[i] = x[i] * scale[b];
                 }
             // The dense reflector workspace is used only during this solve.
             // A pooled buffer avoids a large heap allocation per short session.
             Complex[] matrix = ArrayPool<Complex>.Shared.Rent(rows * (rank + 16));
             try
             {
-                if (!Solve(f, matrix)) return double.PositiveInfinity;
+                if (!Solve(f, matrix))
+                    return double.PositiveInfinity;
             }
             finally
             {
@@ -410,7 +431,8 @@ internal static class LiveQR
                 for (int b = a; b < a + 32; b += 16)
                 {
                     double radial = Inner(f, b, g, b, 16).Real;
-                    for (int i = b; i < b + 16; i++) g[i] = (g[i] - radial * f[i]) * scale[b];
+                    for (int i = b; i < b + 16; i++)
+                        g[i] = (g[i] - radial * f[i]) * scale[b];
                 }
                 loss += 0.5 * ridge * Inner(f, a + 32, f, a + 32, 16).Real;
             }

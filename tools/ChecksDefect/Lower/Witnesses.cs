@@ -7,7 +7,8 @@ internal static partial class DefectChecks
     {
         int[] residual = FieldResidual(factors, 7);
         var witness = LiveState.GetJacobianObstructionWitness(factors, 7, residual);
-        if (!witness.Obstructed) return;
+        if (!witness.Obstructed)
+            return;
 
         VerifyWitness(factors, 7, residual, witness.Witness, 1, "rank-46 deletion");
         if (LiveState.TryApplyWitnessCoupledEscape(factors, 7, null, [], new Random(4609), out int[] escaped, out _))
@@ -85,14 +86,17 @@ internal static partial class DefectChecks
         for (int col = 0; col < cells.Length && rank < rows.Length; col++)
         {
             int pivot = rank;
-            while (pivot < rows.Length && rows[pivot][col] == 0) pivot++;
-            if (pivot == rows.Length) continue;
+            while (pivot < rows.Length && rows[pivot][col] == 0)
+                pivot++;
+            if (pivot == rows.Length)
+                continue;
             (rows[rank], rows[pivot]) = (rows[pivot], rows[rank]);
             int inverse = Reciprocal(rows[rank][col], p);
             for (int i = rank + 1; i < rows.Length; i++)
             {
                 int scale = rows[i][col] * inverse % p;
-                if (scale == 0) continue;
+                if (scale == 0)
+                    continue;
                 for (int j = col; j < cells.Length; j++)
                     rows[i][j] = Mod(rows[i][j] - scale * rows[rank][j], p);
             }

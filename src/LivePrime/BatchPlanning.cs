@@ -217,8 +217,10 @@ internal static partial class RankGpu
                                     {
                                         int t = rng.Next(r);
                                         int pb = Width * t + 16 * bLeg + ib, pc = Width * t + 16 * cLeg + ic;
-                                        if (x[pb] == 0) x[pb] = rng.Next(1, p);
-                                        if (x[pc] == 0) x[pc] = rng.Next(1, p);
+                                        if (x[pb] == 0)
+                                            x[pb] = rng.Next(1, p);
+                                        if (x[pc] == 0)
+                                            x[pc] = rng.Next(1, p);
                                     }
                                 }
                             }
@@ -227,7 +229,8 @@ internal static partial class RankGpu
                                 int i = rng.Next(x.Length);
                                 x[i] = (x[i] + rng.Next(1, p)) % p;
                             }
-                            if (!HasProducts(x)) x = sl.AnchorFactors;
+                            if (!HasProducts(x))
+                                x = sl.AnchorFactors;
                         }
                     }
                 }
@@ -235,8 +238,10 @@ internal static partial class RankGpu
                 preps[s] = PrepareModeSystem(x, p, sl.Axis, sl.StepSeed, trials, knownFeasible, sl.CleanGuard, sl.Lane.BasisInv);
             }
 
-            if (count == 1) BuildSlot(0);
-            else Parallel.For(0, count, BuildSlot);
+            if (count == 1)
+                BuildSlot(0);
+            else
+                Parallel.For(0, count, BuildSlot);
 
             int totalOff = 0, totalTerms = 0;
             for (int s = 0; s < count; s++)
@@ -249,7 +254,8 @@ internal static partial class RankGpu
 
         internal void StagePrimeBatch(int slot, int rank, int seed, int batchCount = 16, int trials = 2048)
         {
-            if ((uint)slot >= 2 || stagedPrime[slot] != null || PrimeLanes.Count == 0) return;
+            if ((uint)slot >= 2 || stagedPrime[slot] != null || PrimeLanes.Count == 0)
+                return;
             var plan = PlanPrimeJobsReadOnly(rank, seed, batchCount, trials);
             stagedPrime[slot] = Task.Run(() => BuildPreparedPrimeBatch(plan));
         }
@@ -290,7 +296,8 @@ internal static partial class RankGpu
                     anyStale = true;
                 }
             }
-            if (!anyStale) return prepared;
+            if (!anyStale)
+                return prepared;
             int totalOff = 0, totalTerms = 0;
             for (int s = 0; s < slots.Length; s++)
             {

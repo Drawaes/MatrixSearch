@@ -236,7 +236,11 @@ internal static unsafe partial class QuotientChecks
         // Give reverse a large advantage and check both the gain per
         // second preference and the deadline for the lower-rate arms.
         foreach (var stats in archive.SurveyRates)
-        { stats.Batches = 1; stats.Last = 3; stats.Seconds = 1; }
+        {
+            stats.Batches = 1;
+            stats.Last = 3;
+            stats.Seconds = 1;
+        }
         archive.SurveyRates[0].Gain = 10;
         archive.SurveyRates[0].Seconds = 10;
         archive.SurveyRates[1].Gain = 5;

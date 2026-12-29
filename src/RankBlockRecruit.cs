@@ -73,10 +73,12 @@ internal static partial class RankGpu
                     pairWinSet.Add(BitOperations.TrailingZeroCount(b));
                 foreach (int t in pairQuot)
                 {
-                    if (pairWinSet.Count >= pairWinW) break;
+                    if (pairWinSet.Count >= pairWinW)
+                        break;
                     pairWinSet.Add(t);
                 }
-                for (int t = 0; t < nPair && pairWinSet.Count < pairWinW; t++) pairWinSet.Add(t);
+                for (int t = 0; t < nPair && pairWinSet.Count < pairWinW; t++)
+                    pairWinSet.Add(t);
                 workX = yPair;
                 recruitedBlockMask = 0; // Keep repaired block editable for linear error cancellation while accept guards deficits.
                 windowIds = [.. pairWinSet];
@@ -126,14 +128,20 @@ internal static partial class RankGpu
                     ulong exactTouchMask = 0;
                     for (int eb = 0; eb < 216; eb++)
                     {
-                        if (eb == blockId) continue;
+                        if (eb == blockId)
+                            continue;
                         var ebc = BlockCoords216[eb];
                         bool isExact = true;
                         for (int i0 = 0; i0 < 4 && isExact; i0++)
                             for (int i1 = 0; i1 < 4 && isExact; i1++)
                                 for (int i2 = 0; i2 < 4; i2++)
-                                    if (baseRes[(ebc[0][i0] << 8) | (ebc[1][i1] << 4) | ebc[2][i2]] != 0) { isExact = false; break; }
-                        if (!isExact) continue;
+                                    if (baseRes[(ebc[0][i0] << 8) | (ebc[1][i1] << 4) | ebc[2][i2]] != 0)
+                                    {
+                                        isExact = false;
+                                        break;
+                                    }
+                        if (!isExact)
+                            continue;
                         for (int t = 0; t < nSpan; t++)
                         {
                             bool actE = true;
@@ -142,9 +150,13 @@ internal static partial class RankGpu
                                 int off = Width * t + 16 * a;
                                 if (ySpan[off + ebc[a][0]] == 0 && ySpan[off + ebc[a][1]] == 0 &&
                                     ySpan[off + ebc[a][2]] == 0 && ySpan[off + ebc[a][3]] == 0)
-                                { actE = false; break; }
+                                {
+                                    actE = false;
+                                    break;
+                                }
                             }
-                            if (actE) exactTouchMask |= 1UL << t;
+                            if (actE)
+                                exactTouchMask |= 1UL << t;
                         }
                     }
 
@@ -161,17 +173,24 @@ internal static partial class RankGpu
                             ulong pref2 = (~spanTeam & ((1UL << nSpan) - 1)) & ~used & ~exactTouchMask;
                             ulong pref3 = (redundantActive | (~spanTeam & ((1UL << nSpan) - 1))) & ~used;
                             ulong pool = pref1 != 0 ? pref1 : pref2 != 0 ? pref2 : pref3;
-                            if (pool == 0) break;
+                            if (pool == 0)
+                                break;
                             int pick = rng.Next(BitOperations.PopCount(pool));
                             int chosen = -1;
                             for (ulong bits = pool; bits != 0; bits &= bits - 1)
-                                if (pick-- == 0) { chosen = BitOperations.TrailingZeroCount(bits); break; }
-                            if (chosen < 0) break;
+                                if (pick-- == 0)
+                                {
+                                    chosen = BitOperations.TrailingZeroCount(bits);
+                                    break;
+                                }
+                            if (chosen < 0)
+                                break;
 
                             ySpan[Width * chosen + 16 * a + targetCoord] = rng.Next(1, p);
                             for (int oa = 0; oa < 3; oa++)
                             {
-                                if (oa == a) continue;
+                                if (oa == a)
+                                    continue;
                                 var ca = coordsSpan[oa];
                                 int off = Width * chosen + 16 * oa;
                                 if (ySpan[off + ca[0]] == 0 && ySpan[off + ca[1]] == 0 &&
@@ -179,7 +198,8 @@ internal static partial class RankGpu
                                 {
                                     int idx1 = rng.Next(4);
                                     ySpan[off + ca[idx1]] = rng.Next(1, p);
-                                    if (rng.Next(2) == 0) ySpan[off + ca[idx1 ^ 3]] = rng.Next(1, p);
+                                    if (rng.Next(2) == 0)
+                                        ySpan[off + ca[idx1 ^ 3]] = rng.Next(1, p);
                                 }
                             }
                             used |= 1UL << chosen;
@@ -195,7 +215,11 @@ internal static partial class RankGpu
                             int pick = rng.Next(BitOperations.PopCount(pool));
                             int chosen = 0;
                             for (ulong bits = pool; bits != 0; bits &= bits - 1)
-                                if (pick-- == 0) { chosen = BitOperations.TrailingZeroCount(bits); break; }
+                                if (pick-- == 0)
+                                {
+                                    chosen = BitOperations.TrailingZeroCount(bits);
+                                    break;
+                                }
                             for (int a = 0; a < 3; a++)
                             {
                                 var ca = coordsSpan[a];
@@ -215,10 +239,12 @@ internal static partial class RankGpu
                     spanWinSet.Add(BitOperations.TrailingZeroCount(b));
                 foreach (int t in spanQuot)
                 {
-                    if (spanWinSet.Count >= spanWinW) break;
+                    if (spanWinSet.Count >= spanWinW)
+                        break;
                     spanWinSet.Add(t);
                 }
-                for (int t = 0; t < nSpan && spanWinSet.Count < spanWinW; t++) spanWinSet.Add(t);
+                for (int t = 0; t < nSpan && spanWinSet.Count < spanWinW; t++)
+                    spanWinSet.Add(t);
                 workX = ySpan;
                 recruitedBlockMask = spanTeam;
                 windowIds = [.. spanWinSet];
@@ -242,7 +268,8 @@ internal static partial class RankGpu
                 rng.Shuffle(schemeOrder);
 
                 var activeList = new List<int>(activeCount);
-                for (ulong b = active; b != 0; b &= b - 1) activeList.Add(BitOperations.TrailingZeroCount(b));
+                for (ulong b = active; b != 0; b &= b - 1)
+                    activeList.Add(BitOperations.TrailingZeroCount(b));
                 ulong usedDonors = active;
                 int activeAssigned = 0;
 
@@ -268,33 +295,50 @@ internal static partial class RankGpu
                         {
                             var ca = coords[a];
                             bool hasA = false;
-                            for (int h = 0; h < 4; h++) if (y[Width * t + 16 * a + ca[h]] != 0) { hasA = true; break; }
-                            if (!hasA) continue;
+                            for (int h = 0; h < 4; h++)
+                                if (y[Width * t + 16 * a + ca[h]] != 0)
+                                {
+                                    hasA = true;
+                                    break;
+                                }
+                            if (!hasA)
+                                continue;
                             for (int scale = 1; scale < p; scale++)
                             {
                                 bool prop = true;
                                 for (int h = 0; h < 4; h++)
-                                    if (y[Width * t + 16 * a + ca[h]] * scale % p != wanted[16 * a + ca[h]]) { prop = false; break; }
-                                if (!prop) continue;
+                                    if (y[Width * t + 16 * a + ca[h]] * scale % p != wanted[16 * a + ca[h]])
+                                    {
+                                        prop = false;
+                                        break;
+                                    }
+                                if (!prop)
+                                    continue;
                                 chosenDonor = t;
                                 matchAxis = a;
                                 scaleLambda = rng.Next(1, p);
                                 scaleMu = scale * Reciprocal(scaleLambda, p) % p;
                                 break;
                             }
-                            if (chosenDonor >= 0) break;
+                            if (chosenDonor >= 0)
+                                break;
                         }
                     }
 
                     if (chosenDonor < 0)
                     {
                         ulong fallbackPool = (donorPool != 0 ? donorPool : (~usedDonors & ((1UL << n) - 1)));
-                        if (fallbackPool == 0) break;
+                        if (fallbackPool == 0)
+                            break;
                         int pickCount = BitOperations.PopCount(fallbackPool);
                         int pickIdx = rng.Next(pickCount);
                         for (ulong bits = fallbackPool; bits != 0; bits &= bits - 1)
                         {
-                            if (pickIdx-- == 0) { chosenDonor = BitOperations.TrailingZeroCount(bits); break; }
+                            if (pickIdx-- == 0)
+                            {
+                                chosenDonor = BitOperations.TrailingZeroCount(bits);
+                                break;
+                            }
                         }
                         for (int a = 0; a < 3; a++)
                             foreach (int c in coords[a])
@@ -303,8 +347,10 @@ internal static partial class RankGpu
                     else
                     {
                         int b = (matchAxis + 1) % 3, c = (matchAxis + 2) % 3;
-                        foreach (int cb in coords[b]) y[Width * chosenDonor + 16 * b + cb] = scaleLambda * wanted[16 * b + cb] % p;
-                        foreach (int cc in coords[c]) y[Width * chosenDonor + 16 * c + cc] = scaleMu * wanted[16 * c + cc] % p;
+                        foreach (int cb in coords[b])
+                            y[Width * chosenDonor + 16 * b + cb] = scaleLambda * wanted[16 * b + cb] % p;
+                        foreach (int cc in coords[c])
+                            y[Width * chosenDonor + 16 * c + cc] = scaleMu * wanted[16 * c + cc] % p;
                     }
                     usedDonors |= 1UL << chosenDonor;
                     newBlockActive |= 1UL << chosenDonor;
@@ -318,13 +364,15 @@ internal static partial class RankGpu
                 if (BitOperations.PopCount(pool) < recruitGoal)
                     pool |= sub.WorstZeroLegDonors;
                 var candidates = new List<int>(BitOperations.PopCount(pool));
-                for (ulong b = pool; b != 0; b &= b - 1) candidates.Add(BitOperations.TrailingZeroCount(b));
+                for (ulong b = pool; b != 0; b &= b - 1)
+                    candidates.Add(BitOperations.TrailingZeroCount(b));
                 int[] candArr = [.. candidates];
                 rng.Shuffle(candArr);
                 int recruited = 0;
                 foreach (int t in candArr)
                 {
-                    if (recruited >= recruitGoal) break;
+                    if (recruited >= recruitGoal)
+                        break;
                     for (int a = 0; a < 3; a++)
                     {
                         var ca = coords[a];
@@ -335,7 +383,8 @@ internal static partial class RankGpu
                             int idx1 = rng.Next(4);
                             int idx2 = idx1 ^ 3;
                             y[off + ca[idx1]] = rng.Next(1, p);
-                            if (rng.Next(2) == 0) y[off + ca[idx2]] = rng.Next(1, p);
+                            if (rng.Next(2) == 0)
+                                y[off + ca[idx2]] = rng.Next(1, p);
                         }
                     }
                     newBlockActive |= 1UL << t;
@@ -352,10 +401,12 @@ internal static partial class RankGpu
                 winSet.Add(BitOperations.TrailingZeroCount(b));
             foreach (int t in quotWin)
             {
-                if (winSet.Count >= winWidth) break;
+                if (winSet.Count >= winWidth)
+                    break;
                 winSet.Add(t);
             }
-            for (int t = 0; t < n && winSet.Count < winWidth; t++) winSet.Add(t);
+            for (int t = 0; t < n && winSet.Count < winWidth; t++)
+                winSet.Add(t);
 
             workX = y;
             recruitedBlockMask = newBlockActive;

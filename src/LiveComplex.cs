@@ -18,12 +18,14 @@ internal static partial class LiveComplex
         {
             // Checkpoints predating complex starts can have a null imaginary field.
             input[i] = new(real[i], imaginary?[i] ?? 0);
-            if (!Complex.IsFinite(input[i])) throw new ArgumentException("Non-finite coefficient.");
+            if (!Complex.IsFinite(input[i]))
+                throw new ArgumentException("Non-finite coefficient.");
         }
 
         var original = new Complex[4096];
         double initial = Replay(input, original);
-        if (!double.IsFinite(initial)) throw new ArithmeticException("Non-finite tensor residual.");
+        if (!double.IsFinite(initial))
+            throw new ArithmeticException("Non-finite tensor residual.");
         double relative = initial;
         Complex[] best = input;
         double bestScore = ImaginaryFraction(input);
@@ -34,20 +36,24 @@ internal static partial class LiveComplex
         {
             AlignPhases(x);
             double score = ImaginaryFraction(x);
-            if (!double.IsFinite(score)) return;
+            if (!double.IsFinite(score))
+                return;
 
             // A nearly real frame supplies a hypothesis only. LiveGauge verifies
             // all 4096 integer equations, including after missing-leg completion.
             if (proof == null && score < .05 && x.Length >= 46 * 48)
                 proof = LiveGauge.Recover(Array.ConvertAll(x, z => z.Real));
 
-            if (score >= bestScore) return;
+            if (score >= bestScore)
+                return;
             double error = Replay(x, replay);
             // GL(4,C)^3 fixes the target. On an approximate decomposition it
             // also acts on the residual, so compare the entire complex tensor.
             double drift = 0;
-            for (int i = 0; i < replay.Length; i++) drift += Square(replay[i] - original[i]);
-            if (!(Math.Sqrt(drift) / 8 <= 1e-11 * Math.Max(1, initial))) return;
+            for (int i = 0; i < replay.Length; i++)
+                drift += Square(replay[i] - original[i]);
+            if (!(Math.Sqrt(drift) / 8 <= 1e-11 * Math.Max(1, initial)))
+                return;
             best = x;
             bestScore = score;
             relative = error;
@@ -56,7 +62,8 @@ internal static partial class LiveComplex
         Consider((Complex[])input.Clone());
         if (bestScore > 1e-13)
         {
-            if (Frame(input, products: false) is { } direct) Consider(direct);
+            if (Frame(input, products: false) is { } direct)
+                Consider(direct);
             if (proof == null && bestScore > 1e-13 && Frame(input, products: true) is { } products)
                 Consider(products);
         }
@@ -77,7 +84,8 @@ internal static partial class LiveComplex
                 norm += Square(x[j]);
                 imag += x[j].Imaginary * x[j].Imaginary;
             }
-            if (norm != 0) total += imag / norm;
+            if (norm != 0)
+                total += imag / norm;
         }
         return Math.Sqrt(total * 16 / x.Length);
     }
@@ -117,7 +125,8 @@ internal static partial class LiveComplex
                 moments[b] *= Complex.Conjugate(phase * phase);
             }
             phases[2] = Complex.One / (phases[0] * phases[1]);
-            for (int j = 0; j < 48; j++) x[t + j] *= phases[j / 16];
+            for (int j = 0; j < 48; j++)
+                x[t + j] *= phases[j / 16];
         }
     }
 }

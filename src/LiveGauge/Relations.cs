@@ -15,14 +15,18 @@ internal static partial class LiveGauge
         foreach (double coordinate in x)
         {
             long value = (long)Math.Round(m * Math.Abs(coordinate));
-            if (value <= 1 || value >= m - 1 || values[..count].Contains(value)) continue;
+            if (value <= 1 || value >= m - 1 || values[..count].Contains(value))
+                continue;
             values[count++] = value;
-            if (count == values.Length) break;
+            if (count == values.Length)
+                break;
         }
-        if (count == 0) return 1;
+        if (count == 0)
+            return 1;
         int n = count + 1;
         var b = new BigInteger[n][];
-        for (int i = 0; i < n; i++) b[i] = new BigInteger[n];
+        for (int i = 0; i < n; i++)
+            b[i] = new BigInteger[n];
         b[0][0] = 1;
         for (int i = 1; i < n; i++)
         {
@@ -37,14 +41,18 @@ internal static partial class LiveGauge
             for (int j = 0; j <= i; j++)
             {
                 BigInteger u = 0;
-                for (int h = 0; h < n; h++) u += b[i][h] * b[j][h];
+                for (int h = 0; h < n; h++)
+                    u += b[i][h] * b[j][h];
                 for (int h = 0; h < j; h++)
                 {
                     u = d[h + 1] * u - l[i, h] * l[j, h];
-                    if (h > 0) u /= d[h]; // d[0] = 1.
+                    if (h > 0)
+                        u /= d[h]; // d[0] = 1.
                 }
-                if (i == j) d[i + 1] = u;
-                else l[i, j] = u;
+                if (i == j)
+                    d[i + 1] = u;
+                else
+                    l[i, j] = u;
             }
         }
         GramRow(0);
@@ -58,13 +66,17 @@ internal static partial class LiveGauge
             {
                 var den = d[j + 1];
                 var t = l[k, j];
-                if (t.IsZero) continue;
+                if (t.IsZero)
+                    continue;
                 // Since den is positive, floor(den / 2) also tests 2 * |t| <= den.
                 BigInteger half = den >> 1;
-                if (BigInteger.Abs(t) <= half) continue;
+                if (BigInteger.Abs(t) <= half)
+                    continue;
                 BigInteger q = (t + (t.Sign > 0 ? half : -half)) / den;
-                for (int h = 0; h < n; h++) b[k][h] -= q * b[j][h];
-                for (int h = 0; h < j; h++) l[k, h] -= q * l[j, h];
+                for (int h = 0; h < n; h++)
+                    b[k][h] -= q * b[j][h];
+                for (int h = 0; h < j; h++)
+                    l[k, h] -= q * l[j, h];
                 l[k, j] -= q * den;
             }
             if (4 * (d[k - 1] * d[k + 1] + l[k, k - 1] * l[k, k - 1]) >= 3 * d[k] * d[k])
@@ -72,8 +84,10 @@ internal static partial class LiveGauge
             else
             {
                 (b[k], b[k - 1]) = (b[k - 1], b[k]);
-                if (k == 1) GramRow(0);
-                else k--;
+                if (k == 1)
+                    GramRow(0);
+                else
+                    k--;
             }
         }
         var result = BigInteger.Abs(b[0][0]);
@@ -88,9 +102,11 @@ internal static partial class LiveGauge
         {
             long digit = (long)tail;
             long q = b + digit * d;
-            if (q > limit) break;
+            if (q > limit)
+                break;
             long p = a + digit * c;
-            if (Math.Abs(x - (double)p / q) <= epsilon) return (Math.Sign(value) * p, (int)q);
+            if (Math.Abs(x - (double)p / q) <= epsilon)
+                return (Math.Sign(value) * p, (int)q);
             (a, b, c, d) = (c, d, p, q);
             tail = 1 / (tail - digit);
         }
@@ -115,13 +131,17 @@ internal static partial class LiveGauge
         }
         bool Fits(int q)
         {
-            if (q <= 0) return false;
+            if (q <= 0)
+                return false;
             foreach (double v in ratios)
-                if (!(Math.Abs(v - Math.Round(q * v) / q) <= epsilon)) return false;
+                if (!(Math.Abs(v - Math.Round(q * v) / q) <= epsilon))
+                    return false;
             return true;
         }
-        if (Fits(h)) return h;
-        if (latticeBudget == 0) return 0;
+        if (Fits(h))
+            return h;
+        if (latticeBudget == 0)
+            return 0;
         latticeBudget--;
         int q = Lattice(ratios, epsilon);
         return Fits(q) ? q : 0;
@@ -131,7 +151,8 @@ internal static partial class LiveGauge
     // a denominator can divide Scale^3 even if it does not divide Scale.
     private static bool Pack(int[] term, BigInteger numerator, BigInteger denominator, Span<int> output)
     {
-        if (numerator <= 0 || denominator <= 0) return false;
+        if (numerator <= 0 || denominator <= 0)
+            return false;
         var gcd = BigInteger.GreatestCommonDivisor(numerator, denominator);
         numerator /= gcd;
         denominator /= gcd;
@@ -139,8 +160,10 @@ internal static partial class LiveGauge
         for (int i = 0; i < 3; i++)
         {
             int peak = 0;
-            for (int j = 0; j < 16; j++) peak = Math.Max(peak, Math.Abs(term[16 * i + j]));
-            if (peak == 0) return false;
+            for (int j = 0; j < 16; j++)
+                peak = Math.Max(peak, Math.Abs(term[16 * i + j]));
+            if (peak == 0)
+                return false;
             peaks[i] = peak;
         }
         Span<int> multipliers = [Scale, Scale, Scale];
@@ -148,13 +171,15 @@ internal static partial class LiveGauge
         {
             int i = 0;
             for (int j = 1; j < 3; j++)
-                if (peaks[j] > peaks[i]) i = j;
+                if (peaks[j] > peaks[i])
+                    i = j;
             int divisor = (int)BigInteger.GreatestCommonDivisor(Scale, denominator);
             denominator /= divisor;
             multipliers[i] /= divisor;
             peaks[i] = 0;
         }
-        if (denominator != 1) return false;
+        if (denominator != 1)
+            return false;
         int carry = 0;
         long smallest = long.MaxValue;
         for (int i = 0; i < 3; i++)
@@ -164,14 +189,18 @@ internal static partial class LiveGauge
             {
                 int k = 16 * i + j;
                 long v = (long)term[k] * multipliers[i];
-                if (Math.Abs(v) > int.MaxValue) return false;
+                if (Math.Abs(v) > int.MaxValue)
+                    return false;
                 output[k] = (int)v;
                 peak = Math.Max(peak, Math.Abs(v));
             }
-            if (peak < smallest) (carry, smallest) = (i, peak);
+            if (peak < smallest)
+                (carry, smallest) = (i, peak);
         }
-        if (smallest * numerator > int.MaxValue) return false;
-        for (int j = 0; j < 16; j++) output[16 * carry + j] *= (int)numerator;
+        if (smallest * numerator > int.MaxValue)
+            return false;
+        for (int j = 0; j < 16; j++)
+            output[16 * carry + j] *= (int)numerator;
         return true;
     }
 }

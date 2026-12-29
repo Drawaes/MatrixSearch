@@ -12,7 +12,8 @@ foreach (var value in new[] { 0d, double.NaN, double.PositiveInfinity, double.Ne
 {
     var invalid = cases[0].X.ToArray();
     invalid.AsSpan(16, 16).Fill(value);
-    if (LiveGauge.Recover(invalid) != null) throw new Exception("Accepted invalid leg");
+    if (LiveGauge.Recover(invalid) != null)
+        throw new Exception("Accepted invalid leg");
 }
 if (LiveGauge.Recover(cases[0].X[..^1]) != null) throw new Exception("Accepted invalid length");
 
@@ -29,7 +30,8 @@ foreach (var group in cases.GroupBy(c => c.Group))
         long start = Stopwatch.GetTimestamp();
         var result = LiveGauge.Recover(x);
         times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-        if (!x.SequenceEqual(input.X)) throw new Exception($"Input changed for {input.Key}");
+        if (!x.SequenceEqual(input.X))
+            throw new Exception($"Input changed for {input.Key}");
         if (result == null)
         {
             if (input.Rank == 48 && input.Group is not ("corrupt" or "random"))

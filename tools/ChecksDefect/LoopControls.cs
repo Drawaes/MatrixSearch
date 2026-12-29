@@ -130,7 +130,11 @@ internal static unsafe partial class DefectChecks
             int[] isoA = new int[4096], isoB = new int[4096];
             int isoCol = 0;
             static int[] Unit16(int i, int j)
-            { var v = new int[16]; v[4 * i + j] = 1; return v; }
+            {
+                var v = new int[16];
+                v[4 * i + j] = 1;
+                return v;
+            }
             void AddIso(int i0, int j0, int d, int[] v, int[] w)
             {
                 var u = new int[16];

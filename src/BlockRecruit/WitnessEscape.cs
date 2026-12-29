@@ -12,18 +12,21 @@ internal static partial class RankGpu
         {
             escapedX = baseX;
             escapedProd = -1;
-            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0) return false;
+            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0)
+                return false;
 
             int[] res = FieldResidual(baseX, p);
             var wit = GetJacobianObstructionWitness(baseX, p, res);
-            if (!wit.Obstructed || wit.Witness.Length == 0) return false;
+            if (!wit.Obstructed || wit.Witness.Length == 0)
+                return false;
 
             Span<bool> lockedCol48 = stackalloc bool[Width];
             lockedCol48.Clear();
             for (int ei = 0; ei < lockedExactBlocks.Length; ei++)
             {
                 int eb = lockedExactBlocks[ei];
-                if ((uint)eb >= 216) continue;
+                if ((uint)eb >= 216)
+                    continue;
                 var ebc = BlockCoords216[eb];
                 for (int a = 0; a < 3; a++)
                     for (int h = 0; h < 4; h++)
@@ -40,23 +43,29 @@ internal static partial class RankGpu
                     int baseT = Width * t;
                     int tOff = t * 768;
                     int v2 = Mod(baseX[baseT + 32 + u2], p);
-                    if (v2 != 0) qBuf[tOff + (u0 << 4) + u1] = (qBuf[tOff + (u0 << 4) + u1] + weight * v2) % p;
+                    if (v2 != 0)
+                        qBuf[tOff + (u0 << 4) + u1] = (qBuf[tOff + (u0 << 4) + u1] + weight * v2) % p;
                     int v0 = Mod(baseX[baseT + u0], p);
-                    if (v0 != 0) qBuf[tOff + 256 + (u1 << 4) + u2] = (qBuf[tOff + 256 + (u1 << 4) + u2] + weight * v0) % p;
+                    if (v0 != 0)
+                        qBuf[tOff + 256 + (u1 << 4) + u2] = (qBuf[tOff + 256 + (u1 << 4) + u2] + weight * v0) % p;
                     int v1 = Mod(baseX[baseT + 16 + u1], p);
-                    if (v1 != 0) qBuf[tOff + 512 + (u2 << 4) + u0] = (qBuf[tOff + 512 + (u2 << 4) + u0] + weight * v1) % p;
+                    if (v1 != 0)
+                        qBuf[tOff + 512 + (u2 << 4) + u0] = (qBuf[tOff + 512 + (u2 << 4) + u0] + weight * v1) % p;
                 }
             }
 
             Span<int> inv = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             Span<int> legNnz = stackalloc int[n * 3];
             legNnz.Clear();
             for (int t = 0; t < n; t++)
                 for (int a = 0; a < 3; a++)
                 {
                     int cnt = 0;
-                    for (int c = 0; c < 16; c++) if (Mod(baseX[Width * t + 16 * a + c], p) != 0) cnt++;
+                    for (int c = 0; c < 16; c++)
+                        if (Mod(baseX[Width * t + 16 * a + c], p) != 0)
+                            cnt++;
                     legNnz[3 * t + a] = cnt;
                 }
 
@@ -69,19 +78,23 @@ internal static partial class RankGpu
                     int a = pair, b = (pair + 1) % 3, c = (pair + 2) % 3;
                     for (int ca = 0; ca < 16; ca++)
                     {
-                        if (lockedCol48[16 * a + ca]) continue;
+                        if (lockedCol48[16 * a + ca])
+                            continue;
                         for (int cb = 0; cb < 16; cb++)
                         {
-                            if (lockedCol48[16 * b + cb]) continue;
+                            if (lockedCol48[16 * b + cb])
+                                continue;
                             int qv = qBuf[tOff + 256 * pair + (ca << 4) + cb];
-                            if (qv == 0) continue;
+                            if (qv == 0)
+                                continue;
                             int est = legNnz[3 * t + c] * (1 + legNnz[3 * t + a] + legNnz[3 * t + b]);
                             proposals.Add((est, rng.Next(16), t, pair, ca, cb, qv));
                         }
                     }
                 }
             }
-            if (proposals.Count == 0) return false;
+            if (proposals.Count == 0)
+                return false;
             proposals.Sort();
 
             var initSub = Evaluate216(baseX, p, evalBasis, res);
@@ -102,25 +115,32 @@ internal static partial class RankGpu
                 int posB = Width * pr.Prod + 16 * b + pr.Cb;
                 cand[posA] = (Mod(cand[posA], p) + alpha) % p;
                 cand[posB] = (Mod(cand[posB], p) + beta) % p;
-                if (!FullFeasible(cand, p)) continue;
+                if (!FullFeasible(cand, p))
+                    continue;
                 Evaluate216FastGate(cand, p, evalBasis, out int dOut, out int sOut);
-                if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks) continue;
+                if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks)
+                    continue;
                 int[] cRes = FieldResidual(cand, p);
                 int cErr = cRes.Count(v => v != 0);
-                if (cErr > initErr + 24) continue;
+                if (cErr > initErr + 24)
+                    continue;
                 var cSub = Evaluate216(cand, p, evalBasis, cRes);
-                if (cSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks) continue;
-                if (lockedExactBlocks.Length > 0 && !BlocksAreExact(cand, p, lockedExactBlocks, cRes)) continue;
+                if (cSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks)
+                    continue;
+                if (lockedExactBlocks.Length > 0 && !BlocksAreExact(cand, p, lockedExactBlocks, cRes))
+                    continue;
                 if (cErr < bestErr)
                 {
                     bestErr = cErr;
                     bestCand = cand;
                     bestProd = pr.Prod;
-                    if (cErr <= initErr + 4) break;
+                    if (cErr <= initErr + 4)
+                        break;
                 }
             }
 
-            if (bestCand == null) return false;
+            if (bestCand == null)
+                return false;
             escapedX = bestCand;
             escapedProd = bestProd;
             return true;

@@ -23,7 +23,8 @@ internal static partial class RankGpu
                     if (x[h + bc[0]] == 0 && x[h + bc[1]] == 0 && x[h + bc[2]] == 0 && x[h + bc[3]] == 0)
                         break;
                 }
-                if (a < 3) continue;
+                if (a < 3)
+                    continue;
                 active[m++] = t;
                 if (includeRankSums)
                 {
@@ -37,7 +38,8 @@ internal static partial class RankGpu
                     }
                 }
             }
-            if (m < 7) return 21 + 3 * (7 - m);
+            if (m < 7)
+                return 21 + 3 * (7 - m);
             int dr = 0;
             for (int a = 0; a < 3; a++)
             {
@@ -58,7 +60,8 @@ internal static partial class RankGpu
                     }
                 }
                 dr += 7 - PairedRankCap7WithCoLoops(mat.Slice(0, 16 * m), m, p, inv, active.Slice(0, m), out _);
-                if (includeRankSums) dr += Math.Max(0, 8 - sr[a]);
+                if (includeRankSums)
+                    dr += Math.Max(0, 8 - sr[a]);
             }
             return dr;
         }
@@ -73,17 +76,20 @@ internal static partial class RankGpu
         {
             repairedX = baseX;
             editedProdsMask = 0;
-            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0) return false;
+            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0)
+                return false;
 
             Span<int> inv = stackalloc int[p];
             Span<int> deltas = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             Span<bool> lockedCol48 = stackalloc bool[Width];
             lockedCol48.Clear();
             for (int ei = 0; ei < lockedExactBlocks.Length; ei++)
             {
                 int eb = lockedExactBlocks[ei];
-                if ((uint)eb >= 216) continue;
+                if ((uint)eb >= 216)
+                    continue;
                 var ebc = BlockCoords216[eb];
                 for (int a = 0; a < 3; a++)
                     for (int h = 0; h < 4; h++)
@@ -110,7 +116,8 @@ internal static partial class RankGpu
                         totalNeed += nd;
                     }
                 }
-                if (badList.Count == 0) break;
+                if (badList.Count == 0)
+                    break;
 
                 int[] res = FieldResidual(y, p);
                 candIds.Clear();
@@ -140,7 +147,8 @@ internal static partial class RankGpu
                         }
                     }
                 }
-                if (candIds.Count == 0) break;
+                if (candIds.Count == 0)
+                    break;
 
                 edits.Clear();
                 foreach (int id in candIds)
@@ -149,7 +157,8 @@ internal static partial class RankGpu
                     for (int v = 1; v < p; v++)
                     {
                         int de = deltas[v];
-                        if (de > 28) continue;
+                        if (de > 28)
+                            continue;
                         y[id] = v;
                         int remOnBad = 0;
                         foreach (int b in badList)
@@ -160,7 +169,8 @@ internal static partial class RankGpu
                             edits.Add(((de + 0.5 + 0.12 * rng.NextDouble()) / gain, de, id, v));
                     }
                 }
-                if (edits.Count == 0) break;
+                if (edits.Count == 0)
+                    break;
                 edits.Sort();
 
                 bool stepAccepted = false;
@@ -168,23 +178,28 @@ internal static partial class RankGpu
                 {
                     int[] nextY = y.ToArray();
                     nextY[e.Id] = e.Val;
-                    if (!FullFeasible(nextY, p)) continue;
+                    if (!FullFeasible(nextY, p))
+                        continue;
                     Evaluate216FastGate(nextY, p, evalBasis, out int dOut, out int sOut);
-                    if (dOut > initDef || sOut > initSpan) continue;
+                    if (dOut > initDef || sOut > initSpan)
+                        continue;
                     int nextNeed = 0;
                     for (int b = 0; b < 216; b++)
                         nextNeed += BlockPairedAndRankSumDeficit(nextY, p, b, includeRankSums, inv);
-                    if (nextNeed >= totalNeed) continue;
+                    if (nextNeed >= totalNeed)
+                        continue;
                     y = nextY;
                     editedProdsMask |= 1UL << (e.Id / Width);
                     anyChanged = true;
                     stepAccepted = true;
                     break;
                 }
-                if (!stepAccepted) break;
+                if (!stepAccepted)
+                    break;
             }
 
-            if (!anyChanged) return false;
+            if (!anyChanged)
+                return false;
 
             // Private-buffer constrained single-coordinate descent: recover from transient residual increases
             // while holding the improved activity, 4D span, 16D paired-rank, and local rank-sum counts non-regressing.
@@ -201,17 +216,21 @@ internal static partial class RankGpu
                 polishMoves.Clear();
                 for (int id = 0; id < y.Length; id++)
                 {
-                    if (lockedCol48[id % Width]) continue;
+                    if (lockedCol48[id % Width])
+                        continue;
                     int curV = y[id];
                     ScoreCoordinateValues(y, p, res, id, inv, deltas);
                     for (int v = 0; v < p; v++)
                     {
-                        if (v == curV) continue;
+                        if (v == curV)
+                            continue;
                         int de = deltas[v];
-                        if (de < 0) polishMoves.Add((de, rng.Next(8), id, v));
+                        if (de < 0)
+                            polishMoves.Add((de, rng.Next(8), id, v));
                     }
                 }
-                if (polishMoves.Count == 0) break;
+                if (polishMoves.Count == 0)
+                    break;
                 polishMoves.Sort();
 
                 bool polished = false;
@@ -219,12 +238,16 @@ internal static partial class RankGpu
                 {
                     int[] nextY = y.ToArray();
                     nextY[mv.Id] = mv.Val;
-                    if (!FullFeasible(nextY, p)) continue;
+                    if (!FullFeasible(nextY, p))
+                        continue;
                     Evaluate216FastGate(nextY, p, evalBasis, out int dOut, out int sOut);
-                    if (dOut > capDef || sOut > capSpan) continue;
+                    if (dOut > capDef || sOut > capSpan)
+                        continue;
                     var nextSub = Evaluate216(nextY, p, evalBasis);
-                    if (nextSub.PairedDeficientBlocks > capPaired) continue;
-                    if (includeRankSums && nextSub.LocalRankSumDeficientBlocks > capRankSum) continue;
+                    if (nextSub.PairedDeficientBlocks > capPaired)
+                        continue;
+                    if (includeRankSums && nextSub.LocalRankSumDeficientBlocks > capRankSum)
+                        continue;
                     y = nextY;
                     capDef = nextSub.DeficientBlocks;
                     capSpan = nextSub.SpanDeficientBlocks;
@@ -234,7 +257,8 @@ internal static partial class RankGpu
                     polished = true;
                     break;
                 }
-                if (!polished) break;
+                if (!polished)
+                    break;
             }
 
             repairedX = y;

@@ -25,7 +25,8 @@ public sealed class JointTests
         {
             int[] factors = new int[46 * Width];
             for (int i = 0; i < factors.Length; i++)
-                if (rng.Next(100) < density) factors[i] = rng.Next(-2 * p, 2 * p);
+                if (rng.Next(100) < density)
+                    factors[i] = rng.Next(-2 * p, 2 * p);
             int[] residual = Residual(factors, p);
             for (int j = 0; j < factors.Length; j++)
             {
@@ -78,7 +79,8 @@ public sealed class JointTests
             int[] image = images[i] = new int[x.Length];
             image[i] = 1;
             image[Width + i] = p - 1;
-            if (i != 0) image[2 * Width + 16 + i] = 3;
+            if (i != 0)
+                image[2 * Width + 16 + i] = 3;
         }
 
         var system = RankGpu.PrepareJoint(x, p, [0], [0], images, 1, 1);
@@ -86,7 +88,8 @@ public sealed class JointTests
         for (int col = 0; col < system.Cols; col++)
         {
             int[] changed = (int[])x.Clone();
-            for (int i = 0; i < changed.Length; i++) changed[i] = (changed[i] + images[col][i]) % p;
+            for (int i = 0; i < changed.Length; i++)
+                changed[i] = (changed[i] + images[col][i]) % p;
             CheckColumn(system, col, changed);
         }
     }
@@ -170,7 +173,8 @@ public sealed class JointTests
             Assert.Equal(0UL, (mask >> t) & 1UL);
             for (int axis = 0; axis < 3; axis++)
             {
-                if (axis == axes[i]) continue;
+                if (axis == axes[i])
+                    continue;
                 int start = t * Width + 16 * axis;
                 Assert.True(original.AsSpan(start, 16).SequenceEqual(repaired.AsSpan(start, 16)));
             }
@@ -231,7 +235,8 @@ public sealed class JointTests
         var inverse = new int[p];
         for (int a = 1; a < p; a++)
             for (int b = 1; b < p; b++)
-                if (a * b % p == 1) inverse[a] = b;
+                if (a * b % p == 1)
+                    inverse[a] = b;
         return inverse;
     }
 
@@ -260,7 +265,8 @@ public sealed class JointTests
                 for (int b = 0; b < 16; b++)
                 {
                     int ab = x[t + a] * x[t + 16 + b];
-                    if (ab == 0) continue;
+                    if (ab == 0)
+                        continue;
                     for (int c = 0; c < 16; c++)
                     {
                         int cell = a * 256 + b * 16 + c;

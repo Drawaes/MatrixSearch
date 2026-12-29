@@ -33,7 +33,8 @@ internal static partial class RankGpu
                 // with a one-based byte so one ulong can hold a subset of them.
                 var map = new byte[216];
                 int[] blocks = CoordToBlocks216[h];
-                for (int i = 0; i < blocks.Length; i++) map[blocks[i]] = (byte)(i + 1);
+                for (int i = 0; i < blocks.Length; i++)
+                    map[blocks[i]] = (byte)(i + 1);
                 res[h] = map;
             }
             return res;
@@ -66,11 +67,14 @@ internal static partial class RankGpu
             {
                 int offset = 12 * count;
                 int a = ReadRestrictedLeg(x, start, block[0], p, active, offset);
-                if (a < 0) continue;
+                if (a < 0)
+                    continue;
                 int b = ReadRestrictedLeg(x, start + 16, block[1], p, active, offset + 4);
-                if (b < 0) continue;
+                if (b < 0)
+                    continue;
                 int c = ReadRestrictedLeg(x, start + 32, block[2], p, active, offset + 8);
-                if (c < 0) continue;
+                if (c < 0)
+                    continue;
                 count++;
                 leading[0] |= 1u << a;
                 leading[1] |= 1u << b;
@@ -81,7 +85,8 @@ internal static partial class RankGpu
             }
             active = active[..(12 * count)];
             int need = 4 * Math.Max(0, 7 - count);
-            if (stopOnDeficit && need > 0) return need;
+            if (stopOnDeficit && need > 0)
+                return need;
 
             for (int axis = 0; axis < 3; axis++)
             {
@@ -90,17 +95,21 @@ internal static partial class RankGpu
                     if ((active[i] * active[i + 3] - active[i + 1] * active[i + 2]) % p != 0)
                         rankSum++;
                 need += Math.Max(0, 8 - rankSum);
-                if (stopOnDeficit && need > 0) return need;
+                if (stopOnDeficit && need > 0)
+                    return need;
                 if (leading[axis] != 0b1111)
                     need += 3 * (4 - RestrictedRank(active, axis, paired: false, p, inv));
-                if (stopOnDeficit && need > 0) return need;
+                if (stopOnDeficit && need > 0)
+                    return need;
             }
 
             for (int axis = 0; axis < 3; axis++)
             {
-                if (BitOperations.PopCount(paired[axis]) >= 7) continue;
+                if (BitOperations.PopCount(paired[axis]) >= 7)
+                    continue;
                 need += 7 - RestrictedRank(active, axis, paired: true, p, inv);
-                if (stopOnDeficit && need > 0) return need;
+                if (stopOnDeficit && need > 0)
+                    return need;
             }
             return need;
         }
@@ -110,11 +119,16 @@ internal static partial class RankGpu
         {
             int a = x[start + coords[0]], b = x[start + coords[1]];
             int c = x[start + coords[2]], d = x[start + coords[3]];
-            if ((a | b | c | d) == 0) return -1;
-            if ((uint)a >= (uint)p) a = Mod(a, p);
-            if ((uint)b >= (uint)p) b = Mod(b, p);
-            if ((uint)c >= (uint)p) c = Mod(c, p);
-            if ((uint)d >= (uint)p) d = Mod(d, p);
+            if ((a | b | c | d) == 0)
+                return -1;
+            if ((uint)a >= (uint)p)
+                a = Mod(a, p);
+            if ((uint)b >= (uint)p)
+                b = Mod(b, p);
+            if ((uint)c >= (uint)p)
+                c = Mod(c, p);
+            if ((uint)d >= (uint)p)
+                d = Mod(d, p);
             active[offset] = a;
             active[offset + 1] = b;
             active[offset + 2] = c;
@@ -141,11 +155,13 @@ internal static partial class RankGpu
                     for (int i = 0; i < 4; i++)
                     {
                         int left = active[start + u + i];
-                        if (left == 0) continue;
+                        if (left == 0)
+                            continue;
                         for (int j = 0; j < 4; j++)
                         {
                             int value = left * active[start + v + j];
-                            if (value == 0) continue;
+                            if (value == 0)
+                                continue;
                             int pos = 4 * i + j;
                             column[pos] = value % p;
                             support |= 1u << pos;
@@ -157,11 +173,14 @@ internal static partial class RankGpu
                     for (int i = 0; i < 4; i++)
                     {
                         column[i] = active[start + 4 * axis + i];
-                        if (column[i] != 0) support |= 1u << i;
+                        if (column[i] != 0)
+                            support |= 1u << i;
                     }
                 }
-                if (!AddBlockColumn(column, support, basis, supports, p, inverse)) continue;
-                if (++rank == required) return rank;
+                if (!AddBlockColumn(column, support, basis, supports, p, inverse))
+                    continue;
+                if (++rank == required)
+                    return rank;
             }
             return rank;
         }
@@ -181,10 +200,13 @@ internal static partial class RankGpu
                 for (int row = 0; row < rows; row++)
                 {
                     column[row] = matrix[row * columns + col];
-                    if (column[row] != 0) support |= 1u << row;
+                    if (column[row] != 0)
+                        support |= 1u << row;
                 }
-                if (!AddBlockColumn(column, support, basis, supports, p, inverse)) continue;
-                if (++rank == required) return rank;
+                if (!AddBlockColumn(column, support, basis, supports, p, inverse))
+                    continue;
+                if (++rank == required)
+                    return rank;
             }
             return rank;
         }
@@ -217,8 +239,10 @@ internal static partial class RankGpu
                 {
                     int j = BitOperations.TrailingZeroCount(tail);
                     column[j] = (column[j] + factor * basis[offset + j]) % p;
-                    if (column[j] == 0) support &= ~(1u << j);
-                    else support |= 1u << j;
+                    if (column[j] == 0)
+                        support &= ~(1u << j);
+                    else
+                        support |= 1u << j;
                 }
             }
             return false;
@@ -226,9 +250,11 @@ internal static partial class RankGpu
 
         private static bool IsDualFrameClean4Law(int[] x, int p, int[]? evalBasis)
         {
-            if (evalBasis is not { Length: 48 } || IsIdentityFrame48(evalBasis)) return true;
+            if (evalBasis is not { Length: 48 } || IsIdentityFrame48(evalBasis))
+                return true;
             Span<int> inv = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             int[] orig = UnapplyBasisFrame(x, evalBasis, p);
             for (int b = 0; b < 216; b++)
                 if (!IsBlockClean4Law(orig, p, b, inv))

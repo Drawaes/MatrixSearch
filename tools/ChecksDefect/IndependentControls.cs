@@ -139,7 +139,8 @@ internal static unsafe partial class DefectChecks
         state.PrimeStep(47, 24, 16);
         Require(trace.Reseeds == 1 && trace.Visits == 49, "stagnant trace restart");
         var resumed = state.Freeze();
-        Require(resumed.SignedDispatches == 37 && resumed.SignedLanes[0].Reseeds == 1 && resumed.SignedLanes.Skip(1).All(l => l.Visits == 6), "signed checkpoint");
+        Require(resumed.SignedDispatches == 37 && resumed.SignedLanes[0].Reseeds == 1 && resumed.SignedLanes.Skip(1).All(l => l.Visits == 6),
+            "signed checkpoint");
         resumed.Dispose();
         for (int i = 0; i < 3; i++)
             walk.Step(rng.Next(), 128, out _, true);

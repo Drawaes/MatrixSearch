@@ -42,11 +42,14 @@ internal static partial class RankGpu
                 throw new ArgumentOutOfRangeException();
             foreach (var root in roots)
             {
-                if (root is not { Length: 48 }) throw new ArgumentException("Expected 48 products per root.", nameof(roots));
+                if (root is not { Length: 48 })
+                    throw new ArgumentException("Expected 48 products per root.", nameof(roots));
                 foreach (ulong term in root)
-                    if (term >> 48 != 0) throw new ArgumentException("Expected three 16-bit legs.", nameof(roots));
+                    if (term >> 48 != 0)
+                        throw new ArgumentException("Expected three 16-bit legs.", nameof(roots));
             }
-            if (roots.Length == 0) return ([], 0);
+            if (roots.Length == 0)
+                return ([], 0);
             var result = new ulong[checked(3 * roots.Length)][];
             tile = Math.Min(tile, roots.Length);
             var input = ArrayPool<ulong>.Shared.Rent(tile * 48);
@@ -61,7 +64,8 @@ internal static partial class RankGpu
                     int n = Math.Min(roots.Length - start, tile);
                     if (available)
                     {
-                        for (int i = 0; i < n; i++) roots[start + i].CopyTo(input, 48 * i);
+                        for (int i = 0; i < n; i++)
+                            roots[start + i].CopyTo(input, 48 * i);
                         try
                         {
                             fixed (ulong* src = input, dst = output)
@@ -69,7 +73,8 @@ internal static partial class RankGpu
                             {
                                 int rc = CircuitEnumerate(src, n, bits, capacity, sizes, dst, out float ms);
                                 available = rc == 0 && ms >= 0 && float.IsFinite(ms);
-                                if (available) total += ms;
+                                if (available)
+                                    total += ms;
                             }
                         }
                         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -99,11 +104,15 @@ internal static partial class RankGpu
         {
             ArgumentNullException.ThrowIfNull(terms);
             ArgumentNullException.ThrowIfNull(masks);
-            if (terms.Length != 48) throw new ArgumentException("Expected 48 products.", nameof(terms));
-            if ((uint)axis >= 3) throw new ArgumentOutOfRangeException(nameof(axis));
+            if (terms.Length != 48)
+                throw new ArgumentException("Expected 48 products.", nameof(terms));
+            if ((uint)axis >= 3)
+                throw new ArgumentOutOfRangeException(nameof(axis));
             foreach (ulong term in terms)
-                if (term >> 48 != 0) throw new ArgumentException("Expected three 16-bit legs.", nameof(terms));
-            if (masks.Length == 0) return ([], 0);
+                if (term >> 48 != 0)
+                    throw new ArgumentException("Expected three 16-bit legs.", nameof(terms));
+            if (masks.Length == 0)
+                return ([], 0);
 
             int words = (masks.Length - 1) / 32 + 1;
             uint[] flags = ArrayPool<uint>.Shared.Rent(words);
@@ -114,13 +123,18 @@ internal static partial class RankGpu
                 fixed (uint* f = flags)
                 {
                     int rc = CircuitSearch(t, axis, m, masks.Length, f, out ms);
-                    if (rc == -1) throw new ArgumentException("Support exceeds 48 products.", nameof(masks));
-                    if (rc != 0) throw new InvalidOperationException($"CUDA circuit search failed with error {rc}.");
+                    if (rc == -1)
+                        throw new ArgumentException("Support exceeds 48 products.", nameof(masks));
+                    if (rc != 0)
+                        throw new InvalidOperationException($"CUDA circuit search failed with error {rc}.");
                 }
                 int count = 0;
-                for (int i = 0; i < words; i++) count += BitOperations.PopCount(flags[i]);
-                if (count == 0) return ([], ms);
-                if (count == masks.Length) return ((ulong[])masks.Clone(), ms);
+                for (int i = 0; i < words; i++)
+                    count += BitOperations.PopCount(flags[i]);
+                if (count == 0)
+                    return ([], ms);
+                if (count == masks.Length)
+                    return ((ulong[])masks.Clone(), ms);
 
                 // Enumerate ballots in order. Only matching masks need to be
                 // read again on the host, and repeated inputs stay repeated.

@@ -26,12 +26,15 @@ internal static partial class RankGpu
 
         internal void EnqueueCleanCpuPolish(PrimeLane lane, int[] snapshot, int errors)
         {
-            if (directory.Length == 0 || snapshot.Length != lane.Rank * Width || errors <= 0) return;
-            if (Skip47 && lane.Rank >= 47) return;
+            if (directory.Length == 0 || snapshot.Length != lane.Rank * Width || errors <= 0)
+                return;
+            if (Skip47 && lane.Rank >= 47)
+                return;
             ulong h = HashFactors64(snapshot);
             lock (cleanPolishGate)
             {
-                if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64) return;
+                if (lane.LastCleanPolishedHash == h || cleanPolishPending.Count >= 64)
+                    return;
                 lane.LastCleanPolishedHash = h;
                 cleanPolishSeedCounter = unchecked(cleanPolishSeedCounter + 157);
                 cleanPolishPending.Enqueue((lane, snapshot.ToArray(), lane.BasisInv.ToArray(), cleanPolishSeedCounter));
@@ -65,7 +68,8 @@ internal static partial class RankGpu
             if (finish)
             {
                 Task? worker;
-                lock (cleanPolishGate) worker = cleanPolishWorker;
+                lock (cleanPolishGate)
+                    worker = cleanPolishWorker;
                 worker?.GetAwaiter().GetResult();
             }
             while (cleanPolishDone.TryDequeue(out var done))
@@ -80,7 +84,8 @@ internal static partial class RankGpu
                 {
                     done.Lane.LastCleanPolishedHash = HashFactors64(done.ImprovedX);
                     AcceptJointFeasible(done.Lane, done.ImprovedX, done.ImprovedErr, out bool rec, precheckedFeasible: true);
-                    if (rec) CleanCpuPolishGains++;
+                    if (rec)
+                        CleanCpuPolishGains++;
                 }
             }
         }
@@ -93,9 +98,12 @@ internal static partial class RankGpu
                 return;
             tightLoopWork = null;
             var (tightLane, loopY, loopErr, loopImp) = task.GetAwaiter().GetResult();
-            if (!loopImp) return;
-            if (loopErr == 0) QueueWorkerHit(loopY, tightLane.P);
-            else AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
+            if (!loopImp)
+                return;
+            if (loopErr == 0)
+                QueueWorkerHit(loopY, tightLane.P);
+            else
+                AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
         }
     }
 }

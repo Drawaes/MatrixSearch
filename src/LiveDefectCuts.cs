@@ -12,12 +12,16 @@ internal static partial class RankGpu
         internal static bool Screen(Entry parent, int p, ulong mask, out bool cached)
         {
             var cuts = Cuts.GetOrCreateValue(parent);
-            lock (cuts) cached = cuts.Contains(mask);
-            if (cached) return true;
-            if (!Impossible(parent, p, mask)) return false;
+            lock (cuts)
+                cached = cuts.Contains(mask);
+            if (cached)
+                return true;
+            if (!Impossible(parent, p, mask))
+                return false;
             lock (cuts)
             {
-                if (cuts.Count >= 512) cuts.Clear();
+                if (cuts.Count >= 512)
+                    cuts.Clear();
                 cuts.Add(mask);
             }
             return true;
@@ -35,23 +39,27 @@ internal static partial class RankGpu
             for (UInt128 bits = terms; bits != 0; bits &= bits - 1)
             {
                 int t = (int)UInt128.TrailingZeroCount(bits);
-                for (int j = 0; j < 16; j++) v[j] = f[Width * t + 16 * axis + j];
+                for (int j = 0; j < 16; j++)
+                    v[j] = f[Width * t + 16 * axis + j];
                 // Paths store supports only. A union can overestimate the
                 // dependent columns, which can only weaken the bound.
                 UInt128 path = UInt128.One << t;
                 for (int i = 0; i < 16; i++)
                 {
-                    if (v[i] == 0) continue;
+                    if (v[i] == 0)
+                        continue;
                     if (paths[i] == 0)
                     {
                         paths[i] = path;
                         int scale = inv[v[i]];
-                        for (int j = i + 1; j < 16; j++) basis[16 * i + j] = v[j] * scale % p;
+                        for (int j = i + 1; j < 16; j++)
+                            basis[16 * i + j] = v[j] * scale % p;
                         path = 0;
                         break;
                     }
                     path |= paths[i];
-                    for (int j = i + 1; j < 16; j++) v[j] = (v[j] + (p - v[i]) * basis[16 * i + j]) % p;
+                    for (int j = i + 1; j < 16; j++)
+                        v[j] = (v[j] + (p - v[i]) * basis[16 * i + j]) % p;
                 }
                 dependent |= path;
             }
@@ -65,7 +73,8 @@ internal static partial class RankGpu
         private static bool Impossible(Entry parent, int p, ulong mask)
         {
             int limit = BitOperations.PopCount(mask);
-            if (limit == 0) return parent.Errors != 0;
+            if (limit == 0)
+                return parent.Errors != 0;
             // Expand the residual as signed unit products. Every peeled
             // term contributes exactly one to tensor rank. Project one leg
             // to kill a decomposition term outside the remaining span and
@@ -93,35 +102,45 @@ internal static partial class RankGpu
                 {
                     UInt128 a = Indispensable(f, mask128, 0, p), b = Indispensable(f, mask128, 1, p);
                     UInt128 separate = (a & b) | ((a | b) & Indispensable(f, mask128, 2, p));
-                    if (separate == 0) break;
+                    if (separate == 0)
+                        break;
                     limit -= (int)UInt128.PopCount(separate);
-                    if (limit < 0) return true;
+                    if (limit < 0)
+                        return true;
                     mask128 &= ~separate;
                 }
             }
             // At rank >= 26 neither projected matrix can exceed its bound.
-            if (limit >= 26) return false;
+            if (limit >= 26)
+                return false;
             int[] goal = cutGoal ??= new int[4096];
             Array.Clear(goal);
-            if (!expand) foreach (int h in parent.Support) goal[h >> 8] = h & 255;
+            if (!expand)
+                foreach (int h in parent.Support)
+                    goal[h >> 8] = h & 255;
             for (; mask128 != 0; mask128 &= mask128 - 1)
             {
                 int t = Width * (int)UInt128.TrailingZeroCount(mask128);
-                for (int i = 0; i < 16; i++) if (f[t + i] != 0)
-                    for (int j = 0; j < 16; j++) if (f[t + 16 + j] != 0)
-                        for (int k = 0; k < 16; k++)
-                            goal[256 * i + 16 * j + k] += f[t + i] * f[t + 16 + j] * f[t + 32 + k];
+                for (int i = 0; i < 16; i++)
+                    if (f[t + i] != 0)
+                        for (int j = 0; j < 16; j++)
+                            if (f[t + 16 + j] != 0)
+                                for (int k = 0; k < 16; k++)
+                                    goal[256 * i + 16 * j + k] += f[t + i] * f[t + 16 + j] * f[t + 32 + k];
             }
             for (int i = 0; i < goal.Length; i++)
-                if (goal[i] >= p) goal[i] %= p;
-            if (limit == 0) return goal.AsSpan().ContainsAnyExcept(0);
+                if (goal[i] >= p)
+                    goal[i] %= p;
+            if (limit == 0)
+                return goal.AsSpan().ContainsAnyExcept(0);
             if (limit < 16)
             {
                 Span<int> ranks = stackalloc int[3];
                 Span<int> support = stackalloc int[goal.Length - goal.AsSpan().Count(0)];
                 WriteSupport(goal, support);
                 FlatteningRanks(support, p, ranks);
-                if (ranks[0] > limit || ranks[1] > limit || ranks[2] > limit) return true;
+                if (ranks[0] > limit || ranks[1] > limit || ranks[2] > limit)
+                    return true;
             }
             return limit < 24 && RankLineCover.Koszul(goal, p, limit, 3) ||
                 RankLineCover.KoszulFive(goal, p, limit, 3) || Substitute(goal, p, limit);

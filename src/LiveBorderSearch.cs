@@ -4,8 +4,10 @@ internal static partial class LiveBorder
 {
     internal static Fit Search(double[] source, Fit? prior, int seed, int sweeps = 12, int degree = 1)
     {
-        if (degree is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(degree));
-        if (sweeps < 0) throw new ArgumentOutOfRangeException(nameof(sweeps));
+        if (degree is < 1 or > 3)
+            throw new ArgumentOutOfRangeException(nameof(degree));
+        if (sweeps < 0)
+            throw new ArgumentOutOfRangeException(nameof(sweeps));
         int rank = source.Length / 48, stride = 48 * (degree + 1);
         if (rank is < 1 or > 64 || source.Length != rank * 48 || !source.All(double.IsFinite))
             throw new ArgumentException("Expected finite 4x4 factor triples", nameof(source));
@@ -15,9 +17,11 @@ internal static partial class LiveBorder
 
         var rng = new Random(seed);
         double[] x = prior == null ? Start(source, degree, rng, (seed & 1) == 0) : (double[])prior.Coefficients.Clone();
-        if (!Balance(x, degree)) throw new ArithmeticException("Non-finite polynomial gauge");
+        if (!Balance(x, degree))
+            throw new ArithmeticException("Non-finite polynomial gauge");
         var score = MeasureBalanced(x, degree);
-        if (!double.IsFinite(score.Loss)) throw new ArithmeticException("Non-finite polynomial objective");
+        if (!double.IsFinite(score.Loss))
+            throw new ArithmeticException("Non-finite polynomial objective");
         double[] best = (double[])x.Clone();
         int n = rank * (degree + 1);
         double[] gram = new double[n * n], rhs = new double[16 * n];
@@ -31,11 +35,17 @@ internal static partial class LiveBorder
             for (int j = 0; j < 3; j++)
             {
                 int axis = (first + j) % 3;
-                if (!Solve(x, rank, degree, axis, trust, gram, rhs)) { valid = false; break; }
+                if (!Solve(x, rank, degree, axis, trust, gram, rhs))
+                {
+                    valid = false;
+                    break;
+                }
             }
-            if (!valid || !Balance(x, degree)) break;
+            if (!valid || !Balance(x, degree))
+                break;
             var candidate = MeasureBalanced(x, degree);
-            if (!double.IsFinite(candidate.Loss)) break;
+            if (!double.IsFinite(candidate.Loss))
+                break;
             if (candidate.Loss < score.Loss)
             {
                 score = candidate;
@@ -48,7 +58,8 @@ internal static partial class LiveBorder
                 trust = Math.Min(1, trust * 4);
             }
         }
-        if (prior != null && score.Loss >= prior.Loss) return prior;
+        if (prior != null && score.Loss >= prior.Loss)
+            return prior;
         var fit = new Fit(best, score.Errors[0], score.Errors[1]) { Degree = degree };
         Scores.Add(fit, score);
         return fit;
@@ -66,9 +77,12 @@ internal static partial class LiveBorder
         }
         // Preserve an already exact regular embedding. Otherwise activate
         // every order so that ALS can leave the ordinary finite-factor family.
-        if (Errors(x, d)[d] == 0) return x;
-        if (!Balance(x, d)) throw new ArithmeticException("Non-finite source gauge");
-        if (tangent) SeedDifference(x, rank, d);
+        if (Errors(x, d)[d] == 0)
+            return x;
+        if (!Balance(x, d))
+            throw new ArithmeticException("Non-finite source gauge");
+        if (tangent)
+            SeedDifference(x, rank, d);
         for (int t = 0; t < rank; t++)
             for (int j = 32; j < stride - 16; j++)
                 x[stride * t + j] += .002 * (rng.NextDouble() - .5);
@@ -92,12 +106,18 @@ internal static partial class LiveBorder
                 {
                     int i = Leg(t, a), j = Leg(s, a);
                     double norm = Math.Sqrt(Dot(x, i, i, 16) * Dot(x, j, j, 16));
-                    if (norm == 0) { cosine = 0; break; }
+                    if (norm == 0)
+                    {
+                        cosine = 0;
+                        break;
+                    }
                     cosine *= Dot(x, i, j, 16) / norm;
                 }
-                if (cosine < best) (best, left, right) = (cosine, t, s);
+                if (cosine < best)
+                    (best, left, right) = (cosine, t, s);
             }
-        if (left < 0) return;
+        if (left < 0)
+            return;
         for (int a = 0; a < 48; a += 16)
         {
             int i = Leg(left, a), j = Leg(right, a);
@@ -180,13 +200,15 @@ internal static partial class LiveBorder
             for (int j = 0; j <= i; j++)
             {
                 double v = gram[i * n + j] - Dot(gram, i * n, j * n, j);
-                if (i == j && !(v > 0 && double.IsFinite(v))) return false;
+                if (i == j && !(v > 0 && double.IsFinite(v)))
+                    return false;
                 gram[i * n + j] = i == j ? Math.Sqrt(v) : v / gram[j * n + j];
             }
             for (int a = 0; a < 16; a++)
             {
                 double v = rhs[16 * i + a];
-                for (int j = 0; j < i; j++) v -= gram[i * n + j] * rhs[16 * j + a];
+                for (int j = 0; j < i; j++)
+                    v -= gram[i * n + j] * rhs[16 * j + a];
                 rhs[16 * i + a] = v / gram[i * n + i];
             }
         }
@@ -194,7 +216,8 @@ internal static partial class LiveBorder
             for (int a = 0; a < 16; a++)
             {
                 double v = rhs[16 * i + a];
-                for (int j = i + 1; j < n; j++) v -= gram[j * n + i] * rhs[16 * j + a];
+                for (int j = i + 1; j < n; j++)
+                    v -= gram[j * n + i] * rhs[16 * j + a];
                 x[48 * i + 16 * axis + a] = rhs[16 * i + a] = v / gram[i * n + i];
             }
         return true;
@@ -207,7 +230,8 @@ internal static partial class LiveBorder
         for (; i <= length - Vector<double>.Count; i += Vector<double>.Count)
             sum += new Vector<double>(data, a + i) * new Vector<double>(data, b + i);
         double v = Vector.Sum(sum);
-        for (; i < length; i++) v += data[a + i] * data[b + i];
+        for (; i < length; i++)
+            v += data[a + i] * data[b + i];
         return v;
     }
 }

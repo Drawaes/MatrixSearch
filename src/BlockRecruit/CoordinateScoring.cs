@@ -17,17 +17,22 @@ internal static partial class RankGpu
             for (int j = 0; j < 16; j++)
             {
                 int b = Mod(x[left + j], p);
-                if (b == 0) continue;
+                if (b == 0)
+                    continue;
                 for (int k = 0; k < 16; k++)
                 {
                     int c = Mod(x[right + k], p);
-                    if (c == 0) continue;
+                    if (c == 0)
+                        continue;
                     int error = residual[Index47(axis, coordinate, (j << 4) | k)];
-                    if (error == 0) lost++;
-                    else deltas[(current + error * inverse[b * c % p]) % p]--;
+                    if (error == 0)
+                        lost++;
+                    else
+                        deltas[(current + error * inverse[b * c % p]) % p]--;
                 }
             }
-            for (int value = 0; value < p; value++) deltas[value] += lost;
+            for (int value = 0; value < p; value++)
+                deltas[value] += lost;
             deltas[current] = 0;
         }
 
@@ -36,19 +41,22 @@ internal static partial class RankGpu
         {
             int oldVal = Mod(x[coordIdx], p);
             int diff = Mod(newVal - oldVal, p);
-            if (diff == 0) return 0;
+            if (diff == 0)
+                return 0;
             int a = coordIdx % Width / 16, i = coordIdx % 16, baseT = coordIdx / Width * Width;
             int offB = baseT + 16 * ((a + 1) % 3), offC = baseT + 16 * ((a + 2) % 3);
             int effect = 0;
             for (int j = 0; j < 16; j++)
             {
                 int bv = Mod(x[offB + j], p);
-                if (bv == 0) continue;
+                if (bv == 0)
+                    continue;
                 int u = bv * diff % p;
                 for (int k = 0; k < 16; k++)
                 {
                     int cv = Mod(x[offC + k], p);
-                    if (cv == 0) continue;
+                    if (cv == 0)
+                        continue;
                     int e = Mod(res[Index47(a, i, (j << 4) | k)], p);
                     effect += e == 0 ? 1 : (e - u * cv) % p == 0 ? -1 : 0;
                 }
@@ -59,18 +67,21 @@ internal static partial class RankGpu
         internal static void ApplySingleCoordResidualDelta(ReadOnlySpan<int> x, int p, Span<int> res, int coordIdx, int oldVal, int newVal)
         {
             int diff = Mod(newVal - oldVal, p);
-            if (diff == 0) return;
+            if (diff == 0)
+                return;
             int a = coordIdx % Width / 16, i = coordIdx % 16, baseT = coordIdx / Width * Width;
             int offB = baseT + 16 * ((a + 1) % 3), offC = baseT + 16 * ((a + 2) % 3);
             for (int j = 0; j < 16; j++)
             {
                 int bv = Mod(x[offB + j], p);
-                if (bv == 0) continue;
+                if (bv == 0)
+                    continue;
                 int u = bv * diff % p;
                 for (int k = 0; k < 16; k++)
                 {
                     int cv = Mod(x[offC + k], p);
-                    if (cv == 0) continue;
+                    if (cv == 0)
+                        continue;
                     int idx = Index47(a, i, (j << 4) | k);
                     res[idx] = Mod(res[idx] - u * cv, p);
                 }

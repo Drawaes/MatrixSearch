@@ -14,7 +14,8 @@ public sealed class DyadicLayoutTests
         Assert.Equal(232, Unsafe.SizeOf<DyadicOperation>());
         Assert.False(RuntimeHelpers.IsReferenceOrContainsReferences<DyadicOperation>());
         DyadicOperation op = new() { Kind = 5, First = 1, Second = 2, Leg = 3, Other = 4 };
-        for (int i = 0; i < 48; i++) op.Auxiliary[i] = 100 + i;
+        for (int i = 0; i < 48; i++)
+            op.Auxiliary[i] = 100 + i;
         var copy = op;
         copy.Auxiliary[0] = 0;
         ReadOnlySpan<int> words = MemoryMarshal.Cast<DyadicOperation, int>(new ReadOnlySpan<DyadicOperation>(in op));

@@ -9,7 +9,8 @@ internal static partial class RankGpu
         {
             int holes = 0;
             foreach (int u in TargetMonomialIds)
-                if (res[u] != 0) holes++;
+                if (res[u] != 0)
+                    holes++;
             return holes;
         }
 
@@ -20,8 +21,10 @@ internal static partial class RankGpu
 
         internal static bool IsBetterBlockChampion(PrimeLane lane, in SubproblemSummary sub, int errors)
         {
-            if (errors > BlockErrorCeiling(lane.Rank)) return false;
-            if (lane.BlockBest.Length != lane.Rank * Width) return true;
+            if (errors > BlockErrorCeiling(lane.Rank))
+                return false;
+            if (lane.BlockBest.Length != lane.Rank * Width)
+                return true;
             return sub.DeficientBlocks < lane.BlockBestDeficient ||
                 (sub.DeficientBlocks == lane.BlockBestDeficient && (sub.TotalDeficit < lane.BlockBestDeficit ||
                     (sub.TotalDeficit == lane.BlockBestDeficit && (sub.SpanDeficientBlocks < lane.BlockBestSpanDeficient ||
@@ -35,8 +38,10 @@ internal static partial class RankGpu
 
         internal static bool IsBetterExactBlockChampion(PrimeLane lane, in SubproblemSummary sub, int errors)
         {
-            if (errors > BlockErrorCeiling(lane.Rank) || sub.ExactBlocks <= 0) return false;
-            if (lane.ExactBlockBest.Length != lane.Rank * Width) return true;
+            if (errors > BlockErrorCeiling(lane.Rank) || sub.ExactBlocks <= 0)
+                return false;
+            if (lane.ExactBlockBest.Length != lane.Rank * Width)
+                return true;
             return sub.ExactBlocks > lane.ExactBlockBestCount ||
                 (sub.ExactBlocks == lane.ExactBlockBestCount && (sub.DeficientBlocks < lane.ExactBlockBestDeficient ||
                     (sub.DeficientBlocks == lane.ExactBlockBestDeficient && (sub.SpanDeficientBlocks < lane.ExactBlockBestSpanDeficient ||
@@ -48,7 +53,8 @@ internal static partial class RankGpu
         internal static bool IsParetoEligible(PrimeLane lane, in SubproblemSummary sub, int errors)
         {
             int paretoBase = Math.Max(48, CrossErrorCeiling(lane.Rank));
-            if (errors <= paretoBase) return true;
+            if (errors <= paretoBase)
+                return true;
             return errors <= BlockErrorCeiling(lane.Rank) &&
                 (sub.DeficientBlocks < lane.FeasibleDeficientBlocks ||
                  sub.SpanDeficientBlocks < lane.FeasibleSpanDeficient ||
@@ -60,8 +66,10 @@ internal static partial class RankGpu
         internal static bool MayImproveAnyChampionOrPareto(PrimeLane lane, in SubproblemSummary sub, int errors)
         {
             int w = lane.Rank * Width;
-            if (lane.FeasibleBest.Length != w || errors <= lane.FeasibleErrors) return true;
-            if (errors <= CrossErrorCeiling(lane.Rank) || errors <= RepairErrorCeiling(lane.Rank)) return true;
+            if (lane.FeasibleBest.Length != w || errors <= lane.FeasibleErrors)
+                return true;
+            if (errors <= CrossErrorCeiling(lane.Rank) || errors <= RepairErrorCeiling(lane.Rank))
+                return true;
             return IsBetterBlockChampion(lane, in sub, errors) ||
                 IsBetterExactBlockChampion(lane, in sub, errors) ||
                 IsParetoEligible(lane, in sub, errors);
@@ -70,7 +78,8 @@ internal static partial class RankGpu
         // Freeze all baseline measurements atomically once initialized consistently.
         internal static void EnsureBaselineSupport(PrimeLane lane)
         {
-            if (lane.Best.Length != lane.Rank * Width) return;
+            if (lane.Best.Length != lane.Rank * Width)
+                return;
             if (lane.BaselineSupport.Length > 0 &&
                 lane.BaselineErrors == lane.BaselineSupport.Length &&
                 lane.BaselineMinCrossRank > 0 &&
@@ -86,10 +95,12 @@ internal static partial class RankGpu
 
         internal static int CountInheritedErrors(PrimeLane lane, ReadOnlySpan<int> res)
         {
-            if (lane.BaselineSupport.Length == 0) return 0;
+            if (lane.BaselineSupport.Length == 0)
+                return 0;
             int count = 0;
             foreach (int u in lane.BaselineSupport)
-                if (res[u] != 0) count++;
+                if (res[u] != 0)
+                    count++;
             return count;
         }
 
@@ -109,8 +120,10 @@ internal static partial class RankGpu
         // (breaking complete objective-tuple ties deterministically by lexicographic Factors order).
         internal static bool ParetoDominates(in PrimeLane.ParetoPoint a, in PrimeLane.ParetoPoint b)
         {
-            if (!ParetoWeakDominates(in a, in b)) return false;
-            if (!ParetoWeakDominates(in b, in a)) return true;
+            if (!ParetoWeakDominates(in a, in b))
+                return false;
+            if (!ParetoWeakDominates(in b, in a))
+                return true;
             return a.Factors.AsSpan().SequenceCompareTo(b.Factors) <= 0;
         }
 
@@ -148,13 +161,15 @@ internal static partial class RankGpu
                 if (worst != null)
                 {
                     frontier.Remove(worst);
-                    if (ReferenceEquals(worst, cand)) return false;
+                    if (ReferenceEquals(worst, cand))
+                        return false;
                 }
                 else
                 {
                     var removed = frontier[^1];
                     frontier.RemoveAt(frontier.Count - 1);
-                    if (ReferenceEquals(removed, cand)) return false;
+                    if (ReferenceEquals(removed, cand))
+                        return false;
                 }
             }
             return true;
@@ -177,9 +192,11 @@ internal static partial class RankGpu
             int p = lane.P;
             if (lane.FeasibleBest.Length == lane.Rank * Width && errors > lane.FeasibleErrors && errors > maxCeil)
             {
-                if (errors > cleanCeil) return 0;
+                if (errors > cleanCeil)
+                    return 0;
                 Evaluate216FastGate(y, p, lane.BasisInv, out int dFast, out int sFast);
-                if (dFast != 0 || sFast != 0 || !(precheckedFeasible ?? FullFeasible(y, p))) return 0;
+                if (dFast != 0 || sFast != 0 || !(precheckedFeasible ?? FullFeasible(y, p)))
+                    return 0;
                 int[] cleanRes = residual ?? FieldResidual(y, p);
                 var cleanSub = precomputedSub216 ?? Evaluate216(y, p, lane.BasisInv, cleanRes);
                 double cleanRew = UpdateProtectedCleanArchive(lane, y, errors, cleanRes, in cleanSub, isRefresh, out bool cRec);
@@ -194,7 +211,8 @@ internal static partial class RankGpu
                 }
                 return cleanRew;
             }
-            if (!(precheckedFeasible ?? FullFeasible(y, p))) return 0;
+            if (!(precheckedFeasible ?? FullFeasible(y, p)))
+                return 0;
             EnsureBaselineSupport(lane);
             int[] res = residual ?? FieldResidual(y, p);
             var sub216 = precomputedSub216 ?? Evaluate216(y, p, lane.BasisInv, res);
@@ -203,7 +221,8 @@ internal static partial class RankGpu
                 sub216.PairedDeficientBlocks == 0 && sub216.LocalRankSumDeficientBlocks == 0)
             {
                 cleanRewardBelow = UpdateProtectedCleanArchive(lane, y, errors, res, in sub216, isRefresh, out bool cBelow);
-                if (cBelow) anyRecord = true;
+                if (cBelow)
+                    anyRecord = true;
             }
             if (!MayImproveAnyChampionOrPareto(lane, in sub216, errors))
             {
@@ -276,7 +295,8 @@ internal static partial class RankGpu
                 lane.FeasibleExactBlocks = exactBlocks;
                 lane.FeasibleInvisibleErrors = feasCover.InvisibleErrors;
                 lane.FeasibleNonlinearCover = candNlCover;
-                if (!isRefresh) lane.FeasibleGains++;
+                if (!isRefresh)
+                    lane.FeasibleGains++;
                 anyRecord = true;
             }
 
@@ -373,7 +393,8 @@ internal static partial class RankGpu
                 lane.BlockBestLocalRankSumDeficient = rankSumDefBlocks;
                 lane.BlockBestExactBlocks = exactBlocks;
                 lane.BlockBestErrors = errors;
-                if (!isRefresh) lane.BlockGains++;
+                if (!isRefresh)
+                    lane.BlockGains++;
                 anyRecord = true;
             }
 
@@ -390,7 +411,8 @@ internal static partial class RankGpu
                 lane.ExactBlockBestPairedDeficient = pairedDefBlocks;
                 lane.ExactBlockBestLocalRankSumDeficient = rankSumDefBlocks;
                 lane.ExactBlockBestErrors = errors;
-                if (!isRefresh) lane.ExactBlockGains++;
+                if (!isRefresh)
+                    lane.ExactBlockGains++;
                 anyRecord = true;
             }
 
@@ -417,7 +439,8 @@ internal static partial class RankGpu
         internal static void AcceptJointFeasible(PrimeLane lane, int[] winner, int errors, out bool anyRecord, bool? precheckedFeasible = null)
         {
             UpdateFeasibleChampions(lane, winner, errors, out anyRecord, precheckedFeasible: precheckedFeasible);
-            if (anyRecord) lane.Current = winner;
+            if (anyRecord)
+                lane.Current = winner;
             if (errors < lane.Errors && FullStructure(winner, lane.P))
             {
                 lane.Best = winner;

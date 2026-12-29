@@ -18,7 +18,8 @@ public sealed class CleanBlockTests
         const int block = 59;
         var coords = RankGpu.LiveState.BlockCoords216[block];
         int[] inverse = new int[p];
-        for (int i = 1; i < p; i++) inverse[i] = RankGpu.Reciprocal(i, p);
+        for (int i = 1; i < p; i++)
+            inverse[i] = RankGpu.Reciprocal(i, p);
 
         // The four leg vectors are e_i or the basis e_0, e_0 + e_1, e_0 + e_2,
         // e_0 + e_3. Only the last vector in the second basis has matrix rank two.
@@ -35,7 +36,8 @@ public sealed class CleanBlockTests
                 {
                     int start = 48 * t + 16 * axis;
                     factors[start + coords[axis][0]] = p; // Inactive even with a noncanonical zero.
-                    if ((subset & (1 << t)) == 0) continue;
+                    if ((subset & (1 << t)) == 0)
+                        continue;
 
                     int i = t >> 2, j = (t >> 1) & 1, k = t & 1;
                     int index = axis switch { 0 => 2 * i + j, 1 => 2 * j + k, _ => 2 * k + i };
@@ -43,7 +45,8 @@ public sealed class CleanBlockTests
                     if (commonPivot)
                     {
                         factors[start + coords[axis][0]] = -1;
-                        if (index == 3) rankSum++;
+                        if (index == 3)
+                            rankSum++;
                     }
                     factors[start + coords[axis][index]] = -1;
                 }

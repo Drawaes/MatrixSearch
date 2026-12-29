@@ -62,7 +62,8 @@ internal static partial class RankGpu
 
             public void Complete(ReadOnlySpan<byte> minimum, int ceiling, double ms, int startRank, long novel)
             {
-                if (!StartRanks.TryGetValue(startRank, out var stats)) StartRanks[startRank] = stats = new();
+                if (!StartRanks.TryGetValue(startRank, out var stats))
+                    StartRanks[startRank] = stats = new();
                 stats.Batches++;
                 stats.KernelMs += ms;
                 stats.NovelDescents += novel;
@@ -92,12 +93,14 @@ internal static partial class RankGpu
         // plans so the twelve experiments always run in order.
         internal bool DivertSquare()
         {
-            if (Binary49Starts < 12 || (Binary49Starts + DivertedSquares) % 4 == 0) return false;
+            if (Binary49Starts < 12 || (Binary49Starts + DivertedSquares) % 4 == 0)
+                return false;
             double ms = 0;
             long novel = 0;
             foreach (var (name, stats) in Sources)
             {
-                if (!name.StartsWith("Strassen", StringComparison.Ordinal)) continue;
+                if (!name.StartsWith("Strassen", StringComparison.Ordinal))
+                    continue;
                 ms += stats.MeasuredMs;
                 novel += stats.NovelDescents;
             }
@@ -107,14 +110,15 @@ internal static partial class RankGpu
 
         internal (int Route, long Visit, bool Diverse, bool Diverted) NextRoute()
         {
-            int slot = (int)((Batches-AffineBatches) % Schedule.Length);
+            int slot = (int)((Batches - AffineBatches) % Schedule.Length);
             int route = Schedule[slot];
             // Visits counts actual launches. Advance only the rotation
             // cursor past a diverted fresh turn, preserving pool and 48 turns.
             long visit = Visits[route] + (route == 3 ? DivertedSquares : 0);
             bool diverted = route == 3 && (visit % 3 == 0 || visit % 3 == 2 && BlockRows(visit) == 0 && Pools[3].Count == 0)
                 && DivertSquare();
-            if (diverted) route = 0;
+            if (diverted)
+                route = 0;
             if (route == 0)
                 visit = Visits[0] - (Sources.GetValueOrDefault("BinaryDiverse")?.Batches ?? 0);
             return (route, visit, diverted || slot == DiverseSlot, diverted);

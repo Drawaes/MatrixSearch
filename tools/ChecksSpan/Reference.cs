@@ -44,7 +44,8 @@ internal static partial class SpanChecks
                 for (int j = 0; j < 16; j++)
                 {
                     int bit = reverse ? 16 * j + i : 16 * i + j;
-                    if (!((basis[t] >> bit) & 1).IsZero) rows[t, i] |= 1 << j;
+                    if (!((basis[t] >> bit) & 1).IsZero)
+                        rows[t, i] |= 1 << j;
                 }
 
         var axes = new string[2];
@@ -66,7 +67,8 @@ internal static partial class SpanChecks
                 for (int j = i + 1; j <= 15; j++)
                     for (int k = j + 1; k <= 15; k++)
                     {
-                        if ((i ^ j ^ k) != 0) continue;
+                        if ((i ^ j ^ k) != 0)
+                            continue;
                         byte[] values = [dimensions[i - 1], dimensions[j - 1], dimensions[k - 1]];
                         lines.Add(Convert.ToHexString(values.Order().ToArray()));
                     }
@@ -84,7 +86,8 @@ internal static partial class SpanChecks
             int b = (a + 1) % 3;
             var basis = Basis(terms.Select(t => Outer(Leg(t, a), Leg(t, b))));
             // Force a change of generators even for a coordinate subspace.
-            for (int t = 1; t < basis.Length; t++) basis[t] ^= basis[t - 1];
+            for (int t = 1; t < basis.Length; t++)
+                basis[t] ^= basis[t - 1];
             string[] sides = [SideReference(basis, false), SideReference(basis, true)];
             pairs.Add(basis.Length.ToString("X2") + string.Concat(sides.Order(StringComparer.Ordinal)));
         }
@@ -100,7 +103,8 @@ internal static partial class SpanChecks
             {
                 int error = i % 4 == j / 4 ? 1 << (4 * (j % 4) + i / 4) : 0;
                 foreach (ulong t in terms)
-                    if (((Leg(t, 0) >> i) & (Leg(t, 1) >> j) & 1) != 0) error ^= Leg(t, 2);
+                    if (((Leg(t, 0) >> i) & (Leg(t, 1) >> j) & 1) != 0)
+                        error ^= Leg(t, 2);
                 Require(error == 0, "Invalid binary identity");
             }
     }

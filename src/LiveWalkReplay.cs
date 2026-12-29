@@ -47,7 +47,8 @@ internal static partial class RankGpu
             public void Descent(int rank)
             {
                 int root = starts != null ? 49 : blocks != null ? (blocks[0].Rows == 2 ? 52 : 54) : seeds[0].Length / Width;
-                if (rank < root) NovelDescents++;
+                if (rank < root)
+                    NovelDescents++;
             }
 
             public SourceStats Profile { get; } = profile ?? new();
@@ -77,13 +78,19 @@ internal static partial class RankGpu
 
             public void Save(string kind, int id, int steps, byte[] data, int segment = -1, byte[]? reduction = null)
             {
-                if ((uint)id >= count || steps is < 1 or > 1024) throw new InvalidDataException("Walk capture position");
+                if ((uint)id >= count || steps is < 1 or > 1024)
+                    throw new InvalidDataException("Walk capture position");
                 int last = segment < 0 ? launches.Count - 1 : segment;
                 int start = 0;
-                if (restarts.TryGetValue(id, out int reset) && reset <= last) start = reset;
+                if (restarts.TryGetValue(id, out int reset) && reset <= last)
+                    start = reset;
                 if (id % 4 == 0)
                     for (int k = last; k > start; k--)
-                        if (launches[k].Injection != null) { start = k; break; }
+                        if (launches[k].Injection != null)
+                        {
+                            start = k;
+                            break;
+                        }
                 byte[] input = launches[start].Injection ??
                     MemoryMarshal.AsBytes(Pack(seeds[id % seeds.Length]).AsSpan()).ToArray();
                 var frames = new LaunchFrame[last - start + 1];
@@ -98,7 +105,8 @@ internal static partial class RankGpu
                     frames[k - start] = new(item.Random, k == 0 ? 1 : item.Injection == null ? 2 : 3, rows);
                 }
                 var queue = kind is "endpoint" or "square48" or "block48" ? owner.Endpoints : owner.Transitions;
-                while (queue.Count >= 16) queue.Dequeue();
+                while (queue.Count >= 16)
+                    queue.Dequeue();
                 queue.Enqueue(new(2, kind, owner.Batches, seed, route, source, id, count, Routes[route].P, den,
                     limit, descent, band, start * 1024, steps, input, data, frames,
                     source >= 0 && start > 0 ? MemoryMarshal.AsBytes(Pack(seeds[0]).AsSpan()).ToArray() : null,
@@ -176,7 +184,8 @@ internal static partial class RankGpu
                     int rc = DiscoverCapture(item.P, rank, item.Limit, steps, k == 0 ? 1 : 2, 1, 1, frame.Random,
                         x, y, &stat, out _, slots, known, rows, item.Offset + k * 1024, item.Descent, metrics,
                         flags, item.Lane, events, null, trace);
-                    if (rc != 0) throw new InvalidOperationException($"GPU replay error {rc}");
+                    if (rc != 0)
+                        throw new InvalidOperationException($"GPU replay error {rc}");
                 }
             }
             var actual = output.AsSpan(0, stat.Rank * Width);

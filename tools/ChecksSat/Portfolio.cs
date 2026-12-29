@@ -27,8 +27,10 @@ internal static class Portfolio
             foreach (int entry in new[] { 0, 8, 12, 13, 14, 15, 16, 17 })
             {
                 int i = p == 2 ? round++ % binary.Length : entry;
-                if (!start.SignalAndWait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Client barrier");
-                if (i >= archive.Length) continue;
+                if (!start.SignalAndWait(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("Client barrier");
+                if (i >= archive.Length)
+                    continue;
                 int seed = 4441 + entry * 17;
                 int[] x = archive[i];
                 int m = p == 2 ? 4 : p;
@@ -61,9 +63,9 @@ internal static class Portfolio
         var live = doc.RootElement.GetProperty("Live");
         int[] target = new int[4096];
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        for (int k = 0; k < 4; k++)
-            target[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                    target[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
         using var process = Process.GetCurrentProcess();
         int caseNumber = 0;
         Console.WriteLine("field,kind,index,seed,workers,status,before,after,wallMs,cpuMs");
@@ -95,10 +97,12 @@ internal static class Portfolio
             foreach (var node in live.GetProperty("Walk").GetProperty("Graph").GetProperty("Nodes").EnumerateArray())
             {
                 var x = Values(node);
-                if (x.Length != 2256) continue;
+                if (x.Length != 2256)
+                    continue;
                 int seed = 8761 + 17 * index + 263 * rep;
                 var cert = BinaryLift.Analyze(x, target).Certificate;
-                if (cert.Length == 0) continue;
+                if (cert.Length == 0)
+                    continue;
                 var (terms, mask) = BinaryRepair.Select(x, cert, [], new Random(seed), 12);
                 foreach (bool coupled in new[] { false, true })
                     Matched(2, coupled ? "coupled" : "projected", index, seed, x,
@@ -109,16 +113,19 @@ internal static class Portfolio
             foreach (var pool in live.GetProperty("Defect").GetProperty("Pools").EnumerateArray())
             {
                 int p = pool.GetProperty("P").GetInt32();
-                if (p is not (3 or 5) || pool.GetProperty("Rank").GetInt32() != 47) continue;
+                if (p is not (3 or 5) || pool.GetProperty("Rank").GetInt32() != 47)
+                    continue;
                 var archive = pool.GetProperty("Archive");
                 foreach (int id in new[] { 0, 8, 12, 13, 14, 15 })
                 {
-                    if (id >= archive.GetArrayLength()) continue;
+                    if (id >= archive.GetArrayLength())
+                        continue;
                     var x = Values(archive[id]);
                     int seed = 4441 + id * 17 + rep * 263;
                     var d = LiveRepair.Residual(x, p);
                     int[] cells = Enumerable.Range(0, 4096).Where(i => d[i] != 0).ToArray();
-                    if (cells.Length == 0) continue;
+                    if (cells.Length == 0)
+                        continue;
                     new Random(seed).Shuffle(cells);
                     int focus = cells[0], axis = seed % 3;
                     foreach (string kind in cells.Length == 1 ? new[] { "move", "exact" } : new[] { "slice", "full" })

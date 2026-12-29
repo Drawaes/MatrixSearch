@@ -15,7 +15,8 @@ public sealed class LiveQrReplayTests
         // A change in row stride makes stale reflector data visible as extra equations.
         var random = new Random(357);
         var warmup = new double[48 * 48];
-        for (int i = 0; i < warmup.Length; i++) warmup[i] = random.NextDouble() - 0.5;
+        for (int i = 0; i < warmup.Length; i++)
+            warmup[i] = random.NextDouble() - 0.5;
         _ = LiveQR.Refine(warmup, null, 1, 1.0);
 
         var real = new double[48 * rank];

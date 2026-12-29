@@ -3,7 +3,8 @@ using System.Text.Json;
 
 static void Require(bool ok, string message)
 {
-    if (!ok) throw new InvalidDataException(message);
+    if (!ok)
+        throw new InvalidDataException(message);
 }
 
 static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", name);
@@ -38,9 +39,12 @@ if (args is ["--worker"])
     using var input = new BinaryReader(Console.OpenStandardInput());
     input.ReadInt32();
     int seed = input.ReadInt32();
-    if (seed == 0) Thread.Sleep(10000);
-    else if (seed == 1) Console.OpenStandardOutput().Write([.. Enumerable.Repeat((byte)3, 2256), 0]);
-    else Console.OpenStandardOutput().Write([.. new byte[2256], 1, .. Enumerable.Repeat((byte)1, 2256)]);
+    if (seed == 0)
+        Thread.Sleep(10000);
+    else if (seed == 1)
+        Console.OpenStandardOutput().Write([.. Enumerable.Repeat((byte)3, 2256), 0]);
+    else
+        Console.OpenStandardOutput().Write([.. new byte[2256], 1, .. Enumerable.Repeat((byte)1, 2256)]);
     return;
 }
 
@@ -71,15 +75,20 @@ if (args is ["parallel"])
         for (int j = 0; j < 2; j++)
         {
             int[] y = solver.Repair(x, p, 72, 1500);
-            if (p == 2) Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Parallel lift");
-            else Require(Audit.Check("live", y, p) < Audit.Check("live", x, p), "Parallel repair");
+            if (p == 2)
+                Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Parallel lift");
+            else
+                Require(Audit.Check("live", y, p) < Audit.Check("live", x, p), "Parallel repair");
             foreach (var v in solver.TakeBinaryVariants())
                 Require(p == 2 && seen.Add(string.Join(',', RankBinary.Pack(v).Order()))
                     && RankBinary.Exact(v, 4) && !RankBinary.Liftable(v, 4, out _, out _), "Duplicate or invalid variant");
-            if (j == 0) pid = solver.WorkerId;
-            else Require(pid == solver.WorkerId, "Lost persistent worker");
+            if (j == 0)
+                pid = solver.WorkerId;
+            else
+                Require(pid == solver.WorkerId, "Lost persistent worker");
         }
-        if (p == 2) Require(seen.Count > 0, "No alternative parents");
+        if (p == 2)
+            Require(seen.Count > 0, "No alternative parents");
         TimeSpan cpu = solver.CpuTime;
         solver.Dispose();
         Require(cpu > TimeSpan.Zero && solver.CpuTime >= cpu, "Lost SAT process CPU time after exit");
@@ -152,7 +161,8 @@ if (args is ["parent"])
     Console.WriteLine(client.WorkerId);
     // Windows closes the job object even during a solve. Unix signals EOF
     // to an idle worker when the parent exits and its pipe descriptors close.
-    if (OperatingSystem.IsWindows()) client.Repair(Ternary(), 3, 2, 30000);
+    if (OperatingSystem.IsWindows())
+        client.Repair(Ternary(), 3, 2, 30000);
     // Also bound the lifetime of this helper if the test runner is interrupted.
     Thread.Sleep(10000);
     return;
@@ -164,10 +174,10 @@ static int[] Tensor(int[] x)
 {
     int[] sum = new int[4096];
     for (int t = 0; t < x.Length; t += 48)
-    for (int a = 0; a < 16; a++)
-    for (int b = 0; b < 16; b++)
-    for (int c = 0; c < 16; c++)
-        sum[(a * 16 + b) * 16 + c] += x[t + a] * x[t + 16 + b] * x[t + 32 + c];
+        for (int a = 0; a < 16; a++)
+            for (int b = 0; b < 16; b++)
+                for (int c = 0; c < 16; c++)
+                    sum[(a * 16 + b) * 16 + c] += x[t + a] * x[t + 16 + b] * x[t + 32 + c];
     return Array.ConvertAll(sum, v => v % 4);
 }
 var rng = new Random(213);
@@ -179,8 +189,9 @@ Require(lift != null && Tensor(lift).SequenceEqual(target) && lift.Zip(witness).
 int[] binary = BinarySeed(0);
 int[] product = new int[4096];
 for (int i = 0; i < 4; i++)
-for (int j = 0; j < 4; j++)
-for (int k = 0; k < 4; k++) product[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
+    for (int j = 0; j < 4; j++)
+        for (int k = 0; k < 4; k++)
+            product[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
 Require(BinaryLift.Solve(binary, product, out int conflict) == null && conflict >= 0, "Missed obstruction");
 Console.WriteLine("Positive and obstructed lift controls passed");
 
@@ -192,8 +203,10 @@ int Check(int[] x, int p, int seed, int budget)
     int before = Audit.Check("live", x, p), after = Audit.Check("live", y, p);
     Console.WriteLine($"F{p} pid={client.WorkerId} errors={before}->{after} budget={budget} ms elapsed={timer.ElapsedMilliseconds} ms");
     Require(x.SequenceEqual(copy) && y.Length == 2256 && y.All(v => v >= 0 && v < (p == 2 ? 4 : p)), "Domain");
-    if (p == 2) Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Unverified lift");
-    else Require(after <= before, "Regression");
+    if (p == 2)
+        Require(x.SequenceEqual(y) || Audit.Check("live", y, 4) == 0, "Unverified lift");
+    else
+        Require(after <= before, "Regression");
     return before - after;
 }
 
@@ -223,17 +236,19 @@ using (var child = Process.GetProcessById(client.WorkerId))
     var active = Task.Run(() => client.Repair(Ternary(), 3, 75, 30000));
     Thread.Sleep(200);
     client.Dispose();
-    try { active.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
+    try
+    { active.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
     catch (IOException) { }
     Require(child.WaitForExit(2000), "Dispose left child running");
 }
 using (var parent = Process.Start(new ProcessStartInfo(Hosts.Checks, "parent")
-       { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
+{ UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
 {
     try
     {
         var output = parent.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-        if (!int.TryParse(output, out int id)) throw new InvalidDataException("Missing worker process ID");
+        if (!int.TryParse(output, out int id))
+            throw new InvalidDataException("Missing worker process ID");
         using var child = Process.GetProcessById(id);
         Thread.Sleep(200);
         parent.Kill();
@@ -241,7 +256,8 @@ using (var parent = Process.Start(new ProcessStartInfo(Hosts.Checks, "parent")
     }
     finally
     {
-        if (!parent.HasExited) parent.Kill();
+        if (!parent.HasExited)
+            parent.Kill();
     }
 }
 Console.WriteLine("Reuse, restart, concurrent disposal and abrupt parent exit passed");

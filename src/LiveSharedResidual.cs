@@ -7,32 +7,36 @@ internal static class LiveSharedResidual
     private static double Dot(ReadOnlySpan<double> a, ReadOnlySpan<double> b)
     {
         double s = 0;
-        for (int i = 0; i < a.Length; i++) s += a[i] * b[i];
+        for (int i = 0; i < a.Length; i++)
+            s += a[i] * b[i];
         return s;
     }
 
     private static void Accumulate(double[] residual, double[] x, int t, double sign)
     {
         for (int i = 0; i < 16; i++)
-        for (int j = 0; j < 16; j++)
-        {
-            double ab = sign * x[t + i] * x[t + 16 + j];
-            int row = i * 256 + j * 16;
-            for (int k = 0; k < 16; k++) residual[row + k] += ab * x[t + 32 + k];
-        }
+            for (int j = 0; j < 16; j++)
+            {
+                double ab = sign * x[t + i] * x[t + 16 + j];
+                int row = i * 256 + j * 16;
+                for (int k = 0; k < 16; k++)
+                    residual[row + k] += ab * x[t + 32 + k];
+            }
     }
 
     private static double Mass(ReadOnlySpan<double> x)
     {
         double product = 1;
-        for (int l = 0; l < 48; l += 16) product *= Dot(x.Slice(l, 16), x.Slice(l, 16));
+        for (int l = 0; l < 48; l += 16)
+            product *= Dot(x.Slice(l, 16), x.Slice(l, 16));
         return Math.Sqrt(product);
     }
 
     private static bool Feasible(double[] x)
     {
         double sum = 0;
-        for (int t = 0; t < x.Length; t += 48) sum += Mass(x.AsSpan(t, 48));
+        for (int t = 0; t < x.Length; t += 48)
+            sum += Mass(x.AsSpan(t, 48));
         return sum <= 8 * 4096;
     }
 
@@ -46,14 +50,18 @@ internal static class LiveSharedResidual
         {
             var x = leaders[i];
             if (x == null || (x.Length != 47 * 48 && x.Length != 46 * 48) || !Feasible(x) ||
-                pool.Any(p => x.AsSpan().SequenceEqual(p.X))) continue;
+                pool.Any(p => x.AsSpan().SequenceEqual(p.X)))
+                continue;
             int[] active = Enumerable.Range(0, x.Length / 48)
                 .Where(t => Mass(x.AsSpan(t * 48, 48)) > 1e-12).ToArray();
-            if (active.Length < 2) continue;
+            if (active.Length < 2)
+                continue;
             var r = (double[])Target.Clone();
-            for (int t = 0; t < x.Length; t += 48) Accumulate(r, x, t, -1);
+            for (int t = 0; t < x.Length; t += 48)
+                Accumulate(r, x, t, -1);
             double e = Math.Sqrt(Dot(r, r));
-            if (e > 0 && double.IsFinite(e)) pool.Add(new(i, x, active, r, e));
+            if (e > 0 && double.IsFinite(e))
+                pool.Add(new(i, x, active, r, e));
         }
 
         var rng = new Random(seed);
@@ -62,7 +70,8 @@ internal static class LiveSharedResidual
         int trials = 0, second = 0;
         var scratch = new double[4096];
         // Include the lowest error and rotate the other tier across calls.
-        if (pool.Count == 0) return null;
+        if (pool.Count == 0)
+            return null;
         pool.Sort((a, b) => a.Error.CompareTo(b.Error));
         if (pool.Count > 2)
         {
@@ -76,13 +85,17 @@ internal static class LiveSharedResidual
             double cosine = 0;
             foreach (var peer in pool)
             {
-                if (peer == parent || peer.X.Length != parent.X.Length) continue;
+                if (peer == parent || peer.X.Length != parent.X.Length)
+                    continue;
                 double c = Dot(parent.Residual, peer.Residual) / parent.Error / peer.Error;
-                if (!(c >= .9)) continue;
+                if (!(c >= .9))
+                    continue;
                 cosine = Math.Max(cosine, Math.Min(1, c));
-                for (int h = 0; h < common.Length; h++) common[h] += peer.Residual[h] / peer.Error;
+                for (int h = 0; h < common.Length; h++)
+                    common[h] += peer.Residual[h] / peer.Error;
             }
-            for (int h = 0; h < common.Length; h++) common[h] += parent.Residual[h] / parent.Error;
+            for (int h = 0; h < common.Length; h++)
+                common[h] += parent.Residual[h] / parent.Error;
             var terms = parent.Active.Select(t => new Term(t * 48, parent.X, common)).ToArray();
             var trial = new double[parent.X.Length];
             for (int pass = 0; pass < 3; pass++)
@@ -91,7 +104,8 @@ internal static class LiveSharedResidual
                 // Cache the target minus the frozen complement. Evaluate all
                 // three legs at every trial, including the cubic term.
                 var local = (double[])parent.Residual.Clone();
-                foreach (var t in group) Accumulate(local, parent.X, t.Offset, 1);
+                foreach (var t in group)
+                    Accumulate(local, parent.X, t.Offset, 1);
                 var lower = Factor(group, pass == 1 ? 1e-5 : 1e-8);
                 var fit = Solve(lower, Adjoint(group, parent.Residual));
                 var acceleration = Solve(lower, Adjoint(group, Quadratic(group, fit)));
@@ -103,20 +117,25 @@ internal static class LiveSharedResidual
                 {
                     parent.X.CopyTo(trial, 0);
                     for (int p = 0; p < group.Length; p++)
-                    for (int i = 0; i < 48; i++)
-                    {
-                        int j = p * 48 + i;
-                        double d = step * direction[j];
-                        if (adjust != null) d -= step * step * adjust[j];
-                        trial[group[p].Offset + i] += d * group[p].Scale[i / 16];
-                    }
+                        for (int i = 0; i < 48; i++)
+                        {
+                            int j = p * 48 + i;
+                            double d = step * direction[j];
+                            if (adjust != null)
+                                d -= step * step * adjust[j];
+                            trial[group[p].Offset + i] += d * group[p].Scale[i / 16];
+                        }
                     trials++;
-                    if (adjust != null) second++;
-                    if (!Feasible(trial) || trial.AsSpan().SequenceEqual(parent.X)) return;
+                    if (adjust != null)
+                        second++;
+                    if (!Feasible(trial) || trial.AsSpan().SequenceEqual(parent.X))
+                        return;
                     local.CopyTo(scratch, 0);
-                    foreach (var t in group) Accumulate(scratch, trial, t.Offset, -1);
+                    foreach (var t in group)
+                        Accumulate(scratch, trial, t.Offset, -1);
                     double error = Dot(scratch, scratch);
-                    if (!(error < low)) return;
+                    if (!(error < low))
+                        return;
                     low = error;
                     best = new((double[])trial.Clone(), parent.Index, cosine, 0, 0, group.Length);
                 }
@@ -160,19 +179,20 @@ internal static class LiveSharedResidual
                 var v = x.AsSpan(offset + 16 * l, 16);
                 double n = Math.Sqrt(Dot(v, v));
                 Scale[l] = n / Weight;
-                for (int i = 0; i < 16; i++) Unit[l * 16 + i] = v[i] / n;
+                for (int i = 0; i < 16; i++)
+                    Unit[l * 16 + i] = v[i] / n;
             }
             // Contract just one leg. Each block measures how a simultaneous
             // change of the other two legs reaches the common residual.
             for (int i = 0; i < 16; i++)
-            for (int j = 0; j < 16; j++)
-            for (int k = 0; k < 16; k++)
-            {
-                double r = common[i * 256 + j * 16 + k];
-                Mixed[i * 16 + j] += r * Unit[32 + k];
-                Mixed[256 + j * 16 + k] += r * Unit[i];
-                Mixed[512 + k * 16 + i] += r * Unit[16 + j];
-            }
+                for (int j = 0; j < 16; j++)
+                    for (int k = 0; k < 16; k++)
+                    {
+                        double r = common[i * 256 + j * 16 + k];
+                        Mixed[i * 16 + j] += r * Unit[32 + k];
+                        Mixed[256 + j * 16 + k] += r * Unit[i];
+                        Mixed[512 + k * 16 + i] += r * Unit[16 + j];
+                    }
             Strength = Math.Sqrt(Dot(Mixed, Mixed));
         }
     }
@@ -202,25 +222,28 @@ internal static class LiveSharedResidual
         var l = new double[n * n];
         Span<double> dots = stackalloc double[3];
         for (int a = 0; a < n; a += 16)
-        for (int b = 0; b <= a; b += 16)
-        {
-            var u = group[a / 48].Unit;
-            var v = group[b / 48].Unit;
-            int x = a / 16 % 3, y = b / 16 % 3;
-            for (int k = 0; k < 3; k++) dots[k] = Dot(u.AsSpan(k * 16, 16), v.AsSpan(k * 16, 16));
-            for (int i = 0; i < 16; i++)
+            for (int b = 0; b <= a; b += 16)
             {
-                if (x == y) l[(a + i) * n + b + i] = dots[(x + 1) % 3] * dots[(x + 2) % 3];
-                else for (int j = 0; j < 16; j++)
-                    l[(a + i) * n + b + j] = dots[3 - x - y] * v[x * 16 + i] * u[y * 16 + j];
+                var u = group[a / 48].Unit;
+                var v = group[b / 48].Unit;
+                int x = a / 16 % 3, y = b / 16 % 3;
+                for (int k = 0; k < 3; k++)
+                    dots[k] = Dot(u.AsSpan(k * 16, 16), v.AsSpan(k * 16, 16));
+                for (int i = 0; i < 16; i++)
+                {
+                    if (x == y)
+                        l[(a + i) * n + b + i] = dots[(x + 1) % 3] * dots[(x + 2) % 3];
+                    else
+                        for (int j = 0; j < 16; j++)
+                            l[(a + i) * n + b + j] = dots[3 - x - y] * v[x * 16 + i] * u[y * 16 + j];
+                }
             }
-        }
         for (int i = 0; i < n; i++)
-        for (int j = 0; j <= i; j++)
-        {
-            double s = l[i * n + j] - Dot(l.AsSpan(i * n, j), l.AsSpan(j * n, j));
-            l[i * n + j] = i == j ? Math.Sqrt(s + ridge) : s / l[j * n + j];
-        }
+            for (int j = 0; j <= i; j++)
+            {
+                double s = l[i * n + j] - Dot(l.AsSpan(i * n, j), l.AsSpan(j * n, j));
+                l[i * n + j] = i == j ? Math.Sqrt(s + ridge) : s / l[j * n + j];
+            }
         return l;
     }
 
@@ -232,7 +255,8 @@ internal static class LiveSharedResidual
         for (int i = n - 1; i >= 0; i--)
         {
             d[i] /= l[i * n + i];
-            for (int j = 0; j < i; j++) d[j] -= d[i] * l[i * n + j];
+            for (int j = 0; j < i; j++)
+                d[j] -= d[i] * l[i * n + j];
         }
         return d;
     }
@@ -244,26 +268,30 @@ internal static class LiveSharedResidual
     {
         var d = new double[group.Length * 48];
         var h = new double[d.Length];
-        for (int j = 0; j < d.Length; j++) d[j] = rng.NextDouble() - .5;
+        for (int j = 0; j < d.Length; j++)
+            d[j] = rng.NextDouble() - .5;
         for (int step = 0; step < 10; step++)
         {
             Array.Clear(h);
             for (int p = 0; p < group.Length; p++)
-            for (int axis = 0; axis < 3; axis++)
-            for (int i = 0; i < 16; i++)
-            for (int j = 0; j < 16; j++)
-            {
-                int a = 48 * p + axis * 16 + i, b = 48 * p + (axis + 1) % 3 * 16 + j;
-                double c = group[p].Mixed[axis * 256 + i * 16 + j] / group[p].Weight;
-                h[a] += c * d[b];
-                h[b] += c * d[a];
-            }
+                for (int axis = 0; axis < 3; axis++)
+                    for (int i = 0; i < 16; i++)
+                        for (int j = 0; j < 16; j++)
+                        {
+                            int a = 48 * p + axis * 16 + i, b = 48 * p + (axis + 1) % 3 * 16 + j;
+                            double c = group[p].Mixed[axis * 256 + i * 16 + j] / group[p].Weight;
+                            h[a] += c * d[b];
+                            h[b] += c * d[a];
+                        }
             Solve(l, h);
             double norm = Math.Sqrt(Dot(h, h));
-            if (!(norm > 0)) break;
-            for (int i = 0; i < d.Length; i++) d[i] = h[i] / norm + (step == 0 ? 0 : .75 * d[i]);
+            if (!(norm > 0))
+                break;
+            for (int i = 0; i < d.Length; i++)
+                d[i] = h[i] / norm + (step == 0 ? 0 : .75 * d[i]);
             norm = Math.Sqrt(Dot(d, d));
-            for (int i = 0; i < d.Length; i++) d[i] /= norm;
+            for (int i = 0; i < d.Length; i++)
+                d[i] /= norm;
         }
         return d;
     }
@@ -278,10 +306,10 @@ internal static class LiveSharedResidual
             var u = group[p].Unit;
             var v = d.AsSpan(48 * p, 48);
             for (int i = 0; i < 16; i++)
-            for (int j = 16; j < 32; j++)
-            for (int k = 32; k < 48; k++)
-                q[i * 256 + (j - 16) * 16 + k - 32] += (v[i] * v[j] * u[k] +
-                    (v[i] * u[j] + u[i] * v[j]) * v[k]) / group[p].Weight;
+                for (int j = 16; j < 32; j++)
+                    for (int k = 32; k < 48; k++)
+                        q[i * 256 + (j - 16) * 16 + k - 32] += (v[i] * v[j] * u[k] +
+                            (v[i] * u[j] + u[i] * v[j]) * v[k]) / group[p].Weight;
         }
         return q;
     }
@@ -294,14 +322,14 @@ internal static class LiveSharedResidual
             var u = group[p].Unit;
             var v = d.AsSpan(48 * p, 48);
             for (int i = 0; i < 16; i++)
-            for (int j = 16; j < 32; j++)
-            for (int k = 32; k < 48; k++)
-            {
-                double e = r[i * 256 + (j - 16) * 16 + k - 32];
-                v[i] += e * u[j] * u[k];
-                v[j] += e * u[k] * u[i];
-                v[k] += e * u[i] * u[j];
-            }
+                for (int j = 16; j < 32; j++)
+                    for (int k = 32; k < 48; k++)
+                    {
+                        double e = r[i * 256 + (j - 16) * 16 + k - 32];
+                        v[i] += e * u[j] * u[k];
+                        v[j] += e * u[k] * u[i];
+                        v[k] += e * u[i] * u[j];
+                    }
         }
         return d;
     }

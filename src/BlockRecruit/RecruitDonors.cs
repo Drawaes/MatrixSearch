@@ -19,7 +19,8 @@ internal static partial class RankGpu
                 {
                     int legs = 0;
                     for (int a = 0; a < 3; a++)
-                        if (HitsBlockLeg(y, t, a, coords[a])) legs++;
+                        if (HitsBlockLeg(y, t, a, coords[a]))
+                            legs++;
                     if (legs == 3)
                     {
                         curAct |= 1UL << t;
@@ -40,13 +41,15 @@ internal static partial class RankGpu
                     int t = order[di].Product;
                     for (int a = 0; a < 3; a++)
                     {
-                        if (HitsBlockLeg(y, t, a, coords[a])) continue;
+                        if (HitsBlockLeg(y, t, a, coords[a]))
+                            continue;
                         int mCnt = MissingLocalBasisCoords(y, p, tb, a, curAct, missCoords);
                         int off = Width * t + 16 * a;
                         int cOpen = mCnt > 0 ? missCoords[0] : coords[a][rng.Next(4)];
                         y[off + cOpen] = rng.Next(1, p);
                         int cDiag = coords[a][(Array.IndexOf(coords[a], cOpen) ^ 3) & 3];
-                        if (rng.Next(2) == 0) y[off + cDiag] = rng.Next(1, p);
+                        if (rng.Next(2) == 0)
+                            y[off + cDiag] = rng.Next(1, p);
                     }
                     curAct |= 1UL << t;
                     teamMask |= 1UL << t;
@@ -62,7 +65,8 @@ internal static partial class RankGpu
                         int chosen = -1;
                         foreach (var donor in order)
                         {
-                            if (((teamMask >> donor.Product) & 1UL) != 0) continue;
+                            if (((teamMask >> donor.Product) & 1UL) != 0)
+                                continue;
                             chosen = donor.Product;
                             break;
                         }
@@ -73,15 +77,21 @@ internal static partial class RankGpu
                             for (ulong bits = curAct; bits != 0; bits &= bits - 1)
                             {
                                 int candT = BitOperations.TrailingZeroCount(bits);
-                                if (exactTouch[candT] < bestEt) { bestEt = exactTouch[candT]; bestAct = candT; }
+                                if (exactTouch[candT] < bestEt)
+                                {
+                                    bestEt = exactTouch[candT];
+                                    bestAct = candT;
+                                }
                             }
                             chosen = bestAct;
                         }
-                        if (chosen < 0) break;
+                        if (chosen < 0)
+                            break;
                         y[Width * chosen + 16 * a + cMiss] = rng.Next(1, p);
                         for (int oa = 0; oa < 3; oa++)
                         {
-                            if (oa == a) continue;
+                            if (oa == a)
+                                continue;
                             int off = Width * chosen + 16 * oa;
                             if (!HitsBlockLeg(y, chosen, oa, coords[oa]))
                                 y[off + coords[oa][rng.Next(4)]] = rng.Next(1, p);
@@ -101,7 +111,8 @@ internal static partial class RankGpu
         {
             int n = y.Length / Width;
             Span<int> inverse = stackalloc int[p];
-            for (int v = 1; v < p; v++) inverse[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inverse[v] = Reciprocal(v, p);
             Span<int> missCoords = stackalloc int[4];
             Span<int> products = stackalloc int[64];
             for (int pass = 0; pass < 3; pass++)
@@ -109,14 +120,16 @@ internal static partial class RankGpu
                 bool allTargetsFull = true;
                 foreach (int tb in targets)
                 {
-                    if (BlockHasFullLocalSpan(y, p, tb)) continue;
+                    if (BlockHasFullLocalSpan(y, p, tb))
+                        continue;
                     allTargetsFull = false;
                     var coords = BlockCoords216[tb];
                     CollectActiveProducts(y, tb, products, out ulong curAct);
                     for (int a = 0; a < 3; a++)
                     {
                         int mCnt = MissingLocalBasisCoords(y, p, tb, a, curAct, missCoords);
-                        if (mCnt == 0) continue;
+                        if (mCnt == 0)
+                            continue;
                         ulong coLoopsUnion = TargetCoLoops(y, p, targets, a, inverse);
                         for (int mi = 0; mi < mCnt; mi++)
                         {
@@ -124,13 +137,16 @@ internal static partial class RankGpu
                             ulong safeAct = curAct & ~coLoopsUnion;
                             ulong safeOut = (~curAct & ((1UL << n) - 1)) & ~coLoopsUnion;
                             ulong pool = safeAct != 0 ? safeAct : safeOut != 0 ? safeOut : (~coLoopsUnion & ((1UL << n) - 1));
-                            if (pool == 0) break;
+                            if (pool == 0)
+                                break;
                             int chosen = BitOperations.TrailingZeroCount(pool);
                             y[Width * chosen + 16 * a + cMiss] = (y[Width * chosen + 16 * a + cMiss] + 1) % p;
-                            if (y[Width * chosen + 16 * a + cMiss] == 0) y[Width * chosen + 16 * a + cMiss] = 1;
+                            if (y[Width * chosen + 16 * a + cMiss] == 0)
+                                y[Width * chosen + 16 * a + cMiss] = 1;
                             for (int oa = 0; oa < 3; oa++)
                             {
-                                if (oa == a) continue;
+                                if (oa == a)
+                                    continue;
                                 int off = Width * chosen + 16 * oa;
                                 if (!HitsBlockLeg(y, chosen, oa, coords[oa]))
                                     y[off + coords[oa][0]] = 1;
@@ -141,7 +157,8 @@ internal static partial class RankGpu
                         }
                     }
                 }
-                if (allTargetsFull) break;
+                if (allTargetsFull)
+                    break;
             }
             return teamMask;
         }
@@ -155,7 +172,8 @@ internal static partial class RankGpu
             {
                 var coords = BlockCoords216[target][a];
                 int count = CollectActiveProducts(y, target, products, out _);
-                if (count == 0) continue;
+                if (count == 0)
+                    continue;
                 for (int i = 0; i < count; i++)
                 {
                     int off = Width * products[i] + 16 * a;

@@ -9,7 +9,8 @@ internal static partial class RankGpu
         internal static int CountOnePassUnreachableBlocks(ReadOnlySpan<int> x, int p)
         {
             int n = x.Length / Width;
-            if (n == 0 || p < 2) return 0;
+            if (n == 0 || p < 2)
+                return 0;
             Span<ulong> legSubActive = stackalloc ulong[3 * 36];
             FillSubmatrixActivity(x, legSubActive, p);
 
@@ -34,17 +35,20 @@ internal static partial class RankGpu
         {
             obstructedBlocks = 0;
             int n = x.Length / Width;
-            if (n == 0 || p < 2) return true;
+            if (n == 0 || p < 2)
+                return true;
             Span<int> editSlot = stackalloc int[64];
             editSlot.Slice(0, n).Fill(-1);
             for (int k = 0; k < starts.Length; k++)
             {
                 int t = starts[k] / Width;
-                if ((uint)t < (uint)n) editSlot[t] = k;
+                if ((uint)t < (uint)n)
+                    editSlot[t] = k;
             }
 
             Span<int> inv = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
 
             Span<ulong> legSubActive = stackalloc ulong[3 * 36];
             FillSubmatrixActivity(x, legSubActive, p);
@@ -61,7 +65,8 @@ internal static partial class RankGpu
 
             static byte ComputeFreeMask4(int[]?[]? slotBlock, int axis, int[] ca)
             {
-                if (slotBlock == null) return 0xF;
+                if (slotBlock == null)
+                    return 0xF;
                 byte mask = 0;
                 for (int j = 0; j < 16; j++)
                 {
@@ -70,14 +75,16 @@ internal static partial class RankGpu
                     if (img == null)
                     {
                         for (int h = 0; h < 4; h++)
-                            if (ca[h] == j) mask |= (byte)(1 << h);
+                            if (ca[h] == j)
+                                mask |= (byte)(1 << h);
                     }
                     else if (img.Length > 0)
                     {
                         for (int h = 0; h < 4; h++)
                         {
                             int u = 16 * axis + ca[h];
-                            if (u < img.Length && img[u] != 0) mask |= (byte)(1 << h);
+                            if (u < img.Length && img[u] != 0)
+                                mask |= (byte)(1 << h);
                         }
                     }
                 }
@@ -88,15 +95,19 @@ internal static partial class RankGpu
             {
                 for (int c = 0; c < 4; c++)
                 {
-                    if (!hasPiv[c] || v[c] == 0) continue;
+                    if (!hasPiv[c] || v[c] == 0)
+                        continue;
                     int f = v[c];
-                    for (int j = c; j < 4; j++) v[j] = Mod(v[j] - f * rref[4 * c + j], mod);
+                    for (int j = c; j < 4; j++)
+                        v[j] = Mod(v[j] - f * rref[4 * c + j], mod);
                 }
                 for (int c = 0; c < 4; c++)
                 {
-                    if (v[c] == 0) continue;
+                    if (v[c] == 0)
+                        continue;
                     int scale = invTbl[v[c]];
-                    for (int j = c; j < 4; j++) rref[4 * c + j] = v[j] * scale % mod;
+                    for (int j = c; j < 4; j++)
+                        rref[4 * c + j] = v[j] * scale % mod;
                     hasPiv[c] = true;
                     rk++;
                     return true;
@@ -106,23 +117,32 @@ internal static partial class RankGpu
 
             static void Insert16Cap7(Span<int> v, Span<int> basis, Span<int> pivCols, ref int rk, int mod, ReadOnlySpan<int> invTbl)
             {
-                if (rk >= 7) return;
+                if (rk >= 7)
+                    return;
                 for (int r = 0; r < rk; r++)
                 {
                     int pc = pivCols[r];
                     int f = v[pc];
-                    if (f == 0) continue;
+                    if (f == 0)
+                        continue;
                     int bOff = 16 * r;
-                    for (int j = pc; j < 16; j++) v[j] = Mod(v[j] - f * basis[bOff + j], mod);
+                    for (int j = pc; j < 16; j++)
+                        v[j] = Mod(v[j] - f * basis[bOff + j], mod);
                 }
                 for (int c = 0; c < 16; c++)
                 {
-                    if (v[c] == 0) continue;
-                    if (rk == 6) { rk = 7; return; }
+                    if (v[c] == 0)
+                        continue;
+                    if (rk == 6)
+                    {
+                        rk = 7;
+                        return;
+                    }
                     int scale = invTbl[v[c]];
                     int dst = 16 * rk;
                     basis.Slice(dst, 16).Clear();
-                    for (int j = c; j < 16; j++) basis[dst + j] = v[j] * scale % mod;
+                    for (int j = c; j < 16; j++)
+                        basis[dst + j] = v[j] * scale % mod;
                     pivCols[rk++] = c;
                     return;
                 }
@@ -157,7 +177,8 @@ internal static partial class RankGpu
                         1 => h2 && h0,
                         _ => h0 && h1,
                     };
-                    if (!frozenOk) continue;
+                    if (!frozenOk)
+                        continue;
                     byte fm = ComputeFreeMask4(blocks?[k], e, bc[e]);
                     if (fm == 0)
                     {
@@ -221,7 +242,8 @@ internal static partial class RankGpu
                         int reachSpanRk = fixedSpanRk;
                         for (int idx = 0; idx < mc && reachSpanRk < 4; idx++)
                         {
-                            if (prodEditAxis[idx] != a) continue;
+                            if (prodEditAxis[idx] != a)
+                                continue;
                             int off = Width * maxProds[idx] + 16 * a;
                             v4[0] = Mod(x[off + ca[0]], p);
                             v4[1] = Mod(x[off + ca[1]], p);
@@ -231,7 +253,8 @@ internal static partial class RankGpu
                             byte fm = prodFreeMask[idx];
                             for (int h = 0; h < 4 && reachSpanRk < 4; h++)
                             {
-                                if ((fm & (1 << h)) == 0) continue;
+                                if ((fm & (1 << h)) == 0)
+                                    continue;
                                 v4.Clear();
                                 v4[h] = 1;
                                 Insert4(v4, basis4, piv4, ref reachSpanRk, p, inv);
@@ -282,7 +305,8 @@ internal static partial class RankGpu
                         for (int idx = 0; idx < mc && reachPairRk < 7; idx++)
                         {
                             sbyte ea = prodEditAxis[idx];
-                            if (ea != bAx && ea != cAx) continue;
+                            if (ea != bAx && ea != cAx)
+                                continue;
                             int t = maxProds[idx];
                             int offB = Width * t + 16 * bAx, offC = Width * t + 16 * cAx;
                             for (int j = 0; j < 4; j++)
@@ -297,7 +321,8 @@ internal static partial class RankGpu
                             {
                                 for (int h = 0; h < 4 && reachPairRk < 7; h++)
                                 {
-                                    if ((fm & (1 << h)) == 0) continue;
+                                    if ((fm & (1 << h)) == 0)
+                                        continue;
                                     row16.Clear();
                                     for (int k = 0; k < 4; k++)
                                         row16[4 * h + k] = Mod(x[offC + cc[k]], p);
@@ -308,7 +333,8 @@ internal static partial class RankGpu
                             {
                                 for (int h = 0; h < 4 && reachPairRk < 7; h++)
                                 {
-                                    if ((fm & (1 << h)) == 0) continue;
+                                    if ((fm & (1 << h)) == 0)
+                                        continue;
                                     row16.Clear();
                                     for (int j = 0; j < 4; j++)
                                         row16[4 * j + h] = Mod(x[offB + cb[j]], p);
@@ -344,7 +370,8 @@ internal static partial class RankGpu
                     }
                 }
 
-                if (blockBlocked) obstructedBlocks++;
+                if (blockBlocked)
+                    obstructedBlocks++;
             }
 
             return obstructedBlocks == 0;

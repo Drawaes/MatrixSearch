@@ -9,27 +9,27 @@ internal static partial class RankGpu
         if (parent == null || h[0].PendingWave?.Seed.Rank != 47 || Loss(parent) > 1e-12)
             throw new InvalidOperationException("Exact seed did not propagate down");
         foreach (int solved in PortfolioRanks.Where(rank => rank > OrdinaryFloor))
-        foreach (bool uneven in new[] { false, true })
-        {
-            Budget schedule = new();
-            int[] visits = new int[h.Length];
-            int focus = 48 - solved;
-            for (int slotIndex = 0; slotIndex < h.Length; slotIndex++)
+            foreach (bool uneven in new[] { false, true })
             {
-                h[slotIndex].Credit = 0;
-                h[slotIndex].YieldRate = h[slotIndex].LongYield = uneven && slotIndex % 2 == 0 ? 1 : 0;
+                Budget schedule = new();
+                int[] visits = new int[h.Length];
+                int focus = 48 - solved;
+                for (int slotIndex = 0; slotIndex < h.Length; slotIndex++)
+                {
+                    h[slotIndex].Credit = 0;
+                    h[slotIndex].YieldRate = h[slotIndex].LongYield = uneven && slotIndex % 2 == 0 ? 1 : 0;
+                }
+                for (int i = 0; i < 500; i++)
+                {
+                    var (track, slot, weights) = PromotedPlan(solved, h, schedule, -1, -1);
+                    if (slot < focus || weights.Sum() != 100 || track == 5)
+                        throw new InvalidOperationException("Promotion scheduled a solved rank");
+                    schedule.Record(track, weights, 1);
+                    visits[slot]++;
+                }
+                if (visits[focus] < 300 || visits.Skip(focus).Any(v => v == 0))
+                    throw new InvalidOperationException("Promotion focus or exploration missing");
             }
-            for (int i = 0; i < 500; i++)
-            {
-                var (track, slot, weights) = PromotedPlan(solved, h, schedule, -1, -1);
-                if (slot < focus || weights.Sum() != 100 || track == 5)
-                    throw new InvalidOperationException("Promotion scheduled a solved rank");
-                schedule.Record(track, weights, 1);
-                visits[slot]++;
-            }
-            if (visits[focus] < 300 || visits.Skip(focus).Any(v => v == 0))
-                throw new InvalidOperationException("Promotion focus or exploration missing");
-        }
 
         Progress near = new();
         int[]? exact = Escalate(source, near);
@@ -44,7 +44,8 @@ internal static partial class RankGpu
         if (wave.Extensions != 1 || wave.PendingWave?.Remaining != 3 || wave.Breakthroughs != 0)
             throw new InvalidOperationException("Small wave gain did not extend refinement");
         CreditProgress(wave, [baseline], [improved], 100);
-        if (wave.LongYield <= 0) throw new InvalidOperationException("Long-term gain missing");
+        if (wave.LongYield <= 0)
+            throw new InvalidOperationException("Long-term gain missing");
         Arm[] arms = [new() { LongReward = 1 }, new(), new()];
         if (ChooseArm(arms, [1, 1, 1], true) != 0)
             throw new InvalidOperationException("Long-term arm credit ignored");
@@ -89,7 +90,8 @@ internal static partial class RankGpu
             Progress warm = new();
             warm.Imports.Add((Path.Combine(path, StartIndex.FileName), saved));
             using (StartIndex db = new(target, null, [46], [warm]))
-                if (db.Mark.Rows != 2 || db.Insert(46, 1)) throw new InvalidOperationException("Index import failed");
+                if (db.Mark.Rows != 2 || db.Insert(46, 1))
+                    throw new InvalidOperationException("Index import failed");
         }
         finally { Directory.Delete(path, true); }
     }

@@ -21,7 +21,8 @@ internal static partial class RankGpu
 
         public static void Ensure<T>(ref T[] array, int needed)
         {
-            if (array.Length >= needed) return;
+            if (array.Length >= needed)
+                return;
             int next = Math.Max(needed, array.Length + (array.Length >> 1));
             array = new T[next];
         }
@@ -52,7 +53,8 @@ internal static partial class RankGpu
             topScoresLen += keep;
             topDeltaLen += sys.Cols * keep;
         }
-        if (m == 0) return results;
+        if (m == 0)
+            return results;
 
         var buf = tlsJointBuffers ??= new JointHostBuffers();
         JointHostBuffers.Ensure(ref buf.Primes, m);
@@ -108,7 +110,8 @@ internal static partial class RankGpu
         {
             int rc = MatrixMath.FieldKernels.FieldModesTop(m, pPrimes, pRows, pCols, pSides, pTrials, pPasses,
                 pKeep, pSeeds, pOff, pTerms, pRhs, pDelta, pScores, pCounts, out batchMs);
-            if (rc != 0) throw new InvalidOperationException($"CUDA joint batch solve failed ({rc})");
+            if (rc != 0)
+                throw new InvalidOperationException($"CUDA joint batch solve failed ({rc})");
         }
         float perMs = batchMs / m;
         int[] activeArr = active[..m].ToArray();

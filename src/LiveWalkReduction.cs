@@ -55,8 +55,10 @@ internal static partial class RankGpu
                 for (int h = 0; h < 16; h++)
                 {
                     int x = f[a + h];
-                    if (x == 0) continue;
-                    for (int k = 0; k < 16; k++) col[h * 16 + k] = (byte)(x * f[b + k] % p);
+                    if (x == 0)
+                        continue;
+                    for (int k = 0; k < 16; k++)
+                        col[h * 16 + k] = (byte)(x * f[b + k] % p);
                 }
             }
 
@@ -65,24 +67,31 @@ internal static partial class RankGpu
             public bool Reduce(int term)
             {
                 Span<byte> v = Work;
-                if (term >= 0) v[dimension + term] = 1;
+                if (term >= 0)
+                    v[dimension + term] = 1;
                 int row = 0;
                 while (row < dimension)
                 {
                     int next = v[row..dimension].IndexOfAnyExcept((byte)0);
-                    if (next < 0) break;
+                    if (next < 0)
+                        break;
                     row += next;
                     int pivot = pivots[row], factor = v[row];
                     if (pivot == 0)
                     {
-                        if (term < 0) { row++; continue; }
+                        if (term < 0)
+                        {
+                            row++;
+                            continue;
+                        }
                         Span<byte> dst = storage.AsSpan(used * Stride, Stride);
                         pivots[row] = ++used;
                         v.CopyTo(dst);
                         if (factor != 1)
                         {
                             int inv = Reciprocal(factor, p);
-                            for (int h = row; h < dst.Length; h++) dst[h] = (byte)(dst[h] * inv % p);
+                            for (int h = row; h < dst.Length; h++)
+                                dst[h] = (byte)(dst[h] * inv % p);
                         }
                         return false;
                     }
@@ -91,12 +100,14 @@ internal static partial class RankGpu
                     {
                         var x = MemoryMarshal.Cast<byte, ulong>(v);
                         var y = MemoryMarshal.Cast<byte, ulong>(basis);
-                        for (int h = row / 8; h < x.Length; h++) x[h] ^= y[h];
+                        for (int h = row / 8; h < x.Length; h++)
+                            x[h] ^= y[h];
                     }
                     else
                     {
                         for (int h = row; h < v.Length; h++)
-                            if (basis[h] != 0) v[h] = (byte)((v[h] + (p - factor) * basis[h]) % p);
+                            if (basis[h] != 0)
+                                v[h] = (byte)((v[h] + (p - factor) * basis[h]) % p);
                     }
                     row++;
                 }
@@ -137,8 +148,10 @@ internal static partial class RankGpu
                         bool dependent = kr.Reduce(i);
                         var coeff = kr.Work.Slice(256, rank);
                         int weight = rank - coeff.Count((byte)0);
-                        if (dependent) result.Relations.Add(new(axis, coeff.ToArray(), weight));
-                        if (weight <= 1) continue;
+                        if (dependent)
+                            result.Relations.Add(new(axis, coeff.ToArray(), weight));
+                        if (weight <= 1)
+                            continue;
                         int score = 256 - kr.Work[..256].Count((byte)0);
                         result.Distance = Math.Min(result.Distance, score);
                         if (score == 1 && (result.OneAway == null || result.OneAway.Weight < weight))
@@ -148,8 +161,10 @@ internal static partial class RankGpu
                         }
                     }
                     int count = result.Relations.Count - start;
-                    if (count > 1) Combine(result.Relations, start, count, rank, axis);
-                    if (target) Probe(f, axis, a, b, result);
+                    if (count > 1)
+                        Combine(result.Relations, start, count, rank, axis);
+                    if (target)
+                        Probe(f, axis, a, b, result);
                 }
                 return result;
             }
@@ -162,7 +177,8 @@ internal static partial class RankGpu
                 for (int j = 1; j < count && trials < 16; j++)
                 {
                     int end = 1;
-                    for (int k = 0; k < j && end < 32; k++) end *= p;
+                    for (int k = 0; k < j && end < 32; k++)
+                        end *= p;
                     for (int code = 1; code < end && trials < 16; code++, trials++)
                     {
                         var v = (byte[])relations[start + j].Coefficients.Clone();
@@ -170,7 +186,8 @@ internal static partial class RankGpu
                         {
                             int scale = x % p;
                             var w = relations[start + k].Coefficients;
-                            for (int t = 0; t < rank; t++) v[t] = (byte)((v[t] + scale * w[t]) % p);
+                            for (int t = 0; t < rank; t++)
+                                v[t] = (byte)((v[t] + scale * w[t]) % p);
                         }
                         relations.Add(new(axis, v, rank - v.AsSpan().Count((byte)0)));
                     }
@@ -180,7 +197,8 @@ internal static partial class RankGpu
             private int Ratio(int[] f, int term, int basis)
             {
                 int k = 0;
-                while (f[basis + k] == 0) k++;
+                while (f[basis + k] == 0)
+                    k++;
                 return f[term + k] * Reciprocal(f[basis + k], p) % p;
             }
 
@@ -190,17 +208,21 @@ internal static partial class RankGpu
                 lines.Clear();
                 for (int i = 0; i < rank; i++)
                 {
-                    if (lines[i] != 0) continue;
+                    if (lines[i] != 0)
+                        continue;
                     ulong mask = 1UL << i;
                     int u = i * Width + axis;
                     for (int j = i + 1; j < rank; j++)
                     {
                         int v = j * Width + axis;
                         int r = Ratio(f, v, u);
-                        if (r == 0) continue;
+                        if (r == 0)
+                            continue;
                         int k = 0;
-                        while (k < 16 && f[v + k] == f[u + k] * r % p) k++;
-                        if (k == 16) mask |= 1UL << j;
+                        while (k < 16 && f[v + k] == f[u + k] * r % p)
+                            k++;
+                        if (k == 16)
+                            mask |= 1UL << j;
                     }
                     for (ulong bits = mask; bits != 0; bits &= bits - 1)
                         lines[BitOperations.TrailingZeroCount(bits)] = mask;
@@ -220,32 +242,40 @@ internal static partial class RankGpu
                 int probes = 0;
                 for (int i = 0; i < n; i++)
                 {
-                    if (BitOperations.TrailingZeroCount(left[i]) != i) continue;
+                    if (BitOperations.TrailingZeroCount(left[i]) != i)
+                        continue;
                     for (int j = 0; j < n; j++)
                     {
-                        if (BitOperations.TrailingZeroCount(right[j]) != j) continue;
+                        if (BitOperations.TrailingZeroCount(right[j]) != j)
+                            continue;
                         ulong set = left[i] | right[j];
-                        if (BitOperations.PopCount(set) <= 2 && (i == j || third[i] != third[j])) continue;
+                        if (BitOperations.PopCount(set) <= 2 && (i == j || third[i] != third[j]))
+                            continue;
                         leg.Reset();
                         for (ulong mask = set; mask != 0; mask &= mask - 1)
                         {
                             int t = BitOperations.TrailingZeroCount(mask);
                             leg.Work.Clear();
-                            for (int k = 0; k < 16; k++) leg.Work[k] = (byte)f[t * Width + 16 * axis + k];
-                            if (!leg.Reduce(t)) continue;
+                            for (int k = 0; k < 16; k++)
+                                leg.Work[k] = (byte)f[t * Width + 16 * axis + k];
+                            if (!leg.Reduce(t))
+                                continue;
                             var eta = leg.Work.Slice(16, n);
                             int weight = n - eta.Count((byte)0);
                             int u = i * Width + a, v = j * Width + b;
                             kr.Outer(f, u, v);
                             kr.Reduce(-1);
                             int dot = 0;
-                            for (int k = 0; k < n; k++) dot += kr.Work[256 + k] * eta[k];
+                            for (int k = 0; k < n; k++)
+                                dot += kr.Work[256 + k] * eta[k];
                             dot %= p;
                             int score = 256 - kr.Work[..256].Count((byte)0);
-                            if (dot == 0) score += 257;
+                            if (dot == 0)
+                                score += 257;
                             if (result.Move is not { } best || score < best.Score || score == best.Score && weight > best.Weight)
                                 result.Move = new(axis, u, v, left[i], eta.ToArray(), dot == 0 ? 1 : Reciprocal(dot, p), score, weight);
-                            if (++probes >= 32) return;
+                            if (++probes >= 32)
+                                return;
                         }
                     }
                 }
@@ -257,12 +287,14 @@ internal static partial class RankGpu
                 int a = move.U % Width, b = move.V % Width;
                 for (int i = 0; i < move.Eta.Length; i++)
                 {
-                    if (move.Eta[i] == 0) continue;
+                    if (move.Eta[i] == 0)
+                        continue;
                     bool left = (move.Fiber & (1UL << i)) != 0;
                     int ratio = left ? Ratio(f, i * Width + a, move.U) : Ratio(f, i * Width + b, move.V);
                     int scale = move.Alpha * move.Eta[i] * Reciprocal(ratio, p) % p;
                     int dst = i * Width + (left ? b : a), src = left ? move.V : move.U;
-                    for (int k = 0; k < 16; k++) g[dst + k] = (f[dst + k] + scale * f[src + k]) % p;
+                    for (int k = 0; k < 16; k++)
+                        g[dst + k] = (f[dst + k] + scale * f[src + k]) % p;
                 }
                 return Compact(g);
             }
@@ -278,7 +310,8 @@ internal static partial class RankGpu
                 for (int i = 0; i < relation.Coefficients.Length; i++)
                 {
                     int scale = relation.Coefficients[i] * inv % p;
-                    if (scale == 0) continue;
+                    if (scale == 0)
+                        continue;
                     for (int k = 0; k < 16; k++)
                         g[i * Width + leg + k] = Mod(f[i * Width + leg + k] - scale * f[drop * Width + leg + k], p);
                 }
@@ -317,17 +350,23 @@ internal static partial class RankGpu
                             sum += weights[i] * f[i * Width + a + cell / 16] * f[i * Width + b + cell % 16];
                         ok = sum == 0;
                     }
-                    if (!ok) continue;
+                    if (!ok)
+                        continue;
                     int[] g = (int[])f.Clone();
                     for (int i = 0; i < weights.Length && ok; i++)
-                    for (int k = 0; k < 16; k++)
-                    {
-                        int dst = i * Width + leg + k;
-                        int val = d * f[dst] - weights[i] * f[drop * Width + leg + k];
-                        if (val % d != 0 || Math.Abs(val) > 127 * d) { ok = false; break; }
-                        g[dst] = val / d;
-                    }
-                    if (ok) return Compact(g);
+                        for (int k = 0; k < 16; k++)
+                        {
+                            int dst = i * Width + leg + k;
+                            int val = d * f[dst] - weights[i] * f[drop * Width + leg + k];
+                            if (val % d != 0 || Math.Abs(val) > 127 * d)
+                            {
+                                ok = false;
+                                break;
+                            }
+                            g[dst] = val / d;
+                        }
+                    if (ok)
+                        return Compact(g);
                 }
                 return null;
             }
@@ -338,8 +377,10 @@ internal static partial class RankGpu
                 for (int i = 0; i < f.Length; i += Width)
                 {
                     if (!f.AsSpan(i, 16).ContainsAnyExcept(0) || !f.AsSpan(i + 16, 16).ContainsAnyExcept(0) ||
-                        !f.AsSpan(i + 32, 16).ContainsAnyExcept(0)) continue;
-                    if (dst != i) Array.Copy(f, i, f, dst, Width);
+                        !f.AsSpan(i + 32, 16).ContainsAnyExcept(0))
+                        continue;
+                    if (dst != i)
+                        Array.Copy(f, i, f, dst, Width);
                     dst += Width;
                 }
                 return dst == f.Length ? f : f[..dst];

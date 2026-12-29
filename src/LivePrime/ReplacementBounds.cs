@@ -9,23 +9,29 @@ internal static partial class RankGpu
 
         private static bool TryInsertRow16(ReadOnlySpan<int> vec, int[] basis, int[] pivots, ref int count, int p, bool commit)
         {
-            if (!vec.ContainsAnyExcept(0)) return false;
+            if (!vec.ContainsAnyExcept(0))
+                return false;
             Span<int> w = stackalloc int[16];
             vec.CopyTo(w);
             for (int r = 0; r < count; r++)
             {
                 int f = w[pivots[r]];
-                if (f == 0) continue;
+                if (f == 0)
+                    continue;
                 int bOff = 16 * r;
-                for (int c = 0; c < 16; c++) w[c] = Mod(w[c] - f * basis[bOff + c], p);
+                for (int c = 0; c < 16; c++)
+                    w[c] = Mod(w[c] - f * basis[bOff + c], p);
             }
             for (int c = 0; c < 16; c++)
             {
-                if (w[c] == 0) continue;
-                if (!commit) return true;
+                if (w[c] == 0)
+                    continue;
+                if (!commit)
+                    return true;
                 int inv = Reciprocal(w[c], p);
                 int dst = 16 * count;
-                for (int j = 0; j < 16; j++) basis[dst + j] = w[j] * inv % p;
+                for (int j = 0; j < 16; j++)
+                    basis[dst + j] = w[j] * inv % p;
                 pivots[count++] = c;
                 return true;
             }
@@ -35,7 +41,8 @@ internal static partial class RankGpu
         private static void ExtendModeFlat(ModeFlat mode, ulong available, int k, int p,
             HashSet<ulong> output, ref int statesUsed, int maxStates, ref bool exact)
         {
-            if (!exact || mode.BasisCount > k || BitOperations.PopCount(available) < k) return;
+            if (!exact || mode.BasisCount > k || BitOperations.PopCount(available) < k)
+                return;
             int[] workBasis = new int[16 * 16];
             int[] workPivots = new int[16];
             Array.Copy(mode.Basis, workBasis, 16 * mode.BasisCount);
@@ -46,8 +53,13 @@ internal static partial class RankGpu
 
             void Visit()
             {
-                if (!localExact) return;
-                if (++localStates > maxStates) { localExact = false; return; }
+                if (!localExact)
+                    return;
+                if (++localStates > maxStates)
+                {
+                    localExact = false;
+                    return;
+                }
                 ulong inside = 0;
                 for (ulong it = available; it != 0; it &= it - 1)
                 {
@@ -55,10 +67,12 @@ internal static partial class RankGpu
                     if (!TryInsertRow16(mode.Edited.AsSpan(16 * idx, 16), workBasis, workPivots, ref curDim, p, commit: false))
                         inside |= 1UL << idx;
                 }
-                if (!seen.Add(inside)) return;
+                if (!seen.Add(inside))
+                    return;
                 if (inside == available || curDim == k)
                 {
-                    if (BitOperations.PopCount(inside) >= k) output.Add(inside);
+                    if (BitOperations.PopCount(inside) >= k)
+                        output.Add(inside);
                     return;
                 }
                 for (ulong it = available & ~inside; it != 0; it &= it - 1)
@@ -68,7 +82,8 @@ internal static partial class RankGpu
                         continue;
                     Visit();
                     curDim--;
-                    if (!localExact) return;
+                    if (!localExact)
+                        return;
                 }
             }
             Visit();
@@ -88,23 +103,33 @@ internal static partial class RankGpu
                 foreach (ulong avail in sets)
                 {
                     ExtendModeFlat(modes[m], avail, k, p, next, ref statesUsed, maxStates, ref exact);
-                    if (!exact) { surviving = []; return; }
+                    if (!exact)
+                    {
+                        surviving = [];
+                        return;
+                    }
                 }
                 sets = next;
-                if (sets.Count == 0) { surviving = []; return; }
+                if (sets.Count == 0)
+                {
+                    surviving = [];
+                    return;
+                }
             }
             surviving = [.. sets];
         }
 
         private static bool BinomExceeds(int n, int k, int limit)
         {
-            if (k < 0 || k > n) return false;
+            if (k < 0 || k > n)
+                return false;
             k = Math.Min(k, n - k);
             long c = 1;
             for (int i = 1; i <= k; i++)
             {
                 c = c * (n - k + i) / i;
-                if (c > limit) return true;
+                if (c > limit)
+                    return true;
             }
             return false;
         }
@@ -121,10 +146,12 @@ internal static partial class RankGpu
             bool overflow = false;
             void Recurse(ulong pool, ulong cur, int need)
             {
-                if (overflow) return;
+                if (overflow)
+                    return;
                 if (need == 0)
                 {
-                    if (seen.Add(cur) && seen.Count > maxSets) overflow = true;
+                    if (seen.Add(cur) && seen.Count > maxSets)
+                        overflow = true;
                     return;
                 }
                 while (BitOperations.PopCount(pool) >= need)
@@ -132,7 +159,8 @@ internal static partial class RankGpu
                     ulong bit = pool & (~pool + 1);
                     pool ^= bit;
                     Recurse(pool, cur | bit, need - 1);
-                    if (overflow) return;
+                    if (overflow)
+                        return;
                 }
             }
             foreach (ulong m in flats)
@@ -165,7 +193,8 @@ internal static partial class RankGpu
             int n = x.Length / Width;
             var sub216 = precomputedSub216 ?? Evaluate216(x, p, basisInv48, res);
             sub216Out = sub216;
-            if (!res.AsSpan().ContainsAnyExcept(0)) return 0;
+            if (!res.AsSpan().ContainsAnyExcept(0))
+                return 0;
             int cfMin = precomputedCfMin ?? CrossFlatteningRanks(x, p, res).Min();
             int bound = Math.Max(1, (64 - cfMin + 3) / 4);
             if (sub216.DeficientBlocks > 0)
@@ -190,7 +219,8 @@ internal static partial class RankGpu
                 ArrayPool<int>.Shared.Return(scratch);
             }
 
-            if (bound > maxUsefulBound) return bound;
+            if (bound > maxUsefulBound)
+                return bound;
 
             if (allFullPaired)
             {
@@ -202,9 +232,11 @@ internal static partial class RankGpu
                 var coLoopCovers = sub216.CoLoopCovers;
                 while (bound < n)
                 {
-                    if (bound > maxUsefulBound) break;
+                    if (bound > maxUsefulBound)
+                        break;
                     TryThreeModeFlats(modes, n, bound, p, maxStates: 4096, out var flats, out bool exact);
-                    if (!exact) break;
+                    if (!exact)
+                        break;
                     if (flats.Count > 0)
                     {
                         if (coLoopCovers is { Length: > 0 })
@@ -273,7 +305,8 @@ internal static partial class RankGpu
                     for (int j = 0; j < 16; j++)
                     {
                         int bj = x[Width * t + 16 * b + j];
-                        if (bj == 0) continue;
+                        if (bj == 0)
+                            continue;
                         for (int k = 0; k < 16; k++)
                         {
                             int v = bj * x[Width * t + 16 * c + k] % p;
@@ -289,11 +322,13 @@ internal static partial class RankGpu
                 {
                     int sc = 0;
                     for (int h = 0; h < 256; h++)
-                        if (TargetTensor4[Index47(a, i, h)] != 0) supp[sc++] = h;
+                        if (TargetTensor4[Index47(a, i, h)] != 0)
+                            supp[sc++] = h;
                     for (int t = 0; t < n; t++)
                     {
                         int dot = (quot[supp[0] * n + t] + quot[supp[1] * n + t] + quot[supp[2] * n + t] + quot[supp[3] * n + t]) * inv4 % p;
-                        if (dot == 0) continue;
+                        if (dot == 0)
+                            continue;
                         for (int q = 0; q < 4; q++)
                             quot[supp[q] * n + t] = Mod(quot[supp[q] * n + t] - dot, p);
                     }
@@ -303,20 +338,27 @@ internal static partial class RankGpu
                 for (int col = 0; col < n && rkM < 256; col++)
                 {
                     int piv = rkM;
-                    while (piv < 256 && aug[piv * stride + col] == 0) piv++;
-                    if (piv == 256) continue;
+                    while (piv < 256 && aug[piv * stride + col] == 0)
+                        piv++;
+                    if (piv == 256)
+                        continue;
                     if (piv != rkM)
-                        for (int j = col; j < stride; j++) (aug[rkM * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkM * stride + j]);
+                        for (int j = col; j < stride; j++)
+                            (aug[rkM * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkM * stride + j]);
                     int inv = Reciprocal(aug[rkM * stride + col], p);
                     aug[rkM * stride + col] = 1;
-                    for (int j = col + 1; j < stride; j++) aug[rkM * stride + j] = aug[rkM * stride + j] * inv % p;
+                    for (int j = col + 1; j < stride; j++)
+                        aug[rkM * stride + j] = aug[rkM * stride + j] * inv % p;
                     for (int i = 0; i < 256; i++)
                     {
-                        if (i == rkM) continue;
+                        if (i == rkM)
+                            continue;
                         int f = aug[i * stride + col];
-                        if (f == 0) continue;
+                        if (f == 0)
+                            continue;
                         aug[i * stride + col] = 0;
-                        for (int j = col + 1; j < stride; j++) aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkM * stride + j], p);
+                        for (int j = col + 1; j < stride; j++)
+                            aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkM * stride + j], p);
                     }
                     pivToProd[rkM++] = col;
                 }
@@ -326,8 +368,11 @@ internal static partial class RankGpu
                     for (int r = 0; r < rkM; r++)
                     {
                         int nzRhs = 0;
-                        for (int i = 0; i < 16; i++) if (aug[r * stride + n + i] != 0) nzRhs++;
-                        if (nzRhs > 0) residualRowTouch[pivToProd[r]] += nzRhs;
+                        for (int i = 0; i < 16; i++)
+                            if (aug[r * stride + n + i] != 0)
+                                nzRhs++;
+                        if (nzRhs > 0)
+                            residualRowTouch[pivToProd[r]] += nzRhs;
                     }
                 }
 
@@ -356,17 +401,23 @@ internal static partial class RankGpu
                     for (int col = n; col < stride && rkAug < 256; col++)
                     {
                         int piv = rkAug;
-                        while (piv < 256 && aug[piv * stride + col] == 0) piv++;
-                        if (piv == 256) continue;
+                        while (piv < 256 && aug[piv * stride + col] == 0)
+                            piv++;
+                        if (piv == 256)
+                            continue;
                         if (piv != rkAug)
-                            for (int j = col; j < stride; j++) (aug[rkAug * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkAug * stride + j]);
+                            for (int j = col; j < stride; j++)
+                                (aug[rkAug * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkAug * stride + j]);
                         int inv = Reciprocal(aug[rkAug * stride + col], p);
-                        for (int j = col + 1; j < stride; j++) aug[rkAug * stride + j] = aug[rkAug * stride + j] * inv % p;
+                        for (int j = col + 1; j < stride; j++)
+                            aug[rkAug * stride + j] = aug[rkAug * stride + j] * inv % p;
                         for (int i = rkAug + 1; i < 256; i++)
                         {
                             int f = aug[i * stride + col];
-                            if (f == 0) continue;
-                            for (int j = col + 1; j < stride; j++) aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkAug * stride + j], p);
+                            if (f == 0)
+                                continue;
+                            for (int j = col + 1; j < stride; j++)
+                                aug[i * stride + j] = Mod(aug[i * stride + j] - f * aug[rkAug * stride + j], p);
                         }
                         rkAug++;
                     }
@@ -378,19 +429,25 @@ internal static partial class RankGpu
                 for (int col = 0; col < n && rkQ < 256; col++)
                 {
                     int piv = rkQ;
-                    while (piv < 256 && quot[piv * n + col] == 0) piv++;
-                    if (piv == 256) continue;
+                    while (piv < 256 && quot[piv * n + col] == 0)
+                        piv++;
+                    if (piv == 256)
+                        continue;
                     if (piv != rkQ)
-                        for (int j = col; j < n; j++) (quot[rkQ * n + j], quot[piv * n + j]) = (quot[piv * n + j], quot[rkQ * n + j]);
+                        for (int j = col; j < n; j++)
+                            (quot[rkQ * n + j], quot[piv * n + j]) = (quot[piv * n + j], quot[rkQ * n + j]);
                     int inv = Reciprocal(quot[rkQ * n + col], p);
                     quot[rkQ * n + col] = 1;
-                    for (int j = col + 1; j < n; j++) quot[rkQ * n + j] = quot[rkQ * n + j] * inv % p;
+                    for (int j = col + 1; j < n; j++)
+                        quot[rkQ * n + j] = quot[rkQ * n + j] * inv % p;
                     for (int i = rkQ + 1; i < 256; i++)
                     {
                         int f = quot[i * n + col];
-                        if (f == 0) continue;
+                        if (f == 0)
+                            continue;
                         quot[i * n + col] = 0;
-                        for (int j = col + 1; j < n; j++) quot[i * n + j] = Mod(quot[i * n + j] - f * quot[rkQ * n + j], p);
+                        for (int j = col + 1; j < n; j++)
+                            quot[i * n + j] = Mod(quot[i * n + j] - f * quot[rkQ * n + j], p);
                     }
                     qPivCol[rkQ++] = col;
                 }
@@ -410,7 +467,8 @@ internal static partial class RankGpu
                         for (int i = 0; i < r; i++)
                         {
                             int f = quot[i * n + pc];
-                            if (f == 0) continue;
+                            if (f == 0)
+                                continue;
                             quot[i * n + pc] = 0;
                             for (int j = pc + 1; j < n; j++)
                                 quot[i * n + j] = Mod(quot[i * n + j] - f * quot[r * n + j], p);
@@ -420,10 +478,14 @@ internal static partial class RankGpu
                     for (int r = 0; r < rkQ; r++)
                     {
                         int weight = 0;
-                        for (int j = 0; j < n; j++) if (quot[r * n + j] != 0) weight++;
-                        if (weight == 1) coLoops++;
+                        for (int j = 0; j < n; j++)
+                            if (quot[r * n + j] != 0)
+                                weight++;
+                        if (weight == 1)
+                            coLoops++;
                     }
-                    if (coLoops < miss) bound = Math.Max(bound, miss + 1);
+                    if (coLoops < miss)
+                        bound = Math.Max(bound, miss + 1);
                 }
             }
 

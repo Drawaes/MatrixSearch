@@ -17,9 +17,14 @@ internal static partial class RankGpu
             int chosenAxis = -1;
             for (int a = 0; a < 3; a++)
             {
-                if (AxisMatrixRankSum(y, a, p) == 64) { chosenAxis = a; break; }
+                if (AxisMatrixRankSum(y, a, p) == 64)
+                {
+                    chosenAxis = a;
+                    break;
+                }
             }
-            if (chosenAxis < 0) return (sourceX, curErrors, false);
+            if (chosenAxis < 0)
+                return (sourceX, curErrors, false);
 
             var rng = new Random(seed);
             int bAxis = (chosenAxis + 1) % 3, cAxis = (chosenAxis + 2) % 3;
@@ -32,13 +37,15 @@ internal static partial class RankGpu
             for (int t = 0; t < n; t++)
             {
                 Factor4x4Mod(y.AsSpan(Width * t + 16 * chosenAxis, 16), p, out int[] lf, out int[] rf, out int d);
-                if (d == 0) return (sourceX, curErrors, false);
+                if (d == 0)
+                    return (sourceX, curErrors, false);
                 leftF[t] = lf;
                 rightF[t] = rf;
                 dims[t] = d;
                 totalDim += d;
             }
-            if (totalDim != 64) return (sourceX, curErrors, false);
+            if (totalDim != 64)
+                return (sourceX, curErrors, false);
 
             // Prioritize frozen partial-identity core products so the sweep actively melts the 42-product core.
             var (coreMask, _) = DetectPartialAncestorConstraint(y, p, basisInv48);
@@ -61,7 +68,8 @@ internal static partial class RankGpu
             foreach (int t in order)
             {
                 int d = dims[t];
-                if (d > 2) continue;
+                if (d > 2)
+                    continue;
                 // Compute M_tt = L_t^{(b)} * L_t^{(c)} * leftF[t] (4 x d) and target diagonal block D_tt = rightF[t]^T * M_tt (d x d).
                 var matB = y.AsSpan(Width * t + 16 * bAxis, 16);
                 var matC = y.AsSpan(Width * t + 16 * cAxis, 16);
@@ -69,7 +77,8 @@ internal static partial class RankGpu
                     for (int j = 0; j < 4; j++)
                     {
                         int s = 0;
-                        for (int k = 0; k < 4; k++) s += matB[4 * i + k] * matC[4 * k + j];
+                        for (int k = 0; k < 4; k++)
+                            s += matB[4 * i + k] * matC[4 * k + j];
                         bcProd[4 * i + j] = s % p;
                     }
 
@@ -79,7 +88,8 @@ internal static partial class RankGpu
                     for (int col = 0; col < d; col++)
                     {
                         int s = 0;
-                        for (int j = 0; j < 4; j++) s += bcProd[4 * i + j] * leftF[t][j * d + col];
+                        for (int j = 0; j < 4; j++)
+                            s += bcProd[4 * i + j] * leftF[t][j * d + col];
                         mtt[i * d + col] = s % p;
                     }
 
@@ -97,29 +107,37 @@ internal static partial class RankGpu
                 for (int c = 0; c < 4 && rk < d; c++)
                 {
                     int piv = rk;
-                    while (piv < d && sys[4 * piv + c] == 0) piv++;
-                    if (piv == d) continue;
+                    while (piv < d && sys[4 * piv + c] == 0)
+                        piv++;
+                    if (piv == d)
+                        continue;
                     if (piv != rk)
-                        for (int j = c; j < 4; j++) (sys[4 * rk + j], sys[4 * piv + j]) = (sys[4 * piv + j], sys[4 * rk + j]);
+                        for (int j = c; j < 4; j++)
+                            (sys[4 * rk + j], sys[4 * piv + j]) = (sys[4 * piv + j], sys[4 * rk + j]);
                     int inv = Reciprocal(sys[4 * rk + c], p);
-                    for (int j = c; j < 4; j++) sys[4 * rk + j] = sys[4 * rk + j] * inv % p;
+                    for (int j = c; j < 4; j++)
+                        sys[4 * rk + j] = sys[4 * rk + j] * inv % p;
                     for (int r = 0; r < d; r++)
                     {
-                        if (r == rk || sys[4 * r + c] == 0) continue;
+                        if (r == rk || sys[4 * r + c] == 0)
+                            continue;
                         int f = sys[4 * r + c];
-                        for (int j = c; j < 4; j++) sys[4 * r + j] = Mod(sys[4 * r + j] - f * sys[4 * rk + j], p);
+                        for (int j = c; j < 4; j++)
+                            sys[4 * r + j] = Mod(sys[4 * r + j] - f * sys[4 * rk + j], p);
                     }
                     pivCols[rk++] = c;
                     isPiv[c] = true;
                 }
                 int nullDim = 4 - rk;
-                if (nullDim <= 0) continue;
+                if (nullDim <= 0)
+                    continue;
                 var nullBasis = nullBasisBuf.Slice(0, 4 * nullDim);
                 nullBasis.Clear();
                 int nb = 0;
                 for (int freeC = 0; freeC < 4; freeC++)
                 {
-                    if (isPiv[freeC]) continue;
+                    if (isPiv[freeC])
+                        continue;
                     nullBasis[4 * nb + freeC] = 1;
                     for (int r = 0; r < rk; r++)
                         nullBasis[4 * nb + pivCols[r]] = Mod(-sys[4 * r + freeC], p);
@@ -140,38 +158,45 @@ internal static partial class RankGpu
                         for (int q = 0; q < nb; q++)
                         {
                             int coeff = rng.Next(p);
-                            if (coeff == 0) continue;
+                            if (coeff == 0)
+                                continue;
                             anyNz = true;
                             for (int i = 0; i < 4; i++)
                                 trialR[i * d + col] = (trialR[i * d + col] + coeff * nullBasis[4 * q + i]) % p;
                         }
-                    if (!anyNz) continue;
+                    if (!anyNz)
+                        continue;
 
                     // Reconstruct candidate 4x4 matrix L_t * trialR^T and ensure rank == d.
                     for (int i = 0; i < 4; i++)
                         for (int j = 0; j < 4; j++)
                         {
                             int s = 0;
-                            for (int col = 0; col < d; col++) s += leftF[t][i * d + col] * trialR[j * d + col];
+                            for (int col = 0; col < d; col++)
+                                s += leftF[t][i * d + col] * trialR[j * d + col];
                             candMat[4 * i + j] = s % p;
                         }
-                    if (MatrixRank4x4(candMat, p) != d) continue;
+                    if (MatrixRank4x4(candMat, p) != d)
+                        continue;
 
                     // Compute exact incremental delta on residual and target holes.
                     int deltaErr = 0, deltaHoles = 0;
                     for (int ia = 0; ia < 16; ia++)
                     {
                         int diffA = Mod(candMat[ia] - oldMat[ia], p);
-                        if (diffA == 0) continue;
+                        if (diffA == 0)
+                            continue;
                         for (int ib = 0; ib < 16; ib++)
                         {
                             int bv = y[Width * t + 16 * bAxis + ib];
-                            if (bv == 0) continue;
+                            if (bv == 0)
+                                continue;
                             int ab = diffA * bv % p;
                             for (int ic = 0; ic < 16; ic++)
                             {
                                 int cv = y[Width * t + 16 * cAxis + ic];
-                                if (cv == 0) continue;
+                                if (cv == 0)
+                                    continue;
                                 int deltaVal = ab * cv % p;
                                 int id = Index47(chosenAxis, ia, 16 * ib + ic);
                                 int oldR = res[id];
@@ -180,7 +205,8 @@ internal static partial class RankGpu
                                 if (step != 0)
                                 {
                                     deltaErr += step;
-                                    if (TargetTensor4[id] != 0) deltaHoles += step;
+                                    if (TargetTensor4[id] != 0)
+                                        deltaHoles += step;
                                 }
                             }
                         }
@@ -200,7 +226,8 @@ internal static partial class RankGpu
                         for (int j = 0; j < 4; j++)
                         {
                             int s = 0;
-                            for (int col = 0; col < d; col++) s += leftF[t][i * d + col] * bestR[j * d + col];
+                            for (int col = 0; col < d; col++)
+                                s += leftF[t][i * d + col] * bestR[j * d + col];
                             y[Width * t + 16 * chosenAxis + 4 * i + j] = s % p;
                         }
                     if (FullFeasible(y, p))
@@ -235,11 +262,19 @@ internal static partial class RankGpu
             for (int c = 0; c < 4; c++)
             {
                 int piv = -1;
-                for (int r = 0; r < 4; r++) if (w[4 * r + c] != 0) { piv = r; break; }
-                if (piv < 0) continue;
+                for (int r = 0; r < 4; r++)
+                    if (w[4 * r + c] != 0)
+                    {
+                        piv = r;
+                        break;
+                    }
+                if (piv < 0)
+                    continue;
                 int inv = Reciprocal(w[4 * piv + c], p);
-                for (int r = 0; r < 4; r++) lTmp[4 * r + d] = w[4 * r + c];
-                for (int j = 0; j < 4; j++) rTmp[4 * j + d] = w[4 * piv + j] * inv % p;
+                for (int r = 0; r < 4; r++)
+                    lTmp[4 * r + d] = w[4 * r + c];
+                for (int j = 0; j < 4; j++)
+                    rTmp[4 * j + d] = w[4 * piv + j] * inv % p;
                 for (int r = 0; r < 4; r++)
                     for (int j = 0; j < 4; j++)
                         w[4 * r + j] = Mod(w[4 * r + j] - lTmp[4 * r + d] * rTmp[4 * j + d], p);

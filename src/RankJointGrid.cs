@@ -26,14 +26,20 @@ internal static partial class RankGpu
                     for (int v = 0; v < 16; v++)
                     {
                         int w = f[a + u] * f[b + v];
-                        if (w == 0) continue;
+                        if (w == 0)
+                            continue;
                         for (int k = 0; k < 16; k++)
                         {
                             int cell = SliceIndex(leg, k, u, v);
-                            if (r[cell] != 0) merit += CellWeight(cell) * (r[cell] % w == 0 ? 4 : 1);
+                            if (r[cell] != 0)
+                                merit += CellWeight(cell) * (r[cell] % w == 0 ? 4 : 1);
                         }
                     }
-                if (merit > best) { best = merit; axes[t] = leg; }
+                if (merit > best)
+                {
+                    best = merit;
+                    axes[t] = leg;
+                }
             }
         }
         return axes;
@@ -54,18 +60,25 @@ internal static partial class RankGpu
         for (int t = 0; t < rank; t++)
         {
             int leg = axes[t], a = t * Width + (leg + 1) % 3 * 16, b = t * Width + (leg + 2) % 3 * 16;
-            for (int k = 0; k < 16; k++) sites[k * rank + t] = t * Width + leg * 16 + k;
+            for (int k = 0; k < 16; k++)
+                sites[k * rank + t] = t * Width + leg * 16 + k;
             for (int u = 0; u < 16; u++)
                 for (int v = 0; v < 16; v++)
                 {
                     int w = f[a + u] * f[b + v];
-                    if (w == 0) continue;
+                    if (w == 0)
+                        continue;
                     for (int k = 0; k < 16; k++)
                         (rows[SliceIndex(leg, k, u, v)] ??= []).Add(new(k * rank + t, w));
                 }
         }
         for (int i = 0; i < 4096; i++)
-            if (r[i] != 0 && rows[i] == null) { h.CoverageMisses++; h.JointConflicts++; return null; }
+            if (r[i] != 0 && rows[i] == null)
+            {
+                h.CoverageMisses++;
+                h.JointConflicts++;
+                return null;
+            }
         h.CoverageHits++;
         GridEntry[]?[] pivots = new GridEntry[n][];
         int[] line = new int[n + 1];
@@ -73,25 +86,36 @@ internal static partial class RankGpu
         {
             Array.Clear(line);
             int first = n;
-            foreach (var (id, w) in rows[i]!) { line[id] = w; first = Math.Min(first, id); }
+            foreach (var (id, w) in rows[i]!)
+            {
+                line[id] = w;
+                first = Math.Min(first, id);
+            }
             line[n] = r[i] % Prime;
             for (; first < n; first++)
             {
                 long v = line[first];
-                if (v == 0) continue;
+                if (v == 0)
+                    continue;
                 if (pivots[first] is { } entries)
                 {
-                    foreach (var (j, w) in entries) line[j] = (int)((line[j] - v * w) % Prime);
+                    foreach (var (j, w) in entries)
+                        line[j] = (int)((line[j] - v * w) % Prime);
                     continue;
                 }
                 long inv = Inverse((int)v);
                 List<GridEntry> nz = [];
                 for (int j = first + 1; j <= n; j++)
-                    if (line[j] != 0) nz.Add(new(j, (int)(line[j] * inv % Prime)));
+                    if (line[j] != 0)
+                        nz.Add(new(j, (int)(line[j] * inv % Prime)));
                 pivots[first] = nz.ToArray();
                 break;
             }
-            if (first == n && line[n] != 0) { h.JointConflicts++; return null; }
+            if (first == n && line[n] != 0)
+            {
+                h.JointConflicts++;
+                return null;
+            }
         }
         h.JointConsistent++;
         int[] free = Enumerable.Range(0, n).Where(j => pivots[j] == null).ToArray();
@@ -99,23 +123,35 @@ internal static partial class RankGpu
         {
             h.JointAssignments++;
             Array.Clear(line);
-            if (attempt > 0) line[free[(attempt - 1) / 2]] = attempt % 2 == 1 ? 1 : -1;
+            if (attempt > 0)
+                line[free[(attempt - 1) / 2]] = attempt % 2 == 1 ? 1 : -1;
             bool valid = true;
             for (int i = n - 1; i >= 0; i--)
             {
                 if (pivots[i] is { } entries)
                 {
                     long x = 0;
-                    foreach (var (j, w) in entries) x += j == n ? w : -(long)line[j] * w;
+                    foreach (var (j, w) in entries)
+                        x += j == n ? w : -(long)line[j] * w;
                     int v = Mod(x, Prime);
                     line[i] = v > Prime / 2 ? v - Prime : v;
                 }
-                if (Math.Abs(f[sites[i]] + line[i]) > GridLimit(sites[i], d)) { valid = false; break; }
+                if (Math.Abs(f[sites[i]] + line[i]) > GridLimit(sites[i], d))
+                {
+                    valid = false;
+                    break;
+                }
             }
-            if (!valid) continue;
+            if (!valid)
+                continue;
             var trial = (int[])f.Clone();
-            for (int i = 0; i < n; i++) trial[sites[i]] += line[i];
-            if (VerifiedGrid(trial, d) is { } exact) { h.JointExact++; return exact; }
+            for (int i = 0; i < n; i++)
+                trial[sites[i]] += line[i];
+            if (VerifiedGrid(trial, d) is { } exact)
+            {
+                h.JointExact++;
+                return exact;
+            }
         }
         return null;
     }

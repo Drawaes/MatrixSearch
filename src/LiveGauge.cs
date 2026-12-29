@@ -8,15 +8,18 @@ internal static partial class LiveGauge
     // local to this call. Input is rank consecutive row-major U,V,W triples.
     internal static int[]? Recover(double[] factors)
     {
-        if (factors.Length % 48 != 0 || factors.Length / 48 is < 46 or > 48) return null;
+        if (factors.Length % 48 != 0 || factors.Length / 48 is < 46 or > 48)
+            return null;
         Vec[][] legs = new Vec[factors.Length / 16][];
         double[] peaks = new double[legs.Length];
         for (int k = 0; k < legs.Length; k++)
         {
             var x = factors.AsSpan(16 * k, 16);
             double peak = 0;
-            foreach (double v in x) peak = Math.Max(peak, Math.Abs(v));
-            if (!(peak > 0 && double.IsFinite(peak))) return null;
+            foreach (double v in x)
+                peak = Math.Max(peak, Math.Abs(v));
+            if (!(peak > 0 && double.IsFinite(peak)))
+                return null;
             peaks[k] = peak;
             legs[k] = new Vec[4];
             for (int i = 0; i < 4; i++)
@@ -26,16 +29,19 @@ internal static partial class LiveGauge
         int latticeBudget = 48, solveBudget = 18;
         int[]? Search(double[]? x, bool grid)
         {
-            if (x == null) return null;
+            if (x == null)
+                return null;
             var ratios = x.Chunk(16).ToArray();
             var weights = new double[ratios.Length / 3];
             Array.Fill(weights, 1d);
             for (int k = 0; k < ratios.Length; k++)
             {
                 double peak = ratios[k].Max(Math.Abs);
-                if (!(peak > 0 && double.IsFinite(peak))) return null;
+                if (!(peak > 0 && double.IsFinite(peak)))
+                    return null;
                 weights[k / 3] *= peak;
-                for (int j = 0; j < 16; j++) ratios[k][j] /= peak;
+                for (int j = 0; j < 16; j++)
+                    ratios[k][j] /= peak;
             }
 
             int[][] terms = weights.Select(_ => new int[48]).ToArray();
@@ -45,14 +51,17 @@ internal static partial class LiveGauge
             int[]? Complete(int missing)
             {
                 if (previous != null && previousMissing == missing &&
-                    terms.Zip(previous).All(pair => pair.First.AsSpan().SequenceEqual(pair.Second))) return null;
+                    terms.Zip(previous).All(pair => pair.First.AsSpan().SequenceEqual(pair.Second)))
+                    return null;
                 previous = terms.Select(term => term.ToArray()).ToArray();
                 previousMissing = missing;
                 for (int i = 0; i < 3 && solveBudget > 0; i++)
                 {
-                    if (missing >= 0 && missing != i) continue;
+                    if (missing >= 0 && missing != i)
+                        continue;
                     solveBudget--;
-                    if (Solve(terms, i) is { } answer) return answer;
+                    if (Solve(terms, i) is { } answer)
+                        return answer;
                 }
                 return null;
             }
@@ -66,36 +75,48 @@ internal static partial class LiveGauge
                     long divisor = 1;
                     for (int i = 0; i < 3; i++)
                     {
-                        if (missing == i) continue;
+                        if (missing == i)
+                            continue;
                         var leg = ratios[3 * t + i];
                         int q = Height(leg, epsilon, ref latticeBudget);
                         if (q == 0)
                         {
-                            if (missing >= 0) { failed = true; break; }
+                            if (missing >= 0)
+                            {
+                                failed = true;
+                                break;
+                            }
                             missing = i;
                             continue;
                         }
                         divisor *= q;
-                        for (int j = 0; j < 16; j++) terms[t][16 * i + j] = (int)Math.Round(q * leg[j]);
+                        for (int j = 0; j < 16; j++)
+                            terms[t][16 * i + j] = (int)Math.Round(q * leg[j]);
                     }
-                    if (missing >= 0 || !packed) continue;
+                    if (missing >= 0 || !packed)
+                        continue;
                     var (p, den) = Fraction(weights[t], epsilon * Math.Max(weights[t], 1), 1000000);
                     packed = Pack(terms[t], p, (BigInteger)den * divisor, candidate.AsSpan(t * 48, 48));
                 }
-                if (failed) continue;
-                if (missing < 0 && packed && Exact(candidate)) return candidate;
-                if (Complete(missing) is { } hit) return hit;
+                if (failed)
+                    continue;
+                if (missing < 0 && packed && Exact(candidate))
+                    return candidate;
+                if (Complete(missing) is { } hit)
+                    return hit;
             }
 
             // A nearby simple grid can give two exact modes even when the
             // supplied representative has weights outside the output grid.
-            if (!grid || solveBudget == 0) return null;
+            if (!grid || solveBudget == 0)
+                return null;
             foreach (int q in new[] { 1, 2, 4 })
             {
                 for (int k = 0; k < ratios.Length; k++)
-                for (int j = 0; j < 16; j++)
-                    terms[k / 3][16 * (k % 3) + j] = (int)Math.Round(q * ratios[k][j]);
-                if (Complete(-1) is { } hit) return hit;
+                    for (int j = 0; j < 16; j++)
+                        terms[k / 3][16 * (k % 3) + j] = (int)Math.Round(q * ratios[k][j]);
+                if (Complete(-1) is { } hit)
+                    return hit;
             }
             return null;
         }
@@ -110,15 +131,16 @@ internal static partial class LiveGauge
     {
         const long unit = (long)Scale * Scale * Scale;
         for (int a = 0; a < 16; a++)
-        for (int b = 0; b < 16; b++)
-        for (int c = 0; c < 16; c++)
-        {
-            Int128 sum = 0;
-            for (int t = 0; t < factors.Length; t += 48)
-                sum += (Int128)factors[t + a] * factors[t + 16 + b] * factors[t + 32 + c];
-            bool one = a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4;
-            if (sum != (one ? unit : 0)) return false;
-        }
+            for (int b = 0; b < 16; b++)
+                for (int c = 0; c < 16; c++)
+                {
+                    Int128 sum = 0;
+                    for (int t = 0; t < factors.Length; t += 48)
+                        sum += (Int128)factors[t + a] * factors[t + 16 + b] * factors[t + 32 + c];
+                    bool one = a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4;
+                    if (sum != (one ? unit : 0))
+                        return false;
+                }
         return true;
     }
 }

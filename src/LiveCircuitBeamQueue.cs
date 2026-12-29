@@ -57,7 +57,8 @@ internal static partial class RankGpu
             {
                 state.Scanned++;
                 state.QueueCursor = rows.GetInt64(0);
-                if (rows.GetInt32(1) == 0) continue;
+                if (rows.GetInt32(1) == 0)
+                    continue;
                 add.Parameters[0].Value = state.QueueCursor;
                 add.Parameters[1].Value = BeamTier(rows.GetInt32(2));
                 add.ExecuteNonQuery();
@@ -77,7 +78,8 @@ internal static partial class RankGpu
                 ON CONFLICT(id) DO UPDATE SET tier=excluded.tier,ready=excluded.ready,visits=visits+1
                 RETURNING visits
                 """, state.Root, BeamTier(state.Destinations), ready);
-            if ((long)visit.ExecuteScalar()! == 1) state.FirstStarts++;
+            if ((long)visit.ExecuteScalar()! == 1)
+                state.FirstStarts++;
         }
 
         // A probe can saturate a formerly uncovered root. Move it out of
@@ -89,7 +91,8 @@ internal static partial class RankGpu
             using var update = Query("""
                 UPDATE beam_queue SET tier=$p1,ready=$p2 WHERE id=$p0 AND tier<$p1
                 """, state.Root, tier, tier == 3 ? state.Selections + BeamQuarantine : 0);
-            if (update.ExecuteNonQuery() > 0 && tier == 3) state.Quarantines++;
+            if (update.ExecuteNonQuery() > 0 && tier == 3)
+                state.Quarantines++;
         }
 
         internal long BeamParent(Random rng, BeamState state, string destinations)
@@ -116,7 +119,8 @@ internal static partial class RankGpu
             HashSet<long> seen = [];
             void Consider(long id, long visits, long ready, int tier)
             {
-                if (!seen.Add(id)) return;
+                if (!seen.Add(id))
+                    return;
                 read.Parameters[0].Value = id;
                 using var row = read.ExecuteReader();
                 if (!row.Read() || row.GetInt32(0) == 0)
@@ -134,7 +138,8 @@ internal static partial class RankGpu
                     coverage = Math.Max(coverage, (int)(long)count.ExecuteScalar()!);
                 }
                 state.Candidates++;
-                if (coverage == 5) state.SaturatedCandidates++;
+                if (coverage == 5)
+                    state.SaturatedCandidates++;
                 int actual = BeamTier(coverage);
                 if (!free && tier != actual)
                 {
@@ -181,7 +186,8 @@ internal static partial class RankGpu
                         UNION ALL SELECT id FROM exact_roots WHERE id<$p0 LIMIT $p1
                         """, 1 + rng.NextInt64(last), BeamSample);
                     using var rows = sample.ExecuteReader();
-                    while (winner == 0 && rows.Read()) Consider(rows.GetInt64(0), 0, 0, -1);
+                    while (winner == 0 && rows.Read())
+                        Consider(rows.GetInt64(0), 0, 0, -1);
                 }
             }
             if (winner == 0)
@@ -197,35 +203,49 @@ internal static partial class RankGpu
                         {
                             using var fresh = Query(BeamFreshSeek, tier, 1 + rng.NextInt64(last), BeamSample / 4);
                             using var rows = fresh.ExecuteReader();
-                            while (rows.Read()) batch.Add((rows.GetInt64(0), 0, 0));
+                            while (rows.Read())
+                                batch.Add((rows.GetInt64(0), 0, 0));
                         }
                     }
                     if (batch.Count == 0)
                     {
                         using var seek = Query(BeamSeek, tier, state.Selections, BeamSample / 4);
                         using var rows = seek.ExecuteReader();
-                        while (rows.Read()) batch.Add((rows.GetInt64(0), rows.GetInt64(1), rows.GetInt64(2)));
+                        while (rows.Read())
+                            batch.Add((rows.GetInt64(0), rows.GetInt64(1), rows.GetInt64(2)));
                     }
-                    foreach (var item in batch) Consider(item.Id, item.Visits, item.Ready, tier);
-                    if (best.Tier == -1) break;
+                    foreach (var item in batch)
+                        Consider(item.Id, item.Visits, item.Ready, tier);
+                    if (best.Tier == -1)
+                        break;
                 }
             }
             tx.Commit();
-            if (winner == 0) return 0;
+            if (winner == 0)
+                return 0;
             if (selected != null)
             {
                 state.RemoteStarts++;
                 state.LastRemoteStart = selected;
-                if (!selected.HasWitnessedSeedReturn) state.NoKnownSeedReturnStarts++;
+                if (!selected.HasWitnessedSeedReturn)
+                    state.NoKnownSeedReturnStarts++;
             }
-            if (free) state.UnrestrictedStarts++;
-            else if (slot == 7 || best.Tier != -1) state.FallbackStarts++;
-            else if (target == 0) state.ZeroQuotaHits++;
-            else state.FewQuotaHits++;
-            if (released) state.ReleasedStarts++;
-            if (state.Destinations == 0) state.UncoveredStarts++;
-            else if (state.Destinations <= 2) state.FewStarts++;
-            else if (state.Destinations == 5) state.SaturatedStarts++;
+            if (free)
+                state.UnrestrictedStarts++;
+            else if (slot == 7 || best.Tier != -1)
+                state.FallbackStarts++;
+            else if (target == 0)
+                state.ZeroQuotaHits++;
+            else
+                state.FewQuotaHits++;
+            if (released)
+                state.ReleasedStarts++;
+            if (state.Destinations == 0)
+                state.UncoveredStarts++;
+            else if (state.Destinations <= 2)
+                state.FewStarts++;
+            else if (state.Destinations == 5)
+                state.SaturatedStarts++;
             return winner;
         }
     }

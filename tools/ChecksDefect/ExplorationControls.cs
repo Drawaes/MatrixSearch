@@ -129,7 +129,10 @@ internal static unsafe partial class DefectChecks
         foreach (var scout in s.Scouts)
             Validate(scout.State, 3);
         foreach (var pair in s.Complements)
-        { Validate(pair.Left, 3); Validate(pair.Right, 3); }
+        {
+            Validate(pair.Left, 3);
+            Validate(pair.Right, 3);
+        }
         var saved = Clone(d);
         SameState(saved, d, "exploration checkpoint changed");
         d.Prefetch(3, 47, 901, 256);

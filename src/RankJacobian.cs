@@ -52,7 +52,8 @@ internal static partial class RankGpu
     internal static double Inner(ReadOnlySpan<double> a, ReadOnlySpan<double> b)
     {
         double sum = 0;
-        for (int i = 0; i < a.Length; i++) sum += a[i] * b[i];
+        for (int i = 0; i < a.Length; i++)
+            sum += a[i] * b[i];
         return sum;
     }
 
@@ -68,8 +69,10 @@ internal static partial class RankGpu
                 int start = offset + 16 * leg;
                 ReadOnlySpan<double> v = factors.AsSpan(start, 16);
                 length[leg] = Math.Sqrt(Inner(v, v));
-                if (!double.IsFinite(length[leg]) || length[leg] < 1e-12) return false;
-                for (int i = 0; i < 16; i++) unit[start + i] = v[i] / length[leg];
+                if (!double.IsFinite(length[leg]) || length[leg] < 1e-12)
+                    return false;
+                for (int i = 0; i < 16; i++)
+                    unit[start + i] = v[i] / length[leg];
             }
             for (int leg = 0; leg < 3; leg++)
                 steps[offset / 16 + leg] = 1 / (length[(leg + 1) % 3] * length[(leg + 2) % 3]);
@@ -81,40 +84,41 @@ internal static partial class RankGpu
     {
         Array.Clear(image);
         for (int t = 0; t < u.Length; t += Width)
-        for (int i = 0; i < 16; i++)
-        for (int j = 0; j < 16; j++)
-        {
-            double ab = u[t + i] * u[t + 16 + j];
-            double change = delta[t + i] * u[t + 16 + j] + u[t + i] * delta[t + 16 + j];
-            int row = 256 * i + 16 * j;
-            for (int k = 0; k < 16; k++)
-                image[row + k] += change * u[t + 32 + k] + ab * delta[t + 32 + k];
-        }
+            for (int i = 0; i < 16; i++)
+                for (int j = 0; j < 16; j++)
+                {
+                    double ab = u[t + i] * u[t + 16 + j];
+                    double change = delta[t + i] * u[t + 16 + j] + u[t + i] * delta[t + 16 + j];
+                    int row = 256 * i + 16 * j;
+                    for (int k = 0; k < 16; k++)
+                        image[row + k] += change * u[t + 32 + k] + ab * delta[t + 32 + k];
+                }
     }
 
     internal static void Adjoint(double[] u, double[] image, double[] result)
     {
         Array.Clear(result);
         for (int t = 0; t < u.Length; t += Width)
-        for (int i = 0; i < 16; i++)
-        for (int j = 0; j < 16; j++)
-        {
-            double ab = u[t + i] * u[t + 16 + j], dot = 0;
-            int row = 256 * i + 16 * j;
-            for (int k = 0; k < 16; k++)
-            {
-                dot += image[row + k] * u[t + 32 + k];
-                result[t + 32 + k] += image[row + k] * ab;
-            }
-            result[t + i] += dot * u[t + 16 + j];
-            result[t + 16 + j] += dot * u[t + i];
-        }
+            for (int i = 0; i < 16; i++)
+                for (int j = 0; j < 16; j++)
+                {
+                    double ab = u[t + i] * u[t + 16 + j], dot = 0;
+                    int row = 256 * i + 16 * j;
+                    for (int k = 0; k < 16; k++)
+                    {
+                        dot += image[row + k] * u[t + 32 + k];
+                        result[t + 32 + k] += image[row + k] * ab;
+                    }
+                    result[t + i] += dot * u[t + 16 + j];
+                    result[t + 16 + j] += dot * u[t + i];
+                }
     }
 
     private static void ProjectTangent(double[] u, double[] v)
     {
         double scalar = Inner(u, v) / Inner(u, u);
-        for (int i = 0; i < v.Length; i++) v[i] -= scalar * u[i];
+        for (int i = 0; i < v.Length; i++)
+            v[i] -= scalar * u[i];
     }
 
     // Pivoted Cholesky of the normalized product Gram matrix. A triangular solve gives
@@ -125,28 +129,34 @@ internal static partial class RankGpu
         double[,] gram = new double[n, n], l = new double[n, n];
         int[] order = Enumerable.Range(0, n).ToArray();
         for (int i = 0; i < n; i++)
-        for (int j = 0; j <= i; j++)
-        {
-            double product = 1;
-            for (int leg = 0; leg < Width; leg += 16)
-                product *= Inner(unit.AsSpan(i * Width + leg, 16), unit.AsSpan(j * Width + leg, 16));
-            gram[i, j] = gram[j, i] = product;
-        }
+            for (int j = 0; j <= i; j++)
+            {
+                double product = 1;
+                for (int leg = 0; leg < Width; leg += 16)
+                    product *= Inner(unit.AsSpan(i * Width + leg, 16), unit.AsSpan(j * Width + leg, 16));
+                gram[i, j] = gram[j, i] = product;
+            }
         int last = n - 1;
         for (int k = 0; k < n - 1; k++)
         {
             int pivot = k;
             for (int j = k + 1; j < n; j++)
-                if (gram[order[j], order[j]] > gram[order[pivot], order[pivot]]) pivot = j;
+                if (gram[order[j], order[j]] > gram[order[pivot], order[pivot]])
+                    pivot = j;
             (order[k], order[pivot]) = (order[pivot], order[k]);
             int p = order[k];
-            if (gram[p, p] <= 1e-14) { last = k; break; }
+            if (gram[p, p] <= 1e-14)
+            {
+                last = k;
+                break;
+            }
             l[p, k] = Math.Sqrt(gram[p, p]);
             for (int j = k + 1; j < n; j++)
             {
                 int q = order[j];
                 double value = gram[q, p];
-                for (int i = 0; i < k; i++) value -= l[q, i] * l[p, i];
+                for (int i = 0; i < k; i++)
+                    value -= l[q, i] * l[p, i];
                 l[q, k] = value / l[p, k];
                 gram[q, q] -= l[q, k] * l[q, k];
             }
@@ -156,12 +166,14 @@ internal static partial class RankGpu
         for (int k = last - 1; k >= 0; k--)
         {
             double sum = 0;
-            for (int j = k + 1; j <= last; j++) sum += coeff[order[j]] * l[order[j], k];
+            for (int j = k + 1; j <= last; j++)
+                sum += coeff[order[j]] * l[order[j], k];
             coeff[order[k]] = -sum / l[order[k], k];
         }
         double[] delta = new double[unit.Length], image = new double[4096];
         for (int i = 0; i < n; i++)
-        for (int j = 0; j < 16; j++) delta[i * Width + j] = coeff[i] * unit[i * Width + j];
+            for (int j = 0; j < 16; j++)
+                delta[i * Width + j] = coeff[i] * unit[i * Width + j];
         Differential(unit, delta, image);
         return Math.Sqrt(Inner(image, image) / Inner(coeff, coeff));
     }
@@ -190,7 +202,7 @@ internal static partial class RankGpu
             long tick = System.Diagnostics.Stopwatch.GetTimestamp();
             double[] rotated = JointPeakRotation(start);
             if (rotated != start && FitsScale(rotated) &&
-                Math.Abs(Loss(rotated) - seed.Loss) <= 1e-9 * Math.Max(1,seed.Loss))
+                Math.Abs(Loss(rotated) - seed.Loss) <= 1e-9 * Math.Max(1, seed.Loss))
             {
                 stats.JointReduction += LargestPeak(start) - LargestPeak(rotated);
                 stats.JointRotations++;
@@ -200,9 +212,14 @@ internal static partial class RankGpu
             stats.JointProbes++;
         }
         double[] u = new double[n], steps = new double[n / 16];
-        if (!NormalizeLegs(start, u, steps)) { job.Active = false; return; }
+        if (!NormalizeLegs(start, u, steps))
+        {
+            job.Active = false;
+            return;
+        }
         stats.Attempts++;
-        if (start != seed.Factors) stats.Rotations++;
+        if (start != seed.Factors)
+            stats.Rotations++;
         double ratio = NormRatio(seed.Factors), relation = RelationNorm(u);
         double budget = job.Limit ?? ratio;
         bool atLimit = ratio >= .9999 * budget;
@@ -210,7 +227,8 @@ internal static partial class RankGpu
         stats.InputLoss = stats.OutputLoss = seed.Loss;
         stats.RelationNorm = relation;
         bool warning = ratio > 512 && relation < .001;
-        if (warning) stats.Warnings++;
+        if (warning)
+            stats.Warnings++;
         double damping = warning ? Math.Max(.001, stats.Damping) : stats.Damping;
         job.Budget = budget;
         job.Rule = atLimit ? -damping : damping;
@@ -219,7 +237,8 @@ internal static partial class RankGpu
         job.Start = start;
         job.Image = new double[4096];
         Loss(start, job.Image);
-        if (job.InitialImage != null && start != seed.Factors) job.ChangedBasis = true;
+        if (job.InitialImage != null && start != seed.Factors)
+            job.ChangedBasis = true;
         job.InitialFactors ??= start;
         job.InitialImage ??= job.Image;
     }
@@ -233,16 +252,19 @@ internal static partial class RankGpu
         double damping = Math.Abs(job.Rule);
         double[] residual = new double[n], step = new double[n], normal = new double[n];
         Adjoint(u, image, residual);
-        if (atLimit) ProjectTangent(u, residual);
+        if (atLimit)
+            ProjectTangent(u, residual);
         double[] direction = (double[])residual.Clone();
         double squared = Inner(residual, residual);
         for (int iteration = 0; iteration < iterations && squared > 1e-25; iteration++)
         {
             Differential(u, direction, image);
             Adjoint(u, image, normal);
-            if (atLimit) ProjectTangent(u, normal);
+            if (atLimit)
+                ProjectTangent(u, normal);
             double denominator = Inner(image, image) + damping * Inner(direction, direction);
-            if (!(denominator > 0)) break;
+            if (!(denominator > 0))
+                break;
             double alpha = squared / denominator;
             for (int i = 0; i < n; i++)
             {
@@ -250,7 +272,8 @@ internal static partial class RankGpu
                 residual[i] -= alpha * (normal[i] + damping * direction[i]);
             }
             double next = Inner(residual, residual);
-            for (int i = 0; i < n; i++) direction[i] = residual[i] + next / squared * direction[i];
+            for (int i = 0; i < n; i++)
+                direction[i] = residual[i] + next / squared * direction[i];
             squared = next;
         }
 
@@ -276,9 +299,11 @@ internal static partial class RankGpu
         fixed (double* u = units, r = rules, y = images, d = steps)
         {
             int status = SolveJacobian(u, y, r, d, n / Width, jobs.Length, iterations, &ms);
-            if (status != 0) throw new InvalidOperationException($"CUDA Jacobian solver failed with status {status}");
+            if (status != 0)
+                throw new InvalidOperationException($"CUDA Jacobian solver failed with status {status}");
         }
-        for (int i = 0; i < jobs.Length; i++) jobs[i].Step = steps.AsSpan(i * n, n).ToArray();
+        for (int i = 0; i < jobs.Length; i++)
+            jobs[i].Step = steps.AsSpan(i * n, n).ToArray();
         return ms;
     }
 
@@ -293,18 +318,24 @@ internal static partial class RankGpu
         double[] trial = new double[n];
         double first = 1;
         double growth = Inner(u, step) / 8;
-        if (!atLimit && growth > 0) first = Math.Min(1, (budget - ratio) / growth);
+        if (!atLimit && growth > 0)
+            first = Math.Min(1, (budget - ratio) / growth);
         for (double fraction = first; fraction > 0 && fraction >= first / 1024; fraction *= .5)
         {
-            for (int i = 0; i < n; i++) trial[i] = start[i] + fraction * steps[i / 16] * step[i];
+            for (int i = 0; i < n; i++)
+                trial[i] = start[i] + fraction * steps[i / 16] * step[i];
             double scale = NormRatio(trial);
-            if (!double.IsFinite(scale)) continue;
+            if (!double.IsFinite(scale))
+                continue;
             if (scale > budget)
                 for (int offset = 0; offset < n; offset += Width)
-                for (int i = 0; i < 16; i++) trial[offset + i] *= budget / scale * (1 - 1e-14);
-            if (NormRatio(trial) > budget || bounded && !FitsScale(trial)) continue;
+                    for (int i = 0; i < 16; i++)
+                        trial[offset + i] *= budget / scale * (1 - 1e-14);
+            if (NormRatio(trial) > budget || bounded && !FitsScale(trial))
+                continue;
             double loss = Loss(trial);
-            if (!(loss < seed.Loss)) continue;
+            if (!(loss < seed.Loss))
+                continue;
             stats.Accepted++;
             stats.OutputRatio = NormRatio(trial);
             stats.OutputLoss = loss;
@@ -321,7 +352,8 @@ internal static partial class RankGpu
     {
         Candidate current = job.Current;
         if (current == job.Seed || current.Loss <= 0 || job.ChangedBasis ||
-            job.InitialImage is not { } previous || job.InitialFactors is not { } start) return;
+            job.InitialImage is not { } previous || job.InitialFactors is not { } start)
+            return;
         Refinement stats = job.Stats;
         stats.SecantAttempts++;
         double[] end = current.Factors;
@@ -334,26 +366,32 @@ internal static partial class RankGpu
             dot += image[i] * change;
             squared += change * change;
         }
-        if (!(dot > 0 && squared > 0)) return;
+        if (!(dot > 0 && squared > 0))
+            return;
         double extent = Math.Min(32, dot / squared);
         double budget = job.Limit ?? NormRatio(end);
         bool bounded = FitsScale(end);
         double[] trial = new double[end.Length];
         for (double fraction = extent; fraction > .02 && fraction > extent / 16; fraction *= .5)
         {
-            for (int i = 0; i < end.Length; i++) trial[i] = end[i] + fraction * (end[i] - start[i]);
+            for (int i = 0; i < end.Length; i++)
+                trial[i] = end[i] + fraction * (end[i] - start[i]);
             double ratio = NormRatio(trial);
-            if (!double.IsFinite(ratio)) continue;
+            if (!double.IsFinite(ratio))
+                continue;
             if (ratio > budget)
             {
                 double factor = budget / ratio * (1 - 1e-14);
                 for (int offset = 0; offset < trial.Length; offset += Width)
-                for (int i = 0; i < 16; i++) trial[offset + i] *= factor;
+                    for (int i = 0; i < 16; i++)
+                        trial[offset + i] *= factor;
                 ratio = NormRatio(trial);
             }
-            if (!(ratio <= budget) || bounded && !FitsScale(trial)) continue;
+            if (!(ratio <= budget) || bounded && !FitsScale(trial))
+                continue;
             double loss = Loss(trial);
-            if (!(loss < current.Loss)) continue;
+            if (!(loss < current.Loss))
+                continue;
             stats.SecantAccepted++;
             stats.SecantGain += 1 - loss / current.Loss;
             stats.OutputRatio = ratio;
@@ -367,7 +405,8 @@ internal static partial class RankGpu
     {
         int[] choices = Enumerable.Range(0, eligible.Length)
             .Select(i => (i + progress.TierCursor) % eligible.Length).Where(i => eligible[i]).ToArray();
-        if (choices.Length == 0) return [];
+        if (choices.Length == 0)
+            return [];
         progress.TierCursor = (choices[0] + 1) % eligible.Length;
         return choices.Length == 1 ? choices :
             [choices[0], choices.Skip(1).MaxBy(i => progress.Tiers[i].RefinementRate)];
@@ -382,7 +421,8 @@ internal static partial class RankGpu
             var residual = new double[4096];
             Loss(seed.Factors, residual);
             var next = RankVariableProjection.Reframe(seed.Factors, residual, 26);
-            if (ReferenceEquals(next, seed.Factors)) return;
+            if (ReferenceEquals(next, seed.Factors))
+                return;
             double loss = Loss(next);
             if (!(loss < seed.Loss && RankVariableProjection.Peak(next) <= RankVariableProjection.Peak(seed.Factors) &&
                   RankVariableProjection.Energy(next) <= RankVariableProjection.Energy(seed.Factors)))
@@ -403,15 +443,18 @@ internal static partial class RankGpu
 
     internal static void ProjectLeg(Candidate seed, Refinement stats, int round, List<Candidate> results)
     {
-        if (seed.Loss <= Near || seed.Rank is < OrdinaryFloor or > 47) return;
-        if (seed.Loss < 1 || seed.Rank < 44) ReframeSeed(seed, stats, round, results);
+        if (seed.Loss <= Near || seed.Rank is < OrdinaryFloor or > 47)
+            return;
+        if (seed.Loss < 1 || seed.Rank < 44)
+            ReframeSeed(seed, stats, round, results);
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         long index = stats.ProjectionTrials++;
         try
         {
             double peak = Math.Max(64, RankVariableProjection.Peak(seed.Factors));
             double energy = RankVariableProjection.Energy(seed.Factors);
-            if (!(energy > 0 && double.IsFinite(energy))) throw new ArithmeticException();
+            if (!(energy > 0 && double.IsFinite(energy)))
+                throw new ArithmeticException();
             // Rotate the eliminated leg. Compare residual-only fitting with a
             // scale-invariant penalty on the squared norms of the products.
             double weight = index % 2 == 0 ? 0 : .15 * seed.Loss / energy;
@@ -419,8 +462,10 @@ internal static partial class RankGpu
             if (!(RankVariableProjection.Peak(trial) <= peak) || FitsScale(seed.Factors) && !FitsScale(trial))
                 throw new ArithmeticException();
             double loss = Loss(trial);
-            if (!double.IsFinite(loss)) throw new ArithmeticException();
-            if (loss >= seed.Loss * (1 - 1e-8)) return;
+            if (!double.IsFinite(loss))
+                throw new ArithmeticException();
+            if (loss >= seed.Loss * (1 - 1e-8))
+                return;
             stats.ProjectionWins++;
             stats.ProjectionGain += 1 - loss / seed.Loss;
             results.Add(Link(new(seed.Rank, round, -1, 0, 0, Modes[JacobianMode], loss, trial), seed, "variable projection"));
@@ -450,30 +495,34 @@ internal static partial class RankGpu
             adjusted = OptimizeBasis(target, round, 24);
             if (adjusted != null)
             {
-                if (!FitsScale(target.Factors)) progress.PeakConversions++;
+                if (!FitsScale(target.Factors))
+                    progress.PeakConversions++;
                 results.Add(adjusted);
             }
         }
 
         bool redirect = progress.Throttled && bounded != null && bounded != best && progress.Visits % 8 != 0;
-        if (redirect) progress.Redirected++;
+        if (redirect)
+            progress.Redirected++;
         List<Job> jobs = [new(redirect ? bounded! : best, progress.Jacobian, null)];
         Candidate? other = adjusted ?? (bounded != best ? bounded : null) ??
             ordered.FirstOrDefault(c => c != best && c.Mode != best.Mode && c.Loss < best.Loss * 2);
-        if (redirect) other = QualityLeader(ordered, bounded!);
-        int? otherLimit=null;
-        if(progress.Visits%3==0)
+        if (redirect)
+            other = QualityLeader(ordered, bounded!);
+        int? otherLimit = null;
+        if (progress.Visits % 3 == 0)
         {
-            var alternatives=progress.BoundPools.SelectMany(p=>p.Members.OrderByDescending(c=>RootOf(c)==p.ProtectedRoot)
-                .Select(c=>(Seed:c,Limit:NormLimits[p.Tier]))).Where(a=>RootOf(a.Seed)!=RootOf(jobs[0].Seed)).ToArray();
-            if(alternatives.Length>0)
+            var alternatives = progress.BoundPools.SelectMany(p => p.Members.OrderByDescending(c => RootOf(c) == p.ProtectedRoot)
+                .Select(c => (Seed: c, Limit: NormLimits[p.Tier]))).Where(a => RootOf(a.Seed) != RootOf(jobs[0].Seed)).ToArray();
+            if (alternatives.Length > 0)
             {
-                var pick=alternatives[progress.AlternativeRefinements++%alternatives.Length];
-                other=pick.Seed;
-                otherLimit=pick.Limit;
+                var pick = alternatives[progress.AlternativeRefinements++ % alternatives.Length];
+                other = pick.Seed;
+                otherLimit = pick.Limit;
             }
         }
-        if (other != null && other != jobs[0].Seed) jobs.Add(new(other, progress.Secondary, otherLimit));
+        if (other != null && other != jobs[0].Seed)
+            jobs.Add(new(other, progress.Secondary, otherLimit));
         Candidate?[] leaders = NormLeaders(ordered);
         int[] selected = PickTiers(progress, leaders.Select(c => c != null && MissingProducts(c, true) == null).ToArray());
         foreach (int i in selected)
@@ -492,29 +541,35 @@ internal static partial class RankGpu
         int passes = escalate ? 8 : 3;
         for (int pass = 0; pass < passes; pass++)
         {
-            Job[] eligible = jobs.Where(j => j.Active && (!escalate || NormRatio(j.Current.Factors)<=4096)).ToArray();
+            Job[] eligible = jobs.Where(j => j.Active && (!escalate || NormRatio(j.Current.Factors) <= 4096)).ToArray();
             Parallel.ForEach(eligible, Prepare);
             Job[] active = eligible.Where(j => j.Active).ToArray();
-            if (active.Length == 0) break;
+            if (active.Length == 0)
+                break;
             milliseconds += SolveJobs(active, escalate ? 96 : 48);
             progress.JacobianBatches++;
             Parallel.ForEach(active, job =>
             {
                 Candidate? next = AcceptStep(job, round);
                 job.Active = next != null && next.Loss < job.Current.Loss * (1 - 1e-7);
-                if (next != null) job.Current = next;
+                if (next != null)
+                    job.Current = next;
             });
         }
-        if (best.Rank >= 36) Parallel.ForEach(jobs, job => ExtendStep(job, round));
-        if(bounded!=null && progress.Visits%(progress.Throttled?4:16)==0)
-            milliseconds+=Tighten(bounded,progress,round,results);
-        if (timed) progress.JacobianMs += milliseconds;
+        if (best.Rank >= 36)
+            Parallel.ForEach(jobs, job => ExtendStep(job, round));
+        if (bounded != null && progress.Visits % (progress.Throttled ? 4 : 16) == 0)
+            milliseconds += Tighten(bounded, progress, round, results);
+        if (timed)
+            progress.JacobianMs += milliseconds;
         double cost = timed ? Math.Max(.01, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds) : 1;
         foreach (Job job in jobs)
         {
-            if (job.Current != job.Seed) results.Add(job.Current);
-            ReturnRefinement(progress,job.Seed,job.Current);
-            if (job.Limit == null) continue;
+            if (job.Current != job.Seed)
+                results.Add(job.Current);
+            ReturnRefinement(progress, job.Seed, job.Current);
+            if (job.Limit == null)
+                continue;
             TierState tier = progress.Tiers[Array.IndexOf(NormLimits, job.Limit.Value)];
             double gain = job.Seed.Loss == 0 ? 0 : 1 - job.Current.Loss / job.Seed.Loss;
             tier.RefinementRate = .8 * tier.RefinementRate + .2 * gain / cost;

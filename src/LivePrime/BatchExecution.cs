@@ -31,7 +31,8 @@ internal static partial class RankGpu
                 lane.Visits++;
                 if (sl.Burst)
                 {
-                    if (lane.PendingBurst > 0) lane.PendingBurst--;
+                    if (lane.PendingBurst > 0)
+                        lane.PendingBurst--;
                 }
                 else
                 {
@@ -51,7 +52,8 @@ internal static partial class RankGpu
             int totalSides = count * 16;
             int topScoresLen = totalSides * keep;
             int topDeltaLen = 0;
-            for (int s = 0; s < count; s++) topDeltaLen += 16 * keep * preps[s].Rank;
+            for (int s = 0; s < count; s++)
+                topDeltaLen += 16 * keep * preps[s].Rank;
 
             var buf = tlsPrimeBuffers ??= new PrimeTopBuffers();
             PrimeTopBuffers.Ensure(ref buf.Primes, count);
@@ -105,7 +107,8 @@ internal static partial class RankGpu
             {
                 int rc = MatrixMath.FieldKernels.FieldModesTop(count, pPrimes, pRows, pCols, pSides, pTrials, pPasses,
                     pKeep, pSeeds, pOff, pTerms, pRhs, pDelta, pScores, pCounts, out batchMs);
-                if (rc != 0) throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
+                if (rc != 0)
+                    throw new InvalidOperationException($"CUDA prime batch mode failed ({rc})");
             }
 
             byte[] topDelta = buf.TopDelta;
@@ -182,8 +185,10 @@ internal static partial class RankGpu
                 int? rep = maxUseful > 0 ? MinReplacementBoundBounded(y, p, res, cfMin, maxUseful, lane.BasisInv, sub216) : null;
                 outputs[s] = (y, res, err, abs, true, cfRanks, rep, sub216);
             }
-            if (count == 1) ProcessSlot(0);
-            else Parallel.For(0, count, ProcessSlot);
+            if (count == 1)
+                ProcessSlot(0);
+            else
+                Parallel.For(0, count, ProcessSlot);
 
             double perMs = batchMs / count, totalReward = 0;
             int[]? hit = null;
@@ -276,8 +281,10 @@ internal static partial class RankGpu
                             tightSrc, tightLane.P, tightLane.BasisInv, tightSeed);
                         if (loopImp)
                         {
-                            if (loopErr == 0) hit ??= Lift(CompactHit(loopY), tightLane.P, 48);
-                            else AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
+                            if (loopErr == 0)
+                                hit ??= Lift(CompactHit(loopY), tightLane.P, 48);
+                            else
+                                AcceptJointFeasible(tightLane, loopY, loopErr, out _, precheckedFeasible: true);
                         }
                     }
                 }

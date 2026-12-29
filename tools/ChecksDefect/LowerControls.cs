@@ -12,7 +12,8 @@ internal static partial class DefectChecks
         state.Allocation.Exclude47();
         state.UpgradeScheduler();
         CheckLowerImports(state);
-        if (includeCuda) CheckLowerTiedKernels(state);
+        if (includeCuda)
+            CheckLowerTiedKernels(state);
 
         var seed44 = LowerRank44Seed(state);
         CheckRecruitParentRotation(seed44);
@@ -35,7 +36,8 @@ internal static partial class DefectChecks
         CheckNonlinearFixtures();
         CheckWideCover();
         CheckRank41Descent(saved);
-        if (includeCuda) CheckLowerBacklogKernels(saved);
+        if (includeCuda)
+            CheckLowerBacklogKernels(saved);
         var seed46 = CleanSeed(saved, 46);
         CheckHomogeneousGuards(seed46);
         CheckDualFrameGuard(seed46);
@@ -108,7 +110,8 @@ internal static partial class DefectChecks
         {
             var pick = state.NextExtra(true);
             Require(pick.HasValue && pick.Value.X.Length == LiveState.LowerRank(i) * Width, "lower SAT rotation");
-            if (includeCuda) state.Defect.JointRepairBatch(46, 100 + i, 6, 64, lanes);
+            if (includeCuda)
+                state.Defect.JointRepairBatch(46, 100 + i, 6, 64, lanes);
         }
         foreach (int rank in Enumerable.Range(40, 7))
         {

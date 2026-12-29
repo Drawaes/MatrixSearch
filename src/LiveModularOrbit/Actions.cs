@@ -81,7 +81,8 @@ internal static partial class RankGpu
                 var indices = new int[column.Length - column.AsSpan().Count(0)];
                 int next = 0;
                 for (int i = 0; i < column.Length; i++)
-                    if (column[i] != 0) indices[next++] = i;
+                    if (column[i] != 0)
+                        indices[next++] = i;
                 return indices;
             }
 
@@ -101,7 +102,8 @@ internal static partial class RankGpu
                 int[] rep = new int[48];
                 for (int g = 0; g < actions.Length; g++)
                 {
-                    if (type.Signs[g] < 0) continue;
+                    if (type.Signs[g] < 0)
+                        continue;
                     int image = actions[g][column], j = Math.Abs(image) - 1;
                     rep[j] += Math.Sign(image) * Sign(type.Signs[g], j);
                 }
@@ -134,7 +136,8 @@ internal static partial class RankGpu
                 for (int g = 0; g < actions.Length; g++)
                 {
                     int mask = type.Signs[g];
-                    if (mask < 0) continue;
+                    if (mask < 0)
+                        continue;
                     for (int i = 0; i < 48; i++)
                     {
                         int image = actions[g][i], j = Math.Abs(image) - 1;
@@ -152,7 +155,8 @@ internal static partial class RankGpu
                 for (int j = 0; j < 3; j++)
                 {
                     int i = f.Slice(16 * j, 16).IndexOfAnyExcept(0);
-                    if (i < 0) return false;
+                    if (i < 0)
+                        return false;
                     piv[j] = 16 * j + i;
                 }
                 for (int t = 48; t < f.Length; t += 48)
@@ -161,13 +165,17 @@ internal static partial class RankGpu
                     for (int j = 0; j < 3; j++)
                     {
                         int d = f[t + piv[j]] * Inv[f[piv[j]]] % P;
-                        if (d == 0) goto different;
+                        if (d == 0)
+                            goto different;
                         scale = scale * d % P;
                         for (int i = j * 16; i < (j + 1) * 16; i++)
-                            if (f[t + i] != f[i] * d % P) goto different;
+                            if (f[t + i] != f[i] * d % P)
+                                goto different;
                     }
-                    if (scale == 1) return false;
-                different:;
+                    if (scale == 1)
+                        return false;
+                different:
+                    ;
                 }
                 return true;
             }
@@ -183,7 +191,8 @@ internal static partial class RankGpu
             {
                 for (int attempt = 0; attempt < 64; attempt++)
                 {
-                    if (attempt < 6 || attempt >= 12) f.Clear();
+                    if (attempt < 6 || attempt >= 12)
+                        f.Clear();
                     bool dense = attempt >= 12;
                     for (int j = 0; j < (dense ? 48 : 3); j++)
                     {
@@ -192,7 +201,8 @@ internal static partial class RankGpu
                         int k = attempt == 0 ? 1 : rng.Next(dense ? 0 : 1, P);
                         AddColumn(f, id, column, k);
                     }
-                    if (Valid(f)) return;
+                    if (Valid(f))
+                        return;
                 }
                 throw new InvalidOperationException("Could not sample a full modular orbit");
             }

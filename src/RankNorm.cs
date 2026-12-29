@@ -19,7 +19,8 @@ internal static partial class RankGpu
     internal static double NormRatio(ReadOnlySpan<double> factors)
     {
         double sum = 0;
-        for (int offset = 0; offset < factors.Length; offset += Width) sum += TermNorm(factors, offset);
+        for (int offset = 0; offset < factors.Length; offset += Width)
+            sum += TermNorm(factors, offset);
         return sum / 8;
     }
 }

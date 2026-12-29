@@ -69,16 +69,16 @@ public sealed class ModularOrbitTests
         var right = Enumerable.Range(0, 64).Select(i => plan.ColumnVector(z, 1, i)).ToArray();
         var expected = new int[4096];
         for (int i = 0; i < 64; i++)
-        for (int j = 0; j < 64; j++)
-        {
-            int value = 0;
-            for (int a = 0; a < 4; a++)
-            for (int b = 0; b < 4; b++)
-            for (int c = 0; c < 4; c++)
-                value += right[i][a] * x[terms[j] + 16 + 4 * a + b] *
-                    x[terms[i] + 32 + 4 * b + c] * left[j][c];
-            expected[64 * i + j] = value % p;
-        }
+            for (int j = 0; j < 64; j++)
+            {
+                int value = 0;
+                for (int a = 0; a < 4; a++)
+                    for (int b = 0; b < 4; b++)
+                        for (int c = 0; c < 4; c++)
+                            value += right[i][a] * x[terms[j] + 16 + 4 * a + b] *
+                                x[terms[i] + 32 + 4 * b + c] * left[j][c];
+                expected[64 * i + j] = value % p;
+            }
         Assert.Equal(expected, plan.Matrix(z));
         Assert.Equal(errors, expected.Where((v, h) => v != (h % 65 == 0 ? 1 : 0)).Count());
     }

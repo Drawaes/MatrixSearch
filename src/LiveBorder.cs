@@ -31,16 +31,19 @@ internal static partial class LiveBorder
 
     internal static Fit Replay(double[] x, int degree = 1)
     {
-        if (!Valid(x, degree)) throw new ArgumentException("Invalid polynomial factors", nameof(x));
+        if (!Valid(x, degree))
+            throw new ArgumentException("Invalid polynomial factors", nameof(x));
         double[] errors = Errors(x, degree);
         return new(x, errors[0], errors[1]) { Degree = degree };
     }
 
     private static Score Measure(Fit fit)
     {
-        if (!Valid(fit.Coefficients, fit.Degree)) throw new ArgumentException("Invalid polynomial fit");
+        if (!Valid(fit.Coefficients, fit.Degree))
+            throw new ArgumentException("Invalid polynomial fit");
         double[] x = (double[])fit.Coefficients.Clone();
-        if (!Balance(x, fit.Degree)) throw new ArithmeticException("Non-finite polynomial gauge");
+        if (!Balance(x, fit.Degree))
+            throw new ArithmeticException("Non-finite polynomial gauge");
         return MeasureBalanced(x, fit.Degree);
     }
 
@@ -51,7 +54,8 @@ internal static partial class LiveBorder
         for (int t = 0; t < x.Length; t += 48 * (d + 1))
             energy += Norm2(x, t, d) * Norm2(x, t + 16, d) * Norm2(x, t + 32, d);
         double loss = EnergyWeight * Math.Max(0, energy - 64);
-        for (int i = 0; i < errors.Length; i++) loss += Weight(i, d) * errors[i];
+        for (int i = 0; i < errors.Length; i++)
+            loss += Weight(i, d) * errors[i];
         return new(errors, energy, loss);
     }
 
@@ -77,12 +81,15 @@ internal static partial class LiveBorder
         {
             double max = 0;
             for (int i = t + 16 * leg; i < t + stride; i += 48)
-                for (int j = 0; j < 16; j++) max = Math.Max(max, Math.Abs(x[i + j]));
-            if (max == 0 || !double.IsFinite(max)) return;
+                for (int j = 0; j < 16; j++)
+                    max = Math.Max(max, Math.Abs(x[i + j]));
+            if (max == 0 || !double.IsFinite(max))
+                return;
             exponents[leg] = Math.ILogB(max);
             extreme |= exponents[leg] is < -150 or > 150;
         }
-        if (!extreme) return;
+        if (!extreme)
+            return;
         int mean = (exponents[0] + exponents[1] + exponents[2]) / 3;
         int u = mean - exponents[0], v = mean - exponents[1];
         for (int i = t; i < t + stride; i += 48)
@@ -106,7 +113,8 @@ internal static partial class LiveBorder
         for (int t = 0; t < x.Length; t += stride)
         {
             StabilizeLegs(x, t, stride);
-            for (int i = 0; i < 3 * (d + 1); i++) norms[i] = Norm2(x, t + 16 * i, 0);
+            for (int i = 0; i < 3 * (d + 1); i++)
+                norms[i] = Norm2(x, t + 16 * i, 0);
             for (int i = 0; i <= d; i++)
                 for (int j = 0; j <= d; j++)
                     for (int k = 0; k <= d; k++)
@@ -118,7 +126,8 @@ internal static partial class LiveBorder
         bool lower = false, higher = false;
         for (int k = 0; k <= 3 * d; k++)
         {
-            if (!double.IsFinite(energy[k])) return false;
+            if (!double.IsFinite(energy[k]))
+                return false;
             lower |= k < d && energy[k] > 0;
             higher |= k > d && energy[k] > 0;
         }
@@ -131,13 +140,16 @@ internal static partial class LiveBorder
                 double slope = (lower ? 1 : 0) - (higher ? 1 : 0);
                 for (int k = 0; k <= 3 * d; k++)
                 {
-                    if (energy[k] == 0 || k == d) continue;
+                    if (energy[k] == 0 || k == d)
+                        continue;
                     int exponent = k - d;
                     slope += (lower && higher ? exponent : Math.Sign(exponent)) *
                         energy[k] * Math.Exp(2 * exponent * mid);
                 }
-                if (slope > 0) hi = mid;
-                else lo = mid;
+                if (slope > 0)
+                    hi = mid;
+                else
+                    lo = mid;
             }
             double logScale = (lo + hi) * .5;
             if (Math.Abs(logScale) > 1e-13)
@@ -145,7 +157,8 @@ internal static partial class LiveBorder
                 {
                     double scale = Math.Exp((k - d / 3.0) * logScale);
                     for (int t = 48 * k; t < x.Length; t += stride)
-                        for (int j = 0; j < 48; j++) x[t + j] *= scale;
+                        for (int j = 0; j < 48; j++)
+                            x[t + j] *= scale;
                 }
         }
 
@@ -154,11 +167,15 @@ internal static partial class LiveBorder
         {
             double a = Math.Sqrt(Norm2(x, t, d)), b = Math.Sqrt(Norm2(x, t + 16, d));
             double c = Math.Sqrt(Norm2(x, t + 32, d));
-            if (!double.IsFinite(a + b + c)) return false;
-            if (a == 0 || b == 0 || c == 0) continue;
+            if (!double.IsFinite(a + b + c))
+                return false;
+            if (a == 0 || b == 0 || c == 0)
+                continue;
             double mean = Math.Cbrt(a * b * c);
-            if (!(mean > 0 && double.IsFinite(mean))) return false;
-            if (Math.Max(a, Math.Max(b, c)) <= 1.0000000000001 * Math.Min(a, Math.Min(b, c))) continue;
+            if (!(mean > 0 && double.IsFinite(mean)))
+                return false;
+            if (Math.Max(a, Math.Max(b, c)) <= 1.0000000000001 * Math.Min(a, Math.Min(b, c)))
+                continue;
             for (int k = t; k < t + stride; k += 48)
                 for (int j = 0; j < 16; j++)
                 {
@@ -174,11 +191,13 @@ internal static partial class LiveBorder
     {
         for (int i = 0; i < 16; i++)
         {
-            if (x[u + i] == 0) continue;
+            if (x[u + i] == 0)
+                continue;
             for (int j = 0; j < 16; j++)
             {
                 double ab = x[u + i] * x[v + j];
-                if (ab == 0) continue;
+                if (ab == 0)
+                    continue;
                 var factor = new Vector<double>(ab);
                 int h = 256 * i + 16 * j;
                 for (int k = 0; k < 16; k += Vector<double>.Count)
@@ -201,7 +220,8 @@ internal static partial class LiveBorder
     private static double Squared(ReadOnlySpan<double> v)
     {
         double sum = 0;
-        foreach (double a in v) sum += a * a;
+        foreach (double a in v)
+            sum += a * a;
         return sum;
     }
 
@@ -216,11 +236,13 @@ internal static partial class LiveBorder
                 for (int b = 0; b <= d; b++)
                 {
                     int c = k - a - b;
-                    if (c < 0 || c > d) continue;
+                    if (c < 0 || c > d)
+                        continue;
                     for (int t = 0; t < x.Length; t += 48 * (d + 1))
                         Outer(x, t + 48 * a, t + 48 * b + 16, t + 48 * c + 32, tensor);
                 }
-            if (k == d) SubtractTarget(tensor, 1);
+            if (k == d)
+                SubtractTarget(tensor, 1);
             errors[k] = Squared(tensor);
         }
         return errors;
@@ -237,7 +259,8 @@ internal static partial class LiveBorder
             for (int j = 0; j < 48; j++)
             {
                 double v = x[t + 48 * d + j];
-                for (int k = d - 1; k >= 0; k--) v = v * epsilon + x[t + 48 * k + j];
+                for (int k = d - 1; k >= 0; k--)
+                    v = v * epsilon + x[t + 48 * k + j];
                 f[j] = v;
             }
             Outer(f, 0, 16, 32, tensor);
@@ -256,15 +279,20 @@ internal static partial class LiveBorder
         var errors = score.Errors;
         return new
         {
-            degree = d, rank = x.Length / (48 * (d + 1)),
-            constant = Math.Sqrt(errors[0]) / 8, linear = Math.Sqrt(errors[1]) / 8,
+            degree = d,
+            rank = x.Length / (48 * (d + 1)),
+            constant = Math.Sqrt(errors[0]) / 8,
+            linear = Math.Sqrt(errors[1]) / 8,
             target = Math.Sqrt(errors[d]) / 8,
             coefficientRelative = errors.Select(v => Math.Sqrt(v) / 8).ToArray(),
             formalRelative = Math.Sqrt(errors.Take(d + 1).Sum()) / 8,
             higherRelative = Math.Sqrt(errors.Skip(d + 1).Sum()) / 8,
-            relative = Math.Sqrt(score.Loss) / 8, loss = score.Loss,
-            productEnergy = score.Energy, maxCoefficient = x.Max(Math.Abs),
-            tailWeight = TailWeight, energyWeight = EnergyWeight,
+            relative = Math.Sqrt(score.Loss) / 8,
+            loss = score.Loss,
+            productEnergy = score.Energy,
+            maxCoefficient = x.Max(Math.Abs),
+            tailWeight = TailWeight,
+            energyWeight = EnergyWeight,
             evaluations = new[] { .25, -.25, .0625, -.0625, .015625, -.015625, .00390625, -.00390625 }
                 .Select(epsilon => new { epsilon, relative = Direct(x, d, epsilon) }).ToArray()
         };

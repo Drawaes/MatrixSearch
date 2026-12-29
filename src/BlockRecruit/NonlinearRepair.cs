@@ -25,11 +25,16 @@ internal static partial class RankGpu
         {
             internal bool Improves(NonlinearScore best, int target)
             {
-                if (Errors == 0) return true;
-                if (FullCover != best.FullCover) return FullCover;
-                if (!FullCover && Covered != best.Covered) return Covered > best.Covered;
-                if (Check.LinearCompatible != best.Check.LinearCompatible) return Check.LinearCompatible;
-                if (Cold != best.Cold) return Cold < best.Cold;
+                if (Errors == 0)
+                    return true;
+                if (FullCover != best.FullCover)
+                    return FullCover;
+                if (!FullCover && Covered != best.Covered)
+                    return Covered > best.Covered;
+                if (Check.LinearCompatible != best.Check.LinearCompatible)
+                    return Check.LinearCompatible;
+                if (Cold != best.Cold)
+                    return Cold < best.Cold;
                 return Cost(target) < best.Cost(target);
             }
 
@@ -97,14 +102,16 @@ internal static partial class RankGpu
             baseWitnesses = [];
             outcome = NonlinearRepairOutcome.Failed;
             coverageMetrics = default;
-            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0) return false;
+            if (p < 2 || baseX.Length == 0 || baseX.Length % Width != 0)
+                return false;
 
             Span<bool> lockedCol48 = stackalloc bool[Width];
             lockedCol48.Clear();
             for (int ei = 0; ei < lockedExactBlocks.Length; ei++)
             {
                 int eb = lockedExactBlocks[ei];
-                if ((uint)eb >= 216) continue;
+                if ((uint)eb >= 216)
+                    continue;
                 var ebc = BlockCoords216[eb];
                 for (int a = 0; a < 3; a++)
                     for (int h = 0; h < 4; h++)
@@ -169,22 +176,29 @@ internal static partial class RankGpu
                     : initErr + 64 * Math.Max(mSolve, k) + 128;
 
                 if (!system.TryGenerate(trial, mSolve, lockedCol48, rng, cand, cRes,
-                    out ulong activeNlMask, out bool adaptivePivot, ref adaptiveTried)) continue;
+                    out ulong activeNlMask, out bool adaptivePivot, ref adaptiveTried))
+                    continue;
                 int cErr = cRes.Length - cRes.AsSpan().Count(0);
-                if (cErr > errCap) continue;
+                if (cErr > errCap)
+                    continue;
                 if (cErr != 0)
                 {
-                    if (activeNlMask == 0 || !FullFeasible(cand, p)) continue;
+                    if (activeNlMask == 0 || !FullFeasible(cand, p))
+                        continue;
                     Evaluate216FastGate(cand, p, evalBasis, out int dOut, out int sOut);
-                    if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks) continue;
+                    if (dOut > initSub.DeficientBlocks || sOut > initSub.SpanDeficientBlocks)
+                        continue;
                 }
                 if (checkFullSub && cErr != 0)
                 {
                     var cSub = Evaluate216(cand, p, evalBasis);
-                    if (cSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks) continue;
-                    if (initClean && cSub.LocalRankSumDeficientBlocks > 0) continue;
+                    if (cSub.PairedDeficientBlocks > initSub.PairedDeficientBlocks)
+                        continue;
+                    if (initClean && cSub.LocalRankSumDeficientBlocks > 0)
+                        continue;
                 }
-                if (lockedExactBlocks.Length > 0 && !BlocksAreExact(cand, p, lockedExactBlocks, cRes)) continue;
+                if (lockedExactBlocks.Length > 0 && !BlocksAreExact(cand, p, lockedExactBlocks, cRes))
+                    continue;
 
                 CountOriginalInvisibleCoverage(cand, p, cRes, invCells, out int actualContrib, out int exactCleared);
                 bool candComplete = initCover.ColdErrors == 0 && invCount == initCover.InvisibleErrors &&
@@ -196,7 +210,8 @@ internal static partial class RankGpu
                 CountInvisibleAndColdFast(cand, p, cRes, out int invNow, out int coldNow);
 
                 var score = new NonlinearScore(cErr, invNow, coldNow, cleared, candComplete, actualContrib, exactCleared, check);
-                if (bestCand != null && !score.Improves(best, mSolve)) continue;
+                if (bestCand != null && !score.Improves(best, mSolve))
+                    continue;
 
                 bestCand ??= new int[cand.Length];
                 cand.CopyTo(bestCand, 0);
@@ -214,7 +229,8 @@ internal static partial class RankGpu
                 {
                     List<(int Cell, int Weight)[]> cuts = [];
                     quotient.Check(cRes, cuts);
-                    foreach (var cut in cuts) system.AddGuard(cut, lockedCol48);
+                    foreach (var cut in cuts)
+                        system.AddGuard(cut, lockedCol48);
                     addedGuards = cuts.Count > 0;
                 }
             }
@@ -281,7 +297,8 @@ internal static partial class RankGpu
             for (int i = 0; i < origInvCells.Length; i++)
             {
                 int u = origInvCells[i];
-                if (Mod(candRes[u], prime) == 0) exactCoeffZero++;
+                if (Mod(candRes[u], prime) == 0)
+                    exactCoeffZero++;
                 int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
                 for (int t = 0; t < nProd; t++)
                 {
@@ -304,7 +321,8 @@ internal static partial class RankGpu
             coldCount = 0;
             for (int cell = 0; cell < 4096; cell++)
             {
-                if (Mod(residual[cell], prime) == 0) continue;
+                if (Mod(residual[cell], prime) == 0)
+                    continue;
                 int i0 = cell >> 8, i1 = (cell >> 4) & 15, i2 = cell & 15;
                 int maxActive = 0;
                 for (int t = 0; t < nProd; t++)
@@ -316,20 +334,23 @@ internal static partial class RankGpu
                     if (cnt > maxActive)
                     {
                         maxActive = cnt;
-                        if (maxActive >= 2) break;
+                        if (maxActive >= 2)
+                            break;
                     }
                 }
                 if (maxActive <= 1)
                 {
                     invisibleCount++;
-                    if (maxActive == 0) coldCount++;
+                    if (maxActive == 0)
+                        coldCount++;
                 }
             }
         }
 
         internal static int CountAnnihilatedWitnesses((int Cell, int Weight)[][] witnesses, ReadOnlySpan<int> residual, int p)
         {
-            if (witnesses.Length == 0 || residual.Length < 4096 || p < 2) return 0;
+            if (witnesses.Length == 0 || residual.Length < 4096 || p < 2)
+                return 0;
             int cleared = 0;
             for (int q = 0; q < witnesses.Length; q++)
             {
@@ -337,7 +358,8 @@ internal static partial class RankGpu
                 var wq = witnesses[q];
                 for (int wi = 0; wi < wq.Length; wi++)
                     dot += wq[wi].Weight * Mod(residual[wq[wi].Cell], p);
-                if (dot % p == 0) cleared++;
+                if (dot % p == 0)
+                    cleared++;
             }
             return cleared;
         }

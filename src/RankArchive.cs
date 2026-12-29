@@ -87,15 +87,16 @@ internal static partial class RankGpu
                     throw new InvalidDataException("Inconsistent fingerprint counts");
                 Begin();
                 // Retire only the prefix recorded by the restored checkpoint.
-                if(history.FirstOrDefault()?.Core is {} plan)
+                if (history.FirstOrDefault()?.Core is { } plan)
                 {
-                    long limit=(plan.Two?.Covered??0)+plan.FreezeRoutes.Sum(t=>t.Covered)+plan.Sums.Covered+plan.Extensions.Results.Covered+plan.Repair.Covered;
+                    long limit = (plan.Two?.Covered ?? 0) + plan.FreezeRoutes.Sum(t => t.Covered) + plan.Sums.Covered + plan.Extensions.Results.Covered + plan.Repair.Covered;
                     Execute("CREATE TABLE IF NOT EXISTS restrictions_v4(key BLOB UNIQUE NOT NULL, evidence BLOB)");
                     Execute($"DELETE FROM restrictions_v4 WHERE rowid>{limit}");
-                    using var last=Command("SELECT IFNULL(MAX(rowid),0) FROM restrictions_v4");
-                    if((long)last.ExecuteScalar()! !=limit)throw new InvalidDataException("Incomplete restriction index");
-                    restriction=Command("INSERT OR IGNORE INTO restrictions_v4(key) VALUES($k)");
-                    restriction.Parameters.Add("$k",SqliteType.Blob);
+                    using var last = Command("SELECT IFNULL(MAX(rowid),0) FROM restrictions_v4");
+                    if ((long)last.ExecuteScalar()! != limit)
+                        throw new InvalidDataException("Incomplete restriction index");
+                    restriction = Command("INSERT OR IGNORE INTO restrictions_v4(key) VALUES($k)");
+                    restriction.Parameters.Add("$k", SqliteType.Blob);
                 }
                 // An interrupted first import can leave the legacy JSON alongside our new index.
                 Execute($"DELETE FROM seen WHERE rowid > {rows}");
@@ -103,9 +104,11 @@ internal static partial class RankGpu
                 {
                     Progress h = history[slot];
                     h.Index = this;
-                    if (mark == null) h.Archived = 0;
+                    if (mark == null)
+                        h.Archived = 0;
                     foreach (ulong key in h.Tested)
-                        if (Insert(ranks[slot], key)) h.Archived++;
+                        if (Insert(ranks[slot], key))
+                            h.Archived++;
                     h.Tested = [];
                     foreach (var (file, source) in h.Imports)
                         h.Archived += CopyRank(file, source, ranks[slot]);
@@ -113,7 +116,11 @@ internal static partial class RankGpu
                 }
                 Commit();
             }
-            catch { Dispose(); throw; }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         private long CopyRank(string file, ArchiveMark mark, int rank)
@@ -123,12 +130,15 @@ internal static partial class RankGpu
             using var cmd = source.CreateCommand();
             cmd.CommandText = "SELECT id FROM identity WHERE (SELECT IFNULL(MAX(rowid),0) FROM seen) >= $last";
             cmd.Parameters.AddWithValue("$last", mark.Rows);
-            if (cmd.ExecuteScalar() as string != mark.Id) throw new InvalidDataException("Mismatched warm-start archive");
+            if (cmd.ExecuteScalar() as string != mark.Id)
+                throw new InvalidDataException("Mismatched warm-start archive");
             cmd.CommandText = "SELECT key FROM seen WHERE rank=$rank AND rowid <= $last";
             cmd.Parameters.AddWithValue("$rank", rank);
             using var reader = cmd.ExecuteReader();
             long added = 0;
-            while (reader.Read()) if (Insert(rank, unchecked((ulong)reader.GetInt64(0)))) added++;
+            while (reader.Read())
+                if (Insert(rank, unchecked((ulong)reader.GetInt64(0))))
+                    added++;
             return added;
         }
 
@@ -140,7 +150,8 @@ internal static partial class RankGpu
 
         internal bool Insert(int rank, ulong key)
         {
-            if (transaction == null) Begin();
+            if (transaction == null)
+                Begin();
             add.Parameters[0].Value = rank;
             add.Parameters[1].Value = unchecked((long)key);
             return add.ExecuteNonQuery() != 0;
@@ -148,36 +159,42 @@ internal static partial class RankGpu
 
         internal bool KnownRestriction(byte[] key)
         {
-            if(transaction==null)Begin();
-            if(lookupRestriction==null){
-                lookupRestriction=Command("SELECT 1 FROM restrictions_v4 WHERE key=$k");
-                lookupRestriction.Parameters.Add("$k",SqliteType.Blob);
+            if (transaction == null)
+                Begin();
+            if (lookupRestriction == null)
+            {
+                lookupRestriction = Command("SELECT 1 FROM restrictions_v4 WHERE key=$k");
+                lookupRestriction.Parameters.Add("$k", SqliteType.Blob);
             }
-            lookupRestriction.Transaction=transaction;
-            lookupRestriction.Parameters[0].Value=key;
-            return lookupRestriction.ExecuteScalar()!=null;
+            lookupRestriction.Transaction = transaction;
+            lookupRestriction.Parameters[0].Value = key;
+            return lookupRestriction.ExecuteScalar() != null;
         }
 
         internal bool Admit(byte[] key)
         {
-            if(restriction==null)throw new InvalidOperationException("Missing restriction index");
-            if(transaction==null)Begin();
-            restriction.Transaction=transaction;
-            restriction.Parameters[0].Value=key;
-            return restriction.ExecuteNonQuery()!=0;
+            if (restriction == null)
+                throw new InvalidOperationException("Missing restriction index");
+            if (transaction == null)
+                Begin();
+            restriction.Transaction = transaction;
+            restriction.Parameters[0].Value = key;
+            return restriction.ExecuteNonQuery() != 0;
         }
 
-        internal void Witness(byte[] key,byte[] evidence)
+        internal void Witness(byte[] key, byte[] evidence)
         {
-            using var save=Command("UPDATE restrictions_v4 SET evidence=$e WHERE key=$k");
-            save.Parameters.AddWithValue("$e",evidence);
-            save.Parameters.AddWithValue("$k",key);
-            if(save.ExecuteNonQuery()!=1)throw new InvalidDataException("Missing restriction");
+            using var save = Command("UPDATE restrictions_v4 SET evidence=$e WHERE key=$k");
+            save.Parameters.AddWithValue("$e", evidence);
+            save.Parameters.AddWithValue("$k", key);
+            if (save.ExecuteNonQuery() != 1)
+                throw new InvalidDataException("Missing restriction");
         }
 
         internal void Commit()
         {
-            if (transaction == null) return;
+            if (transaction == null)
+                return;
             rows = LastRow();
             transaction.Commit();
             transaction.Dispose();

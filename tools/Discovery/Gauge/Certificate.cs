@@ -18,14 +18,14 @@ internal record Certificate(Product[] Terms)
             double factor = (double)p / (double)q;
             double error = 0, norm = 0;
             for (int i = 0; i < 16; i++)
-            for (int j = 16; j < 32; j++)
-            for (int k = 32; k < 48; k++)
-            {
-                double a = x[48*r + i] * x[48*r + j] * x[48*r + k];
-                double b = factor * v[i] * v[j] * v[k];
-                norm += a * a;
-                error += (a - b) * (a - b);
-            }
+                for (int j = 16; j < 32; j++)
+                    for (int k = 32; k < 48; k++)
+                    {
+                        double a = x[48 * r + i] * x[48 * r + j] * x[48 * r + k];
+                        double b = factor * v[i] * v[j] * v[k];
+                        norm += a * a;
+                        error += (a - b) * (a - b);
+                    }
             worst = Math.Max(worst, Math.Sqrt(error / norm));
         }
         return worst;
@@ -41,13 +41,14 @@ internal record Certificate(Product[] Terms)
         {
             BigInteger scale = common / q * p;
             for (int i = 0; i < 16; i++)
-            for (int j = 0; j < 16; j++)
-            {
-                if (v[i] == 0 || v[16 + j] == 0) continue;
-                BigInteger w = scale * v[i] * v[16 + j];
-                for (int k = 0; k < 16; k++)
-                    tensor[256 * i + 16 * j + k] += w * v[32 + k];
-            }
+                for (int j = 0; j < 16; j++)
+                {
+                    if (v[i] == 0 || v[16 + j] == 0)
+                        continue;
+                    BigInteger w = scale * v[i] * v[16 + j];
+                    for (int k = 0; k < 16; k++)
+                        tensor[256 * i + 16 * j + k] += w * v[32 + k];
+                }
         }
         return tensor.SequenceEqual(Formulas.Target(4).Select(z => z * common));
     }
@@ -81,19 +82,22 @@ internal static class Verify
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         var terms = root.GetProperty("Terms");
-        if (root.GetProperty("Side").GetInt32() != 4 || terms.GetArrayLength() != rank) return false;
+        if (root.GetProperty("Side").GetInt32() != 4 || terms.GetArrayLength() != rank)
+            return false;
         var data = new List<(BigInteger[] U, BigInteger[] V, BigInteger[] W)>();
         BigInteger scale = 1;
         foreach (var term in terms.EnumerateArray())
-        foreach (var leg in new[] { "U", "V", "W" })
-        foreach (var entry in term.GetProperty(leg).EnumerateArray())
-        {
-            string[] parts = entry.GetString()!.Split('/');
-            if (parts.Length == 1) continue;
-            BigInteger d = BigInteger.Parse(parts[1]);
-            if (parts.Length != 2 || d.Sign <= 0) return false;
-            scale *= d / BigInteger.GreatestCommonDivisor(d, scale);
-        }
+            foreach (var leg in new[] { "U", "V", "W" })
+                foreach (var entry in term.GetProperty(leg).EnumerateArray())
+                {
+                    string[] parts = entry.GetString()!.Split('/');
+                    if (parts.Length == 1)
+                        continue;
+                    BigInteger d = BigInteger.Parse(parts[1]);
+                    if (parts.Length != 2 || d.Sign <= 0)
+                        return false;
+                    scale *= d / BigInteger.GreatestCommonDivisor(d, scale);
+                }
         foreach (var t in terms.EnumerateArray())
         {
             BigInteger[] Read(string key) => t.GetProperty(key).EnumerateArray().Select(e =>
@@ -108,24 +112,26 @@ internal static class Verify
         }
         BigInteger unit = scale * scale * scale;
         for (int a = 0; a < 16; a++)
-        for (int b = 0; b < 16; b++)
-        {
-            var output = new BigInteger[4, 4];
-            foreach (var (u, v, w) in data)
+            for (int b = 0; b < 16; b++)
             {
-                BigInteger product = u[a] * v[b];
-                if (product.IsZero) continue;
+                var output = new BigInteger[4, 4];
+                foreach (var (u, v, w) in data)
+                {
+                    BigInteger product = u[a] * v[b];
+                    if (product.IsZero)
+                        continue;
+                    for (int row = 0; row < 4; row++)
+                        for (int col = 0; col < 4; col++)
+                            output[row, col] += product * w[4 * col + row];
+                }
                 for (int row = 0; row < 4; row++)
-                for (int col = 0; col < 4; col++)
-                    output[row, col] += product * w[4 * col + row];
+                    for (int col = 0; col < 4; col++)
+                    {
+                        bool one = row == a / 4 && a % 4 == b / 4 && col == b % 4;
+                        if (output[row, col] != (one ? unit : 0))
+                            return false;
+                    }
             }
-            for (int row = 0; row < 4; row++)
-            for (int col = 0; col < 4; col++)
-            {
-                bool one = row == a / 4 && a % 4 == b / 4 && col == b % 4;
-                if (output[row, col] != (one ? unit : 0)) return false;
-            }
-        }
         return true;
     }
 }

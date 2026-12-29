@@ -146,9 +146,143 @@ internal static partial class RankGpu
             LoopVisits,
             LoopBatches,
             LoopBusy,
-            loops = Loops.Select(l => new { l.P, l.Rank, l.Name, l.Sectors, l.BestSectors, l.TensorBestSectors, l.FeasibleTensorBestSectors, l.Errors, l.TensorErrors, l.MinTensor, spanMinTensor = l.SpanMinTensor > 4096 ? (int?)null : l.SpanMinTensor, feasibleMinTensor = l.FeasibleMinTensor > 4096 ? (int?)null : l.FeasibleMinTensor, l.TensorBestLoop, l.Visits, l.Gains, l.LoopSatGains, l.TensorSatGains, l.Restarts, l.Revisits, l.Escapes, l.Warm, cpuWallMs = l.Ms }),
-            signedLanes = SignedLanes.Select(l => new { l.P, l.Rank, l.Origin, l.Visits, l.Gains, l.FeasibleGains, l.Reseeds, l.Errors, feasibleErrors = l.FeasibleErrors > 4096 ? (int?)null : l.FeasibleErrors, l.KernelMs }),
-            primeLanes = PrimeLanes.Select(l => new { l.P, l.Rank, l.Origin, priorityFrontier = l.IsPriorityFrontier, l.Visits, l.SatRequests, l.JointVisits, l.RecentJointVisits, l.RecentJointGains, l.StagnantJointStreak, l.RecruitParentCursor, l.Gains, l.FeasibleGains, l.CrossRankGains, l.TargetRecoveryGains, l.BlockGains, l.ExactBlockGains, l.CleanGains, l.CleanExploreBudget, l.CleanAboveCeilingOffers, l.CleanBelowCeilingReturns, l.BlockRecruitVisits, l.BlockRecruitGains, l.MultiBlockRecruitVisits, l.MultiBlockRecruitGains, l.Restarts, l.Reseeds, l.OrbitErrors, l.BasisErrors, l.Errors, baselineErrors = l.BaselineErrors > 0 ? (int?)l.BaselineErrors : null, baselineMinCrossRank = l.BaselineMinCrossRank > 0 ? (int?)l.BaselineMinCrossRank : null, baselineTargetHoles = l.BaselineTargetHoles >= 64 ? (int?)null : l.BaselineTargetHoles, feasibleErrors = l.FeasibleErrors > 4096 ? (int?)null : l.FeasibleErrors, feasibleCrossFloor = l.FeasibleBest.Length > 0 ? (int?)l.FeasibleCrossFloor : null, feasibleInherited = l.FeasibleInherited > 4096 ? (int?)null : l.FeasibleInherited, feasibleTargetHoles = l.FeasibleTargetHoles >= 64 ? (int?)null : l.BaselineTargetHoles < 0 ? null : l.FeasibleTargetHoles, feasibleInvisibleErrors = l.FeasibleInvisibleErrors > 4096 ? (int?)null : l.FeasibleInvisibleErrors, feasibleNonlinearCover = l.FeasibleNonlinearCover >= 99 ? (int?)null : l.FeasibleNonlinearCover, feasibleDeficientBlocks = l.FeasibleDeficientBlocks > 216 ? (int?)null : l.FeasibleDeficientBlocks, feasibleBlockDeficit = l.FeasibleBlockDeficit > 1500 ? (int?)null : l.FeasibleBlockDeficit, feasibleMinBlockActive = l.FeasibleBest.Length > 0 ? (int?)l.FeasibleMinBlockActive : null, feasibleSpanDeficient = l.FeasibleSpanDeficient > 216 ? (int?)null : l.FeasibleSpanDeficient, feasiblePairedDeficient = l.FeasiblePairedDeficient > 216 ? (int?)null : l.FeasiblePairedDeficient, feasibleLocalRankSumDeficient = l.FeasibleLocalRankSumDeficient > 216 ? (int?)null : l.FeasibleLocalRankSumDeficient, feasibleExactBlocks = l.FeasibleBest.Length > 0 ? (int?)l.FeasibleExactBlocks : null, minRepairBound = l.MinRepairBound >= 48 ? (int?)null : l.MinRepairBound, repairErrors = l.RepairErrors > 4096 ? (int?)null : l.RepairErrors, crossBestMinRank = l.CrossBest.Length > 0 ? (int?)l.CrossBestMinRank : null, crossBestInherited = l.CrossBestInherited > 4096 ? (int?)null : l.CrossBestInherited, crossBestTargetHoles = l.CrossBestTargetHoles >= 64 ? (int?)null : l.CrossBestTargetHoles, crossBestErrors = l.CrossBestErrors > 4096 ? (int?)null : l.CrossBestErrors, blockBestDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestDeficient : null, blockBestDeficit = l.BlockBest.Length > 0 ? (int?)l.BlockBestDeficit : null, blockBestMinActive = l.BlockBest.Length > 0 ? (int?)l.BlockBestMinActive : null, blockBestSpanDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestSpanDeficient : null, blockBestPairedDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestPairedDeficient : null, blockBestLocalRankSumDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestLocalRankSumDeficient : null, blockBestExactBlocks = l.BlockBest.Length > 0 ? (int?)l.BlockBestExactBlocks : null, blockBestErrors = l.BlockBestErrors > 4096 ? (int?)null : l.BlockBestErrors, exactBlockBestCount = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestCount : null, exactBlockBestDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestDeficient : null, exactBlockBestSpanDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestSpanDeficient : null, exactBlockBestPairedDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestPairedDeficient : null, exactBlockBestLocalRankSumDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestLocalRankSumDeficient : null, exactBlockBestErrors = l.ExactBlockBestErrors > 4096 ? (int?)null : l.ExactBlockBestErrors, cleanBestErrors = l.CleanBest.Length > 0 ? (int?)l.CleanBestErrors : null, cleanBestExactBlocks = l.CleanBest.Length > 0 ? (int?)l.CleanBestExactBlocks : null, cleanBestNonlinearCover = l.CleanBest.Length > 0 ? (int?)l.CleanBestNonlinearCover : null, cleanBestInvisibleErrors = l.CleanBest.Length > 0 ? (int?)l.CleanBestInvisibleErrors : null, cleanBestNormalWeight = l.CleanBest.Length > 0 && l.CleanBestNormalWeight < 4097 ? (int?)l.CleanBestNormalWeight : null, cleanAltErrors = l.CleanAlt.Length > 0 ? (int?)l.CleanAltErrors : null, paretoCount = l.ParetoFrontier.Count, pareto = l.ParetoFrontier.Select(pt => new { pt.Errors, pt.MinCrossRank, pt.RepairBound, pt.DeficientBlocks, pt.BlockDeficit, pt.SpanDeficientBlocks, pt.PairedDeficientBlocks, pt.LocalRankSumDeficientBlocks, pt.ExactBlocks, pt.TargetHoles }), widthTested = l.WidthTested, widthExcluded = l.WidthExcluded, l.Absorptions, l.PendingBurst, spans = l.Best.Length > 0 ? LegSpans(l.Best, l.P) : [], paired = l.Best.Length > 0 ? PairedRanks(l.Best, l.P) : [], rankSums = l.Best.Length > 0 ? MatrixRankSums(l.Best, l.P) : [], feasibleRankSums = l.FeasibleBest.Length > 0 ? MatrixRankSums(l.FeasibleBest, l.P) : [], feasibleCrossRanks = l.FeasibleBest.Length > 0 ? (l.FeasibleCrossRanks.Length == 3 ? l.FeasibleCrossRanks : CrossFlatteningRanks(l.FeasibleBest, l.P)) : [], l.KernelMs }),
+            loops = Loops.Select(l => new
+            {
+                l.P,
+                l.Rank,
+                l.Name,
+                l.Sectors,
+                l.BestSectors,
+                l.TensorBestSectors,
+                l.FeasibleTensorBestSectors,
+                l.Errors,
+                l.TensorErrors,
+                l.MinTensor,
+                spanMinTensor = l.SpanMinTensor > 4096 ? (int?)null : l.SpanMinTensor,
+                feasibleMinTensor = l.FeasibleMinTensor > 4096 ? (int?)null : l.FeasibleMinTensor,
+                l.TensorBestLoop,
+                l.Visits,
+                l.Gains,
+                l.LoopSatGains,
+                l.TensorSatGains,
+                l.Restarts,
+                l.Revisits,
+                l.Escapes,
+                l.Warm,
+                cpuWallMs = l.Ms
+            }),
+            signedLanes = SignedLanes.Select(l => new
+            {
+                l.P,
+                l.Rank,
+                l.Origin,
+                l.Visits,
+                l.Gains,
+                l.FeasibleGains,
+                l.Reseeds,
+                l.Errors,
+                feasibleErrors = l.FeasibleErrors > 4096 ? (int?)null : l.FeasibleErrors,
+                l.KernelMs
+            }),
+            primeLanes = PrimeLanes.Select(l => new
+            {
+                l.P,
+                l.Rank,
+                l.Origin,
+                priorityFrontier = l.IsPriorityFrontier,
+                l.Visits,
+                l.SatRequests,
+                l.JointVisits,
+                l.RecentJointVisits,
+                l.RecentJointGains,
+                l.StagnantJointStreak,
+                l.RecruitParentCursor,
+                l.Gains,
+                l.FeasibleGains,
+                l.CrossRankGains,
+                l.TargetRecoveryGains,
+                l.BlockGains,
+                l.ExactBlockGains,
+                l.CleanGains,
+                l.CleanExploreBudget,
+                l.CleanAboveCeilingOffers,
+                l.CleanBelowCeilingReturns,
+                l.BlockRecruitVisits,
+                l.BlockRecruitGains,
+                l.MultiBlockRecruitVisits,
+                l.MultiBlockRecruitGains,
+                l.Restarts,
+                l.Reseeds,
+                l.OrbitErrors,
+                l.BasisErrors,
+                l.Errors,
+                baselineErrors = l.BaselineErrors > 0 ? (int?)l.BaselineErrors : null,
+                baselineMinCrossRank = l.BaselineMinCrossRank > 0 ? (int?)l.BaselineMinCrossRank : null,
+                baselineTargetHoles = l.BaselineTargetHoles >= 64 ? (int?)null : l.BaselineTargetHoles,
+                feasibleErrors = l.FeasibleErrors > 4096 ? (int?)null : l.FeasibleErrors,
+                feasibleCrossFloor = l.FeasibleBest.Length > 0 ? (int?)l.FeasibleCrossFloor : null,
+                feasibleInherited = l.FeasibleInherited > 4096 ? (int?)null : l.FeasibleInherited,
+                feasibleTargetHoles = l.FeasibleTargetHoles >= 64 ? (int?)null : l.BaselineTargetHoles < 0 ? null : l.FeasibleTargetHoles,
+                feasibleInvisibleErrors = l.FeasibleInvisibleErrors > 4096 ? (int?)null : l.FeasibleInvisibleErrors,
+                feasibleNonlinearCover = l.FeasibleNonlinearCover >= 99 ? (int?)null : l.FeasibleNonlinearCover,
+                feasibleDeficientBlocks = l.FeasibleDeficientBlocks > 216 ? (int?)null : l.FeasibleDeficientBlocks,
+                feasibleBlockDeficit = l.FeasibleBlockDeficit > 1500 ? (int?)null : l.FeasibleBlockDeficit,
+                feasibleMinBlockActive = l.FeasibleBest.Length > 0 ? (int?)l.FeasibleMinBlockActive : null,
+                feasibleSpanDeficient = l.FeasibleSpanDeficient > 216 ? (int?)null : l.FeasibleSpanDeficient,
+                feasiblePairedDeficient = l.FeasiblePairedDeficient > 216 ? (int?)null : l.FeasiblePairedDeficient,
+                feasibleLocalRankSumDeficient = l.FeasibleLocalRankSumDeficient > 216 ? (int?)null : l.FeasibleLocalRankSumDeficient,
+                feasibleExactBlocks = l.FeasibleBest.Length > 0 ? (int?)l.FeasibleExactBlocks : null,
+                minRepairBound = l.MinRepairBound >= 48 ? (int?)null : l.MinRepairBound,
+                repairErrors = l.RepairErrors > 4096 ? (int?)null : l.RepairErrors,
+                crossBestMinRank = l.CrossBest.Length > 0 ? (int?)l.CrossBestMinRank : null,
+                crossBestInherited = l.CrossBestInherited > 4096 ? (int?)null : l.CrossBestInherited,
+                crossBestTargetHoles = l.CrossBestTargetHoles >= 64 ? (int?)null : l.CrossBestTargetHoles,
+                crossBestErrors = l.CrossBestErrors > 4096 ? (int?)null : l.CrossBestErrors,
+                blockBestDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestDeficient : null,
+                blockBestDeficit = l.BlockBest.Length > 0 ? (int?)l.BlockBestDeficit : null,
+                blockBestMinActive = l.BlockBest.Length > 0 ? (int?)l.BlockBestMinActive : null,
+                blockBestSpanDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestSpanDeficient : null,
+                blockBestPairedDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestPairedDeficient : null,
+                blockBestLocalRankSumDeficient = l.BlockBest.Length > 0 ? (int?)l.BlockBestLocalRankSumDeficient : null,
+                blockBestExactBlocks = l.BlockBest.Length > 0 ? (int?)l.BlockBestExactBlocks : null,
+                blockBestErrors = l.BlockBestErrors > 4096 ? (int?)null : l.BlockBestErrors,
+                exactBlockBestCount = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestCount : null,
+                exactBlockBestDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestDeficient : null,
+                exactBlockBestSpanDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestSpanDeficient : null,
+                exactBlockBestPairedDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestPairedDeficient : null,
+                exactBlockBestLocalRankSumDeficient = l.ExactBlockBest.Length > 0 ? (int?)l.ExactBlockBestLocalRankSumDeficient : null,
+                exactBlockBestErrors = l.ExactBlockBestErrors > 4096 ? (int?)null : l.ExactBlockBestErrors,
+                cleanBestErrors = l.CleanBest.Length > 0 ? (int?)l.CleanBestErrors : null,
+                cleanBestExactBlocks = l.CleanBest.Length > 0 ? (int?)l.CleanBestExactBlocks : null,
+                cleanBestNonlinearCover = l.CleanBest.Length > 0 ? (int?)l.CleanBestNonlinearCover : null,
+                cleanBestInvisibleErrors = l.CleanBest.Length > 0 ? (int?)l.CleanBestInvisibleErrors : null,
+                cleanBestNormalWeight = l.CleanBest.Length > 0 && l.CleanBestNormalWeight < 4097 ? (int?)l.CleanBestNormalWeight : null,
+                cleanAltErrors = l.CleanAlt.Length > 0 ? (int?)l.CleanAltErrors : null,
+                paretoCount = l.ParetoFrontier.Count,
+                pareto = l.ParetoFrontier.Select(pt => new
+                {
+                    pt.Errors,
+                    pt.MinCrossRank,
+                    pt.RepairBound,
+                    pt.DeficientBlocks,
+                    pt.BlockDeficit,
+                    pt.SpanDeficientBlocks,
+                    pt.PairedDeficientBlocks,
+                    pt.LocalRankSumDeficientBlocks,
+                    pt.ExactBlocks,
+                    pt.TargetHoles
+                }),
+                widthTested = l.WidthTested,
+                widthExcluded = l.WidthExcluded,
+                l.Absorptions,
+                l.PendingBurst,
+                spans = l.Best.Length > 0 ? LegSpans(l.Best, l.P) : [],
+                paired = l.Best.Length > 0 ? PairedRanks(l.Best, l.P) : [],
+                rankSums = l.Best.Length > 0 ? MatrixRankSums(l.Best, l.P) : [],
+                feasibleRankSums = l.FeasibleBest.Length > 0 ? MatrixRankSums(l.FeasibleBest, l.P) : [],
+                feasibleCrossRanks = l.FeasibleBest.Length > 0 ? (l.FeasibleCrossRanks.Length == 3 ? l.FeasibleCrossRanks : CrossFlatteningRanks(l.FeasibleBest, l.P)) : [],
+                l.KernelMs
+            }),
             alternateErrors = Alternate.Select(c => c == null ? (double?)null : Math.Sqrt(c.Loss) / 8),
             scaled = Scaled.Summary(),
             release = ReleaseSummary(),
@@ -168,7 +302,14 @@ internal static partial class RankGpu
                 actualPercent = 100 * Spent(i) / Math.Max(1e-9, Device.Sum()),
                 batches = new[] { Batches[i * 2], Batches[i * 2 + 1] }
             }),
-            sat = Primes.Select((p, i) => new { p, completed = Repairs[i], trapRequests = TrapRepairs[i], ties = RepairTies[i], bestErrors = RepairBest[i] > 4096 ? (int?)null : RepairBest[i] }),
+            sat = Primes.Select((p, i) => new
+            {
+                p,
+                completed = Repairs[i],
+                trapRequests = TrapRepairs[i],
+                ties = RepairTies[i],
+                bestErrors = RepairBest[i] > 4096 ? (int?)null : RepairBest[i]
+            }),
             leaders = Leaders.Select((c, i) => new
             {
                 rank = 47 - i / Caps.Length,
@@ -192,17 +333,20 @@ internal static partial class RankGpu
                 {
                     bool skip = Skip47;
                     Allocation = new();
-                    if (skip) Allocation.Exclude47();
+                    if (skip)
+                        Allocation.Exclude47();
                 }
             }
             Defect.LowerRankRotation = Skip47;
             Defect.LowerGpu = Skip47 ? LowerGpu : null;
             InitializePrimes();
             InitializeLoops();
-            if (Skip47) return;
+            if (Skip47)
+                return;
             Defect.ImportPartial();
             for (int i = 0; i < Alternate.Length; i++)
-                if (Alternate[i] is { } c && LabProfile(c, NormRatio(c.Factors))) Alternate[i] = null;
+                if (Alternate[i] is { } c && LabProfile(c, NormRatio(c.Factors)))
+                    Alternate[i] = null;
         }
 
         private void InitializeSchedule(Candidate[][] population, int round)
@@ -226,13 +370,15 @@ internal static partial class RankGpu
                 ClusterBaseline = true;
                 // Older minima could include reversible one-product edits.
                 Array.Fill(Allocation.Nontrivial, 4097);
-                foreach (var pool in Defect.Pools) Allocation.Measure(pool);
+                foreach (var pool in Defect.Pools)
+                    Allocation.Measure(pool);
                 CoupledBaseline = true;
             }
             if (Allocation.FirstRound == null)
             {
                 Allocation.FirstRound = round;
-                if (RepairBest[2] != 0) RepairBest[2] = 4097;
+                if (RepairBest[2] != 0)
+                    RepairBest[2] = 4097;
             }
             if (ScheduleRound == null)
             {
@@ -245,9 +391,11 @@ internal static partial class RankGpu
             {
                 var saved = Leaders.OfType<Candidate>().ToArray();
                 Leaders = new Candidate?[2 * Caps.Length];
-                for (int i = Skip47 ? 1 : 0; i < 2; i++) Remember(i, saved.Where(c => c.Rank == 47 - i));
+                for (int i = Skip47 ? 1 : 0; i < 2; i++)
+                    Remember(i, saved.Where(c => c.Rank == 47 - i));
             }
-            for (int slot = Skip47 ? 1 : 0; slot < 2; slot++) Remember(slot, population[slot]);
+            for (int slot = Skip47 ? 1 : 0; slot < 2; slot++)
+                Remember(slot, population[slot]);
         }
 
         // Each tr(A B C) is unchanged by the three linked changes of
@@ -274,11 +422,13 @@ internal static partial class RankGpu
         {
             // Allow finite-norm improvements below the observed curve.
             // Norm times error alone would also demote unrelated families.
-            if (c.Rank != 47 || norm < 50 || norm * Math.Sqrt(c.Loss) / 8 < 3) return false;
+            if (c.Rank != 47 || norm < 50 || norm * Math.Sqrt(c.Loss) / 8 < 3)
+                return false;
             var reference = LabTraces.Value;
             var profile = TraceProfile(c.Factors);
             double distance = 0;
-            for (int i = 0; i < 47; i++) distance += Math.Pow(profile[i] - reference[i], 2);
+            for (int i = 0; i < 47; i++)
+                distance += Math.Pow(profile[i] - reference[i], 2);
             return distance <= 47 * .11 * .11;
         }
 
@@ -289,7 +439,8 @@ internal static partial class RankGpu
             foreach (var c in fresh)
             {
                 double ratio = NormRatio(c.Factors);
-                if (!double.IsFinite(c.Loss) || !(ratio <= 4096)) continue;
+                if (!double.IsFinite(c.Loss) || !(ratio <= 4096))
+                    continue;
                 Portfolios[slot].RememberPoint(c);
                 bool lab = slot == 0 && LabProfile(c, ratio);
                 for (int i = 0; i < Caps.Length; i++)
@@ -305,17 +456,31 @@ internal static partial class RankGpu
                         if (Leaders[k] is { } old && old.Loss > 0)
                         {
                             double gain = 1 - c.Loss / old.Loss;
-                            if (engine >= 0 && gain >= 1e-6) Allocation.TierRecords[engine]++;
-                            if (lab) { LabRecords++; gain *= .1; }
-                            if (gain > improvement) { improvement = gain; winner = c; }
+                            if (engine >= 0 && gain >= 1e-6)
+                                Allocation.TierRecords[engine]++;
+                            if (lab)
+                            {
+                                LabRecords++;
+                                gain *= .1;
+                            }
+                            if (gain > improvement)
+                            {
+                                improvement = gain;
+                                winner = c;
+                            }
                         }
                         Leaders[k] = c;
                         BoundedWins[slot]++;
                     }
                 }
-                if (c.Loss < RankBest[slot]) { RankBest[slot] = c.Loss; Records[slot]++; }
+                if (c.Loss < RankBest[slot])
+                {
+                    RankBest[slot] = c.Loss;
+                    Records[slot]++;
+                }
             }
-            if (winner != null) Allocation.Attribute(winner, engine, improvement);
+            if (winner != null)
+                Allocation.Attribute(winner, engine, improvement);
             return improvement;
         }
 
@@ -365,7 +530,8 @@ internal static partial class RankGpu
 
         public int NextSlot(int? solved)
         {
-            if (Skip47 || solved == 47) return 1;
+            if (Skip47 || solved == 47)
+                return 1;
             int i = 2 * Engine(solved);
             return Device[i] * 2 <= Device[i + 1] * 3 ? 0 : 1;
         }
@@ -380,7 +546,8 @@ internal static partial class RankGpu
         public (int[]? Proof, double DeviceMs) Round(int slot, int round, Options settings, Progress h,
             Candidate[] population, List<Candidate> fresh, int? verified)
         {
-            if (Skip47 && slot != 1) throw new InvalidOperationException("Rank 47 is disabled");
+            if (Skip47 && slot != 1)
+                throw new InvalidOperationException("Rank 47 is disabled");
             int rank = 47 - slot;
             int seed = unchecked(settings.Seed + round * 1640531527) & int.MaxValue;
             int engine = Engine(verified);
@@ -428,7 +595,8 @@ internal static partial class RankGpu
                 }
             }
             var hit = Collect(slot, round, fresh, false);
-            if (hit != null) return (hit, circuitMs);
+            if (hit != null)
+                return (hit, circuitMs);
             // Credit only results produced by this engine. Concurrent QR, gauge
             // and schedule completions use the same leaders but a separate ledger.
             double previousBest = RankBest[slot];
@@ -449,15 +617,19 @@ internal static partial class RankGpu
                         double before = Walk.KernelMs;
                         var graph = Walk.Graph;
                         long classes = graph.NewEndpoints;
-                        if (Walk.Batches % 4 == 0) FeedWalk(seed);
+                        if (Walk.Batches % 4 == 0)
+                            FeedWalk(seed);
                         var x = Walk.Step(seed, 16384, out int p, affine: Walk.Batches % 4 != 0);
-                        while (Walk.ShadowProofs.TryDequeue(out var proof)) Publish(proof);
+                        while (Walk.ShadowProofs.TryDequeue(out var proof))
+                            Publish(proof);
                         ms = Walk.KernelMs - before;
                         WalkMs += watch.Elapsed.TotalMilliseconds;
                         hit = Lift(x, p, 48);
                         reward = 2 * (graph.NewEndpoints - classes);
-                        if (x != null && p != 2 && x.Length <= 47 * Width) reward += 3;
-                        while (Walk.ToDefect.TryDequeue(out var offer)) Defect.FromWalk(offer.P, offer.Factors);
+                        if (x != null && p != 2 && x.Length <= 47 * Width)
+                            reward += 3;
+                        while (Walk.ToDefect.TryDequeue(out var offer))
+                            Defect.FromWalk(offer.P, offer.Factors);
                         break;
                     }
                 case 1:
@@ -478,13 +650,15 @@ internal static partial class RankGpu
                         }
                         long step = Projections[slot]++;
                         int p = Prime(step);
-                        if (Batches[index] % 6 == 0) StartModular(slot, seed);
+                        if (Batches[index] % 6 == 0)
+                            StartModular(slot, seed);
                         double before = Defect.KernelMs;
                         int[]? x;
                         // The consumed buffer stays immutable while the producer
                         // prepares a different pool during GPU scoring and selection.
                         Defect.BeforeScore = () => PrefetchDefect(settings.Seed, verified);
-                        try { x = Defect.Step(p, rank, ProposalSeed(settings.Seed, slot, step), 8192); }
+                        try
+                        { x = Defect.Step(p, rank, ProposalSeed(settings.Seed, slot, step), 8192); }
                         finally { Defect.BeforeScore = null; }
                         reward = Defect.MeasureCompleted(Allocation.Measure);
                         ms = Defect.KernelMs - before;
@@ -531,14 +705,17 @@ internal static partial class RankGpu
                     ms = Generate(slot, round, seed, h, parents, fresh);
                     break;
             }
-            if (!double.IsFinite(ms) || ms < 0) throw new InvalidDataException("Invalid CUDA timing");
-            if (Skip47 && engine < 7 && !jointBatch) LowerGpu.FixedMs += ms;
+            if (!double.IsFinite(ms) || ms < 0)
+                throw new InvalidDataException("Invalid CUDA timing");
+            if (Skip47 && engine < 7 && !jointBatch)
+                LowerGpu.FixedMs += ms;
             Device[index] += ms;
             Batches[index]++;
             double elapsed = watch.Elapsed.TotalMilliseconds;
             Wall[engine] += elapsed;
             // Correct a timing misprediction before the next dispatch.
-            if (engine == 1 && hit == null) PrefetchDefect(settings.Seed, verified);
+            if (engine == 1 && hit == null)
+                PrefetchDefect(settings.Seed, verified);
             if (fresh.Count != 0)
             {
                 var best = fresh.MinBy(c => c.Loss)!;
@@ -549,8 +726,10 @@ internal static partial class RankGpu
                 double gain = Remember(slot, fresh.Skip(first), engine);
                 reward += Math.Min(2, Math.Log(1 + 100 * gain));
             }
-            if (Lifts > lifts) reward += 4;
-            if (hit != null) reward += 10;
+            if (Lifts > lifts)
+                reward += 4;
+            if (hit != null)
+                reward += 10;
             Allocation.Charge(engine, ms, elapsed, reward);
             return (hit, ms + circuitMs);
         }
@@ -560,24 +739,30 @@ internal static partial class RankGpu
         {
             foreach (var pool in Defect.Pools)
             {
-                if (pool.P is not (3 or 5 or 7) || Walk.Offers.Any(o => o.P == pool.P)) continue;
+                if (pool.P is not (3 or 5 or 7) || Walk.Offers.Any(o => o.P == pool.P))
+                    continue;
                 var entries = pool.Archive.Where(e => e.Trap).ToArray();
                 for (int i = 0; i < entries.Length; i++)
                 {
                     var entry = entries[(int)(((long)seed + i) % entries.Length)];
                     ulong key = (ulong)pool.P;
-                    foreach (byte v in entry.Factors) key = unchecked((key ^ v) * 1099511628211UL);
-                    if (WalkOffers.Contains(key)) continue;
+                    foreach (byte v in entry.Factors)
+                        key = unchecked((key ^ v) * 1099511628211UL);
+                    if (WalkOffers.Contains(key))
+                        continue;
                     WalkOffers = [.. WalkOffers.TakeLast(255), key];
-                    if (Walk.Offer(pool.P, Array.ConvertAll(entry.Factors, b => (int)b))) break;
+                    if (Walk.Offer(pool.P, Array.ConvertAll(entry.Factors, b => (int)b)))
+                        break;
                 }
             }
         }
 
         private static void Scatter(Span<double> f, Candidate? basis, Random random, double noise)
         {
-            if (basis != null) basis.Factors.CopyTo(f);
-            for (int j = 0; j < f.Length; j++) f[j] += noise * (random.NextDouble() - .5);
+            if (basis != null)
+                basis.Factors.CopyTo(f);
+            for (int j = 0; j < f.Length; j++)
+                f[j] += noise * (random.NextDouble() - .5);
         }
 
         private double Generate(int slot, int round, int seed, Progress h, Candidate[] parents, List<Candidate> fresh)
@@ -594,7 +779,8 @@ internal static partial class RankGpu
                 Candidate? parent = i % 3 == 0 || parents.Length == 0 ? null : parents[random.Next(parents.Length)];
                 // Reserve eight seeded starts without consuming random restarts.
                 bool reserved = diverse != null && i % 60 == 59;
-                if (reserved) parent = diverse;
+                if (reserved)
+                    parent = diverse;
                 while (true)
                 {
                     f.Clear();
@@ -602,19 +788,23 @@ internal static partial class RankGpu
                     ulong key = Fingerprint(f);
                     if (h.Index?.Insert(rank, key) ?? h.Tested.Add(key))
                     {
-                        if (h.Index != null) h.Archived++;
+                        if (h.Index != null)
+                            h.Archived++;
                         break;
                     }
                     h.ArchiveHits++;
                     parent = null;
                 }
                 batch.Parents[i] = parent;
-                if (reserved && parent != null) portfolio.Diversity.ParentUses++;
+                if (reserved && parent != null)
+                    portfolio.Diversity.ParentUses++;
                 batch.Families[i] = parent == null ? 1 : 4;
                 batch.Operations[i] = "live ALS seed";
             }
             double ms = Solve(batch, rank, 96, 1e-7);
-            h.LastBatch = count; h.Starts += count; h.Visits++;
+            h.LastBatch = count;
+            h.Starts += count;
+            h.Visits++;
             var endpoints = Enumerable.Range(0, count).Where(i => double.IsFinite(batch.Losses[i]) &&
                 NormRatio(batch.Factors.AsSpan(i * n, n)) <= 4096).OrderBy(i => batch.Losses[i]).ToArray();
             Recent[slot] = endpoints.Take(4).Concat(endpoints.Where(i => i % 3 == 0).Take(4)).Distinct()
@@ -638,7 +828,8 @@ internal static partial class RankGpu
                 Candidate? basis = parents.Length == 0 ? null : parents[i % parents.Length];
                 double noise = basis == null ? .6 : i < parents.Length ? 0 : perturb[rng.Next(1, perturb.Length)];
                 Scatter(f, basis, rng, noise);
-                if (NormRatio(f) > 4096 && basis != null) basis.Factors.CopyTo(f);
+                if (NormRatio(f) > 4096 && basis != null)
+                    basis.Factors.CopyTo(f);
                 initial[i] = Loss(f);
             }
             double ms = 0;
@@ -648,7 +839,8 @@ internal static partial class RankGpu
                 foreach (double fraction in new[] { .01, .001 })
                 {
                     int rc = PolishMatched(a, b, rank, count, 128, 1, out float elapsed, plain ? 0 : fraction);
-                    if (rc != 0) throw new InvalidOperationException($"CUDA L-BFGS error {rc}");
+                    if (rc != 0)
+                        throw new InvalidOperationException($"CUDA L-BFGS error {rc}");
                     ms += elapsed;
                     for (int i = 0; i < count; i++)
                     {
@@ -675,10 +867,13 @@ internal static partial class RankGpu
                     int best = -1;
                     for (int i = 0; i < count; i++)
                     {
-                        if (best >= 0 && initial[i] >= initial[best]) continue;
-                        if (NormRatio(data.AsSpan(i * n, n)) <= cap) best = i;
+                        if (best >= 0 && initial[i] >= initial[best])
+                            continue;
+                        if (NormRatio(data.AsSpan(i * n, n)) <= cap)
+                            best = i;
                     }
-                    if (best >= 0) winners.Add(best);
+                    if (best >= 0)
+                        winners.Add(best);
                 }
                 foreach (int i in winners)
                 {
@@ -686,7 +881,8 @@ internal static partial class RankGpu
                     var result = Make(data.AsSpan(i * n, n).ToArray(), round, parent, "regularized GPU L-BFGS");
                     if (!double.IsFinite(result.Loss) || Math.Abs(result.Loss - initial[i]) > 1e-9 * (1 + initial[i]))
                         throw new InvalidDataException("L-BFGS replay mismatch");
-                    if (result.Loss < (parent?.Loss ?? double.MaxValue)) Improvements[slot]++;
+                    if (result.Loss < (parent?.Loss ?? double.MaxValue))
+                        Improvements[slot]++;
                     fresh.Add(result);
                 }
             }

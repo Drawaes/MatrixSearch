@@ -12,15 +12,19 @@ internal static partial class RankGpu
             for (int c = 0; c < 4 && rk < 4; c++)
             {
                 int piv = rk;
-                while (piv < 4 && m[4 * piv + c] == 0) piv++;
-                if (piv == 4) continue;
+                while (piv < 4 && m[4 * piv + c] == 0)
+                    piv++;
+                if (piv == 4)
+                    continue;
                 if (piv != rk)
-                    for (int j = c; j < 4; j++) (m[4 * rk + j], m[4 * piv + j]) = (m[4 * piv + j], m[4 * rk + j]);
+                    for (int j = c; j < 4; j++)
+                        (m[4 * rk + j], m[4 * piv + j]) = (m[4 * piv + j], m[4 * rk + j]);
                 int pivotVal = m[4 * rk + c];
                 for (int i = rk + 1; i < 4; i++)
                 {
                     int v = m[4 * i + c];
-                    if (v == 0) continue;
+                    if (v == 0)
+                        continue;
                     for (int j = c + 1; j < 4; j++)
                         m[4 * i + j] = Mod(m[4 * i + j] * pivotVal - v * m[4 * rk + j], p);
                     m[4 * i + c] = 0;
@@ -84,19 +88,23 @@ internal static partial class RankGpu
                 byte[] bMat = tlsCrossByteMat ??= new byte[64 * 64];
                 Span<byte> inv = stackalloc byte[16];
                 Span<byte> modP = stackalloc byte[256];
-                for (int v = 1; v < p; v++) inv[v] = (byte)Reciprocal(v, p);
+                for (int v = 1; v < p; v++)
+                    inv[v] = (byte)Reciprocal(v, p);
                 int maxProd = p * p;
-                for (int v = 0; v < maxProd; v++) modP[v] = (byte)(v % p);
+                for (int v = 0; v < maxProd; v++)
+                    modP[v] = (byte)(v % p);
 
                 for (int a = 0; a < 3; a++)
                 {
                     Array.Clear(bMat, 0, 4096);
-                    for (int d = 0; d < 64; d++) bMat[d * 65] = 1;
+                    for (int d = 0; d < 64; d++)
+                        bMat[d * 65] = 1;
                     var map = CrossMap4096[a];
                     for (int u = 0; u < 4096; u++)
                     {
                         int ru = res[u];
-                        if (ru == 0) continue;
+                        if (ru == 0)
+                            continue;
                         int pos = map[u];
                         bMat[pos] = (byte)Mod(bMat[pos] - ru, p);
                     }
@@ -104,32 +112,38 @@ internal static partial class RankGpu
                     for (int col = 0; col < 64 && rk < 64; col++)
                     {
                         int piv = rk;
-                        while (piv < 64 && bMat[piv * 64 + col] == 0) piv++;
-                        if (piv == 64) continue;
+                        while (piv < 64 && bMat[piv * 64 + col] == 0)
+                            piv++;
+                        if (piv == 64)
+                            continue;
                         int rkOff = rk * 64;
                         if (piv != rk)
                         {
                             int pivOff = piv * 64;
-                            for (int j = col; j < 64; j++) (bMat[rkOff + j], bMat[pivOff + j]) = (bMat[pivOff + j], bMat[rkOff + j]);
+                            for (int j = col; j < 64; j++)
+                                (bMat[rkOff + j], bMat[pivOff + j]) = (bMat[pivOff + j], bMat[rkOff + j]);
                         }
                         byte scale = inv[bMat[rkOff + col]];
                         bMat[rkOff + col] = 1;
                         for (int j = col + 1; j < 64; j++)
                         {
                             byte v = bMat[rkOff + j];
-                            if (v != 0) bMat[rkOff + j] = modP[v * scale];
+                            if (v != 0)
+                                bMat[rkOff + j] = modP[v * scale];
                         }
                         for (int i = rk + 1; i < 64; i++)
                         {
                             int iOff = i * 64;
                             byte f = bMat[iOff + col];
-                            if (f == 0) continue;
+                            if (f == 0)
+                                continue;
                             bMat[iOff + col] = 0;
                             int mult = p - f;
                             for (int j = col + 1; j < 64; j++)
                             {
                                 byte pv = bMat[rkOff + j];
-                                if (pv != 0) bMat[iOff + j] = modP[bMat[iOff + j] + mult * pv];
+                                if (pv != 0)
+                                    bMat[iOff + j] = modP[bMat[iOff + j] + mult * pv];
                             }
                         }
                         rk++;
@@ -143,12 +157,14 @@ internal static partial class RankGpu
             for (int a = 0; a < 3; a++)
             {
                 Array.Clear(mat);
-                for (int d = 0; d < 64; d++) mat[d * 65] = 1;
+                for (int d = 0; d < 64; d++)
+                    mat[d * 65] = 1;
                 var map = CrossMap4096[a];
                 for (int u = 0; u < 4096; u++)
                 {
                     int ru = res[u];
-                    if (ru == 0) continue;
+                    if (ru == 0)
+                        continue;
                     int pos = map[u];
                     mat[pos] = Mod(mat[pos] - ru, p);
                 }
@@ -156,17 +172,23 @@ internal static partial class RankGpu
                 for (int col = 0; col < 64 && rk < 64; col++)
                 {
                     int piv = rk;
-                    while (piv < 64 && mat[piv * 64 + col] == 0) piv++;
-                    if (piv == 64) continue;
+                    while (piv < 64 && mat[piv * 64 + col] == 0)
+                        piv++;
+                    if (piv == 64)
+                        continue;
                     if (piv != rk)
-                        for (int j = col; j < 64; j++) (mat[rk * 64 + j], mat[piv * 64 + j]) = (mat[piv * 64 + j], mat[rk * 64 + j]);
+                        for (int j = col; j < 64; j++)
+                            (mat[rk * 64 + j], mat[piv * 64 + j]) = (mat[piv * 64 + j], mat[rk * 64 + j]);
                     int inv = Reciprocal(mat[rk * 64 + col], p);
-                    for (int j = col; j < 64; j++) mat[rk * 64 + j] = mat[rk * 64 + j] * inv % p;
+                    for (int j = col; j < 64; j++)
+                        mat[rk * 64 + j] = mat[rk * 64 + j] * inv % p;
                     for (int i = rk + 1; i < 64; i++)
                     {
                         int f = mat[i * 64 + col];
-                        if (f == 0) continue;
-                        for (int j = col; j < 64; j++) mat[i * 64 + j] = Mod(mat[i * 64 + j] - f * mat[rk * 64 + j], p);
+                        if (f == 0)
+                            continue;
+                        for (int j = col; j < 64; j++)
+                            mat[i * 64 + j] = Mod(mat[i * 64 + j] - f * mat[rk * 64 + j], p);
                     }
                     rk++;
                 }
@@ -193,19 +215,25 @@ internal static partial class RankGpu
             for (int c = 0; c < 16 && rk < n; c++)
             {
                 int piv = rk;
-                while (piv < n && a[16 * piv + c] == 0) piv++;
-                if (piv == n) continue;
+                while (piv < n && a[16 * piv + c] == 0)
+                    piv++;
+                if (piv == n)
+                    continue;
                 if (piv != rk)
-                    for (int j = c; j < 16; j++) (a[16 * rk + j], a[16 * piv + j]) = (a[16 * piv + j], a[16 * rk + j]);
+                    for (int j = c; j < 16; j++)
+                        (a[16 * rk + j], a[16 * piv + j]) = (a[16 * piv + j], a[16 * rk + j]);
                 int inv = Reciprocal(a[16 * rk + c], p);
                 // We only need pivot positions. Earlier pivot rows cannot affect future pivots.
                 if (inv != 1)
-                    for (int j = c + 1; j < 16; j++) a[16 * rk + j] = a[16 * rk + j] * inv % p;
+                    for (int j = c + 1; j < 16; j++)
+                        a[16 * rk + j] = a[16 * rk + j] * inv % p;
                 for (int i = rk + 1; i < n; i++)
                 {
                     int f = a[16 * i + c];
-                    if (f == 0) continue;
-                    for (int j = c + 1; j < 16; j++) a[16 * i + j] = Mod(a[16 * i + j] - f * a[16 * rk + j], p);
+                    if (f == 0)
+                        continue;
+                    for (int j = c + 1; j < 16; j++)
+                        a[16 * i + j] = Mod(a[16 * i + j] - f * a[16 * rk + j], p);
                 }
                 hasCol[c] = true;
                 rk++;
@@ -268,8 +296,13 @@ internal static partial class RankGpu
             {
                 bool any = false;
                 for (int c = 0; c < 16; c++)
-                    if (Mod(x[off + c], p) != 0) { any = true; break; }
-                if (!any) return false;
+                    if (Mod(x[off + c], p) != 0)
+                    {
+                        any = true;
+                        break;
+                    }
+                if (!any)
+                    return false;
             }
             return true;
         }
@@ -283,20 +316,24 @@ internal static partial class RankGpu
         private static bool FullPairedRanksCore(int[] x, int p, int skipMode)
         {
             int n = x.Length / Width;
-            if (n > 64 || p > 15) return MeasurePairedRanks(x, p, default, skipMode, requireFull: true);
+            if (n > 64 || p > 15)
+                return MeasurePairedRanks(x, p, default, skipMode, requireFull: true);
             byte[] basis = tlsPairedBasis ??= new byte[64 * 256];
             Span<byte> row = stackalloc byte[256];
             Span<int> pivCol = stackalloc int[64];
             Span<int> maxCol = stackalloc int[64];
             Span<byte> inv = stackalloc byte[16];
             Span<byte> modP = stackalloc byte[256];
-            for (int v = 1; v < p; v++) inv[v] = (byte)Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = (byte)Reciprocal(v, p);
             int pSq = p * p;
-            for (int u = 0; u < pSq; u++) modP[u] = (byte)(u % p);
+            for (int u = 0; u < pSq; u++)
+                modP[u] = (byte)(u % p);
 
             for (int a = 0; a < 3; a++)
             {
-                if (a == skipMode) continue;
+                if (a == skipMode)
+                    continue;
                 int b = 16 * ((a + 1) % 3), c = 16 * ((a + 2) % 3);
                 for (int t = 0; t < n; t++)
                 {
@@ -306,22 +343,30 @@ internal static partial class RankGpu
                     for (int j = 0; j < 16; j++)
                     {
                         int bj = x[baseT + b + j];
-                        if (bj == 0) continue;
+                        if (bj == 0)
+                            continue;
                         int rowOff = j << 4;
                         for (int k = 0; k < 16; k++)
                         {
                             int ck = x[baseT + c + k];
-                            if (ck == 0) continue;
+                            if (ck == 0)
+                                continue;
                             int prod = modP[bj * ck];
-                            if (prod != 0) { row[rowOff | k] = (byte)prod; any = true; }
+                            if (prod != 0)
+                            {
+                                row[rowOff | k] = (byte)prod;
+                                any = true;
+                            }
                         }
                     }
-                    if (!any) return false;
+                    if (!any)
+                        return false;
                     for (int q = 0; q < t; q++)
                     {
                         int pc = pivCol[q];
                         int f = row[pc];
-                        if (f == 0) continue;
+                        if (f == 0)
+                            continue;
                         int mult = p - f;
                         int bOff = q << 8;
                         int hi = maxCol[q];
@@ -329,7 +374,8 @@ internal static partial class RankGpu
                             row[col] = modP[row[col] + mult * basis[bOff + col]];
                     }
                     int np = row.IndexOfAnyExcept((byte)0);
-                    if (np < 0) return false;
+                    if (np < 0)
+                        return false;
                     pivCol[t] = np;
                     if (t + 1 < n)
                     {
@@ -342,7 +388,8 @@ internal static partial class RankGpu
                         for (int col = np + 1; col <= last; col++)
                         {
                             int rv = row[col];
-                            if (rv != 0) basis[dst + col] = modP[rv * scale];
+                            if (rv != 0)
+                                basis[dst + col] = modP[rv * scale];
                         }
                     }
                 }
@@ -352,8 +399,10 @@ internal static partial class RankGpu
 
         internal static bool FullStructure(int[] x, int p)
         {
-            if (x.Length < 40 * Width || x.Length % Width != 0 || !HasProducts(x)) return false;
-            if (LegRank(x, 0, p) != 16 || LegRank(x, 1, p) != 16 || LegRank(x, 2, p) != 16) return false;
+            if (x.Length < 40 * Width || x.Length % Width != 0 || !HasProducts(x))
+                return false;
+            if (LegRank(x, 0, p) != 16 || LegRank(x, 1, p) != 16 || LegRank(x, 2, p) != 16)
+                return false;
             return FullPairedRanks(x, p);
         }
     }

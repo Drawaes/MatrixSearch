@@ -7,13 +7,15 @@ internal static partial class SpanChecks
     private static int Leg(ulong term, int a) => (int)((term >> (16 * a)) & 65535);
     private static void Require(bool ok, string message)
     {
-        if (!ok) throw new InvalidDataException(message);
+        if (!ok)
+            throw new InvalidDataException(message);
     }
 
     private static ulong[] Pack(int[] f)
     {
         var result = new ulong[f.Length / 48];
-        for (int i = 0; i < f.Length; i++) result[i / 48] |= (ulong)f[i] << (i % 48);
+        for (int i = 0; i < f.Length; i++)
+            result[i / 48] |= (ulong)f[i] << (i % 48);
         Array.Sort(result);
         return result;
     }
@@ -52,9 +54,11 @@ internal static partial class SpanChecks
     {
         int t = rng.Next(terms.Length), leg = rng.Next(3);
         int part;
-        do part = rng.Next(1, 65536); while (part == Leg(terms[t], leg));
+        do
+            part = rng.Next(1, 65536);
+        while (part == Leg(terms[t], leg));
         ulong bits = (ulong)part << (16 * leg);
-        ulong[] next = [..terms, (terms[t] & ~(65535UL << (16 * leg))) | bits];
+        ulong[] next = [.. terms, (terms[t] & ~(65535UL << (16 * leg))) | bits];
         next[t] ^= bits;
         Array.Sort(next);
         return next;
@@ -62,7 +66,7 @@ internal static partial class SpanChecks
 
     private static string Check(ulong[] terms)
     {
-        ulong[] copy = [..terms];
+        ulong[] copy = [.. terms];
         string key = LiveSpan.Profile(terms);
         Require(copy.SequenceEqual(terms), "Profile modified its input");
         var expected = Reference(terms);
@@ -73,7 +77,7 @@ internal static partial class SpanChecks
     private static void Generators(ulong[] seed)
     {
         // Add two copies of a generator already in all three spaces.
-        ulong[] redundant = [..seed, seed[0], seed[0]];
+        ulong[] redundant = [.. seed, seed[0], seed[0]];
         Exact(redundant);
         Require(LiveSpan.Profile(seed) == LiveSpan.Profile(redundant), "Redundant generators");
         // Append a zero sum A,B,C,A+B+C to a common-leg slice. Changing
@@ -83,8 +87,8 @@ internal static partial class SpanChecks
         {
             ulong common = 0x000100010001UL & ~(65535UL << (16 * leg));
             ulong Term(int m) => common | ((ulong)m << (16 * leg));
-            ulong[] first = [..seed, Term(1), Term(2), Term(32), Term(35)];
-            ulong[] second = [..seed, Term(33), Term(34), Term(32), Term(35)];
+            ulong[] first = [.. seed, Term(1), Term(2), Term(32), Term(35)];
+            ulong[] second = [.. seed, Term(33), Term(34), Term(32), Term(35)];
             Exact(first);
             Exact(second);
             Require(LiveSpan.Profile(first) == LiveSpan.Profile(second), "Changed generating basis");
@@ -95,7 +99,7 @@ internal static partial class SpanChecks
     private static void Symmetries(ulong[] terms, Random rng)
     {
         string key = LiveSpan.Profile(terms);
-        ulong[] shuffled = [..terms];
+        ulong[] shuffled = [.. terms];
         rng.Shuffle(shuffled);
         Require(LiveSpan.Profile(shuffled) == key, "Product permutation");
         for (int mode = 0; mode < 6; mode++)
@@ -108,7 +112,7 @@ internal static partial class SpanChecks
         // This stronger symmetry of the profile need not preserve the tensor.
         for (int axis = 0; axis < 3; axis++)
         {
-            ulong[] transposed = [..terms];
+            ulong[] transposed = [.. terms];
             for (int t = 0; t < terms.Length; t++)
             {
                 int matrix = Leg(terms[t], axis), dual = 0;
@@ -126,8 +130,10 @@ internal static partial class SpanChecks
         {
             int sum = 0;
             for (int i = 0; i < 4; i++)
-                if ((mask & (1 << i)) != 0) sum ^= (matrix >> (4 * i)) & 15;
-            if (sum == 0) return false;
+                if ((mask & (1 << i)) != 0)
+                    sum ^= (matrix >> (4 * i)) & 15;
+            if (sum == 0)
+                return false;
         }
         return true;
     }
@@ -144,8 +150,10 @@ internal static partial class SpanChecks
         for (int i = 0; i < 12; i++)
         {
             int x;
-            do x = rng.Next(1, 65536); while (!Invertible(x) || !Invertible(a ^ x));
-            ulong[] terms = [..seed, other | (uint)x];
+            do
+                x = rng.Next(1, 65536);
+            while (!Invertible(x) || !Invertible(a ^ x));
+            ulong[] terms = [.. seed, other | (uint)x];
             terms[0] ^= (uint)x;
             Array.Sort(terms);
             Exact(terms);
@@ -170,7 +178,8 @@ internal static partial class SpanChecks
         Require(Check(Enumerable.Repeat(0xffffffffffffUL, 47).ToArray()) == "1/1/1", "Repeated generator");
         foreach (ulong[] invalid in new ulong[][] { [], new ulong[65], [1UL << 48] })
         {
-            try { LiveSpan.Profile(invalid); }
+            try
+            { LiveSpan.Profile(invalid); }
             catch (ArgumentException) { continue; }
             throw new InvalidDataException("Accepted invalid packing or length");
         }
@@ -178,11 +187,13 @@ internal static partial class SpanChecks
 
     private static void Benchmark(string label, List<ulong[]> samples)
     {
-        for (int i = 0; i < 128; i++) LiveSpan.Profile(samples[i % samples.Count]);
+        for (int i = 0; i < 128; i++)
+            LiveSpan.Profile(samples[i % samples.Count]);
         long allocated = GC.GetAllocatedBytesForCurrentThread();
         long start = Stopwatch.GetTimestamp();
         const int iterations = 1024;
-        for (int i = 0; i < iterations; i++) LiveSpan.Profile(samples[i % samples.Count]);
+        for (int i = 0; i < iterations; i++)
+            LiveSpan.Profile(samples[i % samples.Count]);
         double us = Stopwatch.GetElapsedTime(start).TotalMicroseconds / iterations;
         long bytes = (GC.GetAllocatedBytesForCurrentThread() - allocated) / iterations;
         Console.WriteLine($"{label}, {iterations} warm CPU profiles, {us:F2} us/profile, {bytes} allocated bytes/profile");
@@ -195,7 +206,8 @@ internal static partial class SpanChecks
             proof.RootElement.GetProperty($"Class{i}").Deserialize<ulong[]>()!).ToArray();
         using var catalog = JsonDocument.Parse(File.ReadAllBytes("fixtures/binary47.json"));
         var seeds = catalog.RootElement.GetProperty("seeds").Deserialize<int[][]>()!.Select(Pack).ToArray();
-        foreach (var seed in seeds) Exact(seed);
+        foreach (var seed in seeds)
+            Exact(seed);
         var catalogKeys = seeds.Select(LiveSpan.Profile).ToHashSet();
         Console.WriteLine($"Catalog profiles {catalogKeys.Count} from {seeds.Length} seeds");
         Boundary();
@@ -225,10 +237,13 @@ internal static partial class SpanChecks
                 ulong[] x = seed;
                 for (int rank = 47; rank <= 54; rank++)
                 {
-                    if (rank != 47) x = Split(x, rng);
+                    if (rank != 47)
+                        x = Split(x, rng);
                     Exact(x);
-                    if (path == 0 && rank > 47) Check(x);
-                    if (path == 0 || rank > 47) samples.Add(x);
+                    if (path == 0 && rank > 47)
+                        Check(x);
+                    if (path == 0 || rank > 47)
+                        samples.Add(x);
                     if (path == 0)
                     {
                         Symmetries(x, transformations);
@@ -245,7 +260,8 @@ internal static partial class SpanChecks
         Console.WriteLine($"{keys.Distinct().Count()} profiles in {samples.Count} exact samples");
         // Packed elimination costs depend on sparsity and product order.
         var changed = samples.Select(x => Transform(x, 0, transformations)).ToList();
-        foreach (var x in changed) Array.Sort(x);
+        foreach (var x in changed)
+            Array.Sort(x);
         Require(keys.SequenceEqual(changed.Select(LiveSpan.Profile)), "Changed coordinates");
         Benchmark("Original coordinates", samples);
         Benchmark("Random GL coordinates", changed);

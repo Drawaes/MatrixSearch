@@ -13,11 +13,13 @@ internal static partial class RankGpu
 
         internal static bool IsIdentityFrame48(int[]? frame)
         {
-            if (frame is not { Length: 48 }) return true;
+            if (frame is not { Length: 48 })
+                return true;
             for (int a = 0; a < 3; a++)
                 for (int i = 0; i < 4; i++)
                     for (int j = 0; j < 4; j++)
-                        if (frame[16 * a + 4 * i + j] != (i == j ? 1 : 0)) return false;
+                        if (frame[16 * a + 4 * i + j] != (i == j ? 1 : 0))
+                            return false;
             return true;
         }
 
@@ -26,28 +28,35 @@ internal static partial class RankGpu
             Span<int> aug = stackalloc int[32];
             for (int i = 0; i < 4; i++)
             {
-                for (int j = 0; j < 4; j++) aug[8 * i + j] = Mod(mat[4 * i + j], p);
+                for (int j = 0; j < 4; j++)
+                    aug[8 * i + j] = Mod(mat[4 * i + j], p);
                 aug[8 * i + 4 + i] = 1;
             }
             for (int col = 0; col < 4; col++)
             {
                 int piv = col;
-                while (piv < 4 && aug[8 * piv + col] == 0) piv++;
+                while (piv < 4 && aug[8 * piv + col] == 0)
+                    piv++;
                 if (piv == 4)
                 {
                     invOut.Clear();
-                    for (int d = 0; d < 4; d++) invOut[5 * d] = 1;
+                    for (int d = 0; d < 4; d++)
+                        invOut[5 * d] = 1;
                     return;
                 }
                 if (piv != col)
-                    for (int j = col; j < 8; j++) (aug[8 * col + j], aug[8 * piv + j]) = (aug[8 * piv + j], aug[8 * col + j]);
+                    for (int j = col; j < 8; j++)
+                        (aug[8 * col + j], aug[8 * piv + j]) = (aug[8 * piv + j], aug[8 * col + j]);
                 int inv = Reciprocal(aug[8 * col + col], p);
-                for (int j = col; j < 8; j++) aug[8 * col + j] = aug[8 * col + j] * inv % p;
+                for (int j = col; j < 8; j++)
+                    aug[8 * col + j] = aug[8 * col + j] * inv % p;
                 for (int i = 0; i < 4; i++)
                 {
-                    if (i == col || aug[8 * i + col] == 0) continue;
+                    if (i == col || aug[8 * i + col] == 0)
+                        continue;
                     int f = aug[8 * i + col];
-                    for (int j = col; j < 8; j++) aug[8 * i + j] = Mod(aug[8 * i + j] - f * aug[8 * col + j], p);
+                    for (int j = col; j < 8; j++)
+                        aug[8 * i + j] = Mod(aug[8 * i + j] - f * aug[8 * col + j], p);
                 }
             }
             for (int i = 0; i < 4; i++)
@@ -60,8 +69,10 @@ internal static partial class RankGpu
         internal static int[] UnapplyBasisFrame(ReadOnlySpan<int> y, int[] basisInv48, int p)
         {
             int[] orig = new int[y.Length];
-            if (IsIdentityFrame48(basisInv48)) y.CopyTo(orig);
-            else RestoreOriginalFrame(y, basisInv48, p, orig);
+            if (IsIdentityFrame48(basisInv48))
+                y.CopyTo(orig);
+            else
+                RestoreOriginalFrame(y, basisInv48, p, orig);
             return orig;
         }
 
@@ -83,14 +94,16 @@ internal static partial class RankGpu
                         for (int j = 0; j < 4; j++)
                         {
                             int s = 0;
-                            for (int k = 0; k < 4; k++) s += hLeft[4 * i + k] * mat[4 * k + j];
+                            for (int k = 0; k < 4; k++)
+                                s += hLeft[4 * i + k] * mat[4 * k + j];
                             tmp[4 * i + j] = s % p;
                         }
                     for (int i = 0; i < 4; i++)
                         for (int j = 0; j < 4; j++)
                         {
                             int s = 0;
-                            for (int k = 0; k < 4; k++) s += tmp[4 * i + k] * hRight[4 * k + j];
+                            for (int k = 0; k < 4; k++)
+                                s += tmp[4 * i + k] * hRight[4 * k + j];
                             orig[t + 16 * a + 4 * i + j] = s % p;
                         }
                 }

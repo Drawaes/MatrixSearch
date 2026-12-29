@@ -19,7 +19,8 @@ internal static partial class OrderBench
         fixed (OrderBounds* target = outputs)
         {
             int status = Batch(source, target, inputs.Length, variant, out float milliseconds);
-            if (status != 0) throw new InvalidOperationException($"Order kernel {status}");
+            if (status != 0)
+                throw new InvalidOperationException($"Order kernel {status}");
             return (outputs, milliseconds, timer.Elapsed.TotalMilliseconds);
         }
     }
@@ -41,15 +42,22 @@ internal static partial class OrderBench
                     for (int length = 1; length <= lengths[^1]; length++)
                     {
                         (first, second) = Program.Step(first, second, 4);
-                        if (lengths.Contains(length)) values[(pair.C, pair.B, length)] = first + second - 1;
+                        if (lengths.Contains(length))
+                            values[(pair.C, pair.B, length)] = first + second - 1;
                     }
                 }
                 return values;
             }
-            Compute(); Compute();
+            Compute();
+            Compute();
             List<double> cacheTimes = [];
             Dictionary<(long, long, int), BigInteger> exact = [];
-            for (int trial = 0; trial < 5; trial++) { Stopwatch timer = Stopwatch.StartNew(); exact = Compute(); cacheTimes.Add(timer.Elapsed.TotalMilliseconds); }
+            for (int trial = 0; trial < 5; trial++)
+            {
+                Stopwatch timer = Stopwatch.StartNew();
+                exact = Compute();
+                cacheTimes.Add(timer.Elapsed.TotalMilliseconds);
+            }
             double cachedCpuMs = Benchmarks.Percentile(cacheTimes.ToArray(), .5);
             double? referenceCpuMs = null;
             if (small)
@@ -61,10 +69,13 @@ internal static partial class OrderBench
                     foreach (OrderInput input in inputs)
                     {
                         BigInteger first = input.First, second = input.Second;
-                        for (int stage = 0; stage < input.Length; stage++) (first, second) = Program.Step(first, second, 4);
-                        if (first + second - 1 != exact[((long)input.First, (long)input.Second, input.Length)]) throw new InvalidOperationException("Reference recurrence mismatch");
+                        for (int stage = 0; stage < input.Length; stage++)
+                            (first, second) = Program.Step(first, second, 4);
+                        if (first + second - 1 != exact[((long)input.First, (long)input.Second, input.Length)])
+                            throw new InvalidOperationException("Reference recurrence mismatch");
                     }
-                    if (trial >= 3) referenceTimes.Add(timer.Elapsed.TotalMilliseconds);
+                    if (trial >= 3)
+                        referenceTimes.Add(timer.Elapsed.TotalMilliseconds);
                 }
                 referenceCpuMs = Benchmarks.Percentile(referenceTimes.ToArray(), .5);
             }
@@ -73,15 +84,33 @@ internal static partial class OrderBench
                 Run(inputs, variant);
                 List<double> kernel = [], wall = [];
                 OrderBounds[] bounds = [];
-                for (int trial = 0; trial < 5; trial++) { var batch = Run(inputs, variant); bounds = batch.Bounds; kernel.Add(batch.Kernel); wall.Add(batch.Wall); }
+                for (int trial = 0; trial < 5; trial++)
+                {
+                    var batch = Run(inputs, variant);
+                    bounds = batch.Bounds;
+                    kernel.Add(batch.Kernel);
+                    wall.Add(batch.Wall);
+                }
                 Stopwatch verification = Stopwatch.StartNew();
                 for (int index = 0; index < inputs.Length; index++)
                 {
                     OrderInput input = inputs[index];
                     BigInteger value = exact[((long)input.First, (long)input.Second, input.Length)];
-                    if (!double.IsFinite(bounds[index].Lower) || new BigInteger(Math.Ceiling(bounds[index].Lower)) > value || new BigInteger(Math.Floor(bounds[index].Upper)) < value) throw new InvalidOperationException($"GPU enclosure failed at {index}");
+                    if (!double.IsFinite(bounds[index].Lower) || new BigInteger(Math.Ceiling(bounds[index].Lower)) > value || new BigInteger(Math.Floor(bounds[index].Upper)) < value)
+                        throw new InvalidOperationException($"GPU enclosure failed at {index}");
                 }
-                results.Add(new { small, variant, settings = inputs.Length, referenceCpuMs, cachedCpuMs, kernelMs = kernel, gpuEndToEndMs = wall, verificationMs = verification.Elapsed.TotalMilliseconds, allExactSidesEnclosed = true });
+                results.Add(new
+                {
+                    small,
+                    variant,
+                    settings = inputs.Length,
+                    referenceCpuMs,
+                    cachedCpuMs,
+                    kernelMs = kernel,
+                    gpuEndToEndMs = wall,
+                    verificationMs = verification.Elapsed.TotalMilliseconds,
+                    allExactSidesEnclosed = true
+                });
             }
         }
         Program.Save("results/order-benchmarks.json", results);

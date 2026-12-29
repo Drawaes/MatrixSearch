@@ -24,26 +24,33 @@ internal static partial class RankGpu
                 active[i] |= v[i] != 0;
                 norm += v[i] * v[i];
             }
-            if (norm == 0 || basis.Count == 16) continue;
+            if (norm == 0 || basis.Count == 16)
+                continue;
             for (int pass = 0; pass < 2; pass++)
                 foreach (var q in basis)
                 {
                     double weight = Inner(v, q);
-                    for (int j = 0; j < 16; j++) v[j] -= weight * q[j];
+                    for (int j = 0; j < 16; j++)
+                        v[j] -= weight * q[j];
                 }
             double size = Inner(v, v);
-            if (size <= 1e-24 * norm) continue;
+            if (size <= 1e-24 * norm)
+                continue;
             double scale = 1 / Math.Sqrt(size);
-            for (int j = 0; j < 16; j++) v[j] *= scale;
+            for (int j = 0; j < 16; j++)
+                v[j] *= scale;
             basis.Add(v.ToArray());
         }
         if (basis.Count == active.Count(x => x))
         {
             basis.Clear();
-            for (int i = 0; i < 16; i++) if (active[i])
-            {
-                var e = new double[16]; e[i] = 1; basis.Add(e);
-            }
+            for (int i = 0; i < 16; i++)
+                if (active[i])
+                {
+                    var e = new double[16];
+                    e[i] = 1;
+                    basis.Add(e);
+                }
         }
         return basis.ToArray();
     }
@@ -59,7 +66,8 @@ internal static partial class RankGpu
                     for (int k = 0; k < 16; k++)
                     {
                         double sum = 0;
-                        for (int c = 0; c < 16; c++) sum += q[leg][i][c] * a[SliceIndex(leg, c, j, k)];
+                        for (int c = 0; c < 16; c++)
+                            sum += q[leg][i][c] * a[SliceIndex(leg, c, j, k)];
                         b[SliceIndex(leg, i, j, k)] = sum;
                     }
             (a, b) = (b, a);
@@ -68,7 +76,8 @@ internal static partial class RankGpu
         int pos = 0;
         for (int i = 0; i < q[0].Length; i++)
             for (int j = 0; j < q[1].Length; j++)
-                for (int k = 0; k < q[2].Length; k++) target[pos++] = (float)a[256 * i + 16 * j + k];
+                for (int k = 0; k < q[2].Length; k++)
+                    target[pos++] = (float)a[256 * i + 16 * j + k];
         return target;
     }
 
@@ -81,7 +90,8 @@ internal static partial class RankGpu
                 for (int i = 0; i < q[leg].Length; i++)
                 {
                     double dot = 0;
-                    for (int j = 0; j < 16; j++) dot += q[leg][i][j] * f[slots[t] * Width + 16 * leg + j];
+                    for (int j = 0; j < 16; j++)
+                        dot += q[leg][i][j] * f[slots[t] * Width + 16 * leg + j];
                     starts[t * Width + 16 * leg + i] = (float)(dot / d);
                 }
         // Keep a single unperturbed start. Mix logarithmic noise, shuffled
@@ -89,7 +99,8 @@ internal static partial class RankGpu
         int[] order = Enumerable.Range(0, slots.Length).ToArray();
         for (int lane = 1; lane < count; lane++)
         {
-            if (lane % 4 == 0) rng.Shuffle(order);
+            if (lane % 4 == 0)
+                rng.Shuffle(order);
             float scale = (lane % 8) switch { 0 => MathF.Pow(10, -4 + 3 * rng.NextSingle()), 1 => .005f, 2 => .05f, 3 => .2f, _ => .1f };
             for (int t = 0; t < slots.Length; t++)
             {
@@ -112,7 +123,8 @@ internal static partial class RankGpu
         fixed (float* a = starts, b = target, c = losses)
         {
             int error = FitGroupKernel(a, b, c, k, x, y, z, losses.Length, sweeps, &ms);
-            if (error != 0) throw new InvalidOperationException($"CUDA local fit failed ({error})");
+            if (error != 0)
+                throw new InvalidOperationException($"CUDA local fit failed ({error})");
         }
         return ms;
     }

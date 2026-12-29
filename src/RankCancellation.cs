@@ -47,7 +47,8 @@ internal static partial class RankGpu
         for (int i = 0; i < weights.Length; i++)
         {
             TierState tier = state.Tiers[i];
-            if (repairs[i] != null) tier.Traps++;
+            if (repairs[i] != null)
+                tier.Traps++;
             double reward = Math.Min(3, Math.Sqrt(10000 * tier.Gain));
             weights[i] = .5 + (repairs[i] != null ? .1 : (1 + reward) / (1 + .1 * Math.Min(40, tier.Stale)));
         }
@@ -57,7 +58,8 @@ internal static partial class RankGpu
                 ? (int)((state.NormStarts / 2 + pair) % weights.Length) : pair % weights.Length;
             if (pair >= weights.Length)
                 for (int i = 0; i < weights.Length; i++)
-                    if (weights[i] / (assigned[i] + 1) > weights[choice] / (assigned[choice] + 1)) choice = i;
+                    if (weights[i] / (assigned[i] + 1) > weights[choice] / (assigned[choice] + 1))
+                        choice = i;
             assigned[choice]++;
             plan[pair] = choice;
         }
@@ -75,28 +77,31 @@ internal static partial class RankGpu
         {
             var leg = factors.Slice(i, 16);
             double length = Math.Sqrt(Dot16(leg, leg));
-            for (int k = 0; k < 16; k++) unit[i + k] = length > 0 ? leg[k] / length : 0;
+            for (int k = 0; k < 16; k++)
+                unit[i + k] = length > 0 ? leg[k] / length : 0;
         }
         double pair = 0, opposite = 0;
         int left = -1, right = -1;
         for (int i = 0; i < factors.Length; i += Width)
-        for (int j = i + Width; j < factors.Length; j += Width)
-        {
-            double a = Dot16(unit[i..], unit[j..]);
-            double b = Dot16(unit[(i + 16)..], unit[(j + 16)..]);
-            double c = Dot16(unit[(i + 32)..], unit[(j + 32)..]);
-            pair = Math.Max(pair, Math.Max(Math.Abs(a*b), Math.Max(Math.Abs(b*c), Math.Abs(c*a))));
-            if (-a*b*c <= opposite) continue;
-            opposite = -a*b*c;
-            left = i / Width;
-            right = j / Width;
-        }
+            for (int j = i + Width; j < factors.Length; j += Width)
+            {
+                double a = Dot16(unit[i..], unit[j..]);
+                double b = Dot16(unit[(i + 16)..], unit[(j + 16)..]);
+                double c = Dot16(unit[(i + 32)..], unit[(j + 32)..]);
+                pair = Math.Max(pair, Math.Max(Math.Abs(a * b), Math.Max(Math.Abs(b * c), Math.Abs(c * a))));
+                if (-a * b * c <= opposite)
+                    continue;
+                opposite = -a * b * c;
+                left = i / Width;
+                right = j / Width;
+            }
         return new(Math.Min(1, pair), Math.Min(1, opposite), left, right);
 
         static double Dot16(ReadOnlySpan<double> x, ReadOnlySpan<double> y)
         {
             double dot = 0;
-            for (int k = 0; k < 16; k++) dot += x[k] * y[k];
+            for (int k = 0; k < 16; k++)
+                dot += x[k] * y[k];
             return dot;
         }
     }
@@ -107,7 +112,8 @@ internal static partial class RankGpu
         Candidate?[] leaders = new Candidate?[NormLimits.Length];
         foreach (Candidate item in candidates)
         {
-            if (item.Rank is < 42 or > 47 || !FitsScale(item.Factors)) continue;
+            if (item.Rank is < 42 or > 47 || !FitsScale(item.Factors))
+                continue;
             double ratio = NormRatio(item.Factors);
             for (int i = 0; i < leaders.Length; i++)
                 if (ratio <= NormLimits[i] && (leaders[i] == null || item.Loss < leaders[i]!.Loss))
@@ -123,8 +129,15 @@ internal static partial class RankGpu
             if (leaders[i] is Candidate item)
                 yield return new
                 {
-                    item.Rank, limit = NormLimits[i], ratio = NormRatio(item.Factors),
-                    item.Mode, item.Round, item.Loss, item.Policy, item.Trace, relativeError = Math.Sqrt(item.Loss) / 8
+                    item.Rank,
+                    limit = NormLimits[i],
+                    ratio = NormRatio(item.Factors),
+                    item.Mode,
+                    item.Round,
+                    item.Loss,
+                    item.Policy,
+                    item.Trace,
+                    relativeError = Math.Sqrt(item.Loss) / 8
                 };
     }
 

@@ -13,28 +13,34 @@ internal static partial class LiveReconstruction
     {
         ArgumentNullException.ThrowIfNull(real);
         if (real.Length % 48 != 0 || real.Length / 48 is < 16 or > 64 ||
-            imaginary != null && imaginary.Length != real.Length) return null;
+            imaginary != null && imaginary.Length != real.Length)
+            return null;
         var raw = new Complex[real.Length];
         for (int i = 0; i < raw.Length; i++)
         {
             raw[i] = new Complex(real[i], imaginary?[i] ?? 0);
-            if (!Complex.IsFinite(raw[i])) return null;
+            if (!Complex.IsFinite(raw[i]))
+                return null;
         }
 
         // Keep the potentially expensive linear solves bounded per call.
         int solves = 6;
-        if (!Normalize(raw, out var ratios, out var weights)) return null;
+        if (!Normalize(raw, out var ratios, out var weights))
+            return null;
         string? answer = TryBasis(raw, ratios, weights, "input factors", ref solves);
-        if (answer != null) return answer;
+        if (answer != null)
+            return answer;
 
         // Frames act on all three spaces simultaneously. Products of adjacent
         // factors cancel their shared basis and can expose more projective lines.
         foreach (bool products in new[] { false, true })
         {
             var frame = LiveComplex.ReconstructionFrame(raw, products);
-            if (frame == null || !Normalize(frame, out ratios, out weights)) continue;
+            if (frame == null || !Normalize(frame, out ratios, out weights))
+                continue;
             answer = TryBasis(frame, ratios, weights, products ? "product frames" : "projective frames", ref solves);
-            if (answer != null) return answer;
+            if (answer != null)
+                return answer;
         }
         return null;
     }
@@ -50,13 +56,16 @@ internal static partial class LiveReconstruction
         {
             Complex pivot = x[k];
             for (int j = 1; j < 16; j++)
-                if (x[k + j].Magnitude > pivot.Magnitude) pivot = x[k + j];
-            if (!double.IsFinite(pivot.Magnitude) || pivot == 0) return false;
+                if (x[k + j].Magnitude > pivot.Magnitude)
+                    pivot = x[k + j];
+            if (!double.IsFinite(pivot.Magnitude) || pivot == 0)
+                return false;
             weights[k / 48] *= pivot;
             for (int j = 0; j < 16; j++)
             {
                 ratios[k + j] = x[k + j] / pivot;
-                if (!Complex.IsFinite(ratios[k + j])) return false;
+                if (!Complex.IsFinite(ratios[k + j]))
+                    return false;
             }
         }
         return weights.All(z => Complex.IsFinite(z) && z != 0);
@@ -78,9 +87,12 @@ internal static partial class LiveReconstruction
                 foreach (int d in rawReal ? fields : ComplexFields)
                 {
                     var fit = new Fit(d, limit, epsilon);
-                    if (!fit.Read(x, f)) continue;
-                    if (Certificate(f, d, route) is { } direct) return direct;
-                    if (d == 0) break; // Real quadratic fits try the same fractions first.
+                    if (!fit.Read(x, f))
+                        continue;
+                    if (Certificate(f, d, route) is { } direct)
+                        return direct;
+                    if (d == 0)
+                        break; // Real quadratic fits try the same fractions first.
                 }
             }
 
@@ -91,11 +103,17 @@ internal static partial class LiveReconstruction
                 for (int k = 0; k < f.Length; k += 16)
                 {
                     int leg = k / 16 % 3;
-                    if (leg == failed || fit.Read(ratios.AsSpan(k, 16), f.AsSpan(k, 16))) continue;
-                    if (failed >= 0) { failed = 3; break; }
+                    if (leg == failed || fit.Read(ratios.AsSpan(k, 16), f.AsSpan(k, 16)))
+                        continue;
+                    if (failed >= 0)
+                    {
+                        failed = 3;
+                        break;
+                    }
                     failed = leg;
                 }
-                if (failed == 3) continue;
+                if (failed == 3)
+                    continue;
                 bool rationalFit = false;
                 if (failed < 0)
                 {
@@ -103,10 +121,16 @@ internal static partial class LiveReconstruction
                     bool ok = true;
                     for (int i = 0; i < weights.Length; i++)
                     {
-                        if (!fit.Read(weights[i], out var weight)) { ok = false; break; }
-                        for (int j = 48 * i + 32; j < 48 * i + 48; j++) candidate[j] = f[j].Times(weight, d);
+                        if (!fit.Read(weights[i], out var weight))
+                        {
+                            ok = false;
+                            break;
+                        }
+                        for (int j = 48 * i + 32; j < 48 * i + 48; j++)
+                            candidate[j] = f[j].Times(weight, d);
                     }
-                    if (ok && Certificate(candidate, d, route + " with scalar normalization") is { } hit) return hit;
+                    if (ok && Certificate(candidate, d, route + " with scalar normalization") is { } hit)
+                        return hit;
                     rationalFit = ok && d == 0;
                 }
 
@@ -116,13 +140,16 @@ internal static partial class LiveReconstruction
                 {
                     for (int axis = 0; axis < 3 && solves > 0; axis++)
                     {
-                        if (failed >= 0 && failed != axis) continue;
+                        if (failed >= 0 && failed != axis)
+                            continue;
                         solves--;
                         if (Complete(f, ratios, weights, axis, d) is { } completed &&
-                            Certificate(completed, d, route + " with exact leg completion") is { } result) return result;
+                            Certificate(completed, d, route + " with exact leg completion") is { } result)
+                            return result;
                     }
                 }
-                if (rationalFit) break;
+                if (rationalFit)
+                    break;
             }
         }
         return null;
@@ -131,7 +158,8 @@ internal static partial class LiveReconstruction
     private static bool HasExtension(Number[] f, int missing)
     {
         for (int i = 0; i < f.Length; i++)
-            if (i / 16 % 3 != missing && !f[i].Value.B.IsZero) return true;
+            if (i / 16 % 3 != missing && !f[i].Value.B.IsZero)
+                return true;
         return false;
     }
 
@@ -145,7 +173,8 @@ internal static partial class LiveReconstruction
         internal bool Read(ReadOnlySpan<Complex> values, Span<Number> output)
         {
             for (int i = 0; i < values.Length; i++)
-                if (!Read(values[i], out output[i])) return false;
+                if (!Read(values[i], out output[i]))
+                    return false;
             return true;
         }
 
@@ -153,7 +182,8 @@ internal static partial class LiveReconstruction
         {
             result = default;
             double tolerance = epsilon * Math.Max(1, z.Magnitude);
-            if (d >= 0 && Math.Abs(z.Imaginary) > tolerance) return false;
+            if (d >= 0 && Math.Abs(z.Imaginary) > tolerance)
+                return false;
             if (Fraction(z.Real, tolerance, limit, out BigInteger a, out int q))
             {
                 if (d >= 0 || Math.Abs(z.Imaginary) <= tolerance)
@@ -161,11 +191,13 @@ internal static partial class LiveReconstruction
                     result = new(new(a, 0), q);
                     return true;
                 }
-                if (!Fraction(z.Imaginary / root, tolerance / root, limit, out var b, out int r)) return false;
+                if (!Fraction(z.Imaginary / root, tolerance / root, limit, out var b, out int r))
+                    return false;
                 result = Number.Create(a * r, b * q, (BigInteger)q * r);
                 return true;
             }
-            if (d <= 0) return false;
+            if (d <= 0)
+                return false;
 
             // For a real quadratic embedding the two components overlap.
             // Bound the height of b and test (a + b sqrt(d)) / q directly.
@@ -198,13 +230,18 @@ internal static partial class LiveReconstruction
             p = 0;
             q = 1;
             double nearest = Math.Round(x);
-            if (Math.Abs(x - nearest) <= tolerance) { p = (BigInteger)nearest; return true; }
+            if (Math.Abs(x - nearest) <= tolerance)
+            {
+                p = (BigInteger)nearest;
+                return true;
+            }
             double tail = 1 / (Math.Abs(x) - Math.Floor(Math.Abs(x)));
             int previous = 0;
             while (tail < bound + 1)
             {
                 long next = previous + (long)tail * q;
-                if (next > bound) return false;
+                if (next > bound)
+                    return false;
                 previous = q;
                 q = (int)next;
                 double numerator = Math.Round(x * q);

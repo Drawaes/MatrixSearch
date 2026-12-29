@@ -14,14 +14,14 @@ public sealed class ProjectionTests
     {
         int[] exact = new int[64 * 48];
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        for (int k = 0; k < 4; k++)
-        {
-            int offset = 48 * (16 * i + 4 * j + k);
-            exact[offset + 4 * i + j] = 1;
-            exact[offset + 16 + 4 * j + k] = 1;
-            exact[offset + 32 + 4 * k + i] = 1;
-        }
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                {
+                    int offset = 48 * (16 * i + 4 * j + k);
+                    exact[offset + 4 * i + j] = 1;
+                    exact[offset + 16 + 4 * j + k] = 1;
+                    exact[offset + 32 + 4 * k + i] = 1;
+                }
 
         for (int axis = 0; axis < 3; axis++)
         {
@@ -56,7 +56,8 @@ public sealed class ProjectionTests
     public void ExteriorRankExcludesEightTermsButAcceptsNine(int p)
     {
         int[] diagonal = new int[4096];
-        for (int i = 0; i < 9; i++) diagonal[273 * i] = p - 1;
+        for (int i = 0; i < 9; i++)
+            diagonal[273 * i] = p - 1;
         Assert.True(RankLineCover.KoszulFive(diagonal, p, 8, 48));
         Assert.False(RankLineCover.KoszulFive(diagonal, p, 9));
         Assert.False(RankLineCover.KoszulFive(new int[4096], p, 1));

@@ -22,19 +22,24 @@ internal static partial class RankGpu
             for (int b = a + Width; b < f.Length; b += Width)
                 for (int l = 0; l < 3; l++)
                 {
-                    if (!Same(a, b, l) || !Same(a, b, (l + 1) % 3)) continue;
+                    if (!Same(a, b, l) || !Same(a, b, (l + 1) % 3))
+                        continue;
                     var g = f[..b].Concat(f[(b + Width)..]).ToArray();
                     int x = 16 * ((l + 2) % 3);
-                    for (int i = 0; i < 16; i++) g[a + x + i] += f[b + x + i];
-                    if (HasProducts(g)) return g;
+                    for (int i = 0; i < 16; i++)
+                        g[a + x + i] += f[b + x + i];
+                    if (HasProducts(g))
+                        return g;
                 }
-        if (!allowFlip) return null;
+        if (!allowFlip)
+            return null;
         for (int a = 0; a < f.Length; a += Width)
             for (int b = 0; b < f.Length; b += Width)
                 for (int l = 0; l < 3; l++)
                     if (a != b && Same(a, b, l))
                         foreach (int sign in new[] { 1, -1 })
-                            if (MergePair(FlipPair(f, a, b, l, sign), false) is { } g) return g;
+                            if (MergePair(FlipPair(f, a, b, l, sign), false) is { } g)
+                                return g;
         return null;
     }
 
@@ -47,14 +52,17 @@ internal static partial class RankGpu
             g[f.Length + i] = f[b + i];
             g[a + i] -= f[b + i];
         }
-        if (disguise) g = FlipPair(g, f.Length, b, 0, rng.Next(2) * 2 - 1);
-        if (!HasProducts(g)) throw new InvalidDataException("Degenerate expansion");
+        if (disguise)
+            g = FlipPair(g, f.Length, b, 0, rng.Next(2) * 2 - 1);
+        if (!HasProducts(g))
+            throw new InvalidDataException("Degenerate expansion");
         return g;
     }
 
     private static int[] ShuffleProducts(int[] f, Random rng)
     {
-        int[] idx = Enumerable.Range(0, f.Length / Width).ToArray(); rng.Shuffle(idx);
+        int[] idx = Enumerable.Range(0, f.Length / Width).ToArray();
+        rng.Shuffle(idx);
         return idx.SelectMany(t => f.AsSpan(t * Width, Width).ToArray()).ToArray();
     }
 
@@ -75,15 +83,20 @@ internal static partial class RankGpu
                 if (test is "split49" or "flip49" or "expanded50")
                 {
                     var expanded = ExpandControl(f, rng, test != "split49");
-                    if (test == "expanded50") expanded = ExpandControl(expanded, rng, false);
+                    if (test == "expanded50")
+                        expanded = ExpandControl(expanded, rng, false);
                     expanded = ShuffleProducts(expanded, rng);
-                    if (VerifiedGrid(expanded, d) == null) throw new InvalidDataException("Bad expansion");
-                    while (expanded.Length > 48 * Width && MergePair(expanded) is { } reduced) expanded = reduced;
-                    if (expanded.Length == 48 * Width && VerifiedGrid(expanded, d) != null) recovered++;
+                    if (VerifiedGrid(expanded, d) == null)
+                        throw new InvalidDataException("Bad expansion");
+                    while (expanded.Length > 48 * Width && MergePair(expanded) is { } reduced)
+                        expanded = reduced;
+                    if (expanded.Length == 48 * Width && VerifiedGrid(expanded, d) != null)
+                        recovered++;
                     continue;
                 }
                 f = ShuffleProducts(f, rng);
-                var order = Enumerable.Range(0, 48).ToArray(); rng.Shuffle(order);
+                var order = Enumerable.Range(0, 48).ToArray();
+                rng.Shuffle(order);
                 int k = i % 2 == 0 ? 7 : 12;
                 var damage = order[..k];
                 foreach (int t in damage)
@@ -94,7 +107,8 @@ internal static partial class RankGpu
                         f[pos] += f[pos] > 0 ? -step : step;
                     }
                 int[] r = GridResidual(f, d);
-                if (!HasProducts(f) || GridScore(r).Errors == 0) throw new InvalidDataException("Bad damage");
+                if (!HasProducts(f) || GridScore(r).Errors == 0)
+                    throw new InvalidDataException("Bad damage");
                 // Search receives only the corrupted factors and the tensor.
                 var full = Array.ConvertAll(f, v => (double)v / d);
                 int[] slots = test == "known" ? damage : test.StartsWith("pursuit") || test.StartsWith("adaptive") ? Pursue(full, 16) : ReleaseByGradient(full, [], 16);
@@ -108,10 +122,20 @@ internal static partial class RankGpu
                     fit = FitLocal(f, d, slots, LocalTensor(f, r, slots), new Random(721 + i), 256, 24, state);
                     gpuMs += fit.Milliseconds;
                 }
-                if (damage.All(slots.Contains)) localized++;
-                if (fit.Exact != null && Exact(fit.Exact) && HasProducts(fit.Exact)) recovered++;
+                if (damage.All(slots.Contains))
+                    localized++;
+                if (fit.Exact != null && Exact(fit.Exact) && HasProducts(fit.Exact))
+                    recovered++;
             }
-            rows.Add(new { test, cases, recovered, localized = test.EndsWith("hidden") ? (int?)localized : null, gpuMs, elapsedMs = timer.Elapsed.TotalMilliseconds });
+            rows.Add(new
+            {
+                test,
+                cases,
+                recovered,
+                localized = test.EndsWith("hidden") ? (int?)localized : null,
+                gpuMs,
+                elapsedMs = timer.Elapsed.TotalMilliseconds
+            });
         }
         Console.WriteLine(JsonSerializer.Serialize(rows));
     }

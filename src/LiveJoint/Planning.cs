@@ -90,7 +90,8 @@ internal static partial class RankGpu
                     {
                         primeLane = LiveState.LowerRepairLane(feasibleLanes!, simPrime, pickedLanes, sat: false);
                     }
-                    else primeLane = reserveTopFrontier ? (SelectLane(true) ?? SelectLane(false)) : SelectLane(false);
+                    else
+                        primeLane = reserveTopFrontier ? (SelectLane(true) ?? SelectLane(false)) : SelectLane(false);
                     if (primeLane != null)
                     {
                         sourceKind = 1;
@@ -134,8 +135,10 @@ internal static partial class RankGpu
                         var pool = Pool(7, rank);
                         var all = pool.Archive.Concat(pool.Starts).Where(e => e.Errors > 0).ToArray();
                         var parents = all.Where(e => e.Errors <= 64).ToArray();
-                        if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
-                        if (parents.Length == 0) continue;
+                        if (parents.Length == 0)
+                            parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
+                        if (parents.Length == 0)
+                            continue;
                         sourceKind = 2;
                         long pt = simPoolTurn++;
                         parent = parents[rng.Next(parents.Length)];
@@ -150,8 +153,10 @@ internal static partial class RankGpu
                     var pool = Pool(7, rank);
                     var all = pool.Archive.Concat(pool.Starts).Where(e => e.Errors > 0).ToArray();
                     var parents = all.Where(e => e.Errors <= 64).ToArray();
-                    if (parents.Length == 0) parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
-                    if (parents.Length == 0) continue;
+                    if (parents.Length == 0)
+                        parents = all.OrderBy(e => e.Errors).Take(4).ToArray();
+                    if (parents.Length == 0)
+                        continue;
                     sourceKind = 2;
                     long pt = simPoolTurn++;
                     parent = parents[rng.Next(parents.Length)];
@@ -160,7 +165,8 @@ internal static partial class RankGpu
                     useQuotient = ((pt >> 3) & 1) == 0;
                     cutTurn = pt;
                 }
-                jobs.Add(new(sourceKind, target, p, parentRank, widthIdx, perturb, useQuotient, exploratory, blockRecruit, multiBlockRecruit, cutTurn, parent, primeLane, itemSeed));
+                jobs.Add(new(sourceKind, target, p, parentRank, widthIdx, perturb, useQuotient, exploratory,
+                    blockRecruit, multiBlockRecruit, cutTurn, parent, primeLane, itemSeed));
             }
             return (count, [.. jobs]);
         }

@@ -19,7 +19,8 @@ internal static class OrbitSearch
             for (int index = start; index < start + 4; index++)
                 result[index] = Math.Sign(inner[index]) * outer[start + Math.Abs(inner[index]) - 1];
             if (result[start] < 0)
-                for (int index = start; index < start + 4; index++) result[index] *= -1;
+                for (int index = start; index < start + 4; index++)
+                    result[index] *= -1;
         }
         return result;
     }
@@ -38,15 +39,18 @@ internal static class OrbitSearch
 
     private static int[][] Closure()
     {
-        List<int[]> group = [[1,2,3,4, 1,2,3,4, 1,2,3,4]];
+        List<int[]> group = [[1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4]];
         for (int index = 0; index < group.Count; index++)
-        foreach (int[] generator in Generators)
-        {
-            int[] product = Compose(generator, group[index]);
-            if (!group.Any(item => item.SequenceEqual(product))) group.Add(product);
-            if (group.Count > 32) throw new InvalidOperationException("Unexpected symmetry group");
-        }
-        if (group.Count != 32) throw new InvalidOperationException("Incomplete symmetry group");
+            foreach (int[] generator in Generators)
+            {
+                int[] product = Compose(generator, group[index]);
+                if (!group.Any(item => item.SequenceEqual(product)))
+                    group.Add(product);
+                if (group.Count > 32)
+                    throw new InvalidOperationException("Unexpected symmetry group");
+            }
+        if (group.Count != 32)
+            throw new InvalidOperationException("Incomplete symmetry group");
         return group.ToArray();
     }
 
@@ -61,18 +65,22 @@ internal static class OrbitSearch
         List<int> rows = [];
         for (int index = 0; index < 4096; index++)
         {
-            if (visited[index]) continue;
+            if (visited[index])
+                continue;
             bool forcedZero = false;
             foreach (int[] map in Actions)
             {
                 int left = map[index / 256], right = map[16 + index / 16 % 16], output = map[32 + index % 16];
                 int image = (Math.Abs(left) - 1) * 256 + (Math.Abs(right) - 17) * 16 + Math.Abs(output) - 33;
                 int sign = Math.Sign(left * right * output);
-                if (Target[image] != sign * Target[index]) throw new InvalidOperationException("Action changes product");
-                if (image == index && sign < 0) forcedZero = true;
+                if (Target[image] != sign * Target[index])
+                    throw new InvalidOperationException("Action changes product");
+                if (image == index && sign < 0)
+                    forcedZero = true;
                 visited[image] = true;
             }
-            if (!forcedZero) rows.Add(index);
+            if (!forcedZero)
+                rows.Add(index);
         }
         return rows.ToArray();
     }
@@ -93,7 +101,8 @@ internal static class OrbitSearch
             {
                 int partner = Math.Abs(action[index]) - 1;
                 int sign = Math.Sign(action[index]) * ((signs & (1 << (index / 16))) == 0 ? 1 : -1);
-                if (partner < index || (partner == index && sign < 0)) continue;
+                if (partner < index || (partner == index && sign < 0))
+                    continue;
                 mapIndices[index] = ++count;
                 mapIndices[partner] = sign * count;
             }
@@ -103,7 +112,8 @@ internal static class OrbitSearch
                 int[] paired = Compose(Group[stabilizer], Group[index]);
                 return Array.FindIndex(Group, item => item.SequenceEqual(paired)) > index;
             }).ToArray();
-            if (cosets.Length != 16) throw new InvalidOperationException("Invalid cosets");
+            if (cosets.Length != 16)
+                throw new InvalidOperationException("Invalid cosets");
             equations = Rows.Select(row =>
             {
                 List<Monomial> terms = [];
@@ -125,7 +135,8 @@ internal static class OrbitSearch
                     right = mapIndices[Math.Abs(right) - 1];
                     output = mapIndices[Math.Abs(output) - 1];
                     int ExpandedIndex(int variable) => 48 + (Math.Abs(variable) - 1 - 24);
-                    if (left * right * output != 0) terms.Add(new(ExpandedIndex(left), ExpandedIndex(right), ExpandedIndex(output), sign * Math.Sign(left * right * output)));
+                    if (left * right * output != 0)
+                        terms.Add(new(ExpandedIndex(left), ExpandedIndex(right), ExpandedIndex(output), sign * Math.Sign(left * right * output)));
                 }
                 return terms.GroupBy(term => (term.Left, term.Right, term.Output))
                     .Select(group => group.First() with { Weight = group.Sum(term => term.Weight) }).Where(term => term.Weight != 0).ToArray();
@@ -152,14 +163,16 @@ internal static class OrbitSearch
                     double left = expanded[term.Left], right = expanded[term.Right], output = expanded[term.Output];
                     double product = term.Weight * left * right;
                     error += product * output;
-                    if (jacobian == null) continue;
+                    if (jacobian == null)
+                        continue;
                     gradient[term.Left] += term.Weight * right * output;
                     gradient[term.Right] += term.Weight * left * output;
                     gradient[term.Output] += product;
                 }
                 loss += error * error;
                 residual[row] = error;
-                if (jacobian == null) continue;
+                if (jacobian == null)
+                    continue;
                 Span<double> derivatives = jacobian.AsSpan(row * variables, variables);
                 derivatives[..24].Clear();
                 gradient.Slice(48, variables - 24).CopyTo(derivatives[24..]);
@@ -181,7 +194,8 @@ internal static class OrbitSearch
             {
                 int start = block / 2 * 8 + block % 2 * 2;
                 double peak = Math.Max(Math.Abs(values[start]), Math.Abs(values[start + 1]));
-                if (peak < 1e-8) return null;
+                if (peak < 1e-8)
+                    return null;
                 scales[2 * block] = scales[2 * block + 1] = 1 / peak;
             }
             List<DyadicTerm> result = [];
@@ -197,13 +211,15 @@ internal static class OrbitSearch
                     factors[index] = coefficient * scales[leg * 4 + row] / scales[(leg + 1) % 3 * 4 + column];
                 }
                 double left = factors.Take(16).Max(Math.Abs), right = factors.Skip(16).Take(16).Max(Math.Abs);
-                if (left < 1e-8 || right < 1e-8) return null;
+                if (left < 1e-8 || right < 1e-8)
+                    return null;
                 double[] normalization = [1 / left, 1 / right, left * right];
                 int[] seed = new int[48];
                 for (int index = 0; index < 48; index++)
                 {
                     double scaled = factors[index] * normalization[index / 16] * DyadicRules.Grid;
-                    if (!double.IsFinite(scaled) || Math.Abs(scaled) > 32768.001 || Math.Abs(scaled - Math.Round(scaled)) > .001) return null;
+                    if (!double.IsFinite(scaled) || Math.Abs(scaled) > 32768.001 || Math.Abs(scaled - Math.Round(scaled)) > .001)
+                        return null;
                     seed[index] = (int)Math.Round(scaled);
                 }
                 foreach (int coset in small ? cosets : Enumerable.Range(0, 32))
@@ -213,7 +229,8 @@ internal static class OrbitSearch
                 }
             }
             DyadicTerm[] terms = result.ToArray();
-            if (terms.Any(term => term.IsZero)) return null;
+            if (terms.Any(term => term.IsZero))
+                return null;
             DyadicRules.Check(terms, 4);
             return terms;
         }
@@ -231,9 +248,11 @@ internal static class OrbitSearch
             for (int row = 0; row < Rows.Length; row++)
             {
                 double derivative = 0;
-                for (int column = 0; column < variables; column++) derivative += jacobian[row * variables + column] * direction[column];
+                for (int column = 0; column < variables; column++)
+                    derivative += jacobian[row * variables + column] * direction[column];
                 double difference = (plus[row] - minus[row]) / (2 * delta);
-                if (!(Math.Abs(difference - derivative) < 1e-7)) throw new InvalidOperationException("Orbit Jacobian mismatch");
+                if (!(Math.Abs(difference - derivative) < 1e-7))
+                    throw new InvalidOperationException("Orbit Jacobian mismatch");
             }
         }
 
@@ -248,27 +267,34 @@ internal static class OrbitSearch
             for (int iteration = 0; iteration < 100; iteration++)
             {
                 double loss = Evaluate(values, residual, jacobian);
-                if (loss < 1e-22) break;
+                if (loss < 1e-22)
+                    break;
                 Array.Clear(normal);
                 Array.Clear(step);
                 for (int row = 0; row < Rows.Length; row++)
+                    for (int column = 0; column < size; column++)
+                    {
+                        double slope = jacobian[row * size + column];
+                        if (slope == 0)
+                            continue;
+                        step[column] -= slope * residual[row];
+                        for (int other = 0; other <= column; other++)
+                            normal[column * size + other] += slope * jacobian[row * size + other];
+                    }
                 for (int column = 0; column < size; column++)
-                {
-                    double slope = jacobian[row * size + column];
-                    if (slope == 0) continue;
-                    step[column] -= slope * residual[row];
-                    for (int other = 0; other <= column; other++) normal[column * size + other] += slope * jacobian[row * size + other];
-                }
-                for (int column = 0; column < size; column++) normal[column * size + column] += damping;
+                    normal[column * size + column] += damping;
                 Solve(normal, step);
-                for (int index = 0; index < size; index++) candidate[index] = values[index] + step[index];
+                for (int index = 0; index < size; index++)
+                    candidate[index] = values[index] + step[index];
                 if (Evaluate(candidate, residual, null) < loss)
                 {
                     (values, candidate) = (candidate, values);
                     damping = Math.Max(1e-12, damping * .4);
                 }
-                else damping *= 5;
-                if (damping > 1e8) break;
+                else
+                    damping *= 5;
+                if (damping > 1e8)
+                    break;
             }
             return (Evaluate(values, residual, null), values);
         }
@@ -281,15 +307,18 @@ internal static class OrbitSearch
                 for (int column = 0; column <= row; column++)
                 {
                     double value = matrix[row * size + column];
-                    for (int offset = 0; offset < column; offset++) value -= matrix[row * size + offset] * matrix[column * size + offset];
+                    for (int offset = 0; offset < column; offset++)
+                        value -= matrix[row * size + offset] * matrix[column * size + offset];
                     matrix[row * size + column] = column == row ? Math.Sqrt(value) : value / matrix[column * size + column];
                 }
-                for (int column = 0; column < row; column++) rhs[row] -= matrix[row * size + column] * rhs[column];
+                for (int column = 0; column < row; column++)
+                    rhs[row] -= matrix[row * size + column] * rhs[column];
                 rhs[row] /= matrix[row * size + row];
             }
             for (int row = size - 1; row >= 0; row--)
             {
-                for (int column = row + 1; column < size; column++) rhs[row] -= matrix[column * size + row] * rhs[column];
+                for (int column = row + 1; column < size; column++)
+                    rhs[row] -= matrix[column * size + row] * rhs[column];
                 rhs[row] /= matrix[row * size + row];
             }
         }
@@ -305,14 +334,16 @@ internal static class OrbitSearch
         {
             string[] parts = entry.GetString()!.Split('/');
             int divisor = parts.Length > 1 ? int.Parse(parts[1]) : 1;
-            if (parts.Length > 2 || divisor <= 0 || DyadicRules.Grid % divisor != 0) throw new InvalidDataException("Invalid dyadic weight");
+            if (parts.Length > 2 || divisor <= 0 || DyadicRules.Grid % divisor != 0)
+                throw new InvalidDataException("Invalid dyadic weight");
             return checked(int.Parse(parts[0]) * (DyadicRules.Grid / divisor));
         }
         int[] Factor(JsonElement element, string name) => element.GetProperty(name).EnumerateArray().Select(Parse).ToArray();
         DyadicTerm[] result = root.GetProperty("Terms").EnumerateArray().Select(element =>
             new DyadicTerm(Factor(element, "U"), Factor(element, "V"), Factor(element, "W"))).ToArray();
         _ = new DyadicState(result, 4);
-        if (result.Any(term => term.IsZero)) throw new InvalidDataException("Zero term in recovered formula");
+        if (result.Any(term => term.IsZero))
+            throw new InvalidDataException("Zero term in recovered formula");
         DyadicRules.Check(result, 4);
         return result;
     }
@@ -325,18 +356,28 @@ internal static class OrbitSearch
         string directory = "results/orbit-search";
         for (int index = 1; index < args.Length; index += 2)
         {
-            if (index + 1 >= args.Length) throw new ArgumentException("Missing orbit-search option value");
+            if (index + 1 >= args.Length)
+                throw new ArgumentException("Missing orbit-search option value");
             switch (args[index])
             {
-                case "--trials": trials = int.Parse(args[index + 1]); break;
-                case "--seed": seed = int.Parse(args[index + 1]); break;
-                case "--output": directory = args[index + 1]; break;
-                default: throw new ArgumentException($"Unknown orbit-search option {args[index]}");
+                case "--trials":
+                    trials = int.Parse(args[index + 1]);
+                    break;
+                case "--seed":
+                    seed = int.Parse(args[index + 1]);
+                    break;
+                case "--output":
+                    directory = args[index + 1];
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown orbit-search option {args[index]}");
             }
         }
-        if (trials is < 1 or > 10000 || seed < 0 || seed > int.MaxValue - trials) throw new ArgumentOutOfRangeException(nameof(args));
+        if (trials is < 1 or > 10000 || seed < 0 || seed > int.MaxValue - trials)
+            throw new ArgumentOutOfRangeException(nameof(args));
         Directory.CreateDirectory(directory);
-        if (Directory.EnumerateFileSystemEntries(directory).Any()) throw new InvalidOperationException("Use a fresh orbit-search output directory");
+        if (Directory.EnumerateFileSystemEntries(directory).Any())
+            throw new InvalidOperationException("Use a fresh orbit-search output directory");
         using FileStream runLock = new(Path.Combine(directory, "run.lock"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
         Stopwatch timer = Stopwatch.StartNew();
         var models = (from index in Enumerable.Range(1, 31)
@@ -344,7 +385,8 @@ internal static class OrbitSearch
                       where Actions[index].Select((value, position) => Actions[index][Math.Abs(value) - 1] * Math.Sign(value) == position + 1).All(valid => valid)
                       from signs in new[] { 0, 3, 5, 6 }
                       select (index, signs, model: new Model(index, signs))).ToArray();
-        if (models.Length != 52 || Rows.Length != 128) throw new InvalidOperationException("Symmetry coverage mismatch");
+        if (models.Length != 52 || Rows.Length != 128)
+            throw new InvalidOperationException("Symmetry coverage mismatch");
         Hit?[] hits = new Hit?[models.Length];
         int[] attempts = new int[models.Length];
         long firstHit = long.MaxValue;
@@ -356,36 +398,55 @@ internal static class OrbitSearch
             {
                 attempts[index]++;
                 var result = entry.model.Optimize(seed + attempt);
-                if (!(result.Loss < 1e-16)) continue;
+                if (!(result.Loss < 1e-16))
+                    continue;
                 DyadicTerm[]? solution = entry.model.Reconstruct(result.Values);
-                if (solution == null) continue;
+                if (solution == null)
+                    continue;
                 Interlocked.CompareExchange(ref firstHit, timer.ElapsedMilliseconds, long.MaxValue);
                 hits[index] = new(entry.index, entry.signs, seed + attempt, result.Loss, solution);
                 break;
             }
         });
         Hit[] verified = hits.OfType<Hit>().ToArray();
-        if (verified.Length == 0) throw new InvalidOperationException("No exact formula in the requested trials");
+        if (verified.Length == 0)
+            throw new InvalidOperationException("No exact formula in the requested trials");
         double solveSeconds = timer.Elapsed.TotalSeconds;
         foreach (Hit hit in verified)
         {
             string name = $"improvement-{hit.Stabilizer}-{hit.Signs}.json";
-            Program.Save(Path.Combine(directory, name), DyadicReachability.Export(hit.Terms, $"Symmetry search, stabilizer {hit.Stabilizer}, signs {hit.Signs}, seed {hit.Seed}"));
+            Program.Save(Path.Combine(directory, name),
+                DyadicReachability.Export(hit.Terms, $"Symmetry search, stabilizer {hit.Stabilizer}, signs {hit.Signs}, seed {hit.Seed}"));
         }
         Hit source = verified.MinBy(hit => DyadicGpu.Pack(hit.Terms).Count(value => value != 0))!;
         OrbitBasis.Result best = OrbitBasis.Minimize(source.Terms);
-        Program.Save(Path.Combine(directory, "best.json"), DyadicReachability.Export(best.Terms, "Exact rational 4x4 symmetry search with bounded basis optimization"));
-        if (!DyadicGpu.Equal(Read(Path.Combine(directory, "best.json")), best.Terms)) throw new InvalidOperationException("Orbit export mismatch");
+        Program.Save(Path.Combine(directory, "best.json"),
+            DyadicReachability.Export(best.Terms, "Exact rational 4x4 symmetry search with bounded basis optimization"));
+        if (!DyadicGpu.Equal(Read(Path.Combine(directory, "best.json")), best.Terms))
+            throw new InvalidOperationException("Orbit export mismatch");
         double searchSeconds = timer.Elapsed.TotalSeconds;
         DyadicGpuSearch.Verify(directory);
         Program.Save(Path.Combine(directory, "report.json"), new
         {
-            seed, trials, models = models.Length, attempts = attempts.Sum(), equations = Rows.Length, groupSize = Group.Length,
-            firstVerifiedMilliseconds = firstHit, solveSeconds, searchSeconds, totalSeconds = timer.Elapsed.TotalSeconds,
+            seed,
+            trials,
+            models = models.Length,
+            attempts = attempts.Sum(),
+            equations = Rows.Length,
+            groupSize = Group.Length,
+            firstVerifiedMilliseconds = firstHit,
+            solveSeconds,
+            searchSeconds,
+            totalSeconds = timer.Elapsed.TotalSeconds,
             solutions = verified.Select(hit => new { hit.Stabilizer, hit.Signs, hit.Seed, hit.ResidualSquared }),
-            basisInput = new { source.Stabilizer, source.Signs, source.Seed }, best.LibrarySize, best.TriplesScored,
-            basisTriples = (long)best.LibrarySize * best.LibrarySize * best.LibrarySize, best.Bases, best.Nonzeros,
-            rank = best.Terms.Length, scope = "Published symmetry and orbit sizes, random coefficients, first exact hit per model. Basis minimum applies to the selected hit and finite library only."
+            basisInput = new { source.Stabilizer, source.Signs, source.Seed },
+            best.LibrarySize,
+            best.TriplesScored,
+            basisTriples = (long)best.LibrarySize * best.LibrarySize * best.LibrarySize,
+            best.Bases,
+            best.Nonzeros,
+            rank = best.Terms.Length,
+            scope = "Published symmetry and orbit sizes, random coefficients, first exact hit per model. Basis minimum applies to the selected hit and finite library only."
         });
         Console.WriteLine($"{verified.Length} exact hits from {attempts.Sum()} starts, first after {firstHit} ms. Rank {best.Terms.Length}, {best.Nonzeros} nonzeros, {best.LibrarySize} bases, {timer.Elapsed.TotalSeconds:F3}s.");
     }

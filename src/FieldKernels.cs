@@ -45,7 +45,8 @@ internal static unsafe partial class FieldKernels
         uint* seeds, int* allOffsets, int* allTerms, byte* allRhs)
     {
         int index = Interlocked.Increment(ref captured) - 1;
-        if (index >= 32) return;
+        if (index >= 32)
+            return;
         int totalOffsets = 0, totalTerms = 0, totalScores = 0, totalDelta = 0, totalRhs = 0;
         for (int s = 0; s < count; s++)
         {
@@ -58,10 +59,17 @@ internal static unsafe partial class FieldKernels
         string target = CaptureDirectory!;
         Directory.CreateDirectory(target);
         using var writer = new BinaryWriter(new FileStream(Path.Combine(target, $"field-{index:D3}.bin"), FileMode.Create));
-        foreach (int size in new[] { count, totalOffsets, totalTerms, totalScores, totalDelta, totalRhs }) writer.Write(size);
-        Ints(writer, primes, count); Ints(writer, rows, count); Ints(writer, cols, count); Ints(writer, sides, count);
-        Ints(writer, trials, count); Ints(writer, passes, count); Ints(writer, (int*)seeds, count);
-        Ints(writer, allOffsets, totalOffsets); Ints(writer, allTerms, totalTerms);
+        foreach (int size in new[] { count, totalOffsets, totalTerms, totalScores, totalDelta, totalRhs })
+            writer.Write(size);
+        Ints(writer, primes, count);
+        Ints(writer, rows, count);
+        Ints(writer, cols, count);
+        Ints(writer, sides, count);
+        Ints(writer, trials, count);
+        Ints(writer, passes, count);
+        Ints(writer, (int*)seeds, count);
+        Ints(writer, allOffsets, totalOffsets);
+        Ints(writer, allTerms, totalTerms);
         writer.BaseStream.Write(new ReadOnlySpan<byte>(allRhs, totalRhs));
     }
 

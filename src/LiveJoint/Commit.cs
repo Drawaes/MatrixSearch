@@ -38,7 +38,8 @@ internal static partial class RankGpu
                     job.PrimeLane.JointVisits++;
                     job.PrimeLane.RecentJointVisits++;
                     job.PrimeLane.StagnantJointStreak++;
-                    if (job.BlockRecruit) job.PrimeLane.RecruitParentCursor++;
+                    if (job.BlockRecruit)
+                        job.PrimeLane.RecruitParentCursor++;
                     if ((JointPrimeSelected & 255) == 0 && feasibleLanesForDecay != null)
                         DecayRecentJointWindow(feasibleLanesForDecay);
                 }
@@ -47,50 +48,74 @@ internal static partial class RankGpu
                     JointPoolSelected++;
                     JointPoolTurn++;
                 }
-                if (state.Escaped) JointEscapes++;
-                if (state.Screened) JointScreened++;
-                if (state.ExactMode) JointExactWindows++;
-                if (state.ExactViable) JointExactViable++;
-                if (state.ExactFirstPassViable) JointExactFirstPassViable++;
-                if (state.ExactRawFirstPassViable) JointExactRawFirstPassViable++;
-                if (state.ExactSeededFirstPassViable) JointExactSeededFirstPassViable++;
-                if (state.ExactDispatchedFirstPassViable) JointExactDispatchedFirstPassViable++;
-                if (state.ExactExchanged) JointExactExchanged++;
-                if (state.ExactFallback) JointExactFallback++;
-                if (state.OnePassBlocked) JointOnePassBlocked++;
-                if (state.WitnessEscaped) JointWitnessEscapes++;
-                if (state.MultiNonlinearTried) JointMultiNonlinearTried++;
+                if (state.Escaped)
+                    JointEscapes++;
+                if (state.Screened)
+                    JointScreened++;
+                if (state.ExactMode)
+                    JointExactWindows++;
+                if (state.ExactViable)
+                    JointExactViable++;
+                if (state.ExactFirstPassViable)
+                    JointExactFirstPassViable++;
+                if (state.ExactRawFirstPassViable)
+                    JointExactRawFirstPassViable++;
+                if (state.ExactSeededFirstPassViable)
+                    JointExactSeededFirstPassViable++;
+                if (state.ExactDispatchedFirstPassViable)
+                    JointExactDispatchedFirstPassViable++;
+                if (state.ExactExchanged)
+                    JointExactExchanged++;
+                if (state.ExactFallback)
+                    JointExactFallback++;
+                if (state.OnePassBlocked)
+                    JointOnePassBlocked++;
+                if (state.WitnessEscaped)
+                    JointWitnessEscapes++;
+                if (state.MultiNonlinearTried)
+                    JointMultiNonlinearTried++;
                 if (state.MultiNonlinearApplied)
                 {
                     JointMultiNonlinearApplied++;
-                    if (state.MultiNonlinearStrictCovered) JointMultiNonlinearStrictCovered++;
-                    else JointMultiNonlinearPartialExploratory++;
+                    if (state.MultiNonlinearStrictCovered)
+                        JointMultiNonlinearStrictCovered++;
+                    else
+                        JointMultiNonlinearPartialExploratory++;
                     JointMultiActualInvisibleCovered += state.MultiCoverage.ActualContribCovered;
                     JointMultiExactInvisibleCleared += state.MultiCoverage.ExactCoeffCleared;
                     var coverage = state.MultiCoverage;
                     JointMultiHomogeneousQuiet += coverage.HomogeneousQuiet;
                     JointMultiFullTested++;
-                    if (coverage.FullCheck.Quiet) JointMultiFullQuiet++;
-                    if (coverage.FullCheck.NewSpill > 0) JointMultiNewSpill++;
-                    if (coverage.FullCheck.RatioMismatch > 0) JointMultiRatioMismatch++;
-                    if (coverage.AdaptiveTried) JointMultiAdaptiveTried++;
-                    if (coverage.AdaptiveKept) JointMultiAdaptiveKept++;
+                    if (coverage.FullCheck.Quiet)
+                        JointMultiFullQuiet++;
+                    if (coverage.FullCheck.NewSpill > 0)
+                        JointMultiNewSpill++;
+                    if (coverage.FullCheck.RatioMismatch > 0)
+                        JointMultiRatioMismatch++;
+                    if (coverage.AdaptiveTried)
+                        JointMultiAdaptiveTried++;
+                    if (coverage.AdaptiveKept)
+                        JointMultiAdaptiveKept++;
                     JointMultiWitnessesBeforeHelper += state.MultiWitnessesBeforeHelper;
                     JointMultiWitnessesCleared += state.MultiWitnessesCleared;
-                    if (state.MultiNonlinearStillObstructed) JointMultiNonlinearStillObstructed++;
+                    if (state.MultiNonlinearStillObstructed)
+                        JointMultiNonlinearStillObstructed++;
                 }
                 if (job.ParentRank is >= 40 and <= 47)
                     RankJointJobs[job.ParentRank - 40]++;
-                if (state.ExploratoryMode) JointExploratoryWindows++;
+                if (state.ExploratoryMode)
+                    JointExploratoryWindows++;
                 if (state.BlockRecruitMode)
                 {
                     JointBlockRecruitTried++;
                     if (state.MultiBlockRecruitMode)
                     {
                         JointMultiBlockRecruitTried++;
-                        if (job.PrimeLane != null) job.PrimeLane.MultiBlockRecruitVisits++;
+                        if (job.PrimeLane != null)
+                            job.PrimeLane.MultiBlockRecruitVisits++;
                     }
-                    if (job.PrimeLane != null) job.PrimeLane.BlockRecruitVisits++;
+                    if (job.PrimeLane != null)
+                        job.PrimeLane.BlockRecruitVisits++;
                 }
             }
         }
@@ -98,7 +123,8 @@ internal static partial class RankGpu
         private void OfferJointCandidate(ref JointWindow st, ref JointProgress state, int[] rawCand,
             int rawErrors, bool fromGpuPass)
         {
-            if (st.PrimeLane == null) return;
+            if (st.PrimeLane == null)
+                return;
             if (state.BlockRecruitMode && !state.RecruitAccepted)
             {
                 state.RecruitAccepted = true;
@@ -108,14 +134,17 @@ internal static partial class RankGpu
                 ? LiveState.ApplyBasisFrame(rawCand, st.PrimeLane.BasisInv, st.P)
                 : rawCand;
             int laneErr = ReferenceEquals(laneCand, rawCand) ? rawErrors : CountJointErrors(laneCand, st.P);
-            if (laneErr < st.Parent.Errors) state.ParentErrorDrop = true;
+            if (laneErr < st.Parent.Errors)
+                state.ParentErrorDrop = true;
             int prevFeasErr = st.PrimeLane.FeasibleErrors;
             int maxCeil = Math.Max(LiveState.CleanErrorCeiling(st.ParentRank),
                 Math.Max(LiveState.BlockErrorCeiling(st.ParentRank),
                     Math.Max(LiveState.CrossErrorCeiling(st.ParentRank), Math.Max(LiveState.RepairErrorCeiling(st.ParentRank), 48))));
-            if (st.PrimeLane.FeasibleBest.Length == st.ParentRank * Width && laneErr > prevFeasErr && laneErr > maxCeil) return;
+            if (st.PrimeLane.FeasibleBest.Length == st.ParentRank * Width && laneErr > prevFeasErr && laneErr > maxCeil)
+                return;
             LiveState.AcceptJointFeasible(st.PrimeLane, laneCand, laneErr, out bool anyRecord, precheckedFeasible: true);
-            if (!anyRecord) return;
+            if (!anyRecord)
+                return;
 
             st.StructWinner = laneCand;
             st.StructErrors = laneErr;
@@ -128,14 +157,20 @@ internal static partial class RankGpu
             {
                 state.All216Cleared = true;
             }
-            if (!state.BlockRecruitMode) return;
-            if (fromGpuPass) JointBlockRecruitPassGains++;
-            if (!state.MultiBlockRecruitMode || state.MultiBlockTargets is not { Length: >= 2 } targets) return;
+            if (!state.BlockRecruitMode)
+                return;
+            if (fromGpuPass)
+                JointBlockRecruitPassGains++;
+            if (!state.MultiBlockRecruitMode || state.MultiBlockTargets is not { Length: >= 2 } targets)
+                return;
             foreach (int block in targets)
-                if (!LiveState.BlockHasFullLocalSpan(rawCand, st.P, block)) return;
-            if (!LiveState.BlocksAreExact(rawCand, st.P, state.MultiBlockProtected ?? [])) return;
+                if (!LiveState.BlockHasFullLocalSpan(rawCand, st.P, block))
+                    return;
+            if (!LiveState.BlocksAreExact(rawCand, st.P, state.MultiBlockProtected ?? []))
+                return;
             state.ConfirmedMulti = true;
-            if (candSub.PairedDeficientBlocks == 0) state.PairedClearedMulti = true;
+            if (candSub.PairedDeficientBlocks == 0)
+                state.PairedClearedMulti = true;
         }
 
         private void CommitWindowOutcome(in JointWindow st, in JointProgress state, int target, int finalErr)
@@ -170,19 +205,24 @@ internal static partial class RankGpu
             {
                 st.PrimeLane.RecentJointGains++;
                 st.PrimeLane.StagnantJointStreak = 0;
-                if (state.All216Cleared) JointAll216ClearedGains++;
+                if (state.All216Cleared)
+                    JointAll216ClearedGains++;
                 if (state.BlockRecruitMode)
                 {
                     JointBlockRecruitGains++;
                     st.PrimeLane.BlockRecruitGains++;
-                    if (state.ErrorGain) JointBlockRecruitErrorGains++;
-                    if (state.ParentErrorDrop) JointBlockRecruitParentErrorDrops++;
+                    if (state.ErrorGain)
+                        JointBlockRecruitErrorGains++;
+                    if (state.ParentErrorDrop)
+                        JointBlockRecruitParentErrorDrops++;
                     if (state.MultiBlockRecruitMode)
                     {
                         JointMultiBlockRecruitGains++;
                         st.PrimeLane.MultiBlockRecruitGains++;
-                        if (state.ConfirmedMulti) JointMultiBlockConfirmedGains++;
-                        if (state.PairedClearedMulti) JointMultiBlockPairedClearedGains++;
+                        if (state.ConfirmedMulti)
+                            JointMultiBlockConfirmedGains++;
+                        if (state.PairedClearedMulti)
+                            JointMultiBlockPairedClearedGains++;
                     }
                 }
             }
@@ -203,7 +243,8 @@ internal static partial class RankGpu
                 if (st.P == 7 && st.ParentRank >= 46)
                 {
                     int island = Array.IndexOf(Pool(st.P, st.ParentRank).Starts, st.Parent);
-                    if (island >= 0) ReturnStart(island, st.Winner, st.Best);
+                    if (island >= 0)
+                        ReturnStart(island, st.Winner, st.Best);
                     Seed(st.Winner, st.P);
                 }
             }

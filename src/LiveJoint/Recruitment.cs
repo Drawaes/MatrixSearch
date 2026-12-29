@@ -52,8 +52,10 @@ internal static partial class RankGpu
         {
             foreach (int block in targets)
             {
-                if (LiveState.ActiveProductsOnBlock(x, block) < 7) return false;
-                if (requireSpan && !LiveState.BlockHasFullLocalSpan(x, p, block)) return false;
+                if (LiveState.ActiveProductsOnBlock(x, block) < 7)
+                    return false;
+                if (requireSpan && !LiveState.BlockHasFullLocalSpan(x, p, block))
+                    return false;
             }
             return true;
         }
@@ -77,12 +79,17 @@ internal static partial class RankGpu
 
             bool Accept(int[] cand)
             {
-                if (!TargetsPass(cand, p, targets, requireSpan)) return false;
-                if (protectedBlocks.Length > 0 && !LiveState.BlocksAreExact(cand, p, protectedBlocks)) return false;
-                if (!LiveState.FullFeasible(cand, p)) return false;
-                if (!guardRanks) return true;
+                if (!TargetsPass(cand, p, targets, requireSpan))
+                    return false;
+                if (protectedBlocks.Length > 0 && !LiveState.BlocksAreExact(cand, p, protectedBlocks))
+                    return false;
+                if (!LiveState.FullFeasible(cand, p))
+                    return false;
+                if (!guardRanks)
+                    return true;
                 LiveState.Evaluate216FastGate(cand, p, basis, out int deficient, out int span);
-                if (deficient > 0 || span > 0) return false;
+                if (deficient > 0 || span > 0)
+                    return false;
                 var next = LiveState.Evaluate216(cand, p, basis);
                 return next.PairedDeficientBlocks <= capPaired && next.LocalRankSumDeficientBlocks <= capRankSum;
             }
@@ -94,7 +101,8 @@ internal static partial class RankGpu
         // products additionally lock the coordinates of each recruitment target.
         private static int[]?[][]? RecruitmentLocks(int[] slots, ulong mask, int[] targets, int[] protectedBlocks)
         {
-            if (targets.Length == 1 && mask == 0) return null;
+            if (targets.Length == 1 && mask == 0)
+                return null;
             int[]?[]? team = null;
             if (mask != 0)
                 team = targets.Length == 1
@@ -106,7 +114,8 @@ internal static partial class RankGpu
             for (int i = 0; i < slots.Length; i++)
             {
                 var map = ((mask >> slots[i]) & 1UL) != 0 ? team : common;
-                if (map != null) locks[i] = map;
+                if (map != null)
+                    locks[i] = map;
             }
             return locks;
         }

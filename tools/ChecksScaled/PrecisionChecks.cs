@@ -190,7 +190,10 @@ internal static unsafe partial class ScaledChecks
             else if (i == 13)
                 x[33] = x[34] = x[35] = 8;
             else
-            { x[33] = 2; x[34] = 8; }
+            {
+                x[33] = 2;
+                x[34] = 8;
+            }
             for (int j = 0; j < n; j++)
                 batch.Data[n * i + j] = (sbyte)(x[j] == q ? -q : x[j]);
             batch.Scores[i] = LiveScaled.Residual(x, q, 16).Count(v => v != 0);

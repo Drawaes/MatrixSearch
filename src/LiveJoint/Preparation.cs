@@ -84,15 +84,19 @@ internal static partial class RankGpu
             void PrepareJob(int k) =>
                 progress[k].Alive = TryPrepareJointJob(jobs[k], k, ref progress[k], out windows[k]);
 
-            if (jobs.Length == 1) PrepareJob(0);
-            else if (jobs.Length > 1) Parallel.For(0, jobs.Length, PrepareJob);
+            if (jobs.Length == 1)
+                PrepareJob(0);
+            else if (jobs.Length > 1)
+                Parallel.For(0, jobs.Length, PrepareJob);
 
             int count = 0;
             foreach (ref readonly var state in progress.AsSpan())
-                if (state.Alive) count++;
+                if (state.Alive)
+                    count++;
             int[] liveMap = new int[count];
             for (int k = 0, index = 0; k < jobs.Length; k++)
-                if (progress[k].Alive) liveMap[index++] = k;
+                if (progress[k].Alive)
+                    liveMap[index++] = k;
 
             var preps = new JointPrepared[count];
             void BuildPass0(int index)
@@ -102,8 +106,10 @@ internal static partial class RankGpu
                     blocks: st.Blocks, accept: st.Accept, knownSparseSupport: st.Perturbed ? null : st.Parent.Support);
             }
 
-            if (count == 1) BuildPass0(0);
-            else if (count > 1) Parallel.For(0, count, BuildPass0);
+            if (count == 1)
+                BuildPass0(0);
+            else if (count > 1)
+                Parallel.For(0, count, BuildPass0);
             return new(rank, requestedCount, jobs, progress, windows, liveMap, preps);
         }
 
@@ -118,13 +124,15 @@ internal static partial class RankGpu
             int[] ids;
             if (primeLane != null)
             {
-                if (job.BlockRecruit && TryRecruitWindow(job, primeLane, rng, ref state, out window)) return true;
+                if (job.BlockRecruit && TryRecruitWindow(job, primeLane, rng, ref state, out window))
+                    return true;
                 ids = SelectPrimeWindow(job, k, primeLane, rng, ref state);
             }
             else
             {
                 ids = SelectOrdinaryWindow(job, desiredWidth, cell, rng);
-                if ((job.CutTurn / 4 + job.CutTurn % 4) % 4 == 0) state.Escaped = true;
+                if ((job.CutTurn / 4 + job.CutTurn % 4) % 4 == 0)
+                    state.Escaped = true;
                 else if (Screen(parent, p, ToMask(ids), out _))
                 {
                     state.Screened = true;
@@ -168,11 +176,16 @@ internal static partial class RankGpu
             if (job.Perturb && !holdClean)
             {
                 for (int i = 0; i < Math.Min(2, starts.Length); i++)
-                    for (int a = 0; a < 3; a++) if (a != axes[i])
-                    {
-                        int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
-                        if (x[pos] == 0) { x[pos] = rng.Next(1, p); perturbed = true; }
-                    }
+                    for (int a = 0; a < 3; a++)
+                        if (a != axes[i])
+                        {
+                            int pos = starts[i] + 16 * a + ((cell >> (8 - 4 * a)) & 15);
+                            if (x[pos] == 0)
+                            {
+                                x[pos] = rng.Next(1, p);
+                                perturbed = true;
+                            }
+                        }
             }
 
             if (primeLane != null && state.ExactMode)
@@ -196,7 +209,8 @@ internal static partial class RankGpu
                         }
                     }
                 }
-                if (obsCur > 0) state.OnePassBlocked = true;
+                if (obsCur > 0)
+                    state.OnePassBlocked = true;
             }
 
             if (primeLane != null)
@@ -253,7 +267,8 @@ internal static partial class RankGpu
                     return true;
                 }
             }
-            if (!LiveState.TryApplyWitnessCoupledEscape(x, p, lane.BasisInv, [], rng, out var escaped, out int product)) return false;
+            if (!LiveState.TryApplyWitnessCoupledEscape(x, p, lane.BasisInv, [], rng, out var escaped, out int product))
+                return false;
             x = escaped;
             state.WitnessEscaped = true;
             if (!ids.Contains(product) && ids.Length > 0)
@@ -275,18 +290,23 @@ internal static partial class RankGpu
                 int capPaired = parent.PairedDeficientBlocks, capRankSum = parent.LocalRankSumDeficientBlocks;
                 return y =>
                 {
-                    if (!LiveState.FullFeasible(y, p)) return false;
+                    if (!LiveState.FullFeasible(y, p))
+                        return false;
                     LiveState.Evaluate216FastGate(y, p, basis, out int deficient, out int span);
-                    if (deficient != 0 || span != 0) return false;
-                    if (capPaired > 8) return true;
+                    if (deficient != 0 || span != 0)
+                        return false;
+                    if (capPaired > 8)
+                        return true;
                     var next = LiveState.Evaluate216(y, p, basis);
                     return next.PairedDeficientBlocks <= capPaired && next.LocalRankSumDeficientBlocks <= capRankSum;
                 };
             }
-            if (parentDef >= lane.FeasibleDeficientBlocks) return y => LiveState.FullFeasible(y, p);
+            if (parentDef >= lane.FeasibleDeficientBlocks)
+                return y => LiveState.FullFeasible(y, p);
             return y =>
             {
-                if (!LiveState.FullFeasible(y, p)) return false;
+                if (!LiveState.FullFeasible(y, p))
+                    return false;
                 LiveState.Evaluate216FastGate(y, p, basis, out int deficient, out _);
                 return deficient <= parentDef;
             };

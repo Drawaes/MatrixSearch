@@ -18,7 +18,8 @@ internal static partial class RankGpu
                         m[(a + i) * 48 + b + j] = (int)(sum % Prime);
                         m[(b + i) * 48 + a + j] = (int)(-sum % Prime);
                     }
-            if (FieldMatrixRank(m, 48, 48) > 2 * k) return 4 + leg;
+            if (FieldMatrixRank(m, 48, 48) > 2 * k)
+                return 4 + leg;
         }
         return 0;
     }
@@ -26,9 +27,9 @@ internal static partial class RankGpu
     private static void TestExterior(int[] f, int d, int[] control, Random rng)
     {
         int[] r = GridResidual(f, d);
-        var slices=ProjectExterior(f,r);
-        var controlSlices=ProjectExterior(control,new int[4096]);
-        int[] matrix=new int[48*48];
+        var slices = ProjectExterior(f, r);
+        var controlSlices = ProjectExterior(control, new int[4096]);
+        int[] matrix = new int[48 * 48];
         int tests = 0, eliminated = 0;
         foreach (int k in Enumerable.Range(7, 17))
         {
@@ -38,23 +39,29 @@ internal static partial class RankGpu
             for (int i = 0; i < result.Length; i++)
             {
                 int[] terms = groups.AsSpan(i * k, k).ToArray();
-                if(ProjectedWitness(slices,f.Length/Width,terms,k,matrix)!=result[i] ||
-                    ProjectedWitness(controlSlices,control.Length/Width,terms,k,matrix)!=0)
+                if (ProjectedWitness(slices, f.Length / Width, terms, k, matrix) != result[i] ||
+                    ProjectedWitness(controlSlices, control.Length / Width, terms, k, matrix) != 0)
                     throw new InvalidOperationException("Cached projection mismatch");
                 if (terms.Distinct().Count() != k || result[i] != CpuExterior(LocalTensor(f, r, terms), k))
                     throw new InvalidOperationException($"Exterior filter mismatch size {k}");
-                if (result[i] != 0) eliminated++;
+                if (result[i] != 0)
+                    eliminated++;
                 tests++;
             }
             Array.Clear(result);
             ScreenExterior(control, new int[4096], groups, k, result);
-            if (result.Any(x => x != 0)) throw new InvalidOperationException("Rejected an exact exterior control");
+            if (result.Any(x => x != 0))
+                throw new InvalidOperationException("Rejected an exact exterior control");
             var end = GroupChunk(47, k, ChooseCount(47, k) - 1);
-            if (end.Count != 1 || end.Offset >= ChooseCount(47, k)) throw new InvalidOperationException("Bad terminal chunk");
+            if (end.Count != 1 || end.Offset >= ChooseCount(47, k))
+                throw new InvalidOperationException("Bad terminal chunk");
         }
-        if (eliminated == 0) throw new InvalidOperationException("Empty exterior coverage");
+        if (eliminated == 0)
+            throw new InvalidOperationException("Empty exterior coverage");
         // Supplying a fiber that spans two nonzero coordinates still needs only one dimension.
-        int[] simple = new int[4096]; simple[0] = 64; simple[256] = 128;
+        int[] simple = new int[4096];
+        simple[0] = 64;
+        simple[256] = 128;
         var q = Enumerable.Range(0, 3).Select(l => FiberBasis(simple, l)).ToArray();
         float[] small = CompressTarget(simple, 4, q);
         if (small.Length != 1 || Math.Abs(small[0] * q[0][0][1] - 2) > 1e-5 ||

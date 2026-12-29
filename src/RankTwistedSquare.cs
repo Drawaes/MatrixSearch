@@ -14,7 +14,8 @@ internal static class TwistedSquare
     // basis change on each internal wire cancels around the trace.
     public static int[] Seed(int p, int mode, Random rng)
     {
-        if (maps.Length != 24) throw new InvalidOperationException();
+        if (maps.Length != 24)
+            throw new InvalidOperationException();
         int[] result = new int[square.Length];
         for (int i = 0; i < 7; i++)
         {
@@ -24,15 +25,16 @@ internal static class TwistedSquare
             for (int a = 0; a < 3; a++)
             {
                 int[] x = g[a], y = InverseTwice(g[(a + 1) % 3]);
-                for (int j = 0; j < 7; j++) for (int k = 0; k < 16; k++)
-                {
-                    int offset = 48 * (7 * i + j) + 16 * a;
-                    int start = offset + (k & 10);
-                    int row = (k & 4) >> 1, col = k & 1;
-                    int v = x[row] * (square[start] * y[col] + square[start + 1] * y[col + 2]) +
-                        x[row + 1] * (square[start + 4] * y[col] + square[start + 5] * y[col + 2]);
-                    result[offset + k] = p == 0 ? v : (v * ((p + 1) / 2) % p + p) % p;
-                }
+                for (int j = 0; j < 7; j++)
+                    for (int k = 0; k < 16; k++)
+                    {
+                        int offset = 48 * (7 * i + j) + 16 * a;
+                        int start = offset + (k & 10);
+                        int row = (k & 4) >> 1, col = k & 1;
+                        int v = x[row] * (square[start] * y[col] + square[start + 1] * y[col + 2]) +
+                            x[row + 1] * (square[start + 4] * y[col] + square[start + 5] * y[col + 2]);
+                        result[offset + k] = p == 0 ? v : (v * ((p + 1) / 2) % p + p) % p;
+                    }
             }
         }
         return result;
@@ -51,7 +53,11 @@ internal static class TwistedSquare
             // Favor a square control or one extra column for a reduction.
             int median = drop == 0 ? 0 : drop + 1;
             int value = -16 * Math.Abs(corank[0] - drop) - 8 * Math.Abs(corank[1] - median) - corank[2];
-            if (value > score) { score = value; best = draw; }
+            if (value > score)
+            {
+                score = value;
+                best = draw;
+            }
         }
         return best;
     }

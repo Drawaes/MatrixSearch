@@ -30,14 +30,16 @@ public sealed class CommandLineTests
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
-            if (option != null) info.ArgumentList.Add(option);
+            if (option != null)
+                info.ArgumentList.Add(option);
             using var process = Process.Start(info)!;
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
             Assert.Equal(exitCode, process.ExitCode);
             Assert.Contains(message, exitCode == 0 ? await output : await error);
-            if (exitCode == 0) Assert.Empty(directory.EnumerateFileSystemInfos());
+            if (exitCode == 0)
+                Assert.Empty(directory.EnumerateFileSystemInfos());
         }
         finally
         {

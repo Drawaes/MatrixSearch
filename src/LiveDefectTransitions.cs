@@ -26,8 +26,13 @@ internal static partial class RankGpu
         {
             int band = support.Length switch
             {
-                <= 2 => support.Length, <= 4 => 4, <= 8 => 8, <= 16 => 16,
-                <= 32 => 32, <= SupportLimit => SupportLimit, _ => 4096
+                <= 2 => support.Length,
+                <= 4 => 4,
+                <= 8 => 8,
+                <= 16 => 16,
+                <= 32 => 32,
+                <= SupportLimit => SupportLimit,
+                _ => 4096
             };
             Span<ulong> seen = stackalloc ulong[12];
             seen.Clear();
@@ -39,11 +44,13 @@ internal static partial class RankGpu
                 {
                     ref ulong mask = ref seen[4 * a + ((id >> 6) & 3)];
                     ulong bit = 1UL << (id & 63);
-                    if ((mask & bit) != 0) fibers |= 1 << a;
+                    if ((mask & bit) != 0)
+                        fibers |= 1 << a;
                     mask |= bit;
                     id = ((id << 4) & 4095) | (id >> 8);
                 }
-                if (fibers == 7) break;
+                if (fibers == 7)
+                    break;
             }
             return new(band, Math.Min(4, ranks[0]), Math.Min(4, ranks[1]), Math.Min(4, ranks[2]), fibers);
         }
@@ -52,7 +59,10 @@ internal static partial class RankGpu
         {
             Classes = s.Archive.GroupBy(Classify).Select(g => new
             {
-                Shape = g.Key, Count = g.Count(), Errors = g.Min(e => e.Errors), Total = g.Min(e => e.Total)
+                Shape = g.Key,
+                Count = g.Count(),
+                Errors = g.Min(e => e.Errors),
+                Total = g.Min(e => e.Total)
             }).ToArray(),
             Edges = s.Transitions.Length,
             Best = s.Transitions.Where(t => t.Wins > 0).OrderByDescending(t => t.Yield).Take(3).ToArray()
@@ -69,9 +79,11 @@ internal static partial class RankGpu
 
             internal static TransitionPlan? Create(Population s)
             {
-                if (!s.Archive.Any(e => e.Errors is > 0 and <= SupportLimit)) return null;
+                if (!s.Archive.Any(e => e.Errors is > 0 and <= SupportLimit))
+                    return null;
                 var plan = new TransitionPlan();
-                foreach (var t in s.Transitions) plan.Edges[t.Edge] = t;
+                foreach (var t in s.Transitions)
+                    plan.Edges[t.Edge] = t;
                 var preferred = new Dictionary<Structure, Transition>();
                 foreach (var t in s.Transitions)
                     if (t.Wins > 0 && (!preferred.TryGetValue(t.Edge.From, out var prior) || t.Yield > prior.Yield))
@@ -79,18 +91,22 @@ internal static partial class RankGpu
                 for (int i = 0; i < s.Archive.Length; i++)
                 {
                     var e = s.Archive[i];
-                    if (!e.Trap) plan.BestErrors = Math.Min(plan.BestErrors, e.Errors);
-                    if (e.Errors is <= 0 or > SupportLimit) continue;
+                    if (!e.Trap)
+                        plan.BestErrors = Math.Min(plan.BestErrors, e.Errors);
+                    if (e.Errors is <= 0 or > SupportLimit)
+                        continue;
                     var shape = Classify(e);
                     plan.Sources.Add((i, shape));
-                    if (preferred.TryGetValue(shape, out var target)) plan.Targets.Add((i, target.Edge));
+                    if (preferred.TryGetValue(shape, out var target))
+                        plan.Targets.Add((i, target.Edge));
                 }
                 return plan;
             }
 
             internal Transition[] Finish(long step)
             {
-                if (Edges.Count <= TransitionLimit) return [.. Edges.Values];
+                if (Edges.Count <= TransitionLimit)
+                    return [.. Edges.Values];
                 // Retain recent exploration alongside productive older edges.
                 return Edges.Values.OrderByDescending(t => t.Last - step + 32 * t.Yield)
                     .Take(TransitionLimit).ToArray();
@@ -99,7 +115,8 @@ internal static partial class RankGpu
 
         private static void Learn(TransitionPlan plan, Population s, Trial trial, Score score, Span<Score> bins)
         {
-            if (trial.Size != score.Errors + 1) throw new InvalidDataException("Directed Hamming mismatch");
+            if (trial.Size != score.Errors + 1)
+                throw new InvalidDataException("Directed Hamming mismatch");
             var parent = s.Archive[trial.Source];
             var edge = trial.Edge;
             bool novel = !plan.Edges.TryGetValue(edge, out var previous);
@@ -110,13 +127,21 @@ internal static partial class RankGpu
             bool breakthrough = !edge.To.Trap && score.Errors < plan.BestErrors;
             bool win = gain || breakthrough || escape && score.Errors <= parent.Errors + 4;
             int visits = previous.Visits, wins = previous.Wins;
-            if (visits >= 32) { visits /= 2; wins /= 2; }
+            if (visits >= 32)
+            {
+                visits /= 2;
+                wins /= 2;
+            }
             plan.Edges[edge] = new(edge, visits + 1, wins + (win ? 1 : 0), s.Steps + 1);
             s.Directed++;
-            if (trial.Replay) s.Replayed++;
-            if (novel) s.Novel++;
-            if (gain) s.TransitionGains++;
-            if (escape) s.TransitionEscapes++;
+            if (trial.Replay)
+                s.Replayed++;
+            if (novel)
+                s.Novel++;
+            if (gain)
+                s.TransitionGains++;
+            if (escape)
+                s.TransitionEscapes++;
             if (breakthrough)
             {
                 s.TransitionBests++;
@@ -124,8 +149,10 @@ internal static partial class RankGpu
             }
             // Preserve a useful child and a new route across a plateau, in
             // addition to all existing independent objectives and frontiers.
-            if (win) Insert(bins[..1], score, 3);
-            if (novel && !edge.To.Trap && score.Errors <= parent.Errors + 6) Insert(bins[1..], score, 3);
+            if (win)
+                Insert(bins[..1], score, 3);
+            if (novel && !edge.To.Trap && score.Errors <= parent.Errors + 6)
+                Insert(bins[1..], score, 3);
         }
 
         internal static bool Direct(TransitionPlan plan, Population s, Span<byte> dst, Random rng, out Trial trial)
@@ -140,7 +167,8 @@ internal static partial class RankGpu
                 (index, target) = plan.Targets[rng.Next(plan.Targets.Count)];
                 from = target.From;
             }
-            else (index, from) = plan.Sources[rng.Next(plan.Sources.Count)];
+            else
+                (index, from) = plan.Sources[rng.Next(plan.Sources.Count)];
             var parent = s.Archive[index];
             Span<byte> factors = stackalloc byte[47 * Width];
             factors = factors[..parent.Factors.Length];
@@ -153,30 +181,41 @@ internal static partial class RankGpu
                 // A replay must reach the learned destination. Retain two
                 // exploratory alternatives when it is unreachable here.
                 int move = replay && k < 4 ? target.Move : (start + k * 5) % 12;
-                if (move >= 9 && (from.Fibers & (1 << (move % 3))) == 0) move -= 9;
+                if (move >= 9 && (from.Fibers & (1 << (move % 3))) == 0)
+                    move -= 9;
                 parent.Factors.CopyTo(factors);
                 parent.Support.CopyTo(support);
                 int n = parent.Support.Length;
-                if (!Repair(factors, support, ref n, s.P, move % 3, move is >= 6 and < 9, rng, move >= 9)) continue;
+                if (!Repair(factors, support, ref n, s.P, move % 3, move is >= 6 and < 9, rng, move >= 9))
+                    continue;
                 if (move is >= 3 and < 6 && n > 0 &&
-                    !Repair(factors, support, ref n, s.P, (move + rng.Next(1, 3)) % 3, false, rng)) continue;
-                if (factors.SequenceEqual(parent.Factors)) continue;
+                    !Repair(factors, support, ref n, s.P, (move + rng.Next(1, 3)) % 3, false, rng))
+                    continue;
+                if (factors.SequenceEqual(parent.Factors))
+                    continue;
                 FlatteningRanks(support[..n], s.P, ranks);
                 var to = Classify(support[..n], ranks);
-                if (to.Trap) continue;
+                if (to.Trap)
+                    continue;
                 Edge edge = new(from, move, to);
                 bool matched = replay && edge == target;
                 bool novel = !plan.Edges.TryGetValue(edge, out var history);
                 int value = -4 * n - ranks[0] - ranks[1] - ranks[2];
-                if (matched) value += 32;
-                else if (novel) value += replay ? 4 : 24;
-                else value += (int)(12 * history.Yield);
-                if (n < plan.BestErrors) value = 4096 - n;
-                if (n != 0 && value <= best) continue;
+                if (matched)
+                    value += 32;
+                else if (novel)
+                    value += replay ? 4 : 24;
+                else
+                    value += (int)(12 * history.Yield);
+                if (n < plan.BestErrors)
+                    value = 4096 - n;
+                if (n != 0 && value <= best)
+                    continue;
                 best = value;
                 factors.CopyTo(dst);
                 trial = new(index, edge, n + 1, matched);
-                if (n == 0) break;
+                if (n == 0)
+                    break;
             }
             return trial.Size != 0;
         }
@@ -192,7 +231,8 @@ internal static partial class RankGpu
             int item = support[rng.Next(n)];
             int id = item >> 8, error = item & 255;
             int b = (axis + 1) % 3, c = (axis + 2) % 3;
-            if (bridge && rng.Next(2) == 0) (b, c) = (c, b);
+            if (bridge && rng.Next(2) == 0)
+                (b, c) = (c, b);
             int i = axis * 16 + ((id >> (8 - 4 * axis)) & 15);
             int j = b * 16 + ((id >> (8 - 4 * b)) & 15);
             int k = c * 16 + ((id >> (8 - 4 * c)) & 15);
@@ -203,15 +243,19 @@ internal static partial class RankGpu
             {
                 int offset = ((start + t) % terms) * Width;
                 var product = factors.Slice(offset, Width);
-                if (product[k] == 0 || (product[j] == 0) != bridge) continue;
+                if (product[k] == 0 || (product[j] == 0) != bridge)
+                    continue;
                 int size = 16 - product.Slice(16 * b, 16).Count((byte)0);
-                if (bridge) size += 17 - product.Slice(16 * axis, 16).Count((byte)0);
+                if (bridge)
+                    size += 17 - product.Slice(16 * axis, 16).Count((byte)0);
                 int cost = size * (16 - product.Slice(16 * c, 16).Count((byte)0)) + rng.Next(jitter);
-                if (cost >= best) continue;
+                if (cost >= best)
+                    continue;
                 winner = offset;
                 best = cost;
             }
-            if (winner < 0) return false;
+            if (winner < 0)
+                return false;
             var term = factors.Slice(winner, Width);
             int[] inv = InverseFor(p);
             if (fiber)
@@ -221,18 +265,23 @@ internal static partial class RankGpu
                 Span<int> edits = stackalloc int[16];
                 int count = 0;
                 foreach (int packed in support[..n])
-                    if ((((packed >> 8) ^ id) & ~(15 << shift)) == 0) edits[count++] = packed;
-                if (count < 2) return false;
+                    if ((((packed >> 8) ^ id) & ~(15 << shift)) == 0)
+                        edits[count++] = packed;
+                if (count < 2)
+                    return false;
                 foreach (int packed in edits[..count])
                 {
                     int pos = 16 * axis + ((packed >> (8 + shift)) & 15);
-                    if (!Change(term, pos, (packed & 255) * scale % p, support, ref n, p)) return false;
+                    if (!Change(term, pos, (packed & 255) * scale % p, support, ref n, p))
+                        return false;
                 }
                 return true;
             }
-            if (bridge && !Change(term, j, rng.Next(1, p), support, ref n, p)) return false;
+            if (bridge && !Change(term, j, rng.Next(1, p), support, ref n, p))
+                return false;
             int delta = error * inv[term[j] * term[k] % p] % p;
-            if (bridge) delta = Mod(delta - term[i], p);
+            if (bridge)
+                delta = Mod(delta - term[i], p);
             return delta == 0 || Change(term, i, delta, support, ref n, p);
         }
 
@@ -243,26 +292,32 @@ internal static partial class RankGpu
         {
             int axis = pos / 16;
             term[pos] = (byte)((term[pos] + delta) % p);
-            if (term[pos] == 0 && !term.Slice(16 * axis, 16).ContainsAnyExcept((byte)0)) return false;
+            if (term[pos] == 0 && !term.Slice(16 * axis, 16).ContainsAnyExcept((byte)0))
+                return false;
             var b = term.Slice(16 * ((axis + 1) % 3), 16);
             var c = term.Slice(16 * ((axis + 2) % 3), 16);
             for (int j = 0; j < 16; j++)
             {
-                if (b[j] == 0) continue;
+                if (b[j] == 0)
+                    continue;
                 for (int k = 0; k < 16; k++)
                 {
-                    if (c[k] == 0) continue;
+                    if (c[k] == 0)
+                        continue;
                     int id = Index47(axis, pos & 15, 16 * j + k);
                     int at = 0;
-                    while (at < n && (support[at] >> 8) != id) at++;
+                    while (at < n && (support[at] >> 8) != id)
+                        at++;
                     int before = at < n ? support[at] & 255 : 0;
                     int value = (before + (p - delta) * b[j] * c[k]) % p;
-                    if (value == 0) support[at] = support[--n];
+                    if (value == 0)
+                        support[at] = support[--n];
                     else
                     {
                         if (at == n)
                         {
-                            if (n == support.Length) return false;
+                            if (n == support.Length)
+                                return false;
                             n++;
                         }
                         support[at] = (id << 8) | value;

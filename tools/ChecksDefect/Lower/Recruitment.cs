@@ -90,9 +90,11 @@ internal static partial class DefectChecks
             int[] candidate = [.. part47.AsSpan(0, term * Width), .. part47.AsSpan((term + 1) * Width)];
             if (!LiveState.FullFeasible(candidate, 7))
                 (candidate, _, _) = LiveState.AbsorbAndRefill(candidate, 7);
-            if (!LiveState.FullFeasible(candidate, 7)) continue;
+            if (!LiveState.FullFeasible(candidate, 7))
+                continue;
             int[] residual = FieldResidual(candidate, 7);
-            if (residual.Count(v => v != 0) > LiveState.CrossErrorCeiling(46)) continue;
+            if (residual.Count(v => v != 0) > LiveState.CrossErrorCeiling(46))
+                continue;
             var summary = LiveState.Evaluate216(candidate, 7, null, residual);
             if (summary.ExactBlocks >= 32 && summary.DeficientBlocks + summary.SpanDeficientBlocks >= 2)
                 return candidate;

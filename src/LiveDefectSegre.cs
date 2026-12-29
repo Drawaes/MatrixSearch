@@ -8,7 +8,13 @@ internal static partial class RankGpu
         private static readonly int[][] Inverses = [InverseTable(3), InverseTable(5), InverseTable(101), InverseTable(7), InverseTable(11), InverseTable(13)];
         private static int[] InverseFor(int p) => Inverses[p switch
         {
-            3 => 0, 5 => 1, 101 => 2, 7 => 3, 11 => 4, 13 => 5, _ => throw new ArgumentOutOfRangeException(nameof(p))
+            3 => 0,
+            5 => 1,
+            101 => 2,
+            7 => 3,
+            11 => 4,
+            13 => 5,
+            _ => throw new ArgumentOutOfRangeException(nameof(p))
         }];
         internal static int[] InverseTable(int p) =>
             Enumerable.Range(0, p).Select(x => x == 0 ? 0 : Reciprocal(x, p)).ToArray();
@@ -21,7 +27,8 @@ internal static partial class RankGpu
         {
             int scale = p - v[pivot];
             if (scale != p)
-                for (int j = 0; j < 16; j++) v[j] = (byte)((v[j] + scale * u[j]) % p);
+                for (int j = 0; j < 16; j++)
+                    v[j] = (byte)((v[j] + scale * u[j]) % p);
             return v.IndexOfAnyExcept((byte)0);
         }
 
@@ -38,9 +45,11 @@ internal static partial class RankGpu
                 {
                     points.Slice(16 * i, 16).CopyTo(u);
                     pivot = u.IndexOfAnyExcept((byte)0);
-                    if (pivot < 0) continue;
+                    if (pivot < 0)
+                        continue;
                     int m = inv[u[pivot]];
-                    for (int q = 0; q < 16; q++) u[q] = (byte)(u[q] * m % p);
+                    for (int q = 0; q < 16; q++)
+                        u[q] = (byte)(u[q] * m % p);
                 }
                 seen.Clear();
                 for (int k = i + 1; k < points.Length / 16; k++)
@@ -49,21 +58,26 @@ internal static partial class RankGpu
                     int j = i < 0 ? v.IndexOfAnyExcept((byte)0) : Reduce(v, u, pivot, p);
                     if (j < 0)
                     {
-                        if (i < 0) result.Add(new(-1, -1, k, 0, 0));
+                        if (i < 0)
+                            result.Add(new(-1, -1, k, 0, 0));
                         continue;
                     }
                     int scale = v[j], m = inv[scale];
-                    for (int q = j; q < 16; q++) v[q] = (byte)(v[q] * m % p);
+                    for (int q = j; q < 16; q++)
+                        v[q] = (byte)(v[q] * m % p);
                     var key = MemoryMarshal.Read<Vector128<byte>>(v);
-                    if (seen.TryAdd(key, (k, scale))) continue;
+                    if (seen.TryAdd(key, (k, scale)))
+                        continue;
                     var (other, prior) = seen[key];
                     int b = scale * inv[prior] % p;
-                    if (i < 0) result.Add(new(other, -1, k, b, 0));
+                    if (i < 0)
+                        result.Add(new(other, -1, k, b, 0));
                     else
                     {
                         int a = (points[16 * k + pivot] + (p - b) * points[16 * other + pivot]) *
                             inv[points[16 * i + pivot]] % p;
-                        if (a != 0) result.Add(new(i, other, k, a, b));
+                        if (a != 0)
+                            result.Add(new(i, other, k, a, b));
                     }
                 }
             }
@@ -86,13 +100,17 @@ internal static partial class RankGpu
                 Relations(points, p, inv, relations, seen);
                 foreach (var r in relations)
                 {
-                    if (output.Count >= limit || output.Count >= 8 * (turn + 1)) break;
-                    if (Box(source.Factors, r, axis, p, inv, rng) is not { } f) continue;
+                    if (output.Count >= limit || output.Count >= 8 * (turn + 1))
+                        break;
+                    if (Box(source.Factors, r, axis, p, inv, rng) is not { } f)
+                        continue;
                     output.Add(source with { Factors = f, Defects = [] });
                     s.BoxMoves++;
-                    if (r.J >= 0) s.TripleBoxes++;
+                    if (r.J >= 0)
+                        s.TripleBoxes++;
                 }
-                if (source.Support.Length == 0 || trials >= 6 || output.Count >= limit) continue;
+                if (source.Support.Length == 0 || trials >= 6 || output.Count >= limit)
+                    continue;
 
                 // Split off one column times one slice of the residual. For a
                 // rank-one flattening this accounts for the entire residual.
@@ -106,31 +124,38 @@ internal static partial class RankGpu
                 {
                     int id = item >> 8, value = item & 255;
                     int row = (id >> (8 - 4 * axis)) & 15;
-                    if ((id & ~(15 << (8 - 4 * axis))) == address) column[row] = (byte)(value * normal % p);
+                    if ((id & ~(15 << (8 - 4 * axis))) == address)
+                        column[row] = (byte)(value * normal % p);
                     if (row == pivot)
                         slice[axis == 0 ? id & 255 : axis == 1 ? (id & 15) * 16 + (id >> 8) : id >> 4] = (byte)value;
                 }
-                for (int i = 0; i < s.Rank; i++) Reduce(points.Slice(16 * i, 16), column, pivot, p);
+                for (int i = 0; i < s.Rank; i++)
+                    Reduce(points.Slice(16 * i, 16), column, pivot, p);
                 Relations(points, p, inv, relations, seen);
                 rng.Shuffle(CollectionsMarshal.AsSpan(relations));
                 foreach (var r in relations)
                 {
-                    if (trials >= 6 || output.Count >= limit) break;
+                    if (trials >= 6 || output.Count >= limit)
+                        break;
                     trials++;
                     s.CircuitTrials++;
                     var f = Circuit(source.Factors, r, axis, column, slice, pivot, p, inv, rng, out bool exact);
-                    if (f == null) continue;
+                    if (f == null)
+                        continue;
                     // The old support is stale after absorbing the slice.
                     output.Add(new(f, 0, [], [], []));
-                    if (exact) s.CircuitClosures++;
-                    else s.CircuitProjections++;
+                    if (exact)
+                        s.CircuitClosures++;
+                    else
+                        s.CircuitProjections++;
                 }
             }
         }
 
         private static bool Subtract(Span<byte> dst, ReadOnlySpan<byte> src, int scale, int p)
         {
-            for (int q = 0; q < 16; q++) dst[q] = (byte)((dst[q] + (p - scale) * src[q]) % p);
+            for (int q = 0; q < 16; q++)
+                dst[q] = (byte)((dst[q] + (p - scale) * src[q]) % p);
             return dst.ContainsAnyExcept((byte)0);
         }
 
@@ -158,22 +183,29 @@ internal static partial class RankGpu
             var cj = x.AsSpan(j + c, 16);
             var ck = x.AsSpan(k + c, 16);
             int h = ci.IndexOfAnyExcept((byte)0), l = 0;
-            while (l < 16 && (ci[h] * cj[l] - ci[l] * cj[h]) % p == 0) l++;
-            if (l == 16) return null;
+            while (l < 16 && (ci[h] * cj[l] - ci[l] * cj[h]) % p == 0)
+                l++;
+            if (l == 16)
+                return null;
             int d = inv[Mod(ci[h] * cj[l] - ci[l] * cj[h], p)];
             int u = Mod((ck[h] * cj[l] - ck[l] * cj[h]) * d, p);
             int v = Mod((ci[h] * ck[l] - ci[l] * ck[h]) * d, p);
-            if (u == 0 || v == 0) return null;
-            for (int q = 0; q < 16; q++) if ((u * ci[q] + v * cj[q]) % p != ck[q]) return null;
+            if (u == 0 || v == 0)
+                return null;
+            for (int q = 0; q < 16; q++)
+                if ((u * ci[q] + v * cj[q]) % p != ck[q])
+                    return null;
 
             // Mi + z Mj + y Mk factors as (Bi + w Bj)(m Ci + n Cj).
             int y = rng.Next(1, p);
-            if ((1 + y * r.A * u) % p == 0) y = p - y;
+            if ((1 + y * r.A * u) % p == 0)
+                y = p - y;
             int m = (1 + y * r.A * u) % p, n = y * r.A * v % p;
             int w = y * r.B * u * inv[m] % p, z = Mod(w * n - y * r.B * v, p);
             var result = (byte[])x.Clone();
             if (!Subtract(result.AsSpan(j + a, 16), x.AsSpan(i + a, 16), z, p) ||
-                !Subtract(result.AsSpan(k + a, 16), x.AsSpan(i + a, 16), y, p)) return null;
+                !Subtract(result.AsSpan(k + a, 16), x.AsSpan(i + a, 16), y, p))
+                return null;
             for (int q = 0; q < 16; q++)
             {
                 result[i + b + q] = (byte)((x[i + b + q] + w * x[j + b + q]) % p);
@@ -195,7 +227,8 @@ internal static partial class RankGpu
             ids[n - 1] = Width * r.K;
             Span<int> weights = stackalloc int[3] { r.A, r.B, 0 };
             int last = ids[n - 1], scale = x[last + a + pivot];
-            for (int i = 0; i < n - 1; i++) scale -= weights[i] * x[ids[i] + a + pivot];
+            for (int i = 0; i < n - 1; i++)
+                scale -= weights[i] * x[ids[i] + a + pivot];
             weights[n - 1] = Mod(scale, p);
 
             Span<int> basis = stackalloc int[3 * 256];
@@ -221,8 +254,13 @@ internal static partial class RankGpu
             {
                 vector.Clear();
                 bool project = trial >= budget;
-                if (trial < n || project) vector[project ? trial - budget : trial] = 1;
-                else if (n == 2) { vector[0] = 1; vector[1] = trial - 1; }
+                if (trial < n || project)
+                    vector[project ? trial - budget : trial] = 1;
+                else if (n == 2)
+                {
+                    vector[0] = 1;
+                    vector[1] = trial - 1;
+                }
                 else if (trial < 3 * p)
                 {
                     int axisPair = (trial - 3) / (p - 1);
@@ -232,25 +270,33 @@ internal static partial class RankGpu
                 else
                 {
                     int k = lines > budget ? rng.Next((p - 1) * (p - 1)) : trial - 3 * p;
-                    vector[0] = 1; vector[1] = k / (p - 1) + 1; vector[2] = k % (p - 1) + 1;
+                    vector[0] = 1;
+                    vector[1] = k / (p - 1) + 1;
+                    vector[2] = k % (p - 1) + 1;
                 }
-                if (!Independent(transform, found, vector, p)) continue;
-                if (!FactorCombination(basis, vector, p, inv, project, pairs.Slice(32 * found, 32))) continue;
+                if (!Independent(transform, found, vector, p))
+                    continue;
+                if (!FactorCombination(basis, vector, p, inv, project, pairs.Slice(32 * found, 32)))
+                    continue;
                 vector.CopyTo(transform[(3 * found)..]);
                 found++;
-                if (!project && found == n) exact = true;
+                if (!project && found == n)
+                    exact = true;
             }
-            if (found < n) return null;
+            if (found < n)
+                return null;
 
             // Row-reduce the chosen directions to obtain the inverse map on
             // the free legs. Approximate lines use the same change of basis.
             Span<int> inverse = stackalloc int[9];
             inverse.Clear();
-            for (int i = 0; i < n; i++) inverse[4 * i] = 1;
+            for (int i = 0; i < n; i++)
+                inverse[4 * i] = 1;
             for (int i = 0; i < n; i++)
             {
                 int t = i;
-                while (transform[3 * t + i] == 0) t++;
+                while (transform[3 * t + i] == 0)
+                    t++;
                 for (int j = 0; j < n; j++)
                 {
                     int h = 3 * i + j, k = 3 * t + j;
@@ -265,7 +311,8 @@ internal static partial class RankGpu
                 }
                 for (int j = 0; j < n; j++)
                 {
-                    if (i == j) continue;
+                    if (i == j)
+                        continue;
                     int h = p - transform[3 * j + i];
                     for (int q = 0; q < n; q++)
                     {
@@ -283,17 +330,20 @@ internal static partial class RankGpu
                 for (int j = 0; j < 16; j++)
                 {
                     int v = column[j] * inverse[3 * (n - 1) + i];
-                    for (int q = 0; q < n - 1; q++) v += x[ids[q] + a + j] * inverse[3 * q + i];
+                    for (int q = 0; q < n - 1; q++)
+                        v += x[ids[q] + a + j] * inverse[3 * q + i];
                     f[t + a + j] = (byte)(v % p);
                 }
-                if (!f.AsSpan(t + a, 16).ContainsAnyExcept((byte)0)) return null;
+                if (!f.AsSpan(t + a, 16).ContainsAnyExcept((byte)0))
+                    return null;
             }
             return f.AsSpan().SequenceEqual(x) ? null : f;
         }
 
         private static bool Independent(ReadOnlySpan<int> rows, int count, ReadOnlySpan<int> v, int p)
         {
-            if (count == 0) return true;
+            if (count == 0)
+                return true;
             int x = rows[1] * v[2] - rows[2] * v[1], y = rows[2] * v[0] - rows[0] * v[2];
             int z = rows[0] * v[1] - rows[1] * v[0];
             return count == 1 ? x % p != 0 || y % p != 0 || z % p != 0 :
@@ -309,9 +359,11 @@ internal static partial class RankGpu
             for (; pivot < 256; pivot++)
             {
                 value = (m[pivot] * v[0] + m[256 + pivot] * v[1] + m[512 + pivot] * v[2]) % p;
-                if (value != 0) break;
+                if (value != 0)
+                    break;
             }
-            if (pivot == 256) return false;
+            if (pivot == 256)
+                return false;
             for (int j = 0; j < 16; j++)
             {
                 int col = 16 * j + pivot % 16, row = pivot / 16 * 16 + j;

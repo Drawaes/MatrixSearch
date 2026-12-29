@@ -32,7 +32,8 @@ internal static partial class LiveSchedule
                 int steps = path == Path.Polish ? 64 : 192;
                 int cg = path == Path.Polish ? 32 : 64;
                 for (int i = 0; i < steps && !search.Expired; i++)
-                    if (!Advance(x, Target, null, cg)) break;
+                    if (!Advance(x, Target, null, cg))
+                        break;
                 return;
             }
 
@@ -40,15 +41,18 @@ internal static partial class LiveSchedule
             // The predictor uses the first solve of each moving stage.
             double[] start = new double[4096], delta = new double[4096], goal = new double[4096];
             Map(x, start);
-            for (int i = 0; i < delta.Length; i++) delta[i] = (Target[i] - start[i]) / 8;
+            for (int i = 0; i < delta.Length; i++)
+                delta[i] = (Target[i] - start[i]) / 8;
             for (int stage = 1; stage <= 12; stage++)
             {
                 if (stage < 8)
-                    for (int i = 0; i < goal.Length; i++) goal[i] = start[i] + stage * delta[i];
+                    for (int i = 0; i < goal.Length; i++)
+                        goal[i] = start[i] + stage * delta[i];
                 for (int j = 0; j < 16; j++)
                 {
                     bool predict = path == Path.Predict && stage <= 8 && j == 0;
-                    if (search.Expired || !Advance(x, stage < 8 ? goal : Target, predict ? delta : null, 64)) return;
+                    if (search.Expired || !Advance(x, stage < 8 ? goal : Target, predict ? delta : null, 64))
+                        return;
                 }
             }
         }
@@ -70,7 +74,8 @@ internal static partial class LiveSchedule
                 {
                     double length = Math.Sqrt(Dot(x, a, x, a));
                     scale[a / 16] = length / w;
-                    for (int i = a; i < a + 16; i++) unit[i] = x[i] / length;
+                    for (int i = a; i < a + 16; i++)
+                        unit[i] = x[i] / length;
                 }
             }
             var terms = MemoryMarshal.Cast<double, Term>(unit.AsSpan());
@@ -97,7 +102,8 @@ internal static partial class LiveSchedule
                     for (int i = 0; i < 16; i++)
                     {
                         double y = 0;
-                        for (int j = 0; j < 16; j++) y += unit[b + j] * rows[16 * i + j].Dot(leg);
+                        for (int j = 0; j < 16; j++)
+                            y += unit[b + j] * rows[16 * i + j].Dot(leg);
                         result[k + 16 * m + i] = y;
                     }
                 }
@@ -173,7 +179,8 @@ internal static partial class LiveSchedule
             var left = MemoryMarshal.Cast<double, Leg>(a.AsSpan());
             var right = MemoryMarshal.Cast<double, Leg>(b.AsSpan());
             double s = 0;
-            for (int i = 0; i < left.Length; i++) s += left[i].Dot(right[i]);
+            for (int i = 0; i < left.Length; i++)
+                s += left[i].Dot(right[i]);
             return s;
         }
 
@@ -182,7 +189,8 @@ internal static partial class LiveSchedule
             Array.Clear(step);
             r.CopyTo(direction, 0);
             double rr = Inner(r, r), stop = rr * 1e-14;
-            if (!(rr > 0) || !double.IsFinite(rr)) return false;
+            if (!(rr > 0) || !double.IsFinite(rr))
+                return false;
             // Each working vector has 48 doubles per term, so every slice is full.
             var residuals = MemoryMarshal.Cast<double, Vector512<double>>(r.AsSpan());
             var directions = MemoryMarshal.Cast<double, Vector512<double>>(direction.AsSpan());
@@ -190,7 +198,8 @@ internal static partial class LiveSchedule
             var steps = MemoryMarshal.Cast<double, Vector512<double>>(step.AsSpan());
             for (int it = 0; it < cg && rr > stop; it++)
             {
-                if (search.Expired) return false;
+                if (search.Expired)
+                    return false;
                 Normal(direction, product);
                 double alpha = rr / (Inner(direction, product) + damping * Inner(direction, direction));
                 for (int i = 0; i < residuals.Length; i++)
@@ -201,7 +210,8 @@ internal static partial class LiveSchedule
                 }
                 double next = Inner(r, r);
                 double beta = next / rr;
-                for (int i = 0; i < residuals.Length; i++) directions[i] = residuals[i] + beta * directions[i];
+                for (int i = 0; i < residuals.Length; i++)
+                    directions[i] = residuals[i] + beta * directions[i];
                 rr = next;
             }
             return true;
@@ -211,19 +221,25 @@ internal static partial class LiveSchedule
         {
             Prepare(x);
             Map(x, residual);
-            for (int i = 0; i < residual.Length; i++) residual[i] = goal[i] - residual[i];
+            for (int i = 0; i < residual.Length; i++)
+                residual[i] = goal[i] - residual[i];
             Adjoint(residual, gradient);
-            if (increment == null) gradient.CopyTo(r, 0);
-            else Adjoint(increment, r);
-            if (!Solve(cg)) return false;
+            if (increment == null)
+                gradient.CopyTo(r, 0);
+            else
+                Adjoint(increment, r);
+            if (!Solve(cg))
+                return false;
             double loss = Inner(residual, residual);
             Normal(step, product);
             double slope = 2 * Inner(gradient, step), curvature = Inner(step, product);
             for (double f = 1; f >= .03125; f *= .5)
             {
                 double expected = f * (slope - f * curvature);
-                if (!(expected > 0)) continue;
-                for (int i = 0; i < x.Length; i++) trial[i] = x[i] + f * scale[i / 16] * step[i];
+                if (!(expected > 0))
+                    continue;
+                for (int i = 0; i < x.Length; i++)
+                    trial[i] = x[i] + f * scale[i / 16] * step[i];
                 double gain = (loss - search.TrialLoss(trial, goal)) / expected;
                 if (gain > .01)
                 {

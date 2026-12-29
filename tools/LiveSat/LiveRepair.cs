@@ -28,11 +28,32 @@ internal static partial class LiveRepair
                 bool extended = wire == -2;
                 bool blockExplore = wire <= -20000;
                 int p, rank;
-                if (extended) { p = 2; rank = 47; }
-                else if (blockExplore) { int code = -wire - 20000; rank = code / 100; p = code % 100; }
-                else if (wire <= -100) { rank = (-wire) / 100; p = (-wire) % 100; }
-                else if (wire < 0) { rank = 46; p = -wire; }
-                else { rank = 47; p = wire; }
+                if (extended)
+                {
+                    p = 2;
+                    rank = 47;
+                }
+                else if (blockExplore)
+                {
+                    int code = -wire - 20000;
+                    rank = code / 100;
+                    p = code % 100;
+                }
+                else if (wire <= -100)
+                {
+                    rank = (-wire) / 100;
+                    p = (-wire) % 100;
+                }
+                else if (wire < 0)
+                {
+                    rank = 46;
+                    p = -wire;
+                }
+                else
+                {
+                    rank = 47;
+                    p = wire;
+                }
                 if (rank is < 40 or > 47 || (p == 2 && (rank != 47 || blockExplore)) || p is not (2 or 3 or 5 or 7 or 11 or 13) || budget <= 0)
                     throw new InvalidDataException("Invalid LiveSat request");
                 var bytes = frame[..(rank * 48)];
@@ -40,7 +61,8 @@ internal static partial class LiveRepair
                 var original = new int[bytes.Length];
                 for (int i = 0; i < bytes.Length; i++)
                 {
-                    if (bytes[i] >= p) throw new InvalidDataException("Invalid LiveSat request");
+                    if (bytes[i] >= p)
+                        throw new InvalidDataException("Invalid LiveSat request");
                     original[i] = bytes[i];
                 }
                 List<int[]> variants = [];
@@ -51,7 +73,8 @@ internal static partial class LiveRepair
                 if (extended)
                 {
                     output.WriteByte(checked((byte)variants.Count));
-                    foreach (var y in variants) WriteVector(output, y, bytes);
+                    foreach (var y in variants)
+                        WriteVector(output, y, bytes);
                 }
                 output.Flush();
             }
@@ -69,8 +92,10 @@ internal static partial class LiveRepair
 
     private static void WriteVector(Stream output, int[] values, Span<byte> frame)
     {
-        if (values.Length != frame.Length) throw new InvalidDataException("Invalid LiveSat response length");
-        for (int i = 0; i < values.Length; i++) frame[i] = checked((byte)values[i]);
+        if (values.Length != frame.Length)
+            throw new InvalidDataException("Invalid LiveSat response length");
+        for (int i = 0; i < values.Length; i++)
+            frame[i] = checked((byte)values[i]);
         output.Write(frame);
     }
 
@@ -92,13 +117,16 @@ internal static partial class LiveRepair
             for (int a = 0; a < 16; a++)
             {
                 int left = x[t + a];
-                if (left == 0) continue;
+                if (left == 0)
+                    continue;
                 for (int b = 0; b < 16; b++)
                 {
                     int pair = left * x[t + 16 + b];
-                    if (pair == 0) continue;
+                    if (pair == 0)
+                        continue;
                     var row = d.AsSpan(256 * a + 16 * b, 16);
-                    for (int c = 0; c < 16; c++) row[c] -= pair * third[c];
+                    for (int c = 0; c < 16; c++)
+                        row[c] -= pair * third[c];
                 }
             }
         }
@@ -107,7 +135,8 @@ internal static partial class LiveRepair
         {
             int value = d[u] % p;
             d[u] = value < 0 ? value + p : value;
-            if (value != 0) count++;
+            if (value != 0)
+                count++;
         }
         return count;
     }
@@ -130,7 +159,8 @@ internal static partial class LiveRepair
             {
                 var recRes = Residual(recruited, p);
                 int recScore = recRes.Count(d => d != 0);
-                if (Audit.Check("live", recruited, p) != recScore) throw new InvalidDataException("Invalid block recruitment");
+                if (Audit.Check("live", recruited, p) != recScore)
+                    throw new InvalidDataException("Invalid block recruitment");
                 if (recScore == 0 || recScore >= score)
                     return recruited;
                 current = recruited;
@@ -138,7 +168,8 @@ internal static partial class LiveRepair
                 score = recScore;
             }
         }
-        if (score == 1 && budget > 15) return Plateau(current, residual, p, rng, watch, budget);
+        if (score == 1 && budget > 15)
+            return Plateau(current, residual, p, rng, watch, budget);
         if (!blockExplore && score > 1 && budget >= 250)
         {
             // Basis.Change scores serially. Restore the chosen candidate's residual
@@ -171,17 +202,21 @@ internal static partial class LiveRepair
                     axis = (axis + random.Next(1, 3)) % 3;
                     long limit = Math.Min(budget / 2, watch.ElapsedMilliseconds + 300);
                     var trial = Solve(patch, random.Next(), watch, limit, out _);
-                    if (trial == null) continue;
+                    if (trial == null)
+                        continue;
                     var next = Residual(trial, p);
                     int improved = next.Count(v => v != 0);
-                    if (improved >= count) throw new InvalidDataException("Invalid slice assignment");
+                    if (improved >= count)
+                        throw new InvalidDataException("Invalid slice assignment");
                     (y, d, count) = (trial, next, improved);
-                    if (count <= 1) Volatile.Write(ref done, 1);
+                    if (count <= 1)
+                        Volatile.Write(ref done, 1);
                 }
                 results[lane] = (y, d, count);
             });
             (current, residual, score) = results.MinBy(r => r.Score);
-            if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid slice result");
+            if (Audit.Check("live", current, p) != score)
+                throw new InvalidDataException("Invalid slice result");
         }
         int[] coupledWidths = score <= 16 ? [20, 24, 16, 24] : [16, 20, 24, 12];
         for (int round = 0; score > 1 && watch.ElapsedMilliseconds + 15 < budget; round++)
@@ -217,7 +252,8 @@ internal static partial class LiveRepair
                         current = blockStrict;
                         residual = bNext;
                         score = bCount;
-                        if (score <= 1) break;
+                        if (score <= 1)
+                            break;
                         continue;
                     }
                 }
@@ -234,7 +270,8 @@ internal static partial class LiveRepair
                 }
             }
             var candidate = Solve(patch, rng.Next(), watch, deadline, out _, workers);
-            if (candidate == null) continue;
+            if (candidate == null)
+                continue;
             var next = Residual(candidate, p);
             int count = next.Count(d => d != 0);
             if (count >= score || Audit.Check("live", candidate, p) != count)
@@ -251,7 +288,8 @@ internal static partial class LiveRepair
         var neighbors = Deletion.Neighbors(x, residual, p, rng);
         // Repeated deletions with identical incidence counts are poor seeds.
         // Keep a bounded coordinated and exact probe on the original parent.
-        if (neighbors.Count == 0) budget = Math.Min(budget, Math.Max(200, budget / 4));
+        if (neighbors.Count == 0)
+            budget = Math.Min(budget, Math.Max(200, budget / 4));
         // Prefer sparse neighborhoods without always visiting the same deletion.
         int[] best = neighbors.Take(4).MinBy(y => y.Count(v => v != 0)) ?? x;
         int[] current = best;
@@ -260,7 +298,8 @@ internal static partial class LiveRepair
         {
             int[] d = Residual(current, p);
             int focus = Array.FindIndex(d, v => v != 0);
-            if (focus < 0 || d.Count(v => v != 0) != 1) throw new InvalidDataException("Invalid deletion");
+            if (focus < 0 || d.Count(v => v != 0) != 1)
+                throw new InvalidDataException("Invalid deletion");
             bool move = round % 2 == 0;
             var patch = Window(current, d, p, focus, [focus], rng.Next(8, 13), rng, -1, move);
             // Alternate coordinated changes that can relocate the error with
@@ -270,7 +309,8 @@ internal static partial class LiveRepair
             if (candidate != null)
             {
                 int count = Audit.Check("live", candidate, p);
-                if (count == 0) return candidate;
+                if (count == 0)
+                    return candidate;
                 if (count != 1 || !move || Residual(candidate, p)[focus] != 0)
                     throw new InvalidDataException("Invalid plateau move");
                 current = best = candidate;
@@ -280,7 +320,8 @@ internal static partial class LiveRepair
                 current = round % 6 == 1 || neighbors.Count == 0 ? x : neighbors[index++ % neighbors.Count];
             }
         }
-        if (Audit.Check("live", best, p) != 1) throw new InvalidDataException("Invalid plateau result");
+        if (Audit.Check("live", best, p) != 1)
+            throw new InvalidDataException("Invalid plateau result");
         return best;
     }
 
@@ -296,7 +337,9 @@ internal static partial class LiveRepair
     private static int InvP(int v, int p)
     {
         v = ModP(v, p);
-        for (int i = 1; i < p; i++) if (v * i % p == 1) return i;
+        for (int i = 1; i < p; i++)
+            if (v * i % p == 1)
+                return i;
         throw new InvalidDataException("No modular inverse");
     }
 
@@ -316,17 +359,22 @@ internal static partial class LiveRepair
         for (int r = 0; r < count; r++)
         {
             int f = w[pivots[r]];
-            if (f == 0) continue;
+            if (f == 0)
+                continue;
             int bOff = 16 * r;
-            for (int c = 0; c < 16; c++) w[c] = ModP(w[c] - f * basis[bOff + c], p);
+            for (int c = 0; c < 16; c++)
+                w[c] = ModP(w[c] - f * basis[bOff + c], p);
         }
         for (int c = 0; c < 16; c++)
         {
-            if (w[c] == 0) continue;
-            if (!commit) return true;
+            if (w[c] == 0)
+                continue;
+            if (!commit)
+                return true;
             int inv = InvP(w[c], p);
             int dst = 16 * count;
-            for (int j = 0; j < 16; j++) basis[dst + j] = w[j] * inv % p;
+            for (int j = 0; j < 16; j++)
+                basis[dst + j] = w[j] * inv % p;
             pivots[count++] = c;
             return true;
         }
@@ -336,7 +384,8 @@ internal static partial class LiveRepair
     private static void ExtendModeFlat(ModeFlat mode, ulong available, int k, int p,
         HashSet<ulong> output, ref int statesUsed, int maxStates, ref bool exact)
     {
-        if (!exact || mode.BasisCount > k || BitOperations.PopCount(available) < k) return;
+        if (!exact || mode.BasisCount > k || BitOperations.PopCount(available) < k)
+            return;
         int[] workBasis = new int[16 * 16];
         int[] workPivots = new int[16];
         Array.Copy(mode.Basis, workBasis, 16 * mode.BasisCount);
@@ -347,8 +396,13 @@ internal static partial class LiveRepair
 
         void Visit()
         {
-            if (!localExact) return;
-            if (++localStates > maxStates) { localExact = false; return; }
+            if (!localExact)
+                return;
+            if (++localStates > maxStates)
+            {
+                localExact = false;
+                return;
+            }
             ulong inside = 0;
             for (ulong it = available; it != 0; it &= it - 1)
             {
@@ -356,10 +410,12 @@ internal static partial class LiveRepair
                 if (!TryInsertRow16(mode.Edited.AsSpan(16 * idx, 16), workBasis, workPivots, ref curDim, p, commit: false))
                     inside |= 1UL << idx;
             }
-            if (!seen.Add(inside)) return;
+            if (!seen.Add(inside))
+                return;
             if (inside == available || curDim == k)
             {
-                if (BitOperations.PopCount(inside) >= k) output.Add(inside);
+                if (BitOperations.PopCount(inside) >= k)
+                    output.Add(inside);
                 return;
             }
             for (ulong it = available & ~inside; it != 0; it &= it - 1)
@@ -369,7 +425,8 @@ internal static partial class LiveRepair
                     continue;
                 Visit();
                 curDim--;
-                if (!localExact) return;
+                if (!localExact)
+                    return;
             }
         }
         Visit();
@@ -395,14 +452,16 @@ internal static partial class LiveRepair
         }
         for (int u = 0; u < 4096; u++)
         {
-            if (residual[u] == 0) continue;
+            if (residual[u] == 0)
+                continue;
             int u0 = u >> 8, u1 = u >> 4 & 15, u2 = u & 15;
             for (int t = 0; t < n; t++)
             {
                 int m = (x[48 * t + u0] != 0 ? 1 : 0) +
                     (x[48 * t + 16 + u1] != 0 ? 1 : 0) +
                     (x[48 * t + 32 + u2] != 0 ? 1 : 0);
-                if (m >= 2) touch[t] += m == 3 ? 3 : 1;
+                if (m >= 2)
+                    touch[t] += m == 3 ? 3 : 1;
             }
         }
 
@@ -426,7 +485,8 @@ internal static partial class LiveRepair
                 for (int j = 0; j < 16; j++)
                 {
                     int bj = x[48 * t + 16 * b + j];
-                    if (bj == 0) continue;
+                    if (bj == 0)
+                        continue;
                     for (int k = 0; k < 16; k++)
                     {
                         int v = bj * x[48 * t + 16 * c + k] % p;
@@ -442,11 +502,13 @@ internal static partial class LiveRepair
             {
                 int sc = 0;
                 for (int h = 0; h < 256; h++)
-                    if (Target[IndexMode(a, i, h)] != 0) supp[sc++] = h;
+                    if (Target[IndexMode(a, i, h)] != 0)
+                        supp[sc++] = h;
                 for (int t = 0; t < n; t++)
                 {
                     int dot = (qm[supp[0] * n + t] + qm[supp[1] * n + t] + qm[supp[2] * n + t] + qm[supp[3] * n + t]) * inv4 % p;
-                    if (dot == 0) continue;
+                    if (dot == 0)
+                        continue;
                     for (int q = 0; q < 4; q++)
                         qm[supp[q] * n + t] = ModP(qm[supp[q] * n + t] - dot, p);
                 }
@@ -457,25 +519,34 @@ internal static partial class LiveRepair
             for (int col = 0; col < n && rkM < 256; col++)
             {
                 int piv = rkM;
-                while (piv < 256 && aug[piv * stride + col] == 0) piv++;
-                if (piv == 256) continue;
+                while (piv < 256 && aug[piv * stride + col] == 0)
+                    piv++;
+                if (piv == 256)
+                    continue;
                 if (piv != rkM)
-                    for (int j = col; j < stride; j++) (aug[rkM * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkM * stride + j]);
+                    for (int j = col; j < stride; j++)
+                        (aug[rkM * stride + j], aug[piv * stride + j]) = (aug[piv * stride + j], aug[rkM * stride + j]);
                 int inv = InvP(aug[rkM * stride + col], p);
-                for (int j = col; j < stride; j++) aug[rkM * stride + j] = aug[rkM * stride + j] * inv % p;
+                for (int j = col; j < stride; j++)
+                    aug[rkM * stride + j] = aug[rkM * stride + j] * inv % p;
                 for (int i = 0; i < 256; i++)
                 {
-                    if (i == rkM || aug[i * stride + col] == 0) continue;
+                    if (i == rkM || aug[i * stride + col] == 0)
+                        continue;
                     int f = aug[i * stride + col];
-                    for (int j = col; j < stride; j++) aug[i * stride + j] = ModP(aug[i * stride + j] - f * aug[rkM * stride + j], p);
+                    for (int j = col; j < stride; j++)
+                        aug[i * stride + j] = ModP(aug[i * stride + j] - f * aug[rkM * stride + j], p);
                 }
                 pivProd[rkM++] = col;
             }
             for (int r = 0; r < rkM; r++)
             {
                 int nz = 0;
-                for (int i = 0; i < 16; i++) if (aug[r * stride + n + i] != 0) nz++;
-                if (nz > 0) resProj[pivProd[r]] += nz;
+                for (int i = 0; i < 16; i++)
+                    if (aug[r * stride + n + i] != 0)
+                        nz++;
+                if (nz > 0)
+                    resProj[pivProd[r]] += nz;
             }
             if (rkM == n && allFullPaired)
             {
@@ -491,24 +562,31 @@ internal static partial class LiveRepair
                         edited[16 * row + j] = (aug[row * stride + n + j] + x[48 * row + 16 * a + j]) % p;
                 modes[a] = new(hBasis, hPivots, hCount, edited);
             }
-            else allFullPaired = false;
+            else
+                allFullPaired = false;
 
             int rkQ = 0;
             for (int col = 0; col < n && rkQ < 256; col++)
             {
                 int piv = rkQ;
-                while (piv < 256 && qm[piv * n + col] == 0) piv++;
-                if (piv == 256) continue;
+                while (piv < 256 && qm[piv * n + col] == 0)
+                    piv++;
+                if (piv == 256)
+                    continue;
                 if (piv != rkQ)
-                    for (int j = col; j < n; j++) (qm[rkQ * n + j], qm[piv * n + j]) = (qm[piv * n + j], qm[rkQ * n + j]);
+                    for (int j = col; j < n; j++)
+                        (qm[rkQ * n + j], qm[piv * n + j]) = (qm[piv * n + j], qm[rkQ * n + j]);
                 int inv = InvP(qm[rkQ * n + col], p);
-                for (int j = col; j < n; j++) qm[rkQ * n + j] = qm[rkQ * n + j] * inv % p;
+                for (int j = col; j < n; j++)
+                    qm[rkQ * n + j] = qm[rkQ * n + j] * inv % p;
                 for (int i = rkQ + 1; i < 256; i++)
                 {
                     int f = qm[i * n + col];
-                    if (f == 0) continue;
+                    if (f == 0)
+                        continue;
                     qm[i * n + col] = 0;
-                    for (int j = col + 1; j < n; j++) qm[i * n + j] = ModP(qm[i * n + j] - f * qm[rkQ * n + j], p);
+                    for (int j = col + 1; j < n; j++)
+                        qm[i * n + j] = ModP(qm[i * n + j] - f * qm[rkQ * n + j], p);
                 }
                 rkQ++;
             }
@@ -532,19 +610,27 @@ internal static partial class LiveRepair
                     foreach (ulong avail in sets)
                     {
                         ExtendModeFlat(modes[m], avail, threeModeBound, p, next, ref statesUsed, 4096, ref exact);
-                        if (!exact) break;
+                        if (!exact)
+                            break;
                     }
                     sets = next;
-                    if (!exact || sets.Count == 0) break;
+                    if (!exact || sets.Count == 0)
+                        break;
                 }
-                if (!exact) break;
-                if (sets.Count > 0) { survivingFlats = [.. sets]; break; }
+                if (!exact)
+                    break;
+                if (sets.Count > 0)
+                {
+                    survivingFlats = [.. sets];
+                    break;
+                }
                 threeModeBound++;
             }
         }
 
         int maxPermBase = 4;
-        for (int t = 0; t < n; t++) maxPermBase = Math.Max(maxPermBase, 2 * resProj[t] + touch[t]);
+        for (int t = 0; t < n; t++)
+            maxPermBase = Math.Max(maxPermBase, 2 * resProj[t] + touch[t]);
 
         ulong bestCover = 0;
         int bestCoverSize = n + 1;
@@ -569,7 +655,11 @@ internal static partial class LiveRepair
             for (int i = 1; i < n; i++)
             {
                 int pt = perm[i], kt = permKeys[pt], j = i - 1;
-                while (j >= 0 && permKeys[perm[j]] > kt) { perm[j + 1] = perm[j]; j--; }
+                while (j >= 0 && permKeys[perm[j]] > kt)
+                {
+                    perm[j + 1] = perm[j];
+                    j--;
+                }
                 perm[j + 1] = pt;
             }
 
@@ -578,7 +668,8 @@ internal static partial class LiveRepair
             {
                 int drop = needDrop[a];
                 int rowsA = rkQByMode[a];
-                if (drop == 0 || rowsA == 0) continue;
+                if (drop == 0 || rowsA == 0)
+                    continue;
                 var qm = quotBase[a];
                 for (int h = 0; h < rowsA; h++)
                     for (int col = 0; col < n; col++)
@@ -588,19 +679,25 @@ internal static partial class LiveRepair
                 for (int col = 0; col < n && rk < rowsA; col++)
                 {
                     int piv = rk;
-                    while (piv < rowsA && work[piv * n + col] == 0) piv++;
-                    if (piv == rowsA) continue;
+                    while (piv < rowsA && work[piv * n + col] == 0)
+                        piv++;
+                    if (piv == rowsA)
+                        continue;
                     if (piv != rk)
-                        for (int j = col; j < n; j++) (work[rk * n + j], work[piv * n + j]) = (work[piv * n + j], work[rk * n + j]);
+                        for (int j = col; j < n; j++)
+                            (work[rk * n + j], work[piv * n + j]) = (work[piv * n + j], work[rk * n + j]);
                     int inv = InvP(work[rk * n + col], p);
                     work[rk * n + col] = 1;
-                    for (int j = col + 1; j < n; j++) work[rk * n + j] = work[rk * n + j] * inv % p;
+                    for (int j = col + 1; j < n; j++)
+                        work[rk * n + j] = work[rk * n + j] * inv % p;
                     for (int i = 0; i < rowsA; i++)
                     {
-                        if (i == rk || work[i * n + col] == 0) continue;
+                        if (i == rk || work[i * n + col] == 0)
+                            continue;
                         int f = work[i * n + col];
                         work[i * n + col] = 0;
-                        for (int j = col + 1; j < n; j++) work[i * n + j] = ModP(work[i * n + j] - f * work[rk * n + j], p);
+                        for (int j = col + 1; j < n; j++)
+                            work[i * n + j] = ModP(work[i * n + j] - f * work[rk * n + j], p);
                     }
                     rk++;
                 }
@@ -610,7 +707,8 @@ internal static partial class LiveRepair
                 {
                     ulong mask = 0;
                     for (int col = 0; col < n; col++)
-                        if (work[r * n + col] != 0) mask |= 1UL << perm[col];
+                        if (work[r * n + col] != 0)
+                            mask |= 1UL << perm[col];
                     cocircuits[r] = mask;
                 }
 
@@ -620,7 +718,8 @@ internal static partial class LiveRepair
                     int bestRow = -1, bestAdd = int.MaxValue, bestWeight = int.MinValue;
                     for (int r = 0; r < rk; r++)
                     {
-                        if (usedRow[r]) continue;
+                        if (usedRow[r])
+                            continue;
                         int add = BitOperations.PopCount(cocircuits[r] & ~cover);
                         int w = rng.Next(rowJitter);
                         for (ulong bits = cocircuits[r]; bits != 0; bits &= bits - 1)
@@ -635,14 +734,16 @@ internal static partial class LiveRepair
                             bestRow = r;
                         }
                     }
-                    if (bestRow < 0) break;
+                    if (bestRow < 0)
+                        break;
                     usedRow[bestRow] = true;
                     cover |= cocircuits[bestRow];
                 }
             }
 
             int sz = BitOperations.PopCount(cover);
-            if (sz < minCoverSeen) minCoverSeen = sz;
+            if (sz < minCoverSeen)
+                minCoverSeen = sz;
             if (sz < bestCoverSize || (sz <= Math.Max(bestCoverSize + 1, width) && rng.Next(2) == 0))
             {
                 bestCoverSize = sz;
@@ -656,7 +757,8 @@ internal static partial class LiveRepair
 
         ulong flatMask = survivingFlats is { Count: > 0 } ? survivingFlats[rng.Next(survivingFlats.Count)] : 0UL;
         int maxH = 32;
-        for (int t = 0; t < n; t++) maxH = Math.Max(maxH, 48 * resProj[t] + 4 * touch[t]);
+        for (int t = 0; t < n; t++)
+            maxH = Math.Max(maxH, 48 * resProj[t] + 4 * touch[t]);
         int jitterSpan = Math.Max(112, (maxH * 3) / 4 + 24);
         return Enumerable.Range(0, n)
             .OrderByDescending(t => ((flatMask & (1UL << t)) != 0 ? 2_000_000 : 0) +
@@ -725,12 +827,15 @@ internal static partial class LiveRepair
             if (size < 16 || i < 10 || Match(terms[i], focus) >= 2)
                 Open(48 * i, focus);
             foreach (int u in errors.Skip(1).Take(secondaryTake))
-                if (Match(terms[i], u) >= 2) Open(48 * i, u);
+                if (Match(terms[i], u) >= 2)
+                    Open(48 * i, u);
             for (int leg = 0; leg < 3; leg++)
             {
                 int legBase = i * 48 + leg * 16;
                 int active = 0;
-                for (int c = 0; c < 16; c++) if (mask[legBase + c]) active++;
+                for (int c = 0; c < 16; c++)
+                    if (mask[legBase + c])
+                        active++;
                 int prob = size >= 20 ? 4 : size >= 16 ? 3 : 2;
                 if ((size < 16 || active <= 2) && rng.Next(prob) == 0)
                     mask[legBase + rng.Next(16)] = true;
@@ -747,7 +852,8 @@ internal static partial class LiveRepair
                 target[u] = 0;
                 continue;
             }
-            if (target[u] != 0) score++;
+            if (target[u] != 0)
+                score++;
             foreach (int t in terms)
                 target[u] += x[t + (u >> 8)] * x[t + 16 + (u >> 4 & 15)] * x[t + 32 + (u & 15)];
             target[u] %= p;
@@ -767,7 +873,8 @@ internal static partial class LiveRepair
         int Signed(int v) => v > radius ? v - p : v;
         foreach (int[] leg in window.Legs)
         {
-            if (leg.Length == 0) return null;
+            if (leg.Length == 0)
+                return null;
             if (patch.Slice >= 0 && leg[0] % 48 != patch.Slice)
             {
                 foreach (int i in leg)
@@ -794,9 +901,11 @@ internal static partial class LiveRepair
                 model.Add(v != 0).OnlyEnforceIf(present);
                 model.Add(v == 0).OnlyEnforceIf(present.Not());
                 model.AddHint(v, Signed(value));
-                if (editable != null) changed[i / 48].Add(value == 0 ? present : present.Not());
+                if (editable != null)
+                    changed[i / 48].Add(value == 0 ? present : present.Not());
             }
-            if (!fixedNonzero && (patch.Slice < 0 || !OtherNonzero(window.Start, leg[0]))) model.AddBoolOr(active);
+            if (!fixedNonzero && (patch.Slice < 0 || !OtherNonzero(window.Start, leg[0])))
+                model.AddBoolOr(active);
         }
         if (editable != null)
         {
@@ -815,12 +924,14 @@ internal static partial class LiveRepair
         int fixedErrors = 0;
         for (int u = 0; u < rows.Length; u++)
         {
-            if (u % 64 == 0 && watch.ElapsedMilliseconds >= deadline) return null;
+            if (u % 64 == 0 && watch.ElapsedMilliseconds >= deadline)
+                return null;
             var row = rows[u];
             int rhs = window.Target[u];
             if (row.Count == 0)
             {
-                if (rhs != 0 && ++fixedErrors >= score) return null;
+                if (rhs != 0 && ++fixedErrors >= score)
+                    return null;
                 continue;
             }
 
@@ -850,7 +961,8 @@ internal static partial class LiveRepair
                 products.Add(product);
             }
             rhs = ((rhs - constant) % p + p) % p;
-            if (products.Count == 0 && rhs == 0) continue;
+            if (products.Count == 0 && rhs == 0)
+                continue;
             int bound = (products.Count * max + p - 1) / p;
             var q = model.NewIntVar(-bound, bound, "");
             var equation = model.Add(LinearExpr.Sum(products) == rhs + p * q);
@@ -869,19 +981,22 @@ internal static partial class LiveRepair
         }
 
         long remaining = deadline - watch.ElapsedMilliseconds;
-        if (remaining <= 0) return null;
+        if (remaining <= 0)
+            return null;
         var solver = new CpSolver
         {
             StringParameters = FormattableString.Invariant(
                 $"num_search_workers:{workers} random_seed:{seed} max_time_in_seconds:{remaining / 1000.0}")
         };
         status = solver.Solve(model);
-        if (status == CpSolverStatus.ModelInvalid) throw new InvalidDataException(model.Validate());
-        if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible)) return null;
+        if (status == CpSolverStatus.ModelInvalid)
+            throw new InvalidDataException(model.Validate());
+        if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))
+            return null;
         int[] result = (int[])patch.Parent.Clone();
         foreach (int[] leg in window.Legs)
-        foreach (int i in leg)
-            result[patch.Terms[i / 48] + i % 48] = ((int)solver.Value(vars[i]) + p) % p;
+            foreach (int i in leg)
+                result[patch.Terms[i / 48] + i % 48] = ((int)solver.Value(vars[i]) + p) % p;
         return result;
     }
 
@@ -889,7 +1004,8 @@ internal static partial class LiveRepair
     {
         int start = i / 16 * 16;
         for (int j = start; j < start + 16; j++)
-            if (j != i && x[j] != 0) return true;
+            if (j != i && x[j] != 0)
+                return true;
         return false;
     }
 }

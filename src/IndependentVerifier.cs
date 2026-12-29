@@ -14,7 +14,8 @@ internal static class IndependentVerifier
         info.ArgumentList.Add("-I");
         info.ArgumentList.Add("-B");
         info.ArgumentList.Add(script);
-        foreach (string argument in arguments) info.ArgumentList.Add(argument);
+        foreach (string argument in arguments)
+            info.ArgumentList.Add(argument);
         return Process.Start(info) ?? throw new InvalidOperationException($"Could not start {script}.");
     }
 

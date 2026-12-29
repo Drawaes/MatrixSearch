@@ -7,7 +7,8 @@ internal static partial class RankGpu
             int len = Math.Min(a.Length, b.Length);
             int diff = Math.Abs(a.Length - b.Length);
             for (int i = 0; i < len; i++)
-                if (a[i] != b[i]) diff++;
+                if (a[i] != b[i])
+                    diff++;
             return diff;
         }
 
@@ -19,7 +20,8 @@ internal static partial class RankGpu
         {
             cleanRecord = false;
             int w = lane.Rank * Width;
-            if (y.Length != w || errors <= 0 || errors > CleanErrorCeiling(lane.Rank)) return 0;
+            if (y.Length != w || errors <= 0 || errors > CleanErrorCeiling(lane.Rank))
+                return 0;
             if (sub216.DeficientBlocks != 0 || sub216.SpanDeficientBlocks != 0 ||
                 sub216.PairedDeficientBlocks != 0 || sub216.LocalRankSumDeficientBlocks != 0)
                 return 0;
@@ -135,13 +137,17 @@ internal static partial class RankGpu
 
             void Consider(int[]? cand)
             {
-                if (cand == null || cand.Length != w) return;
-                if (FactorHammingDistance(lane.CleanBest, cand) < 24) return;
+                if (cand == null || cand.Length != w)
+                    return;
+                if (FactorHammingDistance(lane.CleanBest, cand) < 24)
+                    return;
                 Evaluate216FastGate(cand, p, lane.BasisInv, out int dFast, out int sFast);
-                if (dFast != 0 || sFast != 0 || !FullFeasible(cand, p)) return;
+                if (dFast != 0 || sFast != 0 || !FullFeasible(cand, p))
+                    return;
                 int[] cRes = FieldResidual(cand, p);
                 int cErr = cRes.Count(v => v != 0);
-                if (cErr <= 0 || cErr > cleanCeil) return;
+                if (cErr <= 0 || cErr > cleanCeil)
+                    return;
                 var cSub = Evaluate216(cand, p, lane.BasisInv, cRes);
                 if (cSub.DeficientBlocks != 0 || cSub.SpanDeficientBlocks != 0 ||
                     cSub.PairedDeficientBlocks != 0 || cSub.LocalRankSumDeficientBlocks != 0)

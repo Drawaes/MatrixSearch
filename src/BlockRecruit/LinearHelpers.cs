@@ -10,7 +10,8 @@ internal static partial class RankGpu
         {
             int n = bestCand.Length / Width;
             Span<int> inv = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             // Helpers change products outside the nonlinear support.
             int maxDisjointHelpers = n - BitOperations.PopCount(nonlinearMask);
             int helperW = Math.Min(maxDisjointHelpers, TargetLinearHelperWidth(n, rng));
@@ -21,7 +22,8 @@ internal static partial class RankGpu
                 if (((nonlinearMask >> t) & 1UL) == 0 && !hList.Contains(t))
                 {
                     hList.Add(t);
-                    if (hList.Count >= helperW) break;
+                    if (hList.Count >= helperW)
+                        break;
                 }
             }
             for (int t = 0; t < n && hList.Count < helperW; t++)
@@ -48,26 +50,37 @@ internal static partial class RankGpu
                     int hEnd = fixedAx >= 0 ? 16 * fixedAx + 16 : Width;
                     for (int h = hStart; h < hEnd; h++)
                     {
-                        if (lockedCol48[h]) continue;
+                        if (lockedCol48[h])
+                            continue;
                         int curV = Mod(bestCand[baseT + h], p);
                         ScoreCoordinateValues(bestCand, p, bestRes, baseT + h, inv, deltas);
                         for (int nv = 0; nv < p; nv++)
                         {
-                            if (nv == curV) continue;
-                            if (initClean && nv == 0 && curV != 0) continue;
+                            if (nv == curV)
+                                continue;
+                            if (initClean && nv == 0 && curV != 0)
+                                continue;
                             int de = deltas[nv];
-                            if (de < bestDe) { bestDe = de; bestHi = hi; bestId = baseT + h; bestVal = nv; }
+                            if (de < bestDe)
+                            {
+                                bestDe = de;
+                                bestHi = hi;
+                                bestId = baseT + h;
+                                bestVal = nv;
+                            }
                         }
                     }
                 }
-                if (bestId < 0) break;
+                if (bestId < 0)
+                    break;
                 int prevV = bestCand[bestId];
                 bestCand[bestId] = bestVal;
                 bool okProj = FullFeasible(bestCand, p);
                 if (okProj)
                 {
                     Evaluate216FastGate(bestCand, p, evalBasis, out int dP, out int sP);
-                    if (dP > initSub.DeficientBlocks || sP > initSub.SpanDeficientBlocks) okProj = false;
+                    if (dP > initSub.DeficientBlocks || sP > initSub.SpanDeficientBlocks)
+                        okProj = false;
                 }
                 if (okProj && checkFullSub)
                 {

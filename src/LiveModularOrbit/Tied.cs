@@ -24,7 +24,8 @@ internal static partial class RankGpu
                 };
                 blocks = ids.Select(id => field.Maps[id]).ToArray();
                 starts = new int[ids.Length + 1];
-                for (int i = 0; i < ids.Length; i++) starts[i + 1] = starts[i] + blocks[i][0].Length;
+                for (int i = 0; i < ids.Length; i++)
+                    starts[i + 1] = starts[i] + blocks[i][0].Length;
             }
 
             private int MatrixRank(ReadOnlySpan<int> x)
@@ -35,13 +36,17 @@ internal static partial class RankGpu
                 for (int c = 0; c < 4; c++)
                 {
                     int i = rank;
-                    while (i < 4 && m[4 * i + c] == 0) i++;
-                    if (i == 4) continue;
-                    for (int j = c; j < 4; j++) (m[4 * i + j], m[4 * rank + j]) = (m[4 * rank + j], m[4 * i + j]);
+                    while (i < 4 && m[4 * i + c] == 0)
+                        i++;
+                    if (i == 4)
+                        continue;
+                    for (int j = c; j < 4; j++)
+                        (m[4 * i + j], m[4 * rank + j]) = (m[4 * rank + j], m[4 * i + j]);
                     for (i = rank + 1; i < 4; i++)
                     {
                         int v = m[4 * i + c];
-                        for (int j = c + 1; j < 4; j++) m[4 * i + j] = Mod(m[4 * i + j] * m[4 * rank + c] - v * m[4 * rank + j], p);
+                        for (int j = c + 1; j < 4; j++)
+                            m[4 * i + j] = Mod(m[4 * i + j] * m[4 * rank + c] - v * m[4 * rank + j], p);
                     }
                     rank++;
                 }
@@ -55,7 +60,8 @@ internal static partial class RankGpu
                     int sum = 0;
                     for (int j = leg * 16; j < x.Length && sum < 64; j += 48)
                         sum += MatrixRank(x.AsSpan(j, 16));
-                    if (sum < 64) return false;
+                    if (sum < 64)
+                        return false;
                 }
                 return true;
             }
@@ -82,7 +88,8 @@ internal static partial class RankGpu
                                 x[starts[b] + a] = (x[starts[b] + a] + v * column[a]) % p;
                         }
                     }
-                    if (HasProducts(x) && Eligible(x)) return x;
+                    if (HasProducts(x) && Eligible(x))
+                        return x;
                 }
                 throw new InvalidDataException("Could not sample full matrix-rank sums");
             }
@@ -118,17 +125,19 @@ internal static partial class RankGpu
             }
             var (x, errors, ms) = plan.Solve(lane.Current, seed, trials);
             lane.KernelMs += ms;
-            if (errors == 0) return (Lift(CompactHit(x), lane.P, 48), ms, 4);
+            if (errors == 0)
+                return (Lift(CompactHit(x), lane.P, 48), ms, 4);
             lane.Current = x;
             double reward = UpdateFeasibleChampions(lane, x, errors, out bool feasRecord);
             if (feasRecord && errors <= 160 && OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors) is { } bridgedFeas)
                 return (bridgedFeas, ms, 4);
-            if (errors >= lane.Errors) return (null, ms, reward);
+            if (errors >= lane.Errors)
+                return (null, ms, reward);
             reward = Math.Max(reward, lane.Errors == 4097 ? 0 : Math.Log((lane.Errors + 1.0) / (errors + 1)));
             lane.Errors = errors;
             lane.Best = x;
             lane.Gains++;
-            if (errors <= 256 && OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors) is {} bridged)
+            if (errors <= 256 && OfferOrbit(lane.P, "tied/" + lane.Origin, x, errors) is { } bridged)
                 return (bridged, ms, 4);
             return (null, ms, reward);
         }

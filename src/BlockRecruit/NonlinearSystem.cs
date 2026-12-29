@@ -37,7 +37,8 @@ internal static partial class RankGpu
                 m = mw.Witnesses.Length;
                 mHom = initialGuards = mw.HomogeneousGuards?.Length ?? 0;
                 inv = new int[p];
-                for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+                for (int v = 1; v < p; v++)
+                    inv[v] = Reciprocal(v, p);
 
                 activeCaPerSlotOri = new int[2 * k][];
                 preferredCaPerSlotOri = new int[2 * k][];
@@ -69,7 +70,8 @@ internal static partial class RankGpu
                 int[] errCells = new int[res.Length - res.AsSpan().Count(0)];
                 int ep = 0;
                 for (int u = 0; u < res.Length; u++)
-                    if (res[u] != 0) errCells[ep++] = u;
+                    if (res[u] != 0)
+                        errCells[ep++] = u;
 
                 for (int sl = 0; sl < k; sl++)
                 {
@@ -109,7 +111,8 @@ internal static partial class RankGpu
                         for (int ei = 0; ei < errCells.Length; ei++)
                         {
                             int cell = errCells[ei];
-                            if (Mod(baseX[offF + ((cell >> shF) & 15)], p) == 0) continue;
+                            if (Mod(baseX[offF + ((cell >> shF) & 15)], p) == 0)
+                                continue;
                             int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15;
                             if (!lockedCol48[16 * aAx + ca] && (caMask & (1 << ca)) != 0)
                                 resCaMask |= (ushort)(1 << ca);
@@ -120,7 +123,8 @@ internal static partial class RankGpu
 
                         if (caMask == 0)
                             for (int c = 0; c < 16; c++)
-                                if (!lockedCol48[16 * aAx + c]) caMask |= (ushort)(1 << c);
+                                if (!lockedCol48[16 * aAx + c])
+                                    caMask |= (ushort)(1 << c);
                         activeCaPerSlotOri[ko] = Coordinates(caMask);
                         ushort preferred = (ushort)(caMask & resCaMask);
                         preferredCaPerSlotOri[ko] = preferred == 0 ? activeCaPerSlotOri[ko] : Coordinates(preferred);
@@ -159,9 +163,11 @@ internal static partial class RankGpu
                 {
                     int cf = (cell >> (8 - 4 * fAx)) & 15;
                     int cv = Mod(baseX[t * Width + 16 * fAx + cf], p);
-                    if (cv == 0) continue;
+                    if (cv == 0)
+                        continue;
                     int ca = (cell >> (8 - 4 * aAx)) & 15, cb = (cell >> (8 - 4 * bAx)) & 15;
-                    if (locks[16 * aAx + ca] || locks[16 * bAx + cb]) continue;
+                    if (locks[16 * aAx + ca] || locks[16 * bAx + cb])
+                        continue;
                     int idx = hBase + (ca << 4) + cb;
                     coupling[idx] = (coupling[idx] + weight * cv) % p;
                 }
@@ -181,13 +187,15 @@ internal static partial class RankGpu
                     for (int ca = 0; ca < 16; ca++)
                     {
                         int da = deltaA[16 * sl + ca];
-                        if (da == 0) continue;
+                        if (da == 0)
+                            continue;
                         int start = offset + 16 * ca;
                         for (int cb = 0; cb < 16; cb++)
                             row[16 * sl + cb] += coupling[start + cb] * da;
                     }
                 }
-                for (int i = 0; i < colsB; i++) row[i] %= p;
+                for (int i = 0; i < colsB; i++)
+                    row[i] %= p;
             }
 
             // Prefer zero entries outside the required cover as pivots. Free required
@@ -227,8 +235,10 @@ internal static partial class RankGpu
                 {
                     int col = colOrder[ci];
                     int piv = rkG;
-                    while (piv < m && matG[piv * strideG + col] == 0) piv++;
-                    if (piv == m) continue;
+                    while (piv < m && matG[piv * strideG + col] == 0)
+                        piv++;
+                    if (piv == m)
+                        continue;
                     if (piv != rkG)
                         for (int j = 0; j <= colsB; j++)
                             (matG[rkG * strideG + j], matG[piv * strideG + j]) = (matG[piv * strideG + j], matG[rkG * strideG + j]);
@@ -237,9 +247,11 @@ internal static partial class RankGpu
                         matG[rkG * strideG + j] = matG[rkG * strideG + j] * sc % p;
                     for (int r = 0; r < m; r++)
                     {
-                        if (r == rkG) continue;
+                        if (r == rkG)
+                            continue;
                         int f = matG[r * strideG + col];
-                        if (f == 0) continue;
+                        if (f == 0)
+                            continue;
                         int mult = p - f;
                         for (int j = 0; j <= colsB; j++)
                             matG[r * strideG + j] = (matG[r * strideG + j] + mult * matG[rkG * strideG + j]) % p;
@@ -248,7 +260,8 @@ internal static partial class RankGpu
                     isPivCol[col] = true;
                     rkG++;
                 }
-                if (rkG == 0) return false;
+                if (rkG == 0)
+                    return false;
 
                 // Use any spare pivots for homogeneous guards, starting with constraints
                 // generated from violations on an earlier trial.
@@ -256,19 +269,22 @@ internal static partial class RankGpu
                 {
                     int reqCbCount = 0;
                     for (int c = 0; c < colsB; c++)
-                        if (isReqCbCol[c]) reqCbCount++;
+                        if (isReqCbCol[c])
+                            reqCbCount++;
                     int homBudget = Math.Max(0, Math.Min(mHom, colsB - reqCbCount - rkG - 2));
                     for (int hi = 0; hi < mHom && homBudget > 0; hi++)
                     {
                         int added = mHom - initialGuards;
                         int hq = hi < added ? initialGuards + hi : (hi - added + 3 * trial) % initialGuards;
-                        if (hi < added) adaptiveTried = true;
+                        if (hi < added)
+                            adaptiveTried = true;
                         FillEquation(homRowWork, m + hq, 0);
                         for (int r = 0; r < rkG; r++)
                         {
                             int pc = pivColG[r];
                             int f = homRowWork[pc];
-                            if (f == 0) continue;
+                            if (f == 0)
+                                continue;
                             int mult = p - f;
                             int rOff = r * strideG;
                             for (int j = 0; j <= colsB; j++)
@@ -284,8 +300,10 @@ internal static partial class RankGpu
                                 break;
                             }
                         }
-                        if (hPivCol < 0) continue;
-                        if (hi < added) adaptivePivot = true;
+                        if (hPivCol < 0)
+                            continue;
+                        if (hi < added)
+                            adaptivePivot = true;
                         int hSc = inv[homRowWork[hPivCol]];
                         int dstOff = rkG * strideG;
                         for (int j = 0; j <= colsB; j++)
@@ -294,7 +312,8 @@ internal static partial class RankGpu
                         {
                             int rOff = r * strideG;
                             int f = matG[rOff + hPivCol];
-                            if (f == 0) continue;
+                            if (f == 0)
+                                continue;
                             int mult = p - f;
                             for (int j = 0; j <= colsB; j++)
                                 matG[rOff + j] = (matG[rOff + j] + mult * matG[dstOff + j]) % p;

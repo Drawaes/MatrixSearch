@@ -10,9 +10,12 @@ internal record SelectedFlipBatch(PackedTerm[] Winners, int[] Indices, ulong Leg
 internal static partial class FlipSearch
 {
     [LibraryImport("matrix_flips", EntryPoint = "flip_batch")]
-    private static unsafe partial int Batch(PackedTerm* initial, PackedTerm* winners, ulong* statistics, int rank, int dimension, int steps, int count, uint seed, int bound, int packed, int plus, out float milliseconds);
+    private static unsafe partial int Batch(PackedTerm* initial, PackedTerm* winners, ulong* statistics, int rank, int dimension,
+        int steps, int count, uint seed, int bound, int packed, int plus, out float milliseconds);
     [LibraryImport("matrix_flips", EntryPoint = "flip_batch_selected")]
-    private static unsafe partial int SelectedBatch(PackedTerm* initial, PackedTerm* winners, int* indices, ulong* summary, int rank, int dimension, int steps, int count, uint seed, int bound, int packed, int plus, out float milliseconds);
+    private static unsafe partial int SelectedBatch(PackedTerm* initial, PackedTerm* winners, int* indices, ulong* summary, int rank,
+        int dimension, int steps, int count, uint seed, int bound, int packed, int plus,
+        out float milliseconds);
     [LibraryImport("matrix_flips", EntryPoint = "flip_device_info")]
     internal static partial int DeviceInfo(out int multiprocessors, out int maximumThreads);
 
@@ -21,7 +24,8 @@ internal static partial class FlipSearch
         ulong result = 0;
         for (int index = 0; index < factor.Length; index++)
         {
-            if (packed && Math.Abs(factor[index]) > 1) throw new InvalidOperationException("Ternary encoding overflow");
+            if (packed && Math.Abs(factor[index]) > 1)
+                throw new InvalidOperationException("Ternary encoding overflow");
             result |= packed ? factor[index] == 0 ? 0 : 1UL << (index + (factor[index] < 0 ? 16 : 0)) : (ulong)(factor[index] & 15) << (4 * index);
         }
         return result;
@@ -29,19 +33,23 @@ internal static partial class FlipSearch
 
     private static int[] Decode(ulong factor, int dimension, bool packed) => Enumerable.Range(0, dimension).Select(index => packed ? (int)((factor >> index) & 1) - (int)((factor >> (index + 16)) & 1) : (int)((factor >> (4 * index)) & 15) is int value && value >= 8 ? value - 16 : value).ToArray();
 
-    internal static Scheme Decode(PackedTerm[] terms, int walk, int side, bool packed, uint seed, int steps) => new(side, $"GPU walk seed={seed} index={walk} steps={steps} packed={packed}", terms.Skip(walk * 64).Take(64).Where(term => term.First != 0 && term.Second != 0 && term.Third != 0).Select(term => new Term(Decode(term.First, side * side, packed), Decode(term.Second, side * side, packed), Decode(term.Third, side * side, packed))).ToArray());
+    internal static Scheme Decode(PackedTerm[] terms, int walk, int side, bool packed, uint seed, int steps) => new(side, $"GPU walk seed={seed} index={walk} steps={steps} packed={packed}",
+        terms.Skip(walk * 64).Take(64).Where(term => term.First != 0 && term.Second != 0 && term.Third != 0).Select(term => new Term(Decode(term.First, side * side, packed), Decode(term.Second, side * side, packed), Decode(term.Third, side * side, packed))).ToArray());
 
     internal static unsafe (PackedTerm[] Winners, ulong[] Statistics, float Milliseconds, double WallSeconds) RunBatch(Scheme scheme, int count, int steps, uint seed, int bound, bool packed, bool plus)
     {
         PackedTerm[] initial = new PackedTerm[64], winners = new PackedTerm[count * 64];
         ulong[] statistics = new ulong[count * 2];
-        for (int index = 0; index < scheme.Terms.Length; index++) initial[index] = new(Encode(scheme.Terms[index].U, packed), Encode(scheme.Terms[index].V, packed), Encode(scheme.Terms[index].W, packed));
+        for (int index = 0; index < scheme.Terms.Length; index++)
+            initial[index] = new(Encode(scheme.Terms[index].U, packed), Encode(scheme.Terms[index].V, packed), Encode(scheme.Terms[index].W, packed));
         Stopwatch timer = Stopwatch.StartNew();
         fixed (PackedTerm* source = initial, destination = winners)
         fixed (ulong* stats = statistics)
         {
-            int status = Batch(source, destination, stats, scheme.Terms.Length, scheme.Side * scheme.Side, steps, count, seed, bound, packed ? 1 : 0, plus ? 1 : 0, out float milliseconds);
-            if (status != 0) throw new InvalidOperationException($"CUDA flip error {status}");
+            int status = Batch(source, destination, stats, scheme.Terms.Length, scheme.Side * scheme.Side, steps, count,
+                seed, bound, packed ? 1 : 0, plus ? 1 : 0, out float milliseconds);
+            if (status != 0)
+                throw new InvalidOperationException($"CUDA flip error {status}");
             return (winners, statistics, milliseconds, timer.Elapsed.TotalSeconds);
         }
     }
@@ -53,13 +61,17 @@ internal static partial class FlipSearch
         PackedTerm[] initial = new PackedTerm[64], winners = new PackedTerm[320];
         int[] indices = new int[5];
         ulong legalMoves = 0;
-        for (int index = 0; index < scheme.Terms.Length; index++) initial[index] = new(Encode(scheme.Terms[index].U, packed), Encode(scheme.Terms[index].V, packed), Encode(scheme.Terms[index].W, packed));
+        for (int index = 0; index < scheme.Terms.Length; index++)
+            initial[index] = new(Encode(scheme.Terms[index].U, packed), Encode(scheme.Terms[index].V, packed), Encode(scheme.Terms[index].W, packed));
         Stopwatch timer = Stopwatch.StartNew();
         fixed (PackedTerm* source = initial, target = winners)
         fixed (int* selectedIndices = indices)
         {
-            int status = SelectedBatch(source, target, selectedIndices, &legalMoves, scheme.Terms.Length, scheme.Side * scheme.Side, steps, count, seed, bound, packed ? 1 : 0, plus ? 1 : 0, out float milliseconds);
-            if (status != 0) throw new InvalidOperationException($"CUDA selected flip error {status}");
+            int status = SelectedBatch(source, target, selectedIndices, &legalMoves, scheme.Terms.Length,
+                scheme.Side * scheme.Side, steps, count, seed, bound, packed ? 1 : 0, plus ? 1 : 0,
+                out float milliseconds);
+            if (status != 0)
+                throw new InvalidOperationException($"CUDA selected flip error {status}");
             return new(winners, indices, legalMoves, milliseconds, timer.Elapsed.TotalSeconds);
         }
     }
@@ -70,7 +82,9 @@ internal static partial class FlipSearch
     internal static void Run(string[] args)
     {
         double minutes = 15;
-        for (int index = 1; index < args.Length; index++) if (args[index] == "--minutes") minutes = double.Parse(args[++index]);
+        for (int index = 1; index < args.Length; index++)
+            if (args[index] == "--minutes")
+                minutes = double.Parse(args[++index]);
         Scheme[] imported = JsonSerializer.Deserialize<Scheme[]>(File.ReadAllText("results/imported-schemes.json"))!;
         Dictionary<int, Scheme> best = imported.GroupBy(scheme => scheme.Side).ToDictionary(group => group.Key, group => group.MinBy(Score)!);
         Dictionary<int, Scheme> schedules = imported.GroupBy(scheme => scheme.Side).ToDictionary(group => group.Key, group => group.MinBy(scheme => Formulas.Generate(scheme, "", "", false))!);
@@ -81,28 +95,41 @@ internal static partial class FlipSearch
         if (args.Contains("--resume"))
         {
             FlipState state = JsonSerializer.Deserialize<FlipState>(File.ReadAllText("results/flip-checkpoint.json"))!;
-            seed = state.NextSeed; walks = state.Walks; stepsTotal = state.Steps; legalMoves = state.LegalMoves; improvements = state.VerifiedImprovements; priorSeconds = state.Seconds;
+            seed = state.NextSeed;
+            walks = state.Walks;
+            stepsTotal = state.Steps;
+            legalMoves = state.LegalMoves;
+            improvements = state.VerifiedImprovements;
+            priorSeconds = state.Seconds;
             scheduleImprovements = state.ScheduleImprovements;
             best = state.Best.ToDictionary(scheme => scheme.Side);
-            if (File.Exists("results/schedule-winners.json")) schedules = JsonSerializer.Deserialize<Scheme[]>(File.ReadAllText("results/schedule-winners.json"))!.ToDictionary(scheme => scheme.Side);
+            if (File.Exists("results/schedule-winners.json"))
+                schedules = JsonSerializer.Deserialize<Scheme[]>(File.ReadAllText("results/schedule-winners.json"))!.ToDictionary(scheme => scheme.Side);
         }
         Dictionary<int, int> scheduleCosts = schedules.ToDictionary(pair => pair.Key, pair => Formulas.Generate(pair.Value, "", "", false));
         Stopwatch watch = Stopwatch.StartNew();
         bool cancelled = false;
-        Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancelled = true; };
+        Console.CancelKeyPress += (_, eventArgs) =>
+{
+    eventArgs.Cancel = true;
+    cancelled = true;
+};
         List<object> tuning = [];
         foreach (Scheme scheme in imported.Take(1))
         {
             var first = RunBatch(scheme, 4, 256, seed, 1, true, true);
             var replay = RunBatch(scheme, 4, 256, seed, 1, true, true);
             var unpacked = RunBatch(scheme, 4, 256, seed, 1, false, true);
-            if (!first.Winners.SequenceEqual(replay.Winners)) throw new InvalidOperationException("GPU deterministic replay failed");
+            if (!first.Winners.SequenceEqual(replay.Winners))
+                throw new InvalidOperationException("GPU deterministic replay failed");
             for (int index = 0; index < 4; index++)
             {
                 Scheme packedScheme = Decode(first.Winners, index, scheme.Side, true, seed, 256);
                 Scheme unpackedScheme = Decode(unpacked.Winners, index, scheme.Side, false, seed, 256);
-                Formulas.Check(packedScheme); Formulas.Check(unpackedScheme);
-                if (JsonSerializer.Serialize(packedScheme.Terms) != JsonSerializer.Serialize(unpackedScheme.Terms)) throw new InvalidOperationException("Packed/nibble replay mismatch");
+                Formulas.Check(packedScheme);
+                Formulas.Check(unpackedScheme);
+                if (JsonSerializer.Serialize(packedScheme.Terms) != JsonSerializer.Serialize(unpackedScheme.Terms))
+                    throw new InvalidOperationException("Packed/nibble replay mismatch");
             }
         }
         foreach (bool packed in new[] { false, true })
@@ -115,9 +142,11 @@ internal static partial class FlipSearch
                 for (int trial = 0; trial < 5; trial++)
                 {
                     var batch = RunBatch(scheme, 256, steps, seed + (uint)trial, 1, packed, true);
-                    kernel.Add(batch.Milliseconds); wall.Add(batch.WallSeconds * 1000);
+                    kernel.Add(batch.Milliseconds);
+                    wall.Add(batch.WallSeconds * 1000);
                     moves += (long)batch.Statistics.Where((_, index) => index % 2 == 0).Aggregate(0UL, (sum, value) => sum + value);
-                    for (int index = 0; index < 4; index++) Formulas.Check(Decode(batch.Winners, index, scheme.Side, packed, seed + (uint)trial, steps));
+                    for (int index = 0; index < 4; index++)
+                        Formulas.Check(Decode(batch.Winners, index, scheme.Side, packed, seed + (uint)trial, steps));
                 }
                 tuning.Add(new { packed, steps, walks = 256, kernelMilliseconds = kernel, wallMilliseconds = wall, legalMoves = moves });
             }
@@ -132,7 +161,8 @@ internal static partial class FlipSearch
             int bound = packed ? 1 : 3;
             const int count = 256, steps = 1024;
             var batch = RunBatch(initial, count, steps, seed, bound, packed, true);
-            walks += count; stepsTotal += count * steps;
+            walks += count;
+            stepsTotal += count * steps;
             legalMoves += (long)batch.Statistics.Where((_, index) => index % 2 == 0).Aggregate(0UL, (sum, value) => sum + value);
             for (int index = 0; index < count; index++)
             {
@@ -141,13 +171,27 @@ internal static partial class FlipSearch
                 if (proposedScore < currentScore)
                 {
                     Scheme candidate = Decode(batch.Winners, index, side, packed, seed, steps);
-                    Formulas.Check(candidate); Formulas.TestExecution(candidate);
+                    Formulas.Check(candidate);
+                    Formulas.TestExecution(candidate);
                     if (Score(candidate) < Score(best[side]))
                     {
-                        best[side] = candidate; improvements++;
+                        best[side] = candidate;
+                        improvements++;
                         RetainSchedule(candidate, index);
                         string path = $"results/flip-improvement-{improvements}.json";
-                        Program.Save(path, new { initial, candidate, seed, walk = index, steps, packed, bound, plus = true, elapsedSeconds = priorSeconds + watch.Elapsed.TotalSeconds });
+                        Program.Save(path,
+                            new
+                            {
+                                initial,
+                                candidate,
+                                seed,
+                                walk = index,
+                                steps,
+                                packed,
+                                bound,
+                                plus = true,
+                                elapsedSeconds = priorSeconds + watch.Elapsed.TotalSeconds
+                            });
                         Console.WriteLine($"Verified side={side} rank={candidate.Terms.Length} additions={Additions(candidate)} seed={seed} walk={index}");
                     }
                 }
@@ -155,16 +199,35 @@ internal static partial class FlipSearch
             int sampledWalk = (int)(seed % count);
             RetainSchedule(Decode(batch.Winners, sampledWalk, side, packed, seed, steps), sampledWalk);
             seed++;
-            if (watch.Elapsed.TotalSeconds - savedAt >= 60) Save();
+            if (watch.Elapsed.TotalSeconds - savedAt >= 60)
+                Save();
 
             void RetainSchedule(Scheme candidate, int walk)
             {
-                if (candidate.Terms.Length > schedules[side].Terms.Length) return;
+                if (candidate.Terms.Length > schedules[side].Terms.Length)
+                    return;
                 int cost = Formulas.Generate(candidate, "", "", false);
-                if (candidate.Terms.Length == schedules[side].Terms.Length && cost >= scheduleCosts[side]) return;
-                Formulas.Check(candidate); Formulas.TestExecution(candidate);
-                schedules[side] = candidate; scheduleCosts[side] = cost; scheduleImprovements++;
-                Program.Save($"results/flip-schedule-improvement-{scheduleImprovements}.json", new { initial, candidate, seed, walk, steps, packed, bound, plus = true, elapsedSeconds = priorSeconds + watch.Elapsed.TotalSeconds, additions = cost });
+                if (candidate.Terms.Length == schedules[side].Terms.Length && cost >= scheduleCosts[side])
+                    return;
+                Formulas.Check(candidate);
+                Formulas.TestExecution(candidate);
+                schedules[side] = candidate;
+                scheduleCosts[side] = cost;
+                scheduleImprovements++;
+                Program.Save($"results/flip-schedule-improvement-{scheduleImprovements}.json",
+                    new
+                    {
+                        initial,
+                        candidate,
+                        seed,
+                        walk,
+                        steps,
+                        packed,
+                        bound,
+                        plus = true,
+                        elapsedSeconds = priorSeconds + watch.Elapsed.TotalSeconds,
+                        additions = cost
+                    });
                 Console.WriteLine($"Verified schedule side={side} rank={candidate.Terms.Length} additions={cost} seed={seed} walk={walk}");
             }
         }
@@ -172,7 +235,8 @@ internal static partial class FlipSearch
 
         void Save()
         {
-            Program.Save("results/flip-checkpoint.json", new FlipState(2, seed, walks, stepsTotal, legalMoves, improvements, priorSeconds + watch.Elapsed.TotalSeconds, best.Values.ToArray(), scheduleImprovements));
+            Program.Save("results/flip-checkpoint.json",
+                new FlipState(2, seed, walks, stepsTotal, legalMoves, improvements, priorSeconds + watch.Elapsed.TotalSeconds, best.Values.ToArray(), scheduleImprovements));
             Program.Save("results/executable-winners.json", best.Values.ToArray());
             Program.Save("results/schedule-winners.json", schedules.Values.ToArray());
             Console.WriteLine($"Checkpoint walks={walks} proposals={stepsTotal} legalMoves={legalMoves} verified={improvements} schedules={scheduleImprovements} seconds={priorSeconds + watch.Elapsed.TotalSeconds:F1}");
@@ -192,7 +256,8 @@ internal static partial class FlipSearch
         var batch = RunBatch(initial, count, steps, seed, bound, packed, true);
         Scheme actual = Decode(batch.Winners, walk, initial.Side, packed, seed, steps);
         Formulas.Check(actual);
-        if (JsonSerializer.Serialize(actual.Terms) != JsonSerializer.Serialize(expected.Terms)) throw new InvalidOperationException("Saved flip replay mismatch");
+        if (JsonSerializer.Serialize(actual.Terms) != JsonSerializer.Serialize(expected.Terms))
+            throw new InvalidOperationException("Saved flip replay mismatch");
         Console.WriteLine($"Replayed {path}, rank={actual.Terms.Length}");
     }
 }

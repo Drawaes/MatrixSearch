@@ -14,7 +14,11 @@ internal static partial class RankGpu
         {
             lock (gate)
             {
-                if (p is not (3 or 5 or 7 or 101)) { unsupportedWalks++; return; }
+                if (p is not (3 or 5 or 7 or 101))
+                {
+                    unsupportedWalks++;
+                    return;
+                }
                 var s = Pool(p, 47);
                 s.WalkSamples++;
                 if (factors is not { Length: 48 * Width } ||
@@ -37,8 +41,13 @@ internal static partial class RankGpu
                     return;
                 }
                 // Never evict pending seeds. A full queue can retry this walk.
-                if (s.Pending.Count > WalkPendingLimit - 6) { s.WalkFull++; return; }
-                if (s.RecentWalks.Count >= WalkHistory) s.RecentWalks.Dequeue();
+                if (s.Pending.Count > WalkPendingLimit - 6)
+                {
+                    s.WalkFull++;
+                    return;
+                }
+                if (s.RecentWalks.Count >= WalkHistory)
+                    s.RecentWalks.Dequeue();
                 s.RecentWalks.Enqueue(canonical);
 
                 Span<int> drop = stackalloc int[3];
@@ -60,7 +69,8 @@ internal static partial class RankGpu
                         Entry candidate;
                         if (trial < 4)
                         {
-                            if (!JointRecode(deletion, escape, p, 4 + i, rng, out int errors)) continue;
+                            if (!JointRecode(deletion, escape, p, 4 + i, rng, out int errors))
+                                continue;
                             candidate = Inspect(escape, errors, [], p);
                         }
                         else
@@ -77,11 +87,13 @@ internal static partial class RankGpu
                             }
                             candidate = Inspect(escape, null, [], p);
                         }
-                        if (candidate.Trap || !QueueWalkSeed(s, candidate)) continue;
+                        if (candidate.Trap || !QueueWalkSeed(s, candidate))
+                            continue;
                         s.WalkEscapes++;
                         break;
                     }
-                    if (QueueWalkSeed(s, deletion)) s.WalkDeletions++;
+                    if (QueueWalkSeed(s, deletion))
+                        s.WalkDeletions++;
                 }
             }
         }
@@ -91,16 +103,19 @@ internal static partial class RankGpu
         private static Entry DeletedProduct(byte[] factors, ReadOnlySpan<byte> term, int p)
         {
             int size = 1;
-            for (int i = 0; i < Width; i += 16) size *= 16 - term.Slice(i, 16).Count((byte)0);
+            for (int i = 0; i < Width; i += 16)
+                size *= 16 - term.Slice(i, 16).Count((byte)0);
             int[] support = new int[size];
             int n = 0;
             for (int i = 0; i < 16; i++)
             {
-                if (term[i] == 0) continue;
+                if (term[i] == 0)
+                    continue;
                 for (int j = 0; j < 16; j++)
                 {
                     int ab = term[i] * term[16 + j];
-                    if (ab == 0) continue;
+                    if (ab == 0)
+                        continue;
                     for (int k = 0; k < 16; k++)
                         if (term[32 + k] != 0)
                             support[n++] = ((256 * i + 16 * j + k) << 8) | (ab * term[32 + k] % p);
@@ -116,9 +131,11 @@ internal static partial class RankGpu
             byte[]? key = null;
             foreach (var other in s.Pending.Concat(s.Archive))
             {
-                if (!other.Support.AsSpan().SequenceEqual(candidate.Support)) continue;
+                if (!other.Support.AsSpan().SequenceEqual(candidate.Support))
+                    continue;
                 key ??= CanonicalProducts(candidate.Factors, s.P);
-                if (!CanonicalProducts(other.Factors, s.P).AsSpan().SequenceEqual(key)) continue;
+                if (!CanonicalProducts(other.Factors, s.P).AsSpan().SequenceEqual(key))
+                    continue;
                 s.WalkSeedDuplicates++;
                 return false;
             }
@@ -141,15 +158,19 @@ internal static partial class RankGpu
                     var v = f.AsSpan(t + 16 * axis, 16);
                     int scale = v[v.IndexOfAnyExcept((byte)0)];
                     weight = weight * scale % p;
-                    for (int i = 0; i < v.Length; i++) v[i] = (byte)(v[i] * inv[scale] % p);
+                    for (int i = 0; i < v.Length; i++)
+                        v[i] = (byte)(v[i] * inv[scale] % p);
                 }
-                for (int i = t + 32; i < t + Width; i++) f[i] = (byte)(f[i] * weight % p);
+                for (int i = t + 32; i < t + Width; i++)
+                    f[i] = (byte)(f[i] * weight % p);
             }
             Span<int> order = stackalloc int[f.Length / Width];
-            for (int i = 0; i < order.Length; i++) order[i] = Width * i;
+            for (int i = 0; i < order.Length; i++)
+                order[i] = Width * i;
             order.Sort((a, b) => f.AsSpan(a, Width).SequenceCompareTo(f.AsSpan(b, Width)));
             var sorted = new byte[f.Length];
-            for (int i = 0; i < order.Length; i++) f.AsSpan(order[i], Width).CopyTo(sorted.AsSpan(i * Width));
+            for (int i = 0; i < order.Length; i++)
+                f.AsSpan(order[i], Width).CopyTo(sorted.AsSpan(i * Width));
             return sorted;
         }
 
@@ -181,7 +202,8 @@ internal static partial class RankGpu
             {
                 ulong mask = 0;
                 for (int j = 0; j < Width; j++)
-                    if (f[t * Width + j] != 0) mask |= 1UL << j;
+                    if (f[t * Width + j] != 0)
+                        mask |= 1UL << j;
                 masks[t] = mask;
                 sizes[t] = Volume(mask);
             }
@@ -191,14 +213,16 @@ internal static partial class RankGpu
                 double best = double.NegativeInfinity;
                 for (int t = 0; t < masks.Length; t++)
                 {
-                    if (drop[..h].Contains(t)) continue;
+                    if (drop[..h].Contains(t))
+                        continue;
                     double distance = 1;
                     foreach (int j in drop[..h])
                     {
                         int overlap = Volume(masks[t] & masks[j]);
                         distance = Math.Min(distance, 1 - (double)overlap / (sizes[t] + sizes[j] - overlap));
                     }
-                    if (prior.Contains(masks[t])) distance -= 2;
+                    if (prior.Contains(masks[t]))
+                        distance -= 2;
                     if (distance > best || distance == best && sizes[t] < sizes[pick])
                     {
                         best = distance;

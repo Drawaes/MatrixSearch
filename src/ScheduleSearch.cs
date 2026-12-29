@@ -28,14 +28,19 @@ internal record ScheduleCandidate(int D, int L, int R, int[] Sequence, int N, do
         {
             List<int[]> runs = [new[] { D, L }];
             foreach (int arity in Sequence)
-                if (runs[^1][0] == arity) runs[^1][1]++;
-                else runs.Add([arity, 1]);
+                if (runs[^1][0] == arity)
+                    runs[^1][1]++;
+                else
+                    runs.Add([arity, 1]);
             return new("search", Target.ToString("G", CultureInfo.InvariantCulture), 1, runs.ToArray(), R, N, checked((long)Output.K));
         }
     }
 }
 internal record PathState(int R, int[] Sequence, long C, long B);
-internal record SearchState(int Version, ulong RandomState, long Iterations, double ElapsedSeconds, ScheduleCandidate[] Best, int Accepted, double GpuMilliseconds = 0, double CertificationSeconds = 0, long GpuMeasuredSinceIteration = 0, ScheduleCandidate[]? Frontier = null, long FrontierStartedAtIteration = 0);
+internal record SearchState(int Version, ulong RandomState, long Iterations, double ElapsedSeconds,
+    ScheduleCandidate[] Best, int Accepted, double GpuMilliseconds = 0,
+    double CertificationSeconds = 0, long GpuMeasuredSinceIteration = 0,
+    ScheduleCandidate[]? Frontier = null, long FrontierStartedAtIteration = 0);
 
 internal static partial class Program
 {
@@ -50,8 +55,10 @@ internal static partial class Program
     internal static BigInteger Side(int arity, int length, int ramp, int[] sequence)
     {
         BigInteger first = ramp, second = ramp;
-        foreach (int variable in sequence.Reverse()) (first, second) = Step(first, second, variable);
-        for (int stage = 0; stage < length; stage++) (first, second) = Step(first, second, arity);
+        foreach (int variable in sequence.Reverse())
+            (first, second) = Step(first, second, variable);
+        for (int stage = 0; stage < length; stage++)
+            (first, second) = Step(first, second, arity);
         return first + second - 1;
     }
 
@@ -63,7 +70,8 @@ internal static partial class Program
         {
             int best = 0;
             for (int index = 1; index < 3; index++)
-                if ((long)weights[index] * (counts[best] + 1) > (long)weights[best] * (counts[index] + 1)) best = index;
+                if ((long)weights[index] * (counts[best] + 1) > (long)weights[best] * (counts[index] + 1))
+                    best = index;
             counts[best]++;
         }
         for (int first = 0; first < 3; first++)
@@ -75,21 +83,29 @@ internal static partial class Program
 
     private static double[] Modes(int width)
     {
-        if (LogModes.TryGetValue(width, out double[]? cached)) return cached;
+        if (LogModes.TryGetValue(width, out double[]? cached))
+            return cached;
         double[] modes = new double[256];
         for (int arity = 2; arity < modes.Length; arity++)
         {
             int[] counts = Mode(width, arity);
             modes[arity] = LogFactorial(width) - counts.Sum(LogFactorial) + counts[0] * Math.Log(arity - 1) + counts[1] * Math.Log(2);
         }
-        if (LogModes.Count > 512) LogModes.Clear();
+        if (LogModes.Count > 512)
+            LogModes.Clear();
         LogModes[width] = modes;
         return modes;
     }
 
     private static double LogFactorial(int value)
     {
-        if (value < 32) { double result = 0; for (int index = 2; index <= value; index++) result += Math.Log(index); return result; }
+        if (value < 32)
+        {
+            double result = 0;
+            for (int index = 2; index <= value; index++)
+                result += Math.Log(index);
+            return result;
+        }
         double inverse = 1.0 / value, square = inverse * inverse;
         return (value + 0.5) * Math.Log(value) - value + 0.91893853320467274178 + inverse * (1.0 / 12 + square * (-1.0 / 360 + square * (1.0 / 1260 + square * (-1.0 / 1680 + square / 1188))));
     }
@@ -100,24 +116,38 @@ internal static partial class Program
     {
         double[] modes = Modes(width);
         double logM = length * modes[arity], logD = length * Math.Log(arity);
-        foreach (int variable in sequence) { logM += modes[variable]; logD += Math.Log(variable); }
+        foreach (int variable in sequence)
+        {
+            logM += modes[variable];
+            logD += Math.Log(variable);
+        }
         for (int index = 1; index < ramp; index++)
-            foreach (int variable in new[] { 3 * index, 3 * index - 1 }) { logM += modes[variable]; logD += Math.Log(variable); }
+            foreach (int variable in new[] { 3 * index, 3 * index - 1 })
+            {
+                logM += modes[variable];
+                logD += Math.Log(variable);
+            }
         int stages = length + sequence.Length + 2 * (ramp - 1);
         return new(6 * width * logSide + 6 * stages * Math.Log(2), 2 * (logM - width * logD), logM, stages);
     }
 
     internal static ScoreOutput Evaluate(ScoreInput input, double target)
     {
-        if (input.Beta <= 0 || input.Alpha / input.Beta >= target) return new(0, double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+        if (input.Beta <= 0 || input.Alpha / input.Beta >= target)
+            return new(0, double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
         double Phi(double power) => input.Alpha / input.Beta + (Math.Log(2) + input.SumLogM + input.Stages * Math.Log(6 * power)) / (power * input.Beta);
         long lower = 0, upper = 1;
-        while (Phi(upper) >= target && upper < 1L << 50) upper *= 2;
-        if (upper >= 1L << 50) return new(0, double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+        while (Phi(upper) >= target && upper < 1L << 50)
+            upper *= 2;
+        if (upper >= 1L << 50)
+            return new(0, double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
         while (upper - lower > 1)
         {
             long middle = (upper + lower) / 2;
-            if (Phi(middle) < target) upper = middle; else lower = middle;
+            if (Phi(middle) < target)
+                upper = middle;
+            else
+                lower = middle;
         }
         double logM = 6 * upper * input.SumLogM;
         return new(upper, upper * input.Alpha + logM + input.SumLogM + input.Stages * Math.Log(6 * upper), logM, Phi(upper));
@@ -130,7 +160,8 @@ internal static partial class Program
         fixed (ScoreOutput* destination = outputs)
         {
             int status = pinned ? Native.ScorePinned(source, destination, inputs.Length, target, out float milliseconds) : Native.Score(source, destination, inputs.Length, target, out milliseconds);
-            if (status != 0) throw new InvalidOperationException($"CUDA score error {status}");
+            if (status != 0)
+                throw new InvalidOperationException($"CUDA score error {status}");
             return (outputs, milliseconds);
         }
     }
@@ -141,9 +172,11 @@ internal static partial class Program
 
     private static void Retain(List<ScheduleCandidate> frontier, ScheduleCandidate candidate)
     {
-        if (candidate.Output.K == 0) return;
+        if (candidate.Output.K == 0)
+            return;
         bool Dominates(ScheduleCandidate first, ScheduleCandidate second) => first.Output.LogR <= second.Output.LogR && first.Output.LogM <= second.Output.LogM && first.Output.Phi <= second.Output.Phi;
-        if (frontier.Any(other => Dominates(other, candidate))) return;
+        if (frontier.Any(other => Dominates(other, candidate)))
+            return;
         frontier.RemoveAll(other => Dominates(candidate, other));
         frontier.Add(candidate);
     }
@@ -154,12 +187,15 @@ internal static partial class Program
         void Add(int ramp, int[] sequence)
         {
             BigInteger first = ramp, second = ramp;
-            foreach (int arity in sequence.Reverse()) (first, second) = Step(first, second, arity);
+            foreach (int arity in sequence.Reverse())
+                (first, second) = Step(first, second, arity);
             paths.Add(new(ramp, sequence, checked((long)first), checked((long)second)));
             if (sequence.Length < maxLength)
-                for (int arity = 2; arity <= maxArity; arity++) Add(ramp, [.. sequence, arity]);
+                for (int arity = 2; arity <= maxArity; arity++)
+                    Add(ramp, [.. sequence, arity]);
         }
-        for (int ramp = minRamp; ramp <= maxRamp; ramp++) Add(ramp, []);
+        for (int ramp = minRamp; ramp <= maxRamp; ramp++)
+            Add(ramp, []);
         return paths;
     }
 
@@ -171,7 +207,8 @@ internal static partial class Program
         List<PathState> paths = Paths();
         var pairs = paths.Select(path => (path.C, path.B)).Distinct().ToArray();
         var groups = paths.GroupBy(GroupKey).ToArray();
-        if (paths.Count != 61472 || pairs.Length != 2084 || groups.Length != 13872) throw new InvalidOperationException("Initial coverage mismatch");
+        if (paths.Count != 61472 || pairs.Length != 2084 || groups.Length != 13872)
+            throw new InvalidOperationException("Initial coverage mismatch");
         Dictionary<(long, long), BigInteger[]> cache = new();
         foreach ((long initialFirst, long initialSecond) in pairs)
         {
@@ -180,7 +217,8 @@ internal static partial class Program
             for (int stage = 1; stage <= 1260; stage++)
             {
                 (first, second) = Step(first, second, 4);
-                if (stage >= 1180 && stage % 5 == 0) sides[(stage - 1180) / 5] = first + second - 1;
+                if (stage >= 1180 && stage % 5 == 0)
+                    sides[(stage - 1180) / 5] = first + second - 1;
             }
             cache.Add((initialFirst, initialSecond), sides);
         }
@@ -201,27 +239,48 @@ internal static partial class Program
                     Input(4, length, best.R, best.Sequence, 28336, cache[(best.C, best.B)][lengthIndex]), default);
             }
         }
-        coverage = new { rawPaths = paths.Count, rawSettings = paths.Count * 17, distinctPairs = pairs.Length, groups = groups.Length,
-            scores = candidates.Length, paretoPairs, recurrenceSeconds, preprocessingSeconds = watch.Elapsed.TotalSeconds,
-            D = 4, t = 1, ramp = "2..18", sequenceLength = "0..3", sequenceArity = "2..16", L = "1180..1260 step 5", N = 28336,
-            classification = "complete combinatorial coverage; floating point scoring is heuristic; survivors independently certified" };
+        coverage = new
+        {
+            rawPaths = paths.Count,
+            rawSettings = paths.Count * 17,
+            distinctPairs = pairs.Length,
+            groups = groups.Length,
+            scores = candidates.Length,
+            paretoPairs,
+            recurrenceSeconds,
+            preprocessingSeconds = watch.Elapsed.TotalSeconds,
+            D = 4,
+            t = 1,
+            ramp = "2..18",
+            sequenceLength = "0..3",
+            sequenceArity = "2..16",
+            L = "1180..1260 step 5",
+            N = 28336,
+            classification = "complete combinatorial coverage; floating point scoring is heuristic; survivors independently certified"
+        };
         return candidates;
     }
 
     private static void Test()
     {
-        if (Side(3, 1, 1, [2]) != 3) throw new InvalidOperationException("Small chain side");
-        if (!Mode(3, 3).SequenceEqual(new[] { 2, 1, 0 })) throw new InvalidOperationException("Small mode");
+        if (Side(3, 1, 1, [2]) != 3)
+            throw new InvalidOperationException("Small chain side");
+        if (!Mode(3, 3).SequenceEqual(new[] { 2, 1, 0 }))
+            throw new InvalidOperationException("Small mode");
         ScheduleCandidate encoded = new(4, 1210, 7, [4, 3, 3], 28336, 2.26, default, new(1, 0, 0, 0));
-        if (JsonSerializer.Serialize(encoded.Spec.runs) != "[[4,1211],[3,2]]" || encoded.StructureKey != "4:7:3,3") throw new InvalidOperationException("Run normalization failed");
+        if (JsonSerializer.Serialize(encoded.Spec.runs) != "[[4,1211],[3,2]]" || encoded.StructureKey != "4:7:3,3")
+            throw new InvalidOperationException("Run normalization failed");
         BigInteger side = Side(4, 1210, 7, [9, 3, 5]);
         ScoreInput input = Input(4, 1210, 7, [9, 3, 5], 28336, side);
         ScoreOutput output = Evaluate(input, 2.26);
-        if (output.K != 1120 || Math.Abs(output.Phi - 2.259999816224) > 1e-10) throw new InvalidOperationException("Improved fixture score");
+        if (output.K != 1120 || Math.Abs(output.Phi - 2.259999816224) > 1e-10)
+            throw new InvalidOperationException("Improved fixture score");
         int status = Native.Info(out int major, out int minor, out nuint freeBytes, out nuint totalBytes);
-        if (status != 0) throw new InvalidOperationException($"CUDA device error {status}");
+        if (status != 0)
+            throw new InvalidOperationException($"CUDA device error {status}");
         var gpu = Gpu([input], 2.26);
-        if (gpu.Outputs[0].K != output.K || Math.Abs(gpu.Outputs[0].Phi - output.Phi) > 1e-12) throw new InvalidOperationException("GPU mismatch");
+        if (gpu.Outputs[0].K != output.K || Math.Abs(gpu.Outputs[0].Phi - output.Phi) > 1e-12)
+            throw new InvalidOperationException("GPU mismatch");
         foreach (var group in Paths(3, 2, 5, 5).GroupBy(GroupKey))
         {
             PathState[] states = group.DistinctBy(path => (path.C, path.B)).ToArray();
@@ -239,18 +298,36 @@ internal static partial class Program
         ScheduleCandidate[] grid = InitialGrid(out object coverage);
         ScoreInput[] inputs = grid.Select(candidate => candidate.Input).ToArray();
         ScoreOutput[] cpu = new ScoreOutput[inputs.Length];
-        for (int warmup = 0; warmup < 12; warmup++) for (int index = 0; index < inputs.Length; index++) cpu[index] = Evaluate(inputs[index], 2.26);
+        for (int warmup = 0; warmup < 12; warmup++)
+            for (int index = 0; index < inputs.Length; index++)
+                cpu[index] = Evaluate(inputs[index], 2.26);
         Gpu(inputs, 2.26);
         List<double> cpuMs = [], gpuMs = [], kernelMs = [];
         for (int trial = 0; trial < 9; trial++)
         {
             Stopwatch timer = Stopwatch.StartNew();
-            for (int index = 0; index < inputs.Length; index++) cpu[index] = Evaluate(inputs[index], 2.26);
+            for (int index = 0; index < inputs.Length; index++)
+                cpu[index] = Evaluate(inputs[index], 2.26);
             cpuMs.Add(timer.Elapsed.TotalMilliseconds);
-            timer.Restart(); var gpu = Gpu(inputs, 2.26); gpuMs.Add(timer.Elapsed.TotalMilliseconds); kernelMs.Add(gpu.Milliseconds);
-            for (int index = 0; index < inputs.Length; index++) if (cpu[index].K != gpu.Outputs[index].K) throw new InvalidOperationException("CPU/GPU score mismatch");
+            timer.Restart();
+            var gpu = Gpu(inputs, 2.26);
+            gpuMs.Add(timer.Elapsed.TotalMilliseconds);
+            kernelMs.Add(gpu.Milliseconds);
+            for (int index = 0; index < inputs.Length; index++)
+                if (cpu[index].K != gpu.Outputs[index].K)
+                    throw new InvalidOperationException("CPU/GPU score mismatch");
         }
-        Save("results/score-benchmarks.json", new { coverage, cpuMs, gpuMs, kernelMs, cpuMedianMs = Benchmarks.Percentile(cpuMs.ToArray(), .5), gpuMedianMs = Benchmarks.Percentile(gpuMs.ToArray(), .5), kernelMedianMs = Benchmarks.Percentile(kernelMs.ToArray(), .5) });
+        Save("results/score-benchmarks.json",
+            new
+            {
+                coverage,
+                cpuMs,
+                gpuMs,
+                kernelMs,
+                cpuMedianMs = Benchmarks.Percentile(cpuMs.ToArray(), .5),
+                gpuMedianMs = Benchmarks.Percentile(gpuMs.ToArray(), .5),
+                kernelMedianMs = Benchmarks.Percentile(kernelMs.ToArray(), .5)
+            });
         List<object> dispatch = [];
         foreach (int count in new[] { 64, 512, 4096, inputs.Length })
         {
@@ -260,11 +337,18 @@ internal static partial class Program
             for (int trial = 0; trial < 11; trial++)
             {
                 Stopwatch timer = Stopwatch.StartNew();
-                for (int index = 0; index < count; index++) cpu[index] = Evaluate(sample[index], 2.26);
+                for (int index = 0; index < count; index++)
+                    cpu[index] = Evaluate(sample[index], 2.26);
                 cpuSmall.Add(timer.Elapsed.TotalMilliseconds);
-                timer.Restart(); Gpu(sample, 2.26); pageable.Add(timer.Elapsed.TotalMilliseconds);
-                timer.Restart(); var result = Gpu(sample, 2.26, true); pinned.Add(timer.Elapsed.TotalMilliseconds);
-                for (int index = 0; index < count; index++) if (cpu[index].K != result.Outputs[index].K) throw new InvalidOperationException("Pinned score mismatch");
+                timer.Restart();
+                Gpu(sample, 2.26);
+                pageable.Add(timer.Elapsed.TotalMilliseconds);
+                timer.Restart();
+                var result = Gpu(sample, 2.26, true);
+                pinned.Add(timer.Elapsed.TotalMilliseconds);
+                for (int index = 0; index < count; index++)
+                    if (cpu[index].K != result.Outputs[index].K)
+                        throw new InvalidOperationException("Pinned score mismatch");
             }
             dispatch.Add(new { count, cpuMs = cpuSmall, pageableMs = pageable, pinnedMs = pinned });
         }
@@ -280,15 +364,20 @@ internal static partial class Program
                 long[] left = Enumerable.Range(0, side * side).Select(_ => (long)random.Next(-100, 101)).ToArray();
                 long[] right = Enumerable.Range(0, side * side).Select(_ => (long)random.Next(-100, 101)).ToArray();
                 long[] output = new long[side * side];
-                if (side == 2) GeneratedRankSeven.Multiply(left, right, output);
-                else if (side == 3) GeneratedSide3.Multiply(left, right, output);
-                else GeneratedSide4.Multiply(left, right, output);
+                if (side == 2)
+                    GeneratedRankSeven.Multiply(left, right, output);
+                else if (side == 3)
+                    GeneratedSide3.Multiply(left, right, output);
+                else
+                    GeneratedSide4.Multiply(left, right, output);
                 for (int row = 0; row < side; row++)
                     for (int column = 0; column < side; column++)
                     {
                         BigInteger expected = 0;
-                        for (int inner = 0; inner < side; inner++) expected += (BigInteger)left[row * side + inner] * right[inner * side + column];
-                        if (output[row * side + column] != expected) throw new InvalidOperationException("Generated execution mismatch");
+                        for (int inner = 0; inner < side; inner++)
+                            expected += (BigInteger)left[row * side + inner] * right[inner * side + column];
+                        if (output[row * side + column] != expected)
+                            throw new InvalidOperationException("Generated execution mismatch");
                     }
             }
         Save("results/generated-execution-tests.json", new { passed = true, cases = 3000, oracle = "BigInteger schoolbook", seed = 20261211 });
@@ -297,7 +386,9 @@ internal static partial class Program
 
     private static ulong Next()
     {
-        randomState ^= randomState >> 12; randomState ^= randomState << 25; randomState ^= randomState >> 27;
+        randomState ^= randomState >> 12;
+        randomState ^= randomState << 25;
+        randomState ^= randomState >> 27;
         return randomState * 2685821657736338717UL;
     }
     private static int Random(int minimum, int maximum) => minimum + (int)(Next() % (uint)(maximum - minimum));
@@ -308,8 +399,10 @@ internal static partial class Program
         string checkpoint = "results/family-checkpoint.json";
         for (int index = 1; index < args.Length; index++)
         {
-            if (args[index] == "--minutes") minutes = double.Parse(args[++index]);
-            else if (args[index] == "--checkpoint") checkpoint = args[++index];
+            if (args[index] == "--minutes")
+                minutes = double.Parse(args[++index]);
+            else if (args[index] == "--checkpoint")
+                checkpoint = args[++index];
         }
         Stopwatch watch = Stopwatch.StartNew();
         Dictionary<double, List<ScheduleCandidate>> best = new() { [2.26] = [], [2.255] = [], [2.2525] = [] };
@@ -323,16 +416,23 @@ internal static partial class Program
         if (args.Contains("--resume") && File.Exists(checkpoint))
         {
             SearchState state = JsonSerializer.Deserialize<SearchState>(File.ReadAllText(checkpoint), Json)!;
-            randomState = state.RandomState; iterations = state.Iterations; priorSeconds = state.ElapsedSeconds; accepted = state.Accepted;
-            gpuMilliseconds = state.GpuMilliseconds; certificationSeconds = state.CertificationSeconds;
+            randomState = state.RandomState;
+            iterations = state.Iterations;
+            priorSeconds = state.ElapsedSeconds;
+            accepted = state.Accepted;
+            gpuMilliseconds = state.GpuMilliseconds;
+            certificationSeconds = state.CertificationSeconds;
             gpuMeasuredSinceIteration = state.GpuMeasuredSinceIteration == 0 ? iterations : state.GpuMeasuredSinceIteration;
-            foreach (ScheduleCandidate candidate in state.Best) best[candidate.Target].Add(candidate);
+            foreach (ScheduleCandidate candidate in state.Best)
+                best[candidate.Target].Add(candidate);
             frontierStartedAtIteration = state.Frontier == null ? iterations : state.FrontierStartedAtIteration;
-            foreach (ScheduleCandidate candidate in state.Frontier ?? state.Best) Retain(frontiers[candidate.Target], candidate);
+            foreach (ScheduleCandidate candidate in state.Frontier ?? state.Best)
+                Retain(frontiers[candidate.Target], candidate);
             if (state.Frontier == null)
             {
                 ScheduleCandidate[] grid = InitialGrid(out _);
-                foreach (ScheduleCandidate candidate in grid) Retain(frontiers[candidate.Target], candidate with { Output = Evaluate(candidate.Input, candidate.Target) });
+                foreach (ScheduleCandidate candidate in grid)
+                    Retain(frontiers[candidate.Target], candidate with { Output = Evaluate(candidate.Input, candidate.Target) });
             }
             Console.WriteLine($"Resumed {iterations} candidates, {priorSeconds:F2} prior seconds");
         }
@@ -349,22 +449,33 @@ internal static partial class Program
             for (int trial = 0; trial < 7; trial++)
             {
                 Stopwatch timer = Stopwatch.StartNew();
-                for (int index = 0; index < inputs.Length; index++) cpu[index] = Evaluate(inputs[index], 2.26);
+                for (int index = 0; index < inputs.Length; index++)
+                    cpu[index] = Evaluate(inputs[index], 2.26);
                 cpuTimes.Add(timer.Elapsed.TotalMilliseconds);
                 timer.Restart();
                 var result = Gpu(inputs, 2.26);
-                gpu = result.Outputs; gpuTimes.Add(timer.Elapsed.TotalMilliseconds); kernelTimes.Add(result.Milliseconds);
+                gpu = result.Outputs;
+                gpuTimes.Add(timer.Elapsed.TotalMilliseconds);
+                kernelTimes.Add(result.Milliseconds);
             }
             for (int index = 0; index < grid.Length; index++)
             {
-                if (cpu[index].K != gpu[index].K) throw new InvalidOperationException($"CPU/GPU mismatch at {index}");
+                if (cpu[index].K != gpu[index].K)
+                    throw new InvalidOperationException($"CPU/GPU mismatch at {index}");
                 grid[index] = grid[index] with { Output = gpu[index] };
                 Retain(frontiers[2.26], grid[index]);
             }
             best[2.26] = grid.Where(candidate => candidate.Output.K > 0).OrderBy(candidate => candidate.Output.LogR).Take(32).ToList();
             iterations += grid.Length;
-            Save("results/initial-performance.json", new { cpuMilliseconds = cpuTimes, gpuEndToEndMilliseconds = gpuTimes, gpuKernelMilliseconds = kernelTimes,
-                feasible = grid.Count(candidate => candidate.Output.K > 0), processPeakBytes = Process.GetCurrentProcess().PeakWorkingSet64, endToEndSeconds = watch.Elapsed.TotalSeconds });
+            Save("results/initial-performance.json", new
+            {
+                cpuMilliseconds = cpuTimes,
+                gpuEndToEndMilliseconds = gpuTimes,
+                gpuKernelMilliseconds = kernelTimes,
+                feasible = grid.Count(candidate => candidate.Output.K > 0),
+                processPeakBytes = Process.GetCurrentProcess().PeakWorkingSet64,
+                endToEndSeconds = watch.Elapsed.TotalSeconds
+            });
             Save("results/initial-best.json", best[2.26].Take(8).Select(candidate => candidate.Spec).ToArray());
             Verify("results/initial-best.json", "results/initial-certificates.json");
             Console.WriteLine($"Initial best {JsonSerializer.Serialize(best[2.26][0].Spec)} logR={best[2.26][0].Output.LogR:R}");
@@ -382,17 +493,48 @@ internal static partial class Program
                 if (best[target].Count > 0 && Random(0, 10) < 8)
                 {
                     ScheduleCandidate parent = best[target][Random(0, Math.Min(64, best[target].Count))];
-                    arity = parent.D; length = parent.L; ramp = parent.R; width = parent.N; sequence = (int[])parent.Sequence.Clone();
+                    arity = parent.D;
+                    length = parent.L;
+                    ramp = parent.R;
+                    width = parent.N;
+                    sequence = (int[])parent.Sequence.Clone();
                     switch (Random(0, 8))
                     {
-                        case 0: length = Math.Max(10, length + Random(-30, 31)); break;
-                        case 1: width = Math.Clamp(width + Random(-1000, 1001), 1000, 500000); break;
-                        case 2: ramp = Math.Clamp(ramp + Random(-3, 4), 2, 64); break;
-                        case 3: if (sequence.Length < 8) sequence = [.. sequence, Random(2, 33)]; break;
-                        case 4: if (sequence.Length > 0) sequence[Random(0, sequence.Length)] = Random(2, 33); break;
-                        case 5: if (sequence.Length > 1) { int slot = Random(0, sequence.Length - 1); (sequence[slot], sequence[slot + 1]) = (sequence[slot + 1], sequence[slot]); } break;
-                        case 6: width = Math.Clamp(width + Random(-8, 9), 1000, 500000); length = Math.Max(10, length + Random(-3, 4)); break;
-                        default: if (sequence.Length > 0) { int removed = Random(0, sequence.Length); sequence = sequence.Where((_, slot) => slot != removed).ToArray(); } break;
+                        case 0:
+                            length = Math.Max(10, length + Random(-30, 31));
+                            break;
+                        case 1:
+                            width = Math.Clamp(width + Random(-1000, 1001), 1000, 500000);
+                            break;
+                        case 2:
+                            ramp = Math.Clamp(ramp + Random(-3, 4), 2, 64);
+                            break;
+                        case 3:
+                            if (sequence.Length < 8)
+                                sequence = [.. sequence, Random(2, 33)];
+                            break;
+                        case 4:
+                            if (sequence.Length > 0)
+                                sequence[Random(0, sequence.Length)] = Random(2, 33);
+                            break;
+                        case 5:
+                            if (sequence.Length > 1)
+                            {
+                                int slot = Random(0, sequence.Length - 1);
+                                (sequence[slot], sequence[slot + 1]) = (sequence[slot + 1], sequence[slot]);
+                            }
+                            break;
+                        case 6:
+                            width = Math.Clamp(width + Random(-8, 9), 1000, 500000);
+                            length = Math.Max(10, length + Random(-3, 4));
+                            break;
+                        default:
+                            if (sequence.Length > 0)
+                            {
+                                int removed = Random(0, sequence.Length);
+                                sequence = sequence.Where((_, slot) => slot != removed).ToArray();
+                            }
+                            break;
                     }
                 }
                 else
@@ -400,10 +542,12 @@ internal static partial class Program
                     double scale = .01 / (target - 2.25);
                     arity = Random(Math.Max(2, (int)(3 * Math.Sqrt(scale))), (int)(8 * Math.Sqrt(scale)) + 1);
                     length = Random((int)(700 * scale), (int)(3000 * scale));
-                    ramp = Random(2, 40); width = Random((int)(14000 * scale), (int)(60000 * scale));
+                    ramp = Random(2, 40);
+                    width = Random((int)(14000 * scale), (int)(60000 * scale));
                     sequence = Enumerable.Range(0, Random(0, 9)).Select(_ => Random(2, 33)).ToArray();
                 }
-                if (sequence.Length > 3 && index % 16 == 0) sequence = OrderOptimizer.Optimize(arity, length, ramp, sequence).Sequence;
+                if (sequence.Length > 3 && index % 16 == 0)
+                    sequence = OrderOptimizer.Optimize(arity, length, ramp, sequence).Sequence;
                 ScoreInput input = InputLog(arity, length, ramp, sequence, width, Recurrence.LogSide(arity, length, ramp, sequence));
                 batch[index] = new(arity, length, ramp, sequence, width, target, input, default);
             }
@@ -412,17 +556,24 @@ internal static partial class Program
             gpuMilliseconds += gpuBatch.Milliseconds;
             double previousBest = best[target].Count == 0 ? double.PositiveInfinity : best[target][0].Output.LogR;
             for (int index = 0; index < batch.Length; index++)
-                if (outputs[index].K > 0) { ScheduleCandidate candidate = batch[index] with { Output = outputs[index] }; best[target].Add(candidate); Retain(frontiers[target], candidate); }
+                if (outputs[index].K > 0)
+                {
+                    ScheduleCandidate candidate = batch[index] with { Output = outputs[index] };
+                    best[target].Add(candidate);
+                    Retain(frontiers[target], candidate);
+                }
             best[target] = best[target].OrderBy(candidate => candidate.Output.LogR).DistinctBy(candidate => candidate.StructureKey).Take(96).ToList();
             iterations += batch.Length;
             if (best[target].Count > 0 && best[target][0].Output.LogR < previousBest)
             {
                 accepted++;
                 ScheduleCandidate winner = best[target][0];
-                File.AppendAllText("results/improvements.jsonl", JsonSerializer.Serialize(new { elapsed = priorSeconds + watch.Elapsed.TotalSeconds, iterations, candidate = winner }) + Environment.NewLine);
+                File.AppendAllText("results/improvements.jsonl",
+                    JsonSerializer.Serialize(new { elapsed = priorSeconds + watch.Elapsed.TotalSeconds, iterations, candidate = winner }) + Environment.NewLine);
                 Console.WriteLine($"Improvement target={target} iteration={iterations} logR={winner.Output.LogR:R} D={winner.D} L={winner.L} R={winner.R} N={winner.N} k={winner.Output.K} seq={string.Join(',', winner.Sequence)}");
             }
-            if (watch.Elapsed.TotalSeconds - lastSave >= 60) Checkpoint();
+            if (watch.Elapsed.TotalSeconds - lastSave >= 60)
+                Checkpoint();
         }
         Checkpoint();
 
@@ -430,7 +581,10 @@ internal static partial class Program
         {
             ScheduleCandidate[] winners = best.Values.SelectMany(candidates => candidates).ToArray();
             lastSave = watch.Elapsed.TotalSeconds;
-            Save(checkpoint, new SearchState(3, randomState, iterations, priorSeconds + lastSave, winners, accepted, gpuMilliseconds, certificationSeconds, gpuMeasuredSinceIteration, frontiers.Values.SelectMany(value => value).ToArray(), frontierStartedAtIteration));
+            Save(checkpoint,
+                new SearchState(3, randomState, iterations, priorSeconds + lastSave, winners, accepted, gpuMilliseconds,
+                    certificationSeconds, gpuMeasuredSinceIteration,
+                    frontiers.Values.SelectMany(value => value).ToArray(), frontierStartedAtIteration));
             Spec[] specs = best.Values.Where(candidates => candidates.Count > 0).Select(candidates => candidates[0].Spec).ToArray();
             string serialized = JsonSerializer.Serialize(specs, Json);
             bool changed = !File.Exists("results/best-specs.json") || File.ReadAllText("results/best-specs.json") != serialized;
@@ -442,10 +596,26 @@ internal static partial class Program
                 certificationSeconds += certification.Elapsed.TotalSeconds;
                 Directory.CreateDirectory("results/certificates");
                 File.Copy("results/best-certificates.json", $"results/certificates/family-{iterations}.json", true);
-                File.AppendAllText("results/certified-progress.jsonl", JsonSerializer.Serialize(new { iterations, elapsedSeconds = priorSeconds + watch.Elapsed.TotalSeconds, path = $"results/certificates/family-{iterations}.json" }) + Environment.NewLine);
+                File.AppendAllText("results/certified-progress.jsonl",
+                    JsonSerializer.Serialize(new
+                    {
+                        iterations,
+                        elapsedSeconds = priorSeconds + watch.Elapsed.TotalSeconds,
+                        path = $"results/certificates/family-{iterations}.json"
+                    }) + Environment.NewLine);
             }
-            Save(checkpoint, new SearchState(3, randomState, iterations, priorSeconds + watch.Elapsed.TotalSeconds, winners, accepted, gpuMilliseconds, certificationSeconds, gpuMeasuredSinceIteration, frontiers.Values.SelectMany(value => value).ToArray(), frontierStartedAtIteration));
-            Save("results/pareto-screened.json", new { classification = "heuristic floating-point frontier; only independently certified points are verified results", frontierStartedAtIteration, initialGridIncluded = true, points = frontiers.Values.SelectMany(value => value).ToArray() });
+            Save(checkpoint,
+                new SearchState(3, randomState, iterations, priorSeconds + watch.Elapsed.TotalSeconds, winners, accepted,
+                    gpuMilliseconds, certificationSeconds, gpuMeasuredSinceIteration,
+                    frontiers.Values.SelectMany(value => value).ToArray(), frontierStartedAtIteration));
+            Save("results/pareto-screened.json",
+                new
+                {
+                    classification = "heuristic floating-point frontier; only independently certified points are verified results",
+                    frontierStartedAtIteration,
+                    initialGridIncluded = true,
+                    points = frontiers.Values.SelectMany(value => value).ToArray()
+                });
             Console.WriteLine($"Checkpoint {iterations} candidates, {priorSeconds + lastSave:F1}s, {accepted} screened improvements");
         }
     }

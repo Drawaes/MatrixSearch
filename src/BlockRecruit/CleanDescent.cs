@@ -17,7 +17,8 @@ internal static partial class RankGpu
             }
             bool hasDual = evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis);
             int[] inv = new int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             for (int b = 0; b < 216; b++)
                 if (!IsBlockClean4Law(snapshotX, p, b, inv))
                 {
@@ -44,7 +45,8 @@ internal static partial class RankGpu
                 for (int bi = 0; bi < jBlocks.Length; bi++)
                     if (!IsBlockClean4Law(cand, p, jBlocks[bi], inv))
                         return false;
-                if (!FullFeasible(cand, p)) return false;
+                if (!FullFeasible(cand, p))
+                    return false;
                 return !hasDual || IsDualFrameClean4Law(cand, p, evalBasis);
             }
 
@@ -62,12 +64,15 @@ internal static partial class RankGpu
                         ScoreCoordinateValues(y, p, res, j, inv, deltas);
                         for (int v = 0; v < p; v++)
                         {
-                            if (v == curV) continue;
+                            if (v == curV)
+                                continue;
                             int de = deltas[v];
-                            if (de < 0) moves.Add((de, v == 0 ? 0 : 1, j, v));
+                            if (de < 0)
+                                moves.Add((de, v == 0 ? 0 : 1, j, v));
                         }
                     }
-                    if (moves.Count == 0) break;
+                    if (moves.Count == 0)
+                        break;
                     moves.Sort();
 
                     bool stepOk = false;
@@ -91,7 +96,8 @@ internal static partial class RankGpu
                         }
                         y[pos] = prev;
                     }
-                    if (!stepOk) break;
+                    if (!stepOk)
+                        break;
                 }
                 return accepted;
             }
@@ -109,17 +115,21 @@ internal static partial class RankGpu
                     plateauMoves.Clear();
                     for (int j = 0; j < y.Length; j++)
                     {
-                        if (j == lastPos) continue;
+                        if (j == lastPos)
+                            continue;
                         int curV = y[j];
                         ScoreCoordinateValues(y, p, res, j, inv, deltas);
                         for (int v = 0; v < p; v++)
                         {
-                            if (v == curV) continue;
+                            if (v == curV)
+                                continue;
                             int de = deltas[v];
-                            if (de <= 0) plateauMoves.Add((de, v == 0 ? 0 : 1, rng.Next(), j, v));
+                            if (de <= 0)
+                                plateauMoves.Add((de, v == 0 ? 0 : 1, rng.Next(), j, v));
                         }
                     }
-                    if (plateauMoves.Count == 0) break;
+                    if (plateauMoves.Count == 0)
+                        break;
                     plateauMoves.Sort();
 
                     bool moved = false;
@@ -145,7 +155,8 @@ internal static partial class RankGpu
                         }
                         y[pos] = prev;
                     }
-                    if (!moved) break;
+                    if (!moved)
+                        break;
                 }
             }
 
@@ -164,18 +175,29 @@ internal static partial class RankGpu
                         int off1 = Width * t1 + 16 * a;
                         int firstNz = -1;
                         for (int c = 0; c < 16; c++)
-                            if (y[off1 + c] != 0) { firstNz = c; break; }
-                        if (firstNz < 0) continue;
+                            if (y[off1 + c] != 0)
+                            {
+                                firstNz = c;
+                                break;
+                            }
+                        if (firstNz < 0)
+                            continue;
                         for (int t2 = t1 + 1; t2 < nProd; t2++)
                         {
                             int off2 = Width * t2 + 16 * a;
                             int v2 = y[off2 + firstNz];
-                            if (v2 == 0) continue;
+                            if (v2 == 0)
+                                continue;
                             int lam = y[off1 + firstNz] * inv[v2] % p;
                             bool prop = true;
                             for (int c = 0; c < 16; c++)
-                                if (y[off2 + c] * lam % p != y[off1 + c]) { prop = false; break; }
-                            if (prop) propPairs.Add((t1, t2, a, lam));
+                                if (y[off2 + c] * lam % p != y[off1 + c])
+                                {
+                                    prop = false;
+                                    break;
+                                }
+                            if (prop)
+                                propPairs.Add((t1, t2, a, lam));
                         }
                     }
                 }
@@ -193,10 +215,16 @@ internal static partial class RankGpu
                         bool anyNzA = false, stillProp = true;
                         for (int c = 0; c < 16; c++)
                         {
-                            if (y[offA1 + c] != 0) anyNzA = true;
-                            if (y[offA2 + c] * lam % p != y[offA1 + c]) { stillProp = false; break; }
+                            if (y[offA1 + c] != 0)
+                                anyNzA = true;
+                            if (y[offA2 + c] * lam % p != y[offA1 + c])
+                            {
+                                stillProp = false;
+                                break;
+                            }
                         }
-                        if (!anyNzA || !stillProp) continue;
+                        if (!anyNzA || !stillProp)
+                            continue;
                         int bAx = (a + 1) % 3, cAx = (a + 2) % 3;
                         int offB1 = Width * t1 + 16 * bAx, offB2 = Width * t2 + 16 * bAx;
                         int offC1 = Width * t1 + 16 * cAx, offC2 = Width * t2 + 16 * cAx;
@@ -213,10 +241,14 @@ internal static partial class RankGpu
                             {
                                 int nb1 = (saveB[c] + s * y[offB2 + c]) % p;
                                 int nc2 = Mod(saveC[c] - sLam * y[offC1 + c], p);
-                                if (nb1 == 0 && saveB[c] != 0) nnzDelta--;
-                                else if (nb1 != 0 && saveB[c] == 0) nnzDelta++;
-                                if (nc2 == 0 && saveC[c] != 0) nnzDelta--;
-                                else if (nc2 != 0 && saveC[c] == 0) nnzDelta++;
+                                if (nb1 == 0 && saveB[c] != 0)
+                                    nnzDelta--;
+                                else if (nb1 != 0 && saveB[c] == 0)
+                                    nnzDelta++;
+                                if (nc2 == 0 && saveC[c] != 0)
+                                    nnzDelta--;
+                                else if (nc2 != 0 && saveC[c] == 0)
+                                    nnzDelta++;
                                 y[offB1 + c] = nb1;
                                 y[offC2 + c] = nc2;
                             }
@@ -229,7 +261,8 @@ internal static partial class RankGpu
                             shearTried++;
                             bool cleanOk = FullFeasible(y, p);
                             for (int b = 0; cleanOk && b < 216; b++)
-                                if (!IsBlockClean4Law(y, p, b, inv)) cleanOk = false;
+                                if (!IsBlockClean4Law(y, p, b, inv))
+                                    cleanOk = false;
                             if (cleanOk && hasDual && !IsDualFrameClean4Law(y, p, evalBasis))
                                 cleanOk = false;
                             if (cleanOk)
@@ -253,13 +286,15 @@ internal static partial class RankGpu
                 // Residual-targeted same-product two-leg quadratic clean moves:
                 var errIds = new List<int>(curErr);
                 for (int u = 0; u < 4096; u++)
-                    if (res[u] != 0) errIds.Add(u);
+                    if (res[u] != 0)
+                        errIds.Add(u);
                 int eCheck = Math.Min(errIds.Count, hasDual ? 10 : 20);
                 int eOffset = errIds.Count > 0 ? rng.Next(errIds.Count) : 0;
                 for (int ei = 0; ei < eCheck && curErr > 0; ei++)
                 {
                     int cell = errIds[(eOffset + ei) % errIds.Count];
-                    if (res[cell] == 0) continue;
+                    if (res[cell] == 0)
+                        continue;
                     int i0 = cell >> 8, i1 = (cell >> 4) & 15, i2 = cell & 15;
                     bool quadImproved = false;
                     for (int t = 0; t < nProd && !quadImproved; t++)
@@ -267,7 +302,8 @@ internal static partial class RankGpu
                         for (int fAx = 0; fAx < 3 && !quadImproved; fAx++)
                         {
                             int cf = fAx == 0 ? i0 : fAx == 1 ? i1 : i2;
-                            if (y[Width * t + 16 * fAx + cf] == 0) continue;
+                            if (y[Width * t + 16 * fAx + cf] == 0)
+                                continue;
                             int aAx = (fAx + 1) % 3, bAx = (fAx + 2) % 3;
                             int ca = aAx == 0 ? i0 : aAx == 1 ? i1 : i2;
                             int cb = bAx == 0 ? i0 : bAx == 1 ? i1 : i2;
@@ -278,9 +314,11 @@ internal static partial class RankGpu
 
                             for (int vA = 1; vA < p && !quadImproved; vA++)
                             {
-                                if (vA == origA) continue;
+                                if (vA == origA)
+                                    continue;
                                 int deA = firstDeltas[vA];
-                                if (deA > 4) continue;
+                                if (deA > 4)
+                                    continue;
                                 y[posA] = vA;
                                 ApplySingleCoordResidualDelta(y, p, res, posA, origA, vA);
 
@@ -288,9 +326,14 @@ internal static partial class RankGpu
                                 ScoreCoordinateValues(y, p, res, posB, inv, secondDeltas);
                                 for (int vB = 1; vB < p; vB++)
                                 {
-                                    if (vB == origB) continue;
+                                    if (vB == origB)
+                                        continue;
                                     int deTot = deA + secondDeltas[vB];
-                                    if (deTot < bestDeTotal) { bestDeTotal = deTot; bestVb = vB; }
+                                    if (deTot < bestDeTotal)
+                                    {
+                                        bestDeTotal = deTot;
+                                        bestVb = vB;
+                                    }
                                 }
                                 if (bestVb >= 0)
                                 {
@@ -300,7 +343,11 @@ internal static partial class RankGpu
                                     {
                                         var bBlocks = CoordToBlocks216[posB % Width];
                                         for (int bi = 0; bi < bBlocks.Length; bi++)
-                                            if (!IsBlockClean4Law(y, p, bBlocks[bi], inv)) { ok2 = false; break; }
+                                            if (!IsBlockClean4Law(y, p, bBlocks[bi], inv))
+                                            {
+                                                ok2 = false;
+                                                break;
+                                            }
                                     }
                                     if (ok2)
                                     {

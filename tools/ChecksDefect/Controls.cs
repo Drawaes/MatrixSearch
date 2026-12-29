@@ -241,17 +241,35 @@ internal static unsafe partial class DefectChecks
     internal static void Controls(string[] args)
     {
         if (args is ["--worker-results"])
-        { WorkerResultControls(); return; }
+        {
+            WorkerResultControls();
+            return;
+        }
         if (args is ["--resume-field", var state])
-        { ResumeField(state); return; }
+        {
+            ResumeField(state);
+            return;
+        }
         if (args is ["--loops"])
-        { LoopControls(); return; }
+        {
+            LoopControls();
+            return;
+        }
         if (args is ["--independent"])
-        { IndependentControls(); return; }
+        {
+            IndependentControls();
+            return;
+        }
         if (args is ["--lower" or "--lower-cpu"])
-        { LowerControls(includeCuda: args[0] == "--lower"); return; }
+        {
+            LowerControls(includeCuda: args[0] == "--lower");
+            return;
+        }
         if (args is ["--prime"])
-        { PrimeControls(); return; }
+        {
+            PrimeControls();
+            return;
+        }
         FieldControls();
         if (args is ["--field"])
             return;

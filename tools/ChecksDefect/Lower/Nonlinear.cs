@@ -141,7 +141,8 @@ internal static partial class DefectChecks
                 int actualCleared = LiveState.CountAnnihilatedWitnesses(basis.Witnesses, repairedResidual, lane.P);
                 Require(afterCleared == actualCleared,
                     $"witness count mismatch (reported={afterCleared}, actual={actualCleared}, strict={strictMode})");
-                if (!strictMode) continue;
+                if (!strictMode)
+                    continue;
                 Require(afterCleared == beforeCleared,
                     $"strict single-leg helper altered witness count ({beforeCleared} -> {afterCleared})");
                 CheckHelperLegs(lane, candidate, repaired, nonlinearMask, helpers, helperAxes, cover);

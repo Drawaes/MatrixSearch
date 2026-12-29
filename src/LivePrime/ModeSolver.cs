@@ -34,7 +34,8 @@ internal static partial class RankGpu
 
             public static void Ensure<T>(ref T[] array, int needed)
             {
-                if (array.Length >= needed) return;
+                if (array.Length >= needed)
+                    return;
                 int next = Math.Max(needed, array.Length + (array.Length >> 1));
                 array = new T[next];
             }
@@ -54,7 +55,8 @@ internal static partial class RankGpu
             int keep = Math.Min(trials, PrimeTopKeep);
             var offsets = new int[rank + 1];
             Span<int> inv = stackalloc int[Math.Max(16, p)];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             int b = 16 * ((axis + 1) % 3), c = 16 * ((axis + 2) % 3);
             int totalNz = 0;
             for (int t = 0; t < rank; t++)
@@ -62,8 +64,10 @@ internal static partial class RankGpu
                 int nzB = 0, nzC = 0;
                 for (int u = 0; u < 16; u++)
                 {
-                    if (x[t * Width + b + u] != 0) nzB++;
-                    if (x[t * Width + c + u] != 0) nzC++;
+                    if (x[t * Width + b + u] != 0)
+                        nzB++;
+                    if (x[t * Width + c + u] != 0)
+                        nzC++;
                 }
                 totalNz += nzB * nzC;
             }
@@ -75,19 +79,23 @@ internal static partial class RankGpu
                 for (int u = 0; u < 16; u++)
                 {
                     int xb = x[bOff + u];
-                    if (xb == 0) continue;
+                    if (xb == 0)
+                        continue;
                     int hBase = u << 4;
                     for (int w = 0; w < 16; w++)
                     {
                         int xc = x[cOff + w];
-                        if (xc == 0) continue;
+                        if (xc == 0)
+                            continue;
                         int v = xb * xc % p;
-                        if (v != 0) terms[k++] = ((hBase | w) << 8) | (v << 4) | inv[v];
+                        if (v != 0)
+                            terms[k++] = ((hBase | w) << 8) | (v << 4) | inv[v];
                     }
                 }
                 offsets[t + 1] = k;
             }
-            if (k < terms.Length) Array.Resize(ref terms, k);
+            if (k < terms.Length)
+                Array.Resize(ref terms, k);
             var rhs = new byte[4096];
             var origFibreScore = new int[16];
             if (p > 15)
@@ -104,14 +112,16 @@ internal static partial class RankGpu
             {
                 // The trace target is invariant under cyclic shifts. Use the already packed
                 // pairs to accumulate each sparse product directly in the selected layout.
-                foreach (int index in TargetMonomialIds) rhs[index] = 1;
+                foreach (int index in TargetMonomialIds)
+                    rhs[index] = 1;
                 for (int t = 0; t < rank; t++)
                 {
                     int start = t * Width + axis * 16;
                     for (int i = 0; i < 16; i++)
                     {
                         int value = x[start + i];
-                        if (value == 0) continue;
+                        if (value == 0)
+                            continue;
                         for (int j = offsets[t]; j < offsets[t + 1]; j++)
                         {
                             int pair = terms[j];
@@ -150,7 +160,8 @@ internal static partial class RankGpu
 
             // Unconstrained check: allow exact zero-error collapses through untouched.
             int unconstrainedTotal = 0;
-            for (int i = 0; i < 16; i++) unconstrainedTotal += topScores[i * keep];
+            for (int i = 0; i < 16; i++)
+                unconstrainedTotal += topScores[i * keep];
             if (unconstrainedTotal == 0)
             {
                 int[] yExact = x.ToArray();
@@ -176,22 +187,32 @@ internal static partial class RankGpu
             {
                 bool idBasis = prep.EvalBasis is not { Length: 48 } || IsIdentityFrame48(prep.EvalBasis);
                 Span<int> inv = stackalloc int[p];
-                for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+                for (int v = 1; v < p; v++)
+                    inv[v] = Reciprocal(v, p);
                 bool initClean4 = true;
                 for (int b = 0; b < 216; b++)
-                    if (!IsBlockClean4Law(x, p, b, inv)) { initClean4 = false; break; }
+                    if (!IsBlockClean4Law(x, p, b, inv))
+                    {
+                        initClean4 = false;
+                        break;
+                    }
                 int[]? origClean = null;
                 if (initClean4 && !idBasis)
                 {
                     origClean = UnapplyBasisFrame(x, prep.EvalBasis!, p);
                     for (int b = 0; b < 216; b++)
-                        if (!IsBlockClean4Law(origClean, p, b, inv)) { initClean4 = false; break; }
+                        if (!IsBlockClean4Law(origClean, p, b, inv))
+                        {
+                            initClean4 = false;
+                            break;
+                        }
                 }
                 if (initClean4)
                 {
                     int[] yClean = x.ToArray();
                     int curTotalErr = 0;
-                    for (int i = 0; i < 16; i++) curTotalErr += origFibreScore[i];
+                    for (int i = 0; i < 16; i++)
+                        curTotalErr += origFibreScore[i];
                     Span<int> fOrder = stackalloc int[16];
                     OrderFibres(origFibreScore, fOrder, descending: true);
                     Span<int> savedCol = stackalloc int[rank];
@@ -208,15 +229,18 @@ internal static partial class RankGpu
                     foreach (int i in fOrder)
                     {
                         int kept = topCounts[i];
-                        if (kept <= 0) continue;
+                        if (kept <= 0)
+                            continue;
                         int origSc = origFibreScore[i];
                         int sBase = i * keep;
-                        if (topScores[sBase] > origSc) continue;
+                        if (topScores[sBase] > origSc)
+                            continue;
                         if (topScores[sBase] == origSc && (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3))
                             continue;
 
                         int dBase = sBase * rank;
-                        for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
+                        for (int t = 0; t < rank; t++)
+                            savedCol[t] = yClean[Width * t + 16 * axis + i];
                         var affBlocks = CoordToBlocks216[16 * axis + i];
                         int origTouchCount = 0, origAffCount = 0;
                         if (!idBasis)
@@ -227,11 +251,13 @@ internal static partial class RankGpu
                             for (int r = 0; r < 4; r++)
                             {
                                 int hl = Mod(hLeftAxis[4 * r + r0], p);
-                                if (hl == 0) continue;
+                                if (hl == 0)
+                                    continue;
                                 for (int c = 0; c < 4; c++)
                                 {
                                     int w = hl * hRightAxis[4 * c0 + c] % p;
-                                    if (w == 0) continue;
+                                    if (w == 0)
+                                        continue;
                                     int oc = 4 * r + c;
                                     int ti = origTouchCount++;
                                     origTouchCoord[ti] = oc;
@@ -260,10 +286,12 @@ internal static partial class RankGpu
                         {
                             int sc = topScores[sBase + q];
                             bool isPlateau = sc == origSc;
-                            if (sc > origSc) break;
+                            if (sc > origSc)
+                                break;
                             if (isPlateau)
                             {
-                                if (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3) break;
+                                if (strictAccepted > 0 || plateauAccepted >= 1 || plateauTries >= 3)
+                                    break;
                             }
                             else if (strictTriedOnFibre >= 6)
                             {
@@ -275,12 +303,16 @@ internal static partial class RankGpu
                             for (int t = 0; t < rank; t++)
                             {
                                 byte dv = topDelta[off + t];
-                                if (dv != 0) anyDiff = true;
+                                if (dv != 0)
+                                    anyDiff = true;
                                 yClean[Width * t + 16 * axis + i] = (savedCol[t] + dv) % p;
                             }
-                            if (!anyDiff) continue;
-                            if (isPlateau) plateauTries++;
-                            else strictTriedOnFibre++;
+                            if (!anyDiff)
+                                continue;
+                            if (isPlateau)
+                                plateauTries++;
+                            else
+                                strictTriedOnFibre++;
 
                             bool localOk = HasProductsOnAxis(yClean, axis, p) &&
                                 AxisMatrixRankSum(yClean, axis, p) >= 64 &&
@@ -308,19 +340,26 @@ internal static partial class RankGpu
                                 }
                                 for (int bi = 0; bi < origAffCount; bi++)
                                     if (!IsBlockClean4Law(origClean!, p, origAffBlocks[bi], inv))
-                                    { localOk = false; break; }
+                                    {
+                                        localOk = false;
+                                        break;
+                                    }
                             }
 
                             if (localOk && FullPairedRanksSkippingMode(yClean, axis, p))
                             {
                                 curTotalErr += sc - origSc;
-                                if (isPlateau) plateauAccepted++;
-                                else strictAccepted++;
-                                for (int t = 0; t < rank; t++) savedCol[t] = yClean[Width * t + 16 * axis + i];
+                                if (isPlateau)
+                                    plateauAccepted++;
+                                else
+                                    strictAccepted++;
+                                for (int t = 0; t < rank; t++)
+                                    savedCol[t] = yClean[Width * t + 16 * axis + i];
                                 break;
                             }
 
-                            for (int t = 0; t < rank; t++) yClean[Width * t + 16 * axis + i] = savedCol[t];
+                            for (int t = 0; t < rank; t++)
+                                yClean[Width * t + 16 * axis + i] = savedCol[t];
                             if (origDirty)
                             {
                                 for (int ti = 0; ti < origTouchCount; ti++)
@@ -339,14 +378,16 @@ internal static partial class RankGpu
             static bool NonZeroOrig(int[] src, int r, int ax, int fibre)
             {
                 for (int t = 0; t < r; t++)
-                    if (src[Width * t + 16 * ax + fibre] != 0) return true;
+                    if (src[Width * t + 16 * ax + fibre] != 0)
+                        return true;
                 return false;
             }
 
             static bool NonZeroTop(int[] src, ReadOnlySpan<byte> dBuf, int off, int r, int ax, int mod, int fibre)
             {
                 for (int t = 0; t < r; t++)
-                    if ((src[Width * t + 16 * ax + fibre] + dBuf[off + t]) % mod != 0) return true;
+                    if ((src[Width * t + 16 * ax + fibre] + dBuf[off + t]) % mod != 0)
+                        return true;
                 return false;
             }
 
@@ -354,7 +395,8 @@ internal static partial class RankGpu
             {
                 if (q < 0)
                 {
-                    for (int t = 0; t < r; t++) dest[t] = src[Width * t + 16 * ax + fibre];
+                    for (int t = 0; t < r; t++)
+                        dest[t] = src[Width * t + 16 * ax + fibre];
                     return;
                 }
                 int off = (fibre * keepSlots + q) * r;
@@ -368,17 +410,26 @@ internal static partial class RankGpu
                 for (int q = 0; q < basisCount; q++)
                 {
                     int pc = pivCol[q], f = row[pc];
-                    if (f == 0) continue;
+                    if (f == 0)
+                        continue;
                     int bOff = q * r;
-                    for (int j = pc; j < r; j++) row[j] = Mod(row[j] - f * basis[bOff + j], mod);
+                    for (int j = pc; j < r; j++)
+                        row[j] = Mod(row[j] - f * basis[bOff + j], mod);
                 }
                 int np = -1;
-                for (int j = 0; j < r; j++) if (row[j] != 0) { np = j; break; }
-                if (np < 0) return false;
+                for (int j = 0; j < r; j++)
+                    if (row[j] != 0)
+                    {
+                        np = j;
+                        break;
+                    }
+                if (np < 0)
+                    return false;
                 int inv = Reciprocal(row[np], mod);
                 int dst = basisCount * r;
                 // Elimination reads each row only from its pivot onward.
-                for (int j = np; j < r; j++) basis[dst + j] = row[j] * inv % mod;
+                for (int j = np; j < r; j++)
+                    basis[dst + j] = row[j] * inv % mod;
                 pivCol[basisCount++] = np;
                 return true;
             }
@@ -398,7 +449,8 @@ internal static partial class RankGpu
                 for (int q = 0; q < kept; q++)
                 {
                     int sc = topScores[sBase + q];
-                    if (sc >= bestSc) break;
+                    if (sc >= bestSc)
+                        break;
                     if (NonZeroTop(x, topDelta, dBase + q * rank, rank, axis, p, i))
                     {
                         bestSc = sc;
@@ -414,7 +466,8 @@ internal static partial class RankGpu
                         int pos = Width * t + 16 * axis + i;
                         int oldV = x[pos];
                         int newV = (oldV + topDelta[off + t]) % p;
-                        if (newV == oldV) continue;
+                        if (newV == oldV)
+                            continue;
                         changed ??= x.ToArray();
                         changed[pos] = newV;
                     }
@@ -450,11 +503,13 @@ internal static partial class RankGpu
                     while (pendingOriginal || q < kept)
                     {
                         bool original = pendingOriginal && (q == kept || origFibreScore[i] <= topScores[i * keep + q]);
-                        if (original) pendingOriginal = false;
+                        if (original)
+                            pendingOriginal = false;
                         WriteColumnTop(x, topDelta, keep, rank, axis, p, i, original ? -1 : q++, colVec);
                         if (TryInsert(colVec, work, basis, pivCol, ref basisCount, rank, p))
                         {
-                            for (int t = 0; t < rank; t++) y[Width * t + 16 * axis + i] = colVec[t];
+                            for (int t = 0; t < rank; t++)
+                                y[Width * t + 16 * axis + i] = colVec[t];
                             placed = true;
                             break;
                         }
@@ -463,14 +518,16 @@ internal static partial class RankGpu
                     {
                         // The fast path already placed the cheapest nonzero
                         // column in y, or kept a zero column if none existed.
-                        for (int t = 0; t < rank; t++) colVec[t] = y[t * Width + 16 * axis + i];
+                        for (int t = 0; t < rank; t++)
+                            colVec[t] = y[t * Width + 16 * axis + i];
                         for (int t = 0; t < rank; t++)
                         {
                             int old = colVec[t];
                             colVec[t] = (old + 1) % p;
                             if (TryInsert(colVec, work, basis, pivCol, ref basisCount, rank, p))
                             {
-                                for (int r = 0; r < rank; r++) y[Width * r + 16 * axis + i] = colVec[r];
+                                for (int r = 0; r < rank; r++)
+                                    y[Width * r + 16 * axis + i] = colVec[r];
                                 break;
                             }
                             colVec[t] = old;
@@ -488,8 +545,10 @@ internal static partial class RankGpu
                     int off = Width * t + 16 * axis;
                     if (!y.AsSpan(off, 16).ContainsAnyExcept(0))
                     {
-                        if (x.AsSpan(off, 16).ContainsAnyExcept(0)) x.AsSpan(off, 16).CopyTo(y.AsSpan(off, 16));
-                        else y[off + (t % 16)] = 1;
+                        if (x.AsSpan(off, 16).ContainsAnyExcept(0))
+                            x.AsSpan(off, 16).CopyTo(y.AsSpan(off, 16));
+                        else
+                            y[off + (t % 16)] = 1;
                     }
                 }
             }
@@ -528,7 +587,8 @@ internal static partial class RankGpu
             {
                 int rc = MatrixMath.FieldKernels.FieldModesTop(1, &pVal, &rowsVal, &colsVal, &sidesVal, &trialsVal, &passesVal,
                     &keep, &seedVal, start, nz, target, d, costs, counts, out ms);
-                if (rc != 0) throw new InvalidOperationException($"CUDA field mode failed ({rc})");
+                if (rc != 0)
+                    throw new InvalidOperationException($"CUDA field mode failed ({rc})");
             }
             var (clean, actual, absorbed, _) = PostProcessModeSystemTop(prep,
                 buf.TopDelta.AsSpan(0, 16 * keep * prep.Rank),

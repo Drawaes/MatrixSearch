@@ -42,20 +42,26 @@ internal static partial class RankGpu
                     string id = source.ReadyAudits[0];
                     source.ReadyAudits = source.ReadyAudits[1..];
                     var entry = source.Audits.FirstOrDefault(a => a.Id == id);
-                    if (entry?.Supports is not { Length: > 0 }) continue;
+                    if (entry?.Supports is not { Length: > 0 })
+                        continue;
                     direct = source.Representatives.Concat(source.Frontier).Concat(source.Bases.Select(x => x.Point)).Concat(source.Fewest)
                         .FirstOrDefault(x => AuditId(x) == id);
-                    if (direct == null) continue;
+                    if (direct == null)
+                        continue;
                     rank = ranks[i];
                     h = source;
                     audited = Enumerable.Range(0, rank).Where(x => (entry.Supports[^1] & (1UL << x)) != 0).ToArray();
                     h.AuditTrials++;
-                    if(rank==47 && audited.Length==10)h.TenFits++;
-                    if(rank==47 && audited.Length==11)h.ElevenFits++;
-                    if(rank==47 && audited.Length==12)h.TwelveFits++;
+                    if (rank == 47 && audited.Length == 10)
+                        h.TenFits++;
+                    if (rank == 47 && audited.Length == 11)
+                        h.ElevenFits++;
+                    if (rank == 47 && audited.Length == 12)
+                        h.TwelveFits++;
                     break;
                 }
-                if (direct != null) break;
+                if (direct != null)
+                    break;
             }
         }
         if (preferDirect && direct == null)
@@ -66,7 +72,8 @@ internal static partial class RankGpu
             {
                 var source = history[i];
                 var eligible = source.Frontier.Where(x => Profile(x, true).Bound <= target - ranks[i]).ToArray();
-                if (eligible.Length == 0) continue;
+                if (eligible.Length == 0)
+                    continue;
                 direct = DiverseParent(source, eligible);
                 cycle = eligible.Length;
                 h = source;
@@ -76,9 +83,11 @@ internal static partial class RankGpu
         }
         long visit = h.ResidualVisits++;
         int goal = Math.Min(47, ceiling - 1);
-        while (goal > rank && !ranks.Contains(goal)) goal--;
+        while (goal > rank && !ranks.Contains(goal))
+            goal--;
         var pool = h.Frontier.Concat(h.Bases.Select(b => b.Point)).DistinctBy(CoordinateId).ToArray();
-        if (pool.Length == 0 && direct == null) return null;
+        if (pool.Length == 0 && direct == null)
+            return null;
         var p = direct ?? (visit % 4 == 3 ? pool[(int)(visit / 4 % pool.Length)] : DiverseParent(h, pool));
         var q = Profile(p, true);
         int[] residual = GridResidual(p.Values, p.D);
@@ -91,7 +100,8 @@ internal static partial class RankGpu
         }
         int extra = goal - rank;
         int[]? release = audited ?? (extra > 0 && q.Bound <= extra ? [] : ExpandWitness(h, p, residual, extra, rng));
-        if (release == null || release.Length + extra == 0) return null;
+        if (release == null || release.Length + extra == 0)
+            return null;
         ulong key = MixGroup(CoordinateId(p) ^ MixGroup(ReleasedMask(release)) ^ (ulong)goal);
         bool repeated = h.RecentTargets.Contains(key);
         if (repeated && release.Length == 0 && h.ResidualPromising == 0 && visit % 8 != 0)
@@ -99,7 +109,8 @@ internal static partial class RankGpu
             // Releasing a different subset can change a stalled direct target.
             h.RepeatFitsSkipped++;
             release = ExpandWitness(h, p, residual, extra, rng);
-            if (release == null) return null;
+            if (release == null)
+                return null;
             key = MixGroup(CoordinateId(p) ^ MixGroup(ReleasedMask(release)) ^ (ulong)goal);
             repeated = h.RecentTargets.Contains(key);
         }
@@ -110,11 +121,15 @@ internal static partial class RankGpu
         if (fit.Volume != 0)
         {
             h.ResidualStarts += count;
-            if (release.Length == 0) h.ResidualFits++;
-            else h.ReplacementFits++;
+            if (release.Length == 0)
+                h.ResidualFits++;
+            else
+                h.ReplacementFits++;
         }
-        if (fit.Loss < .01) h.ResidualPromising++;
-        if (fit.Exact != null) return fit.Exact;
+        if (fit.Loss < .01)
+            h.ResidualPromising++;
+        if (fit.Exact != null)
+            return fit.Exact;
         var destination = history[Array.IndexOf(ranks, goal)];
         if (fit.Seed != null && double.IsFinite(fit.Loss) && FitsScale(fit.Seed))
         {
@@ -134,7 +149,8 @@ internal static partial class RankGpu
         if (fit.Grid is { } grid && HasProducts(grid))
         {
             int[] r = GridResidual(grid, p.D);
-            if (!r.AsSpan().ContainsAnyExcept(0)) return VerifiedGrid(grid, p.D);
+            if (!r.AsSpan().ContainsAnyExcept(0))
+                return VerifiedGrid(grid, p.D);
             RememberRepair(destination, grid, p.D, r, round);
         }
         return null;

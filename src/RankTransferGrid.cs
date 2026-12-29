@@ -29,12 +29,14 @@ internal static partial class RankGpu
     {
         if (h.DryGroups == 0 && h.GroupLanes.All(l => l.Wins + l.Promising + l.StructuralWins == 0))
             h.DryGroups = h.GroupLanes.Sum(l => l.Fitted);
-        if (h.Fewest.Length != 0) return;
+        if (h.Fewest.Length != 0)
+            return;
         foreach (var p in h.RepairPool.Concat(h.Coordinates.Concat(h.Bases).Select(b => b.Point)))
             OfferObjectives(h, p);
         foreach (var g in h.GridLeaders.OfType<GridLeader>())
         {
-            if (!HasProducts(g.Values)) continue;
+            if (!HasProducts(g.Values))
+                continue;
             var r = GridResidual(g.Values, g.Denominator);
             OfferObjectives(h, new(g.Denominator, g.Values, SplitCost(r), ResidualPattern(r), g.Round));
         }
@@ -45,10 +47,15 @@ internal static partial class RankGpu
         int choice = (int)(h.ObjectiveVisits++ % 6);
         var pool = choice switch
         {
-            0 => h.Fewest, 1 => h.LeastLoss, 2 => h.Simplest,
-            3 => h.Bases.Select(b => b.Point).ToArray(), 4 => h.Frontier, _ => h.RepairPool
+            0 => h.Fewest,
+            1 => h.LeastLoss,
+            2 => h.Simplest,
+            3 => h.Bases.Select(b => b.Point).ToArray(),
+            4 => h.Frontier,
+            _ => h.RepairPool
         };
-        if (pool.Length == 0) return null;
+        if (pool.Length == 0)
+            return null;
         return pool[rng.Next(3) == 0 ? rng.Next(pool.Length) : 0];
     }
 
@@ -57,8 +64,16 @@ internal static partial class RankGpu
         fewest = h.Fewest.Select(p => new { p.Round, wrong = Wrong(p), p.Cost.RequiredMisses, loss = SquaredLoss(p) }),
         leastLoss = h.LeastLoss.Select(p => new { p.Round, wrong = Wrong(p), loss = SquaredLoss(p) }),
         simplest = h.Simplest.Select(p => new { p.Round, wrong = Wrong(p), nnz = Sparsity(p), size = Simplicity(p) }),
-        transfers = h.Transfers.Select((a, i) => new { distance = i < 3 ? i + 1 : 2 - i,
-            a.Visits, a.Records, a.Structural, a.Followups, a.LaterStructural, a.Remaining })
+        transfers = h.Transfers.Select((a, i) => new
+        {
+            distance = i < 3 ? i + 1 : 2 - i,
+            a.Visits,
+            a.Records,
+            a.Structural,
+            a.Followups,
+            a.LaterStructural,
+            a.Remaining
+        })
     };
 
     private static IEnumerable<RepairPoint> TransferParents(Progress source) =>
@@ -75,7 +90,8 @@ internal static partial class RankGpu
         {
             int count = f.Length / Width;
             int[] residual = GridResidual(f, p.D);
-            if (!residual.AsSpan().ContainsAnyExcept(0)) break;
+            if (!residual.AsSpan().ContainsAnyExcept(0))
+                break;
             var candidates = new List<(int Term, double Energy)>();
             for (int t = 0; t < count - (preserve ? 3 : 0); t++)
             {
@@ -85,8 +101,10 @@ internal static partial class RankGpu
                     for (int b = 0; b < 16; b++)
                     {
                         int w = f[offset + a] * f[offset + 16 + b];
-                        if (w == 0) continue;
-                        for (int c = 0; c < 16; c++) r[a * 256 + b * 16 + c] += w * f[offset + 32 + c];
+                        if (w == 0)
+                            continue;
+                        for (int c = 0; c < 16; c++)
+                            r[a * 256 + b * 16 + c] += w * f[offset + 32 + c];
                     }
                 candidates.Add((t, SplitCost(r).Energy(p.D)));
             }
@@ -94,8 +112,10 @@ internal static partial class RankGpu
             var chosen = sorted[sorted[0].Energy == 0 || rng.Next(2) == 0 ? 0 : rng.Next(sorted.Length)];
             int start = chosen.Term * Width;
             f = [.. f.AsSpan(0, start), .. f.AsSpan(start + Width)];
-            if (chosen.Energy == 0) break;
-            if (i + 1 < steps) path?.Add(f);
+            if (chosen.Energy == 0)
+                break;
+            if (i + 1 < steps)
+                path?.Add(f);
         }
         return f;
     }
@@ -132,11 +152,13 @@ internal static partial class RankGpu
             int distance = index < 3 ? index + 1 : 2 - index;
             int slot = Array.IndexOf(ranks, rank - distance);
             if (slot < 0 || ranks[slot] >= ceiling || Enumerable.Range(1, Math.Abs(distance) - 1)
-                    .Any(i => !ranks.Contains(rank - Math.Sign(distance) * i))) continue;
+                    .Any(i => !ranks.Contains(rank - Math.Sign(distance) * i)))
+                continue;
             var other = history[slot];
             if (distance > 0)
             {
-                if (LiftGrid(other, h, out d, distance) is not { } lifted) continue;
+                if (LiftGrid(other, h, out d, distance) is not { } lifted)
+                    continue;
                 arm = index;
                 return lifted;
             }
@@ -144,12 +166,14 @@ internal static partial class RankGpu
             {
                 // Allow four independently randomized compressions per source.
                 ulong key = CoordinateId(p) ^ unchecked((ulong)(attempt / 7 % 4) * 0x9E3779B97F4A7C15UL);
-                if (h.LiftSources.Contains(key) || p.Cost.Squared == 0) continue;
+                if (h.LiftSources.Contains(key) || p.Cost.Squared == 0)
+                    continue;
                 h.LiftSources = [.. h.LiftSources.TakeLast(127), key];
                 arm = index;
                 d = p.D;
                 bool preserve = other.Transfers.Take(3).Any(a => a.Winner == p);
-                if (distance > -3) return CompressGrid(p, -distance, rng, preserve);
+                if (distance > -3)
+                    return CompressGrid(p, -distance, rng, preserve);
                 int[]? best = null;
                 double merit = double.PositiveInfinity;
                 for (int trial = 0; trial < 3; trial++)
@@ -157,21 +181,28 @@ internal static partial class RankGpu
                     h.DeepOrders++;
                     List<int[]> path = [];
                     var f = CompressGrid(p, -distance, rng, preserve && trial != 2, path);
-                    if (f.Length != rank * Width) return f;
+                    if (f.Length != rank * Width)
+                        return f;
                     foreach (var mid in path)
                     {
                         var state = history[Array.IndexOf(ranks, mid.Length / Width)];
                         var r = GridResidual(mid, d);
                         var candidate = new RepairPoint(d, mid, SplitCost(r), ResidualPattern(r), p.Round);
                         OfferFrontier(state, candidate);
-                        if (state.Frontier.Contains(candidate)) h.IntermediateSaves++;
+                        if (state.Frontier.Contains(candidate))
+                            h.IntermediateSaves++;
                     }
                     int[] residual = GridResidual(f, d);
                     double energy = SplitCost(residual).Energy(d);
-                    if (energy == 0) return f;
+                    if (energy == 0)
+                        return f;
                     int bound = CompletionBound(residual, ceiling - rank - 1, 5);
                     double quality = energy + 12 * Math.Max(0, bound + rank - ceiling + 1) + 2 * bound;
-                    if (quality < merit) { best = f; merit = quality; }
+                    if (quality < merit)
+                    {
+                        best = f;
+                        merit = quality;
+                    }
                 }
                 return best;
             }
@@ -188,16 +219,20 @@ internal static partial class RankGpu
         var winner = structural > 0 ? h.Bases[0].Point : record ? h.RepairPool[0] : a.Winner;
         next[arm] = a with
         {
-            Visits = a.Visits + (follow ? 0 : 1), Records = a.Records + (record && !follow ? 1 : 0),
+            Visits = a.Visits + (follow ? 0 : 1),
+            Records = a.Records + (record && !follow ? 1 : 0),
             Structural = a.Structural + (follow ? 0 : structural),
-            Followups = a.Followups + (follow ? 1 : 0), LaterStructural = a.LaterStructural + (follow ? structural : 0),
-            Winner = winner, Remaining = structural > 0 || record ? 3 : a.Remaining - (follow ? 1 : 0)
+            Followups = a.Followups + (follow ? 1 : 0),
+            LaterStructural = a.LaterStructural + (follow ? structural : 0),
+            Winner = winner,
+            Remaining = structural > 0 || record ? 3 : a.Remaining - (follow ? 1 : 0)
         };
         h.Transfers = next;
         if (!follow && arm < 3)
         {
             h.LiftVisits++;
-            if (record) h.LiftRecords++;
+            if (record)
+                h.LiftRecords++;
             h.LiftStructural += structural;
         }
     }

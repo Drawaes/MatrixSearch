@@ -39,7 +39,8 @@ internal static partial class RankGpu
 
         public void Exclude47()
         {
-            if (Skip47) return;
+            if (Skip47)
+                return;
             Skip47 = true;
             Array.Clear(Credit);
             Rebalance();
@@ -70,14 +71,18 @@ internal static partial class RankGpu
             // CPU-only graph work. Discard that deficit, keeping the history.
             if (Credit.Length == Baseline.Length && Credit[0] < -WindowDurationMs)
                 Array.Clear(Credit);
-            if (Targets.Length == Baseline.Length) Rebalance();
+            if (Targets.Length == Baseline.Length)
+                Rebalance();
         }
 
         public void Attribute(Candidate c, int owner, double gain)
         {
-            if (gain < 1e-6) return;
-            if (owner < 0) CpuRecords++;
-            if (c.Trace is not { } trace) return;
+            if (gain < 1e-6)
+                return;
+            if (owner < 0)
+                CpuRecords++;
+            if (c.Trace is not { } trace)
+                return;
             int mask = Provenance(trace);
             var ancestors = Enumerable.Range(0, Baseline.Length).Where(i => i != owner && (mask & (1 << i)) != 0).ToArray();
             foreach (int i in ancestors)
@@ -98,9 +103,13 @@ internal static partial class RankGpu
                 Rebalance();
             }
             int first = WalkDisabled ? 1 : 0;
-            for (int i = first; i < Baseline.Length; i++) if (Work[i] == 0) return i;
+            for (int i = first; i < Baseline.Length; i++)
+                if (Work[i] == 0)
+                    return i;
             int best = first;
-            for (int i = first + 1; i < Baseline.Length; i++) if (Credit[i] > Credit[best]) best = i;
+            for (int i = first + 1; i < Baseline.Length; i++)
+                if (Credit[i] > Credit[best])
+                    best = i;
             return best;
         }
 
@@ -108,7 +117,8 @@ internal static partial class RankGpu
         {
             int best = WalkDisabled ? 2 : 0;
             for (int i = 2; i < Baseline.Length; i++)
-                if (Credit[i] > Credit[best]) best = i;
+                if (Credit[i] > Credit[best])
+                    best = i;
             return best;
         }
 
@@ -131,7 +141,8 @@ internal static partial class RankGpu
             // Limit CPU preparation charges, retaining the full wall time
             // for throughput estimates and the kernel/wall diagnostics.
             double cost = graph ? ms : engine is 1 or 7 or 8 && ms > 0 ? Math.Clamp(wall, ms, 1.35 * ms) : Math.Max(wall, ms);
-            for (int i = 0; i < Baseline.Length; i++) Credit[i] += cost * Targets[i] / 100;
+            for (int i = 0; i < Baseline.Length; i++)
+                Credit[i] += cost * Targets[i] / 100;
             Credit[engine] -= cost;
             Work[engine] += ms;
             Host[engine] += wall;
@@ -146,7 +157,8 @@ internal static partial class RankGpu
                 ScaledUntilWindow = Windows + BoostWindows;
                 Rebalance();
             }
-            if (WindowMs.Sum() < WindowDurationMs) return;
+            if (WindowMs.Sum() < WindowDurationMs)
+                return;
             for (int i = 0; i < Baseline.Length; i++)
             {
                 // Saturate rewards. A flood of small steps must not starve
@@ -172,14 +184,17 @@ internal static partial class RankGpu
             double total = 0;
             for (int i = first; i < Baseline.Length; i++)
             {
-                if (i == ScaledEngine) continue;
+                if (i == ScaledEngine)
+                    continue;
                 double share = baseline[i];
                 Targets[i] = (share - floors[i]) * (1 + Rate[i]);
                 total += Targets[i];
             }
-            if (WalkDisabled) Targets[0] = 0;
+            if (WalkDisabled)
+                Targets[0] = 0;
             for (int i = first; i < Baseline.Length; i++)
-                if (i != ScaledEngine) Targets[i] = floors[i] + spare * Targets[i] / total;
+                if (i != ScaledEngine)
+                    Targets[i] = floors[i] + spare * Targets[i] / total;
         }
 
         public HashSet<ulong> FieldNeighborhoods { get; set; } = [];
@@ -196,12 +211,16 @@ internal static partial class RankGpu
             {
                 foreach (var e in pool.Archive)
                 {
-                    if (e.Demoted || e.Errors is < 2 or > 6) continue;
-                    if (FieldNeighborhoods.Count >= 256) break;
-                    if (FieldNeighborhoods.Add(LiveDefect.Neighborhood(anchor, e))) bonus = .1;
+                    if (e.Demoted || e.Errors is < 2 or > 6)
+                        continue;
+                    if (FieldNeighborhoods.Count >= 256)
+                        break;
+                    if (FieldNeighborhoods.Add(LiveDefect.Neighborhood(anchor, e)))
+                        bonus = .1;
                 }
             }
-            if (old == 4097 || errors >= old) return bonus;
+            if (old == 4097 || errors >= old)
+                return bonus;
             return bonus + 1 + Math.Log((1.0 + old) / (1 + errors));
         }
 

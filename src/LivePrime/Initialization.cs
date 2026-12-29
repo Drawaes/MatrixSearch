@@ -20,7 +20,8 @@ internal static partial class RankGpu
                 x.Any(v => v < 0 || v >= p) || !HasProducts(x))
                 throw new InvalidDataException("Invalid orbit start");
             int[] residual = FieldResidual(x, p);
-            if (CountNonzero(residual) != initial) throw new InvalidDataException("Orbit error mismatch");
+            if (CountNonzero(residual) != initial)
+                throw new InvalidDataException("Orbit error mismatch");
             int[] basisInv = IdentityFrame48();
             int errors = initial;
             var delta = new int[4096];
@@ -32,33 +33,51 @@ internal static partial class RankGpu
                 (int Axis, int I, int J, int Scale) move = default;
                 for (int a = 0; a < 3; a++)
                     for (int i = 0; i < 4; i++)
-                        for (int j = 0; j < 4; j++) if (i != j)
-                            for (int v = 1; v < p; v++)
-                            {
-                                int row = 10 - 4 * a, col = 8 - 4 * ((a + 2) % 3);
-                                int count = 0;
-                                foreach (int id in ids)
+                        for (int j = 0; j < 4; j++)
+                            if (i != j)
+                                for (int v = 1; v < p; v++)
                                 {
-                                    bool left = ((id >> row) & 3) == j, right = ((id >> col) & 3) == i;
-                                    int u = (i - j) << row, w = (j - i) << col;
-                                    if (left) { changed[count++] = id + u; delta[id + u] += v * residual[id]; }
-                                    if (right) { changed[count++] = id + w; delta[id + w] -= v * residual[id]; }
-                                    if (left && right) { changed[count++] = id + u + w; delta[id + u + w] -= v * v * residual[id]; }
+                                    int row = 10 - 4 * a, col = 8 - 4 * ((a + 2) % 3);
+                                    int count = 0;
+                                    foreach (int id in ids)
+                                    {
+                                        bool left = ((id >> row) & 3) == j, right = ((id >> col) & 3) == i;
+                                        int u = (i - j) << row, w = (j - i) << col;
+                                        if (left)
+                                        {
+                                            changed[count++] = id + u;
+                                            delta[id + u] += v * residual[id];
+                                        }
+                                        if (right)
+                                        {
+                                            changed[count++] = id + w;
+                                            delta[id + w] -= v * residual[id];
+                                        }
+                                        if (left && right)
+                                        {
+                                            changed[count++] = id + u + w;
+                                            delta[id + u + w] -= v * v * residual[id];
+                                        }
+                                    }
+                                    int score = errors;
+                                    for (int k = 0; k < count; k++)
+                                    {
+                                        int h = changed[k];
+                                        if (delta[h] == 0)
+                                            continue;
+                                        if (residual[h] == 0)
+                                            score++;
+                                        if ((residual[h] + delta[h]) % p == 0)
+                                            score--;
+                                        delta[h] = 0;
+                                    }
+                                    if (score >= best)
+                                        continue;
+                                    best = score;
+                                    move = (a, i, j, v);
                                 }
-                                int score = errors;
-                                for (int k = 0; k < count; k++)
-                                {
-                                    int h = changed[k];
-                                    if (delta[h] == 0) continue;
-                                    if (residual[h] == 0) score++;
-                                    if ((residual[h] + delta[h]) % p == 0) score--;
-                                    delta[h] = 0;
-                                }
-                                if (score >= best) continue;
-                                best = score;
-                                move = (a, i, j, v);
-                            }
-                if (best == errors) break;
+                if (best == errors)
+                    break;
                 var y = x.ToArray();
                 for (int t = 0; t < x.Length; t += Width)
                     for (int k = 0; k < 4; k++)
@@ -72,7 +91,8 @@ internal static partial class RankGpu
                         Mod(basisInv[16 * move.Axis + 4 * r + move.J] - move.Scale * basisInv[16 * move.Axis + 4 * r + move.I], p);
                 x = y;
                 residual = FieldResidual(x, p);
-                if (CountNonzero(residual) != best) throw new InvalidDataException("Orbit basis replay");
+                if (CountNonzero(residual) != best)
+                    throw new InvalidDataException("Orbit basis replay");
                 errors = best;
             }
             return (x, errors, basisInv);
@@ -135,13 +155,15 @@ internal static partial class RankGpu
             int savedCleanBudget = lane.CleanExploreBudget;
             foreach (var cand in new[] { lane.FeasibleBest, prevBlockBest, prevExactBest, lane.CrossBest, lane.RepairBest, prevCleanBest, prevCleanAlt })
             {
-                if (cand.Length != w) continue;
+                if (cand.Length != w)
+                    continue;
                 int[] cRes = FieldResidual(cand, p);
                 UpdateFeasibleChampions(lane, cand, cRes.Count(v => v != 0), out _, residual: cRes, isRefresh: true);
             }
             foreach (var pt in prevPareto)
             {
-                if (pt.Factors.Length != w) continue;
+                if (pt.Factors.Length != w)
+                    continue;
                 int[] cRes = FieldResidual(pt.Factors, p);
                 int? prevRep = pt.RepairBound is > 0 and < 48 ? pt.RepairBound : null;
                 UpdateFeasibleChampions(lane, pt.Factors, cRes.Count(v => v != 0), out _,
@@ -189,9 +211,11 @@ internal static partial class RankGpu
                 lane.Errors = errors;
                 EnsureBaselineSupport(lane);
                 lane.LastGain = lane.Visits;
-                if (bridged) lane.PendingBurst = 6;
+                if (bridged)
+                    lane.PendingBurst = 6;
             }
-            if (attachedFrame) RefreshLaneDualFrameMetrics(lane);
+            if (attachedFrame)
+                RefreshLaneDualFrameMetrics(lane);
             UpdateFeasibleChampions(lane, x, errors, out bool feasRecord);
             if (feasRecord && bridged)
             {
@@ -202,9 +226,11 @@ internal static partial class RankGpu
 
         private void ImportCleanLowerSeeds()
         {
-            if (!Skip47) return;
+            if (!Skip47)
+                return;
             const string seedPath = "fixtures/field/clean_lower40_45.json";
-            if (!File.Exists(seedPath)) return;
+            if (!File.Exists(seedPath))
+                return;
             using var doc = JsonDocument.Parse(File.ReadAllBytes(seedPath));
             if (!doc.RootElement.TryGetProperty("Live", out var liveEl) ||
                 !liveEl.TryGetProperty("PrimeLanes", out var lanesEl))
@@ -235,7 +261,8 @@ internal static partial class RankGpu
                     .FirstOrDefault();
                 if (lane == null)
                 {
-                    if (!Skip47) continue;
+                    if (!Skip47)
+                        continue;
                     string cleanOrigin = $"clean/{groupTag}";
                     AddPrime(p, cleanOrigin, f, err);
                     lane = PrimeLanes.Find(l => l.P == p && l.Rank == r && l.Origin == cleanOrigin)!;
@@ -260,7 +287,8 @@ internal static partial class RankGpu
             {
                 lane.OwnerState = this;
                 lane.EnsureSessionBaselines();
-                if (Skip47 && lane.Rank == 47) continue;
+                if (Skip47 && lane.Rank == 47)
+                    continue;
                 EnsureBaselineSupport(lane);
                 if (lane.CrossBest.Length == lane.Rank * Width && lane.CrossBestTargetHoles >= 64)
                     lane.CrossBestTargetHoles = CountTargetHoles(FieldResidual(lane.CrossBest, lane.P));
@@ -279,7 +307,8 @@ internal static partial class RankGpu
                         EnqueueCleanCpuPolish(lane, lane.CleanBest, lane.CleanBestErrors);
                 }
             }
-            if (PrimeLanes.Any(l => l.Origin == "allgpu" && l.Rank == (Skip47 ? 46 : 47))) return;
+            if (PrimeLanes.Any(l => l.Origin == "allgpu" && l.Rank == (Skip47 ? 46 : 47)))
+                return;
             foreach (int p in new[] { 7, 11, 13 })
                 foreach (string name in new[] { "allgpu", "sparse", "groups/D4", "groups/S3xC2", "groups/A4" })
                 {
@@ -289,7 +318,8 @@ internal static partial class RankGpu
                     int[] x = row.GetProperty("factors").Deserialize<int[]>()!;
                     if (row.GetProperty("prime").GetInt32() != p || x.Length != 47 * Width)
                         throw new InvalidDataException("Incompatible prime controls");
-                    if (!Skip47) AddPrime(p, name, x, row.GetProperty("errors").GetInt32());
+                    if (!Skip47)
+                        AddPrime(p, name, x, row.GetProperty("errors").GetInt32());
                     var y = x[..(46 * Width)];
                     AddPrime(p, name, y, CountFieldErrors(y, p));
                 }

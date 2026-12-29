@@ -35,7 +35,8 @@ internal static partial class RankGpu
                     int scale = 1;
                     if (limit < vars)
                     {
-                        if (weights[limit] == 0) continue;
+                        if (weights[limit] == 0)
+                            continue;
                         id = Pivot[limit] >> 8;
                         scale = (p - weights[limit]) * (Pivot[limit] & 255) % p;
                     }
@@ -51,7 +52,8 @@ internal static partial class RankGpu
                     for (int col = 0; col < limit; col++)
                     {
                         int skip = row[col..limit].IndexOfAnyExcept(0);
-                        if (skip < 0) break;
+                        if (skip < 0)
+                            break;
                         col += skip;
                         int d = row[col];
                         weights[col] = (weights[col] + scale * d) % p;
@@ -82,7 +84,8 @@ internal static partial class RankGpu
                         int id = item >> 8;
                         int v = term[16 * b + ((id >> (8 - 4 * b)) & 15)] *
                             term[16 * c + ((id >> (8 - 4 * c)) & 15)];
-                        if (v == 0) continue;
+                        if (v == 0)
+                            continue;
                         int a = (id >> (8 - 4 * axis)) & 15;
                         sums[a] += (item & 255) * v;
                         occupied |= 1 << a;
@@ -90,7 +93,11 @@ internal static partial class RankGpu
                     while (occupied != 0)
                     {
                         int a = BitOperations.TrailingZeroCount(occupied);
-                        if (sums[a] % p != 0) { mask |= 1 << k; break; }
+                        if (sums[a] % p != 0)
+                        {
+                            mask |= 1 << k;
+                            break;
+                        }
                         occupied &= occupied - 1;
                     }
                 }
@@ -101,16 +108,20 @@ internal static partial class RankGpu
                 Span<byte> tried, bool protect)
             {
                 Span<int> masks = stackalloc int[tried.Length], cost = stackalloc int[tried.Length];
-                foreach (int leg in legs) tried[leg / 16] = 1;
+                foreach (int leg in legs)
+                    tried[leg / 16] = 1;
                 for (int i = 0; i < tried.Length; i++)
                 {
                     masks[i] = 0;
-                    if (tried[i] != 0) continue;
-                    if (protect && (i / 3 == legs[0] / Width || i / 3 == legs[1] / Width)) continue;
+                    if (tried[i] != 0)
+                        continue;
+                    if (protect && (i / 3 == legs[0] / Width || i / 3 == legs[1] / Width))
+                        continue;
                     var term = factors.Slice(i / 3 * Width, Width);
                     int axis = i % 3;
                     masks[i] = Breaks(term, axis, p);
-                    if (masks[i] == 0) continue;
+                    if (masks[i] == 0)
+                        continue;
                     cost[i] = (16 - term.Slice(16 * ((axis + 1) % 3), 16).Count((byte)0)) *
                         (16 - term.Slice(16 * ((axis + 2) % 3), 16).Count((byte)0));
                 }
@@ -124,18 +135,25 @@ internal static partial class RankGpu
                     int winner = -1, best = int.MinValue;
                     for (int i = 0; i < masks.Length; i++)
                     {
-                        if (masks[i] == 0 || (selected & (1UL << (i / 3))) != 0) continue;
+                        if (masks[i] == 0 || (selected & (1UL << (i / 3))) != 0)
+                            continue;
                         int score = 4096 * BitOperations.PopCount((uint)(masks[i] & missing)) +
                             128 * BitOperations.PopCount((uint)masks[i]) - 8 * cost[i] + rng.Next(8);
-                        if (score <= best) continue;
+                        if (score <= best)
+                            continue;
                         best = score;
                         winner = i;
                     }
-                    if (winner < 0) break;
+                    if (winner < 0)
+                        break;
                     int product = winner / 3;
                     int replace = rng.Next(Math.Min(2, legs.Length - added - 1), legs.Length - added);
                     for (int j = 0; j < legs.Length; j++)
-                        if (legs[j] / Width == product) { replace = j; break; }
+                        if (legs[j] / Width == product)
+                        {
+                            replace = j;
+                            break;
+                        }
                     legs[replace] = legs[legs.Length - 1 - added];
                     legs[legs.Length - 1 - added] = winner * 16;
                     selected |= 1UL << product;
@@ -158,40 +176,51 @@ internal static partial class RankGpu
             {
                 int best = 0, pos = -1, delta = 0;
                 for (int offset = 0; offset < factors.Length; offset += Width)
-                for (int a = 0; a < 3; a++)
-                {
-                    var term = factors.Slice(offset, Width);
-                    int b = (a + 1) % 3, c = (a + 2) % 3;
-                    int area = (16 - term.Slice(16 * b, 16).Count((byte)0)) *
-                        (16 - term.Slice(16 * c, 16).Count((byte)0));
-                    if (area + best >= 2 * n) continue;
-                    votes.Clear();
-                    filled.Clear();
-                    for (int i = -required.Length; i < n; i++)
+                    for (int a = 0; a < 3; a++)
                     {
-                        int item = i < 0 ? required[i + required.Length] : support[i];
-                        int id = item >> 8;
-                        int v = term[16 * b + ((id >> (8 - 4 * b)) & 15)] *
-                            term[16 * c + ((id >> (8 - 4 * c)) & 15)] % p;
-                        if (v == 0) continue;
-                        int j = (id >> (8 - 4 * a)) & 15;
-                        if (i < 0) { filled[j] = -1; continue; }
-                        if (filled[j] < 0) continue;
-                        int d = (item & 255) * inverse[v] % p;
-                        int at = j * p;
-                        int count = ++votes[at + d];
-                        if (count > votes[at + votes[at]]) votes[at] = d;
-                        d = votes[at];
-                        int gain = ++filled[j] + votes[at + d] - area;
-                        if (gain <= best) continue;
-                        int index = 16 * a + j;
-                        if (term[index] + d == p && term.Slice(16 * a, 16).Count((byte)0) == 15) continue;
-                        best = gain;
-                        pos = offset + index;
-                        delta = d;
+                        var term = factors.Slice(offset, Width);
+                        int b = (a + 1) % 3, c = (a + 2) % 3;
+                        int area = (16 - term.Slice(16 * b, 16).Count((byte)0)) *
+                            (16 - term.Slice(16 * c, 16).Count((byte)0));
+                        if (area + best >= 2 * n)
+                            continue;
+                        votes.Clear();
+                        filled.Clear();
+                        for (int i = -required.Length; i < n; i++)
+                        {
+                            int item = i < 0 ? required[i + required.Length] : support[i];
+                            int id = item >> 8;
+                            int v = term[16 * b + ((id >> (8 - 4 * b)) & 15)] *
+                                term[16 * c + ((id >> (8 - 4 * c)) & 15)] % p;
+                            if (v == 0)
+                                continue;
+                            int j = (id >> (8 - 4 * a)) & 15;
+                            if (i < 0)
+                            {
+                                filled[j] = -1;
+                                continue;
+                            }
+                            if (filled[j] < 0)
+                                continue;
+                            int d = (item & 255) * inverse[v] % p;
+                            int at = j * p;
+                            int count = ++votes[at + d];
+                            if (count > votes[at + votes[at]])
+                                votes[at] = d;
+                            d = votes[at];
+                            int gain = ++filled[j] + votes[at + d] - area;
+                            if (gain <= best)
+                                continue;
+                            int index = 16 * a + j;
+                            if (term[index] + d == p && term.Slice(16 * a, 16).Count((byte)0) == 15)
+                                continue;
+                            best = gain;
+                            pos = offset + index;
+                            delta = d;
+                        }
                     }
-                }
-                if (pos < 0) break;
+                if (pos < 0)
+                    break;
                 if (!Change(factors.Slice(pos / Width * Width, Width), pos % Width, delta, support, ref n, p))
                     throw new InvalidDataException("Invalid window correction");
             }
@@ -219,11 +248,13 @@ internal static partial class RankGpu
                     FlatteningRanks(remaining, p, ranks);
                     if (ranks is not [1, 1, 1])
                     {
-                        if (pass != 0) stats.Gains++;
+                        if (pass != 0)
+                            stats.Gains++;
                         candidate.CopyTo(dst);
                         residual = remaining;
                         best = residual.Length;
-                        if (best == 0) return true;
+                        if (best == 0)
+                            return true;
                         // Only the free legs changed. The witness still
                         // annihilates their columns and the new RHS differs
                         // by an element of their span. Freeze the edits before
@@ -232,9 +263,11 @@ internal static partial class RankGpu
                         support = remaining;
                     }
                 }
-                if (w.Conflicts == 0) break;
+                if (w.Conflicts == 0)
+                    break;
                 int changed = w.Exchange(initial, legs, p, rng, tried, best > SupportLimit);
-                if (changed == 0) break;
+                if (changed == 0)
+                    break;
                 stats.Exchanges += changed;
             }
             if (passes > 1 && best <= SupportLimit)

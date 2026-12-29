@@ -43,8 +43,10 @@ internal static partial class Program
         {
             try
             {
-                if (backup != null && File.Exists(path)) File.Replace(path + ".tmp",path,backup,true);
-                else File.Move(path + ".tmp", path, true);
+                if (backup != null && File.Exists(path))
+                    File.Replace(path + ".tmp", path, backup, true);
+                else
+                    File.Move(path + ".tmp", path, true);
                 return true;
             }
             catch (Exception error) when (OperatingSystem.IsWindows() &&
@@ -52,7 +54,8 @@ internal static partial class Program
             {
                 if (attempt >= retries)
                 {
-                    if (optionalUpdate && File.Exists(path)) return false;
+                    if (optionalUpdate && File.Exists(path))
+                        return false;
                     throw;
                 }
                 Thread.Sleep(attempt < 5 ? 10 << attempt : backup == null ? 160 : 250);

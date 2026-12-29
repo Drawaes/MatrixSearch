@@ -8,16 +8,24 @@ for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
-        case "--stress": stress = true; break;
-        case "--no-live": live = null; break;
-        case "--live" when i + 1 < args.Length: live = args[++i]; break;
-        default: throw new ArgumentException("ChecksEquivalence [--stress] [--no-live | --live <directory>]");
+        case "--stress":
+            stress = true;
+            break;
+        case "--no-live":
+            live = null;
+            break;
+        case "--live" when i + 1 < args.Length:
+            live = args[++i];
+            break;
+        default:
+            throw new ArgumentException("ChecksEquivalence [--stress] [--no-live | --live <directory>]");
     }
 }
 
 static void Require(bool value, string name)
 {
-    if (!value) throw new InvalidDataException(name);
+    if (!value)
+        throw new InvalidDataException(name);
 }
 
 // Operate directly on row-major factors, independently of the packed verifier.
@@ -119,7 +127,8 @@ for (int n = 2; n <= 64; n++)
     Positive(f, rng, $"Random {n}");
     Positive(school[..(48 * n)], rng, $"Truncated {n}");
     Array.Fill(f, 0);
-    for (int i = 0; i < f.Length; i += 16) f[i] = f[i + 5] = f[i + 10] = f[i + 15] = 1;
+    for (int i = 0; i < f.Length; i += 16)
+        f[i] = f[i + 5] = f[i + 10] = f[i + 15] = 1;
     Positive(f, rng, $"Repeated identity {n}");
     int[] g = (int[])f.Clone();
     g[1] = 1;
@@ -136,7 +145,8 @@ static int[] Invertible(int n, Random rng)
         for (int k = 0; k < 32; k++)
         {
             int a = rng.Next(4), b = (a + rng.Next(1, 4)) % 4;
-            for (int j = 0; j < 4; j++) f[i + a * 4 + j] ^= f[i + b * 4 + j];
+            for (int j = 0; j < 4; j++)
+                f[i + a * 4 + j] ^= f[i + b * 4 + j];
         }
     }
     return f;
@@ -154,11 +164,11 @@ int[] unit = new int[48];
 for (int i = 0; i < 48; i += 16) unit[i] = unit[i + 5] = unit[i + 10] = unit[i + 15] = 1;
 int[] shear = (int[])unit.Clone();
 shear[1] = shear[17] = 1;
-var twoTwo = new LiveEquivalence([..unit, ..unit, ..shear, ..shear]);
-var threeOne = new LiveEquivalence([..unit, ..unit, ..unit, ..shear]);
+var twoTwo = new LiveEquivalence([.. unit, .. unit, .. shear, .. shear]);
+var threeOne = new LiveEquivalence([.. unit, .. unit, .. unit, .. shear]);
 Require(twoTwo.Signature == threeOne.Signature && !twoTwo.Equivalent(threeOne) && !threeOne.Equivalent(twoTwo),
     "Equal signatures, unequal multiplicities");
-Positive([..unit, ..unit, ..shear, ..shear], rng, "Repeated shear");
+Positive([.. unit, .. unit, .. shear, .. shear], rng, "Repeated shear");
 // Both pairs contain (I,I,I) and (A,A^-1,I). The relative matrices
 // have orders 5 and 15 respectively, preserved by conjugation and inversion.
 static int[] Companion(int lastColumn)
@@ -168,7 +178,8 @@ static int[] Companion(int lastColumn)
     {
         term[32 + 5 * j] = 1;
         term[4 * j + 3] = lastColumn >> j & 1;
-        if (j == 0) continue;
+        if (j == 0)
+            continue;
         term[4 * j + j - 1] = 1;
         term[16 + 4 * (j - 1) + j] = 1;
         term[16 + 4 * (j - 1)] = lastColumn >> j & 1;
@@ -176,28 +187,30 @@ static int[] Companion(int lastColumn)
     term[16 + 12] = 1;
     return term;
 }
-var order5 = new LiveEquivalence([..unit, ..Companion(15)]);
-var order15 = new LiveEquivalence([..unit, ..Companion(3)]);
+var order5 = new LiveEquivalence([.. unit, .. Companion(15)]);
+var order15 = new LiveEquivalence([.. unit, .. Companion(3)]);
 Require(order5.Signature == order15.Signature && !order5.Equivalent(order15) && !order15.Equivalent(order5),
     "Equal signatures, unequal relative orders");
-Positive([..unit, ..Companion(15)], rng, "Order 5");
-Positive([..unit, ..Companion(3)], rng, "Order 15");
+Positive([.. unit, .. Companion(15)], rng, "Order 5");
+Positive([.. unit, .. Companion(3)], rng, "Order 15");
 Console.WriteLine("Same-signature multiplicity controls passed.");
 if (stress)
 {
     for (int i = 0; i < 120; i++)
     {
         int[] t = Invertible(1 + i % 4, rng);
-        Positive([..t, ..t], rng, $"Dense trial {i}");
+        Positive([.. t, .. t], rng, $"Dense trial {i}");
     }
     Console.WriteLine("120 dense stress trials passed.");
 }
 
 static void Measure(string label, int count, Func<int, bool> run)
 {
-    for (int i = 0; i < 200; i++) Require(run(i), label);
+    for (int i = 0; i < 200; i++)
+        Require(run(i), label);
     long start = Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
-    for (int i = 0; i < count; i++) Require(run(i), label);
+    for (int i = 0; i < count; i++)
+        Require(run(i), label);
     double us = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
     long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
     Console.WriteLine($"{label} {us / count:F3} us {bytes / count} B per call");

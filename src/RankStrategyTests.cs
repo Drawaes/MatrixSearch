@@ -23,7 +23,8 @@ internal static partial class RankGpu
         }
         for (int index = 0; index < Width; index++)
             (equivalent[index], equivalent[Width + index]) = (equivalent[Width + index], equivalent[index]);
-        if (Fingerprint(source) != Fingerprint(equivalent)) throw new InvalidOperationException("Equivalent terms have different keys");
+        if (Fingerprint(source) != Fingerprint(equivalent))
+            throw new InvalidOperationException("Equivalent terms have different keys");
         Batch duplicates = Batch.Create(2, 48);
         source.CopyTo(duplicates.Factors, 0);
         equivalent.CopyTo(duplicates.Factors, source.Length);
@@ -32,7 +33,8 @@ internal static partial class RankGpu
         Diversify(duplicates, 48, 0, options, state);
         int changed = Enumerable.Range(0, 48).Count(term => !duplicates.Factors.AsSpan(source.Length + term * Width, Width)
             .SequenceEqual(equivalent.AsSpan(term * Width, Width)));
-        if (state.Duplicates != 1 || changed is < 13 or > 32) throw new InvalidOperationException("Duplicate was not rebuilt");
+        if (state.Duplicates != 1 || changed is < 13 or > 32)
+            throw new InvalidOperationException("Duplicate was not rebuilt");
 
         double[] residual = new double[4096];
         residual[0] = 1;
@@ -68,7 +70,8 @@ internal static partial class RankGpu
             Batch temporary = Initialize(options, 0, rank, null, [], new(), [], 8);
             double before = Loss(temporary.Factors.AsSpan(0, rank * Width));
             Solve(temporary, rank, 8);
-            if (!(Inspect(temporary, 0, rank, 0).Loss < before)) throw new InvalidOperationException("Temporary rank failed");
+            if (!(Inspect(temporary, 0, rank, 0).Loss < before))
+                throw new InvalidOperationException("Temporary rank failed");
         }
         TestGradient(options);
         TestPenalties(options);
@@ -82,7 +85,8 @@ internal static partial class RankGpu
     {
         // A better numerical leader must not hide the bounded candidate's missing product.
         double[] large = (double[])bounded.Factors.Clone();
-        for (int index = 0; index < Width; index++) large[index] *= 100;
+        for (int index = 0; index < Width; index++)
+            large[index] *= 100;
         Candidate leader = bounded with { Factors = large, Loss = bounded.Loss / 2 };
         double[] smaller = bounded.Factors[..^Width];
         Candidate lower = bounded with { Factors = smaller, Rank = 46, Loss = Loss(smaller) };
@@ -95,7 +99,8 @@ internal static partial class RankGpu
             throw new InvalidOperationException("Did not separate bounded repair and rank augmentation");
         Progress control = new();
         Initialize(options, 0, 48, null, [], control, [], 64, lower: [bounded]);
-        if (control.AugmentedStarts != 0) throw new InvalidOperationException("Rank 48 control was seeded");
+        if (control.AugmentedStarts != 0)
+            throw new InvalidOperationException("Rank 48 control was seeded");
         Batch endpoint = Batch.Create(64, 47);
         Solve(batch, 47, 32, endpoint: endpoint);
         if (!FitsScale(Inspect(endpoint, 16, 47, 0).Factors) || !FitsScale(Inspect(endpoint, 5, 47, 0).Factors))
@@ -140,13 +145,16 @@ internal static partial class RankGpu
         cancelling[80] = -.99;
         double before = NormRatio(cancelling);
         ApplyShear(cancelling, ChooseShear(cancelling.AsSpan(0, 2 * Width), random));
-        if (NormRatio(cancelling) >= before) throw new InvalidOperationException("Shear failed to reduce cancellation");
+        if (NormRatio(cancelling) >= before)
+            throw new InvalidOperationException("Shear failed to reduce cancellation");
         FitShears(starts, options, rank, 0, state);
-        if (state.ShearStarts == 0 || !starts.Factors.All(double.IsFinite)) throw new InvalidOperationException("Invalid shear fit");
+        if (state.ShearStarts == 0 || !starts.Factors.All(double.IsFinite))
+            throw new InvalidOperationException("Invalid shear fit");
         Batch end = Batch.Create(options.Walks, rank);
         Solve(starts, rank, options.Sweeps, endpoint: end);
         foreach (int lane in Enumerable.Range(0, options.Walks).Where(i => (starts.Policies[i] & 256) != 0))
-            if (!FitsScale(Inspect(end, lane, rank, 0).Factors)) throw new InvalidOperationException("Invalid tightening endpoint");
+            if (!FitsScale(Inspect(end, lane, rank, 0).Factors))
+                throw new InvalidOperationException("Invalid tightening endpoint");
     }
 
     private static void TestBoundedContinuation()
@@ -166,7 +174,8 @@ internal static partial class RankGpu
             Solve(starts, rank, options.Sweeps, endpoint: end);
             for (int lane = 0; lane < options.Walks; lane++)
             {
-                if ((starts.Policies[lane] & 16) == 0) continue;
+                if ((starts.Policies[lane] & 16) == 0)
+                    continue;
                 Candidate result = Inspect(end, lane, rank, 0);
                 if ((result.Policy & 16) == 0 || !FitsScale(result.Factors) || result.Factors.Any(value => Math.Abs(value) > 4))
                     throw new InvalidOperationException("Bounded update exceeded the normalized coefficient limit");
@@ -185,7 +194,8 @@ internal static partial class RankGpu
         {
             double[] factors = (double[])seed.Clone();
             for (int offset = 0; offset < factors.Length; offset += Width)
-                for (int index = 0; index < 16; index++) factors[offset + index] *= .8 * limit / original;
+                for (int index = 0; index < 16; index++)
+                    factors[offset + index] *= .8 * limit / original;
             pool.Add(new(rank, 0, 0, 0, 0, "expand", 1.0 / limit, factors));
         }
         Candidate?[] winners = NormLeaders(SelectPopulation(pool));
@@ -228,7 +238,8 @@ internal static partial class RankGpu
             throw new InvalidOperationException("Missing endpoint in candidate pool");
 
         double[] high = (double[])source.Clone();
-        for (int index = 0; index < high.Length; index++) high[index] *= 10;
+        for (int index = 0; index < high.Length; index++)
+            high[index] *= 10;
         Candidate large = winner with { Factors = high, Loss = 1 };
         Candidate small = winner with { Loss = 2 };
         Candidate[] survivors = SelectPopulation([large, small]);
@@ -240,9 +251,11 @@ internal static partial class RankGpu
         for (int round = 0; round <= ParentLimit; round++)
         {
             double[] varied = (double[])seed.Factors.Clone();
-            for (int index = 0; index < Width; index++) varied[index] *= round + 1;
+            for (int index = 0; index < Width; index++)
+                varied[index] *= round + 1;
             Remember(history[1], seed with { Round = round, Factors = varied });
-            if (round < ParentLimit) history[1].Parents[^1].ChildLoss = round + 1;
+            if (round < ParentLimit)
+                history[1].Parents[^1].ChildLoss = round + 1;
         }
         if (history[1].Parents.Count != ParentLimit || history[1].Parents[0].Seed.Round != 0 ||
             history[1].Parents[1].Seed.Round != 1 || new Budget().Pending(history) != 1)
@@ -266,43 +279,46 @@ internal static partial class RankGpu
         double[] residual = new double[4096];
         double before = Loss(original, residual);
         Solve(batch, rank, 0);
-        if (!(Inspect(batch, 0, rank, 0).Loss < before)) throw new InvalidOperationException("Gradient did not descend");
+        if (!(Inspect(batch, 0, rank, 0).Loss < before))
+            throw new InvalidOperationException("Gradient did not descend");
         for (int offset = 0; offset < original.Length; offset += Width)
-        for (int leg = 0; leg < 3; leg++)
-        {
-            int next = offset + (leg + 1) % 3 * 16;
-            int last = offset + (leg + 2) % 3 * 16;
-            double diagonal = 0;
-            for (int index = 0; index < 256; index++)
+            for (int leg = 0; leg < 3; leg++)
             {
-                double value = original[next + index / 16] * original[last + index % 16];
-                diagonal += value * value;
-            }
-            for (int coordinate = 0; coordinate < 16; coordinate++)
-            {
-                double decrease = 0;
+                int next = offset + (leg + 1) % 3 * 16;
+                int last = offset + (leg + 2) % 3 * 16;
+                double diagonal = 0;
                 for (int index = 0; index < 256; index++)
                 {
-                    int entry = leg switch
-                    {
-                        0 => coordinate * 256 + index,
-                        1 => index % 16 * 256 + coordinate * 16 + index / 16,
-                        _ => index * 16 + coordinate
-                    };
-                    decrease += residual[entry] * original[next + index / 16] * original[last + index % 16];
+                    double value = original[next + index / 16] * original[last + index % 16];
+                    diagonal += value * value;
                 }
-                int position = offset + leg * 16 + coordinate;
-                double expected = original[position] + .25 * decrease / (rank * diagonal + 1e-10);
-                if (Math.Abs(expected - batch.Factors[position]) > 1e-12) throw new InvalidOperationException("Incorrect CUDA gradient");
+                for (int coordinate = 0; coordinate < 16; coordinate++)
+                {
+                    double decrease = 0;
+                    for (int index = 0; index < 256; index++)
+                    {
+                        int entry = leg switch
+                        {
+                            0 => coordinate * 256 + index,
+                            1 => index % 16 * 256 + coordinate * 16 + index / 16,
+                            _ => index * 16 + coordinate
+                        };
+                        decrease += residual[entry] * original[next + index / 16] * original[last + index % 16];
+                    }
+                    int position = offset + leg * 16 + coordinate;
+                    double expected = original[position] + .25 * decrease / (rank * diagonal + 1e-10);
+                    if (Math.Abs(expected - batch.Factors[position]) > 1e-12)
+                        throw new InvalidOperationException("Incorrect CUDA gradient");
+                }
             }
-        }
     }
 
     private static void TestPenalties(Options options)
     {
         const int rank = 47;
         Batch batch = Initialize(options, 0, rank, null, [], new(), [], 3);
-        for (int index = 0; index < Width; index++) batch.Factors[index] *= 10;
+        for (int index = 0; index < Width; index++)
+            batch.Factors[index] *= 10;
         for (int lane = 1; lane < 3; lane++)
         {
             batch.Masks[lane] = 0;

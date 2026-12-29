@@ -3,7 +3,8 @@ using System.Text.Json;
 
 static void Check(bool condition, string message)
 {
-    if (!condition) throw new InvalidDataException(message);
+    if (!condition)
+        throw new InvalidDataException(message);
 }
 
 static double Formal(LiveBorder.Fit fit) =>
@@ -88,7 +89,8 @@ foreach (int rank in new[] { 47, 46 })
     for (int d = 1; d <= 3; d++)
     {
         var model = LiveFamily.Search(leaders, 411, d, 0, 2);
-        if (model == null) continue;
+        if (model == null)
+            continue;
         int[] group = model.Diagnostics.Opposing.FirstOrDefault() ?? model.Diagnostics.Growing;
         var timer = Stopwatch.StartNew();
         var result = LivePoles.Search(model.Raw, group, 2, 411);

@@ -64,9 +64,12 @@ internal static partial class RankGpu
 
             internal void EnsureSessionBaselines()
             {
-                if (BaselinePrimeVisits < 0) BaselinePrimeVisits = Visits;
-                if (BaselineJointVisits < 0) BaselineJointVisits = JointVisits;
-                if (BaselineSatRequests < 0) BaselineSatRequests = SatRequests;
+                if (BaselinePrimeVisits < 0)
+                    BaselinePrimeVisits = Visits;
+                if (BaselineJointVisits < 0)
+                    BaselineJointVisits = JointVisits;
+                if (BaselineSatRequests < 0)
+                    BaselineSatRequests = SatRequests;
             }
             public int[] BaselineSupport { get; set; } = [];
             public int BaselineErrors { get; set; }
@@ -200,8 +203,10 @@ internal static partial class RankGpu
                 get
                 {
                     int w = FrontierWeight;
-                    if (RecentJointGains > 0) w += (int)Math.Min(2, RecentJointGains);
-                    if (StagnantJointStreak >= 24 && w > 1) w--;
+                    if (RecentJointGains > 0)
+                        w += (int)Math.Min(2, RecentJointGains);
+                    if (StagnantJointStreak >= 24 && w > 1)
+                        w--;
                     return Math.Max(1, w);
                 }
             }
@@ -253,9 +258,11 @@ internal static partial class RankGpu
                 var options = new List<(int Slot, int[] Factors, int Errors)>(8);
                 void TryAddOption(int slot, int[] cand, int err)
                 {
-                    if (cand.Length != width || err <= 0 || err > 4096) return;
+                    if (cand.Length != width || err <= 0 || err > 4096)
+                        return;
                     for (int i = 0; i < options.Count; i++)
-                        if (options[i].Factors.AsSpan().SequenceEqual(cand)) return;
+                        if (options[i].Factors.AsSpan().SequenceEqual(cand))
+                            return;
                     options.Add((slot, cand, err));
                 }
 
@@ -322,8 +329,10 @@ internal static partial class RankGpu
                         ? 48
                         : (errors < RepairErrors ? MinRepairBound : MinRepairBound - 1);
                 }
-                if (!IsParetoEligible(this, in sub, errors)) return maxUseful;
-                if (ParetoFrontier.Count < 8) return 48;
+                if (!IsParetoEligible(this, in sub, errors))
+                    return maxUseful;
+                if (ParetoFrontier.Count < 8)
+                    return 48;
                 int neededForPareto = 48;
                 bool dominatedOnOthers = false;
                 for (int i = 0; i < ParetoFrontier.Count; i++)
@@ -351,14 +360,16 @@ internal static partial class RankGpu
                 lock (windowGate)
                 {
                     for (int i = 0; i < recentMasks.Length; i++)
-                        if (recentMasks[i] == mask) return true;
+                        if (recentMasks[i] == mask)
+                            return true;
                     return false;
                 }
             }
 
             internal void RememberWindow(ulong mask)
             {
-                if (mask == 0) return;
+                if (mask == 0)
+                    return;
                 lock (windowGate)
                 {
                     recentMasks[recentCursor] = mask;
@@ -368,12 +379,15 @@ internal static partial class RankGpu
 
             internal void RecordWindowScreen(int widthIdx, bool firstExcluded, bool foundViable)
             {
-                if ((uint)widthIdx >= 4) return;
+                if ((uint)widthIdx >= 4)
+                    return;
                 lock (windowGate)
                 {
                     WidthTested[widthIdx]++;
-                    if (firstExcluded) WidthExcluded[widthIdx]++;
-                    if (foundViable) widthHasViable[widthIdx] = true;
+                    if (firstExcluded)
+                        WidthExcluded[widthIdx]++;
+                    if (foundViable)
+                        widthHasViable[widthIdx] = true;
                     if (WidthTested[widthIdx] >= 256)
                     {
                         WidthTested[widthIdx] >>= 1;
@@ -416,7 +430,8 @@ internal static partial class RankGpu
                 {
                     while (w < 3 && WidthTested[w] >= 4 && WidthExcluded[w] * 8 >= WidthTested[w] * 7)
                     {
-                        if ((turn & 15) == 15) break;
+                        if ((turn & 15) == 15)
+                            break;
                         w++;
                     }
                 }

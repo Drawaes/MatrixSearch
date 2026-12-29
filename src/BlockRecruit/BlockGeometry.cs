@@ -20,7 +20,8 @@ internal static partial class RankGpu
         // Forward basis shear M_a = H_a^{-1}: L_a^{sheared} = M_a * L_a^{orig} * M_{(a+1)%3}^{-1}.
         internal static int[] ApplyBasisFrame(ReadOnlySpan<int> orig, int[] basisInv48, int p)
         {
-            if (IsIdentityFrame48(basisInv48)) return orig.ToArray();
+            if (IsIdentityFrame48(basisInv48))
+                return orig.ToArray();
             Span<int> mLeftAll = stackalloc int[48];
             Span<int> aug = stackalloc int[32];
             for (int a = 0; a < 3; a++)
@@ -29,23 +30,30 @@ internal static partial class RankGpu
                 aug.Clear();
                 for (int i = 0; i < 4; i++)
                 {
-                    for (int j = 0; j < 4; j++) aug[8 * i + j] = Mod(basisInv48[16 * a + 4 * i + j], p);
+                    for (int j = 0; j < 4; j++)
+                        aug[8 * i + j] = Mod(basisInv48[16 * a + 4 * i + j], p);
                     aug[8 * i + 4 + i] = 1;
                 }
                 for (int col = 0; col < 4; col++)
                 {
                     int piv = col;
-                    while (piv < 4 && aug[8 * piv + col] == 0) piv++;
-                    if (piv == 4) return orig.ToArray();
+                    while (piv < 4 && aug[8 * piv + col] == 0)
+                        piv++;
+                    if (piv == 4)
+                        return orig.ToArray();
                     if (piv != col)
-                        for (int j = col; j < 8; j++) (aug[8 * col + j], aug[8 * piv + j]) = (aug[8 * piv + j], aug[8 * col + j]);
+                        for (int j = col; j < 8; j++)
+                            (aug[8 * col + j], aug[8 * piv + j]) = (aug[8 * piv + j], aug[8 * col + j]);
                     int inv = Reciprocal(aug[8 * col + col], p);
-                    for (int j = col; j < 8; j++) aug[8 * col + j] = aug[8 * col + j] * inv % p;
+                    for (int j = col; j < 8; j++)
+                        aug[8 * col + j] = aug[8 * col + j] * inv % p;
                     for (int i = 0; i < 4; i++)
                     {
-                        if (i == col || aug[8 * i + col] == 0) continue;
+                        if (i == col || aug[8 * i + col] == 0)
+                            continue;
                         int f = aug[8 * i + col];
-                        for (int j = col; j < 8; j++) aug[8 * i + j] = Mod(aug[8 * i + j] - f * aug[8 * col + j], p);
+                        for (int j = col; j < 8; j++)
+                            aug[8 * i + j] = Mod(aug[8 * i + j] - f * aug[8 * col + j], p);
                     }
                 }
                 for (int i = 0; i < 4; i++)
@@ -66,14 +74,16 @@ internal static partial class RankGpu
                         for (int j = 0; j < 4; j++)
                         {
                             int s = 0;
-                            for (int k = 0; k < 4; k++) s += mLeft[4 * i + k] * mat[4 * k + j];
+                            for (int k = 0; k < 4; k++)
+                                s += mLeft[4 * i + k] * mat[4 * k + j];
                             tmp[4 * i + j] = s % p;
                         }
                     for (int i = 0; i < 4; i++)
                         for (int j = 0; j < 4; j++)
                         {
                             int s = 0;
-                            for (int k = 0; k < 4; k++) s += tmp[4 * i + k] * hRight[4 * k + j];
+                            for (int k = 0; k < 4; k++)
+                                s += tmp[4 * i + k] * hRight[4 * k + j];
                             res[t + 16 * a + 4 * i + j] = s % p;
                         }
                 }
@@ -96,7 +106,8 @@ internal static partial class RankGpu
             var map = new int[]?[Width];
             foreach (int bid in blockIds)
             {
-                if ((uint)bid >= 216) continue;
+                if ((uint)bid >= 216)
+                    continue;
                 var coords = BlockCoords216[bid];
                 for (int a = 0; a < 3; a++)
                     foreach (int c in coords[a])
@@ -124,11 +135,14 @@ internal static partial class RankGpu
                         break;
                     }
                 }
-                if (ok) actProds[ac++] = t;
+                if (ok)
+                    actProds[ac++] = t;
             }
-            if (ac < 7) return false;
+            if (ac < 7)
+                return false;
             Span<int> inv = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             Span<int> mat = stackalloc int[4 * 64];
             for (int a = 0; a < 3; a++)
             {
@@ -145,22 +159,29 @@ internal static partial class RankGpu
                 for (int col = 0; col < ac && rk < 4; col++)
                 {
                     int piv = rk;
-                    while (piv < 4 && mat[piv * ac + col] == 0) piv++;
-                    if (piv == 4) continue;
+                    while (piv < 4 && mat[piv * ac + col] == 0)
+                        piv++;
+                    if (piv == 4)
+                        continue;
                     if (piv != rk)
-                        for (int j = col; j < ac; j++) (mat[rk * ac + j], mat[piv * ac + j]) = (mat[piv * ac + j], mat[rk * ac + j]);
+                        for (int j = col; j < ac; j++)
+                            (mat[rk * ac + j], mat[piv * ac + j]) = (mat[piv * ac + j], mat[rk * ac + j]);
                     int scale = inv[mat[rk * ac + col]];
-                    for (int j = col + 1; j < ac; j++) mat[rk * ac + j] = mat[rk * ac + j] * scale % p;
+                    for (int j = col + 1; j < ac; j++)
+                        mat[rk * ac + j] = mat[rk * ac + j] * scale % p;
                     for (int i = rk + 1; i < 4; i++)
                     {
                         int f = mat[i * ac + col];
-                        if (f == 0) continue;
+                        if (f == 0)
+                            continue;
                         int mult = p - f;
-                        for (int j = col + 1; j < ac; j++) mat[i * ac + j] = (mat[i * ac + j] + mult * mat[rk * ac + j]) % p;
+                        for (int j = col + 1; j < ac; j++)
+                            mat[i * ac + j] = (mat[i * ac + j] + mult * mat[rk * ac + j]) % p;
                     }
                     rk++;
                 }
-                if (rk < 4) return false;
+                if (rk < 4)
+                    return false;
             }
             return true;
         }
@@ -172,7 +193,8 @@ internal static partial class RankGpu
             int ac = BitOperations.PopCount(activeMask);
             if (ac == 0)
             {
-                for (int h = 0; h < 4; h++) missingCoordsOut[h] = ca[h];
+                for (int h = 0; h < 4; h++)
+                    missingCoordsOut[h] = ca[h];
                 return 4;
             }
             Span<int> rref = stackalloc int[4 * 4];
@@ -186,15 +208,19 @@ internal static partial class RankGpu
                 Span<int> v = [Mod(y[off + ca[0]], p), Mod(y[off + ca[1]], p), Mod(y[off + ca[2]], p), Mod(y[off + ca[3]], p)];
                 for (int c = 0; c < 4; c++)
                 {
-                    if (!hasPiv[c] || v[c] == 0) continue;
+                    if (!hasPiv[c] || v[c] == 0)
+                        continue;
                     int f = v[c];
-                    for (int j = c; j < 4; j++) v[j] = Mod(v[j] - f * rref[4 * c + j], p);
+                    for (int j = c; j < 4; j++)
+                        v[j] = Mod(v[j] - f * rref[4 * c + j], p);
                 }
                 for (int c = 0; c < 4; c++)
                 {
-                    if (v[c] == 0) continue;
+                    if (v[c] == 0)
+                        continue;
                     int inv = Reciprocal(v[c], p);
-                    for (int j = c; j < 4; j++) rref[4 * c + j] = v[j] * inv % p;
+                    for (int j = c; j < 4; j++)
+                        rref[4 * c + j] = v[j] * inv % p;
                     hasPiv[c] = true;
                     rk++;
                     break;
@@ -202,7 +228,8 @@ internal static partial class RankGpu
             }
             int miss = 0;
             for (int h = 0; h < 4; h++)
-                if (!hasPiv[h]) missingCoordsOut[miss++] = ca[h];
+                if (!hasPiv[h])
+                    missingCoordsOut[miss++] = ca[h];
             return miss;
         }
 
@@ -224,7 +251,8 @@ internal static partial class RankGpu
                         break;
                     }
                 }
-                if (ok) active++;
+                if (ok)
+                    active++;
             }
             return active;
         }
@@ -242,19 +270,27 @@ internal static partial class RankGpu
                     int shear = rng.Next(3) == 0 ? rng.Next(1, p) : 0;
                     if (!swap)
                     {
-                        g[0] = s0; g[1] = shear; g[2] = 0; g[3] = s1;
+                        g[0] = s0;
+                        g[1] = shear;
+                        g[2] = 0;
+                        g[3] = s1;
                     }
                     else
                     {
-                        g[0] = shear; g[1] = s0; g[2] = s1; g[3] = 0;
+                        g[0] = shear;
+                        g[1] = s0;
+                        g[2] = s1;
+                        g[3] = 0;
                     }
                 }
                 else
                 {
-                    for (int i = 0; i < 4; i++) g[i] = rng.Next(p);
+                    for (int i = 0; i < 4; i++)
+                        g[i] = rng.Next(p);
                 }
                 int det = Mod(g[0] * g[3] - g[1] * g[2], p);
-                if (det == 0) continue;
+                if (det == 0)
+                    continue;
                 int invDet = Reciprocal(det, p);
                 gInv[0] = g[3] * invDet % p;
                 gInv[1] = Mod(-g[1], p) * invDet % p;
@@ -274,8 +310,14 @@ internal static partial class RankGpu
             {
                 if (useIdentity)
                 {
-                    g[4 * a] = 1; g[4 * a + 1] = 0; g[4 * a + 2] = 0; g[4 * a + 3] = 1;
-                    gInv[4 * a] = 1; gInv[4 * a + 1] = 0; gInv[4 * a + 2] = 0; gInv[4 * a + 3] = 1;
+                    g[4 * a] = 1;
+                    g[4 * a + 1] = 0;
+                    g[4 * a + 2] = 0;
+                    g[4 * a + 3] = 1;
+                    gInv[4 * a] = 1;
+                    gInv[4 * a + 1] = 0;
+                    gInv[4 * a + 2] = 0;
+                    gInv[4 * a + 3] = 1;
                 }
                 else
                 {
@@ -291,7 +333,8 @@ internal static partial class RankGpu
                 int[] term = new int[Width];
                 for (int a = 0; a < 3; a++)
                 {
-                    for (int h = 0; h < 4; h++) m[h] = Mod(Strassen2x2Base[j][4 * a + h], p);
+                    for (int h = 0; h < 4; h++)
+                        m[h] = Mod(Strassen2x2Base[j][4 * a + h], p);
                     var gl = g.Slice(4 * a, 4);
                     var gr = gInv.Slice(4 * ((a + 1) % 3), 4);
                     tmp[0] = (gl[0] * m[0] + gl[1] * m[2]) % p;
@@ -331,16 +374,20 @@ internal static partial class RankGpu
                 for (int ti = 0; ti < targetBlocks.Length; ti++)
                 {
                     int tb = targetBlocks[ti];
-                    if ((uint)tb >= 216) continue;
+                    if ((uint)tb >= 216)
+                        continue;
                     var ca = BlockCoords216[tb][a];
-                    for (int h = 0; h < 4; h++) inTarget[ca[h]] = true;
+                    for (int h = 0; h < 4; h++)
+                        inTarget[ca[h]] = true;
                 }
                 for (int ei = 0; ei < protectedExactBlocks.Length; ei++)
                 {
                     int eb = protectedExactBlocks[ei];
-                    if ((uint)eb >= 216) continue;
+                    if ((uint)eb >= 216)
+                        continue;
                     var ca = BlockCoords216[eb][a];
-                    for (int h = 0; h < 4; h++) inExact[ca[h]] = true;
+                    for (int h = 0; h < 4; h++)
+                        inExact[ca[h]] = true;
                 }
 
                 // First ensure global 16D leg span = 16 using unlocked coordinates outside protected exact blocks.
@@ -350,14 +397,17 @@ internal static partial class RankGpu
                 {
                     for (int col = 0; col < 16; col++)
                     {
-                        if (hasCol[col] || inExact[col]) continue;
+                        if (hasCol[col] || inExact[col])
+                            continue;
                         for (int t = n - 1; t >= 0; t--)
                         {
-                            if (inTarget[col] && ((protectedProducts >> t) & 1UL) != 0) continue;
+                            if (inTarget[col] && ((protectedProducts >> t) & 1UL) != 0)
+                                continue;
                             int pos = Width * t + 16 * a + col;
                             int oldV = y[pos];
                             y[pos] = (oldV + 1) % p;
-                            if (y[pos] == 0) y[pos] = 1;
+                            if (y[pos] == 0)
+                                y[pos] = 1;
                             if (LegRank(y, a, p) > legRk)
                             {
                                 legRk++;
@@ -369,22 +419,28 @@ internal static partial class RankGpu
                 }
 
                 int sum = AxisMatrixRankSum(y, a, p);
-                if (sum >= 64) continue;
+                if (sum >= 64)
+                    continue;
 
                 int[] order = Enumerable.Range(0, n).ToArray();
                 rng.Shuffle(order);
                 foreach (int t in order)
                 {
-                    if (sum >= 64) break;
+                    if (sum >= 64)
+                        break;
                     int off = Width * t + 16 * a;
                     int rkBefore = MatrixRank4x4(y.AsSpan(off, 16), p);
-                    if (rkBefore >= 2) continue;
+                    if (rkBefore >= 2)
+                        continue;
                     // Pick an off-exact (and off-target for protectedProducts) coordinate that increases 4x4 matrix rank.
                     for (int c = 0; c < 16; c++)
                     {
-                        if (inExact[c]) continue;
-                        if (inTarget[c] && ((protectedProducts >> t) & 1UL) != 0) continue;
-                        if (y[off + c] != 0) continue;
+                        if (inExact[c])
+                            continue;
+                        if (inTarget[c] && ((protectedProducts >> t) & 1UL) != 0)
+                            continue;
+                        if (y[off + c] != 0)
+                            continue;
                         int val = rng.Next(1, p);
                         y[off + c] = val;
                         int rkAfter = MatrixRank4x4(y.AsSpan(off, 16), p);

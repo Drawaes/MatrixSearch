@@ -101,7 +101,10 @@ internal static unsafe partial class WalkChecks
         Require((Replay(record).Single() & 7) == 3, "merge trace");
         var wrong = record with { Output = MemoryMarshal.AsBytes(Pack(Binary48.Value[1]).AsSpan()).ToArray() };
         try
-        { Replay(wrong); throw new Exception("replay accepted different identity"); }
+        {
+            Replay(wrong);
+            throw new Exception("replay accepted different identity");
+        }
         catch (InvalidDataException) { }
         foreach (int p in new[] { 3, 5, 7 })
         {

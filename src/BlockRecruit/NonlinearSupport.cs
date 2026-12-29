@@ -20,16 +20,21 @@ internal static partial class RankGpu
 
             foreach (var (prod, fixedAx) in initCover.SelectedCover)
             {
-                if (chosen.Count >= targetK) break;
-                if (((usedProds >> prod) & 1UL) != 0) continue;
+                if (chosen.Count >= targetK)
+                    break;
+                if (((usedProds >> prod) & 1UL) != 0)
+                    continue;
                 int a1 = (fixedAx + 1) % 3, a2 = (fixedAx + 2) % 3;
                 bool hasFreeA1 = false, hasFreeA2 = false;
                 for (int c = 0; c < 16; c++)
                 {
-                    if (!lockedCol48[16 * a1 + c]) hasFreeA1 = true;
-                    if (!lockedCol48[16 * a2 + c]) hasFreeA2 = true;
+                    if (!lockedCol48[16 * a1 + c])
+                        hasFreeA1 = true;
+                    if (!lockedCol48[16 * a2 + c])
+                        hasFreeA2 = true;
                 }
-                if (!hasFreeA1 || !hasFreeA2) continue;
+                if (!hasFreeA1 || !hasFreeA2)
+                    continue;
 
                 UInt128 rawMask = initCover.SlotSupportMasks != null ? initCover.SlotSupportMasks[3 * prod + fixedAx] : UInt128.Zero;
                 UInt128 legalMask = UInt128.Zero;
@@ -37,7 +42,8 @@ internal static partial class RankGpu
                 for (UInt128 z = rawMask; z != UInt128.Zero; z &= z - 1)
                 {
                     int b = (int)UInt128.TrailingZeroCount(z);
-                    if ((uint)b >= (uint)invCount) continue;
+                    if ((uint)b >= (uint)invCount)
+                        continue;
                     int cell = invCells[b];
                     if (!lockedCol48[16 * a1 + ((cell >> sh1) & 15)] && !lockedCol48[16 * a2 + ((cell >> sh2) & 15)])
                         legalMask |= UInt128.One << b;
@@ -50,7 +56,8 @@ internal static partial class RankGpu
             selectedSupportCovered = (int)UInt128.PopCount(coveredInvisible);
             bool fullCoverSelected = initCover.ColdErrors == 0 &&
                 (initCover.AllInvisibleMask == UInt128.Zero || coveredInvisible == initCover.AllInvisibleMask);
-            if (!allowPartialCover && !fullCoverSelected) return null;
+            if (!allowPartialCover && !fullCoverSelected)
+                return null;
 
             // Score remaining (product, fixedAxis) pairs against the multi-witness basis W^T to fill extra nonlinear slots.
             int[] slotWitnessHits = new int[3 * n];
@@ -59,20 +66,28 @@ internal static partial class RankGpu
                 var wq = mw.Witnesses[q];
                 for (int t = 0; t < n; t++)
                 {
-                    if (((usedProds >> t) & 1UL) != 0) continue;
+                    if (((usedProds >> t) & 1UL) != 0)
+                        continue;
                     int baseT = Width * t;
                     bool hit0 = false, hit1 = false, hit2 = false;
                     for (int wi = 0; wi < wq.Length; wi++)
                     {
                         int cell = wq[wi].Cell;
-                        if (!hit0 && Mod(baseX[baseT + (cell >> 8)], p) != 0) hit0 = true;
-                        if (!hit1 && Mod(baseX[baseT + 16 + ((cell >> 4) & 15)], p) != 0) hit1 = true;
-                        if (!hit2 && Mod(baseX[baseT + 32 + (cell & 15)], p) != 0) hit2 = true;
-                        if (hit0 && hit1 && hit2) break;
+                        if (!hit0 && Mod(baseX[baseT + (cell >> 8)], p) != 0)
+                            hit0 = true;
+                        if (!hit1 && Mod(baseX[baseT + 16 + ((cell >> 4) & 15)], p) != 0)
+                            hit1 = true;
+                        if (!hit2 && Mod(baseX[baseT + 32 + (cell & 15)], p) != 0)
+                            hit2 = true;
+                        if (hit0 && hit1 && hit2)
+                            break;
                     }
-                    if (hit0) slotWitnessHits[3 * t]++;
-                    if (hit1) slotWitnessHits[3 * t + 1]++;
-                    if (hit2) slotWitnessHits[3 * t + 2]++;
+                    if (hit0)
+                        slotWitnessHits[3 * t]++;
+                    if (hit1)
+                        slotWitnessHits[3 * t + 1]++;
+                    if (hit2)
+                        slotWitnessHits[3 * t + 2]++;
                 }
             }
 
@@ -82,7 +97,8 @@ internal static partial class RankGpu
                 {
                     int off = Width * t + 16 * a, cnt = 0;
                     for (int c = 0; c < 16; c++)
-                        if (Mod(baseX[off + c], p) != 0) cnt++;
+                        if (Mod(baseX[off + c], p) != 0)
+                            cnt++;
                     legNnzAll[3 * t + a] = cnt;
                 }
 
@@ -92,30 +108,42 @@ internal static partial class RankGpu
                 int bestT = -1, bestFixed = -1, bestSc = int.MinValue;
                 for (int t = 0; t < n; t++)
                 {
-                    if (((usedProds >> t) & 1UL) != 0) continue;
+                    if (((usedProds >> t) & 1UL) != 0)
+                        continue;
                     int ancBonus = ancNeed > 0 && ((ancMask >> t) & 1UL) != 0 ? 12 : 0;
                     for (int fAx = 0; fAx < 3; fAx++)
                     {
                         int hits = slotWitnessHits[3 * t + fAx];
-                        if (hits <= 0) continue;
+                        if (hits <= 0)
+                            continue;
                         int a1 = (fAx + 1) % 3, a2 = (fAx + 2) % 3;
                         bool ok1 = false, ok2 = false;
                         for (int c = 0; c < 16; c++)
                         {
-                            if (!lockedCol48[16 * a1 + c]) ok1 = true;
-                            if (!lockedCol48[16 * a2 + c]) ok2 = true;
+                            if (!lockedCol48[16 * a1 + c])
+                                ok1 = true;
+                            if (!lockedCol48[16 * a2 + c])
+                                ok2 = true;
                         }
-                        if (!ok1 || !ok2) continue;
+                        if (!ok1 || !ok2)
+                            continue;
                         int spillPen = legNnzAll[3 * t + fAx] * (1 + Math.Min(legNnzAll[3 * t + a1], legNnzAll[3 * t + a2]));
                         int sc = 16 * hits + ancBonus - spillPen + rng.Next(8);
-                        if (sc > bestSc) { bestSc = sc; bestT = t; bestFixed = fAx; }
+                        if (sc > bestSc)
+                        {
+                            bestSc = sc;
+                            bestT = t;
+                            bestFixed = fAx;
+                        }
                     }
                 }
-                if (bestT < 0) break;
+                if (bestT < 0)
+                    break;
                 chosen.Add(new(bestT, bestFixed, UInt128.Zero));
                 usedProds |= 1UL << bestT;
             }
-            if (chosen.Count == 0) return null;
+            if (chosen.Count == 0)
+                return null;
             var assigned = AssignInvisibleCells(chosen, reqCoverSlots, coveredInvisible, invCells, legNnzAll,
                 allowPartialCover, rng);
             return new(chosen, reqCoverSlots, legNnzAll, assigned);
@@ -128,7 +156,8 @@ internal static partial class RankGpu
         {
             int k = chosen.Count, invCount = invCells.Length;
             var assignedInvCells = new List<int>[k];
-            for (int sl = 0; sl < k; sl++) assignedInvCells[sl] = new List<int>(8);
+            for (int sl = 0; sl < k; sl++)
+                assignedInvCells[sl] = new List<int>(8);
             if (reqCoverSlots > 0 && coveredInvisible != UInt128.Zero)
             {
                 ushort[] opened1 = new ushort[reqCoverSlots];
@@ -137,10 +166,15 @@ internal static partial class RankGpu
                 for (int b = 0; b < invCount; b++)
                 {
                     UInt128 bit = UInt128.One << b;
-                    if ((coveredInvisible & bit) == UInt128.Zero) continue;
+                    if ((coveredInvisible & bit) == UInt128.Zero)
+                        continue;
                     int deg = 0, sole = -1;
                     for (int sl = 0; sl < reqCoverSlots; sl++)
-                        if ((chosen[sl].LegalMask & bit) != UInt128.Zero) { deg++; sole = sl; }
+                        if ((chosen[sl].LegalMask & bit) != UInt128.Zero)
+                        {
+                            deg++;
+                            sole = sl;
+                        }
                     if (deg == 1 && sole >= 0)
                     {
                         int cell = invCells[b], fAx = chosen[sole].FixedAxis;
@@ -162,7 +196,8 @@ internal static partial class RankGpu
                     int bestSl = -1, bestCost = int.MaxValue;
                     for (int sl = 0; sl < reqCoverSlots; sl++)
                     {
-                        if ((chosen[sl].LegalMask & bit) == UInt128.Zero) continue;
+                        if ((chosen[sl].LegalMask & bit) == UInt128.Zero)
+                            continue;
                         int t = chosen[sl].Prod, fAx = chosen[sl].FixedAxis;
                         int a1 = (fAx + 1) % 3, a2 = (fAx + 2) % 3;
                         int c1 = (cell >> (8 - 4 * a1)) & 15, c2 = (cell >> (8 - 4 * a2)) & 15;
@@ -170,7 +205,11 @@ internal static partial class RankGpu
                         int newC2 = ((opened2[sl] >> c2) & 1) == 0 ? 1 : 0;
                         int cost = legNnzAll[3 * t + fAx] * (newC1 * (1 + legNnzAll[3 * t + a2]) + newC2 * (1 + legNnzAll[3 * t + a1])) +
                             2 * assignedInvCells[sl].Count;
-                        if (cost < bestCost) { bestCost = cost; bestSl = sl; }
+                        if (cost < bestCost)
+                        {
+                            bestCost = cost;
+                            bestSl = sl;
+                        }
                     }
                     if (bestSl >= 0)
                     {

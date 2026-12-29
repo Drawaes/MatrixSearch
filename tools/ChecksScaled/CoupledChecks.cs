@@ -84,11 +84,11 @@ internal static unsafe partial class ScaledChecks
         // intersection at (0,0,0) needs the product of the two changes.
         var x = SchoolScaled(q);
         for (int i = 0; i < 4; i++)
-        for (int k = 0; k < 2; k++)
-        {
-            int t = 48 * (16 * i + 4 + k);
-            x[t] = x[t + 16] = 1;
-        }
+            for (int k = 0; k < 2; k++)
+            {
+                int t = 48 * (16 * i + 4 + k);
+                x[t] = x[t + 16] = 1;
+            }
         var original = x.ToArray();
         var residual = LiveScaled.Residual(x, q, 2 * q);
         RequireScaled(residual[0] == q, "missing coupled fixture");
@@ -185,7 +185,10 @@ internal static unsafe partial class ScaledChecks
         else
             scaled = doc.RootElement.GetProperty("Live").GetProperty("Scaled").Deserialize<LiveScaled>()!;
         if (device)
-        { CompareShortlists(scaled); return; }
+        {
+            CompareShortlists(scaled);
+            return;
+        }
         for (int l = 0; l < 6; l++)
         {
             int q = 2 << (l % 3), rank = 47 - l / 3;

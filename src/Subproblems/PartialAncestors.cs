@@ -21,9 +21,14 @@ internal static partial class RankGpu
                 int first = -1;
                 for (int i = 0; i < 16; i++)
                 {
-                    if (Mod(leg[i], p) != 0) { first = i; break; }
+                    if (Mod(leg[i], p) != 0)
+                    {
+                        first = i;
+                        break;
+                    }
                 }
-                if (first < 0) return "";
+                if (first < 0)
+                    return "";
                 int fv = Mod(leg[first], p);
                 totalScale = totalScale * fv % p;
                 int inv = Reciprocal(fv, p);
@@ -36,12 +41,14 @@ internal static partial class RankGpu
 
         private static PartialAncestorRef[] LoadPartialAncestorRefs()
         {
-            if (!File.Exists("fixtures/partial.json")) return [];
+            if (!File.Exists("fixtures/partial.json"))
+                return [];
             using var doc = JsonDocument.Parse(File.ReadAllBytes("fixtures/partial.json"));
             var raw = doc.RootElement.EnumerateArray().Select(row =>
                 row.GetProperty("terms").Deserialize<int[][][]>()!
                     .SelectMany(term => term.SelectMany(leg => leg)).ToArray()).ToArray();
-            if (raw.Length < 4) return [];
+            if (raw.Length < 4)
+                return [];
 
             var specs = new (int Idx, int P, int Req)[]
             {
@@ -71,16 +78,19 @@ internal static partial class RankGpu
         internal static (ulong CoreMask, int MinCoreDrops) DetectPartialAncestorConstraint(
             ReadOnlySpan<int> x, int p, int[]? basisInv48 = null)
         {
-            if (p is not (7 or 11)) return (0UL, 0);
+            if (p is not (7 or 11))
+                return (0UL, 0);
             var refs = PartialAncestorRefs.Value;
-            if (refs.Length == 0) return (0UL, 0);
+            if (refs.Length == 0)
+                return (0UL, 0);
 
             var (m1, d1) = CheckFrame(x, p, refs);
             if (basisInv48 is { Length: 48 } && !IsIdentityFrame48(basisInv48))
             {
                 int[] orig = UnapplyBasisFrame(x, basisInv48, p);
                 var (m2, d2) = CheckFrame(orig, p, refs);
-                if (d2 > d1) return (m2, d2);
+                if (d2 > d1)
+                    return (m2, d2);
             }
             return (m1, d1);
 
@@ -95,7 +105,8 @@ internal static partial class RankGpu
 
                 foreach (var r in allRefs)
                 {
-                    if (r.P != prime) continue;
+                    if (r.P != prime)
+                        continue;
                     var rem = new Dictionary<string, int>(r.CanonicalCounts, StringComparer.Ordinal);
                     ulong matched = 0;
                     int shared = 0;

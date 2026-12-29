@@ -7,23 +7,26 @@ internal static partial class LiveComplex
     private static void Multiply(ReadOnlySpan<Complex> a, ReadOnlySpan<Complex> b, Span<Complex> result)
     {
         for (int i = 0; i < 16; i += 4)
-        for (int j = 0; j < 4; j++)
-            result[i + j] = a[i] * b[j] + a[i + 1] * b[j + 4]
-                + a[i + 2] * b[j + 8] + a[i + 3] * b[j + 12];
+            for (int j = 0; j < 4; j++)
+                result[i + j] = a[i] * b[j] + a[i + 1] * b[j + 4]
+                    + a[i + 2] * b[j + 8] + a[i + 3] * b[j + 12];
     }
 
     private static Complex[]? Inverse(Complex[] matrix)
     {
         var a = (Complex[])matrix.Clone();
         var inverse = new Complex[16];
-        for (int i = 0; i < 4; i++) inverse[5 * i] = 1;
+        for (int i = 0; i < 4; i++)
+            inverse[5 * i] = 1;
         for (int i = 0; i < 4; i++)
         {
             int p = i;
             for (int j = i + 1; j < 4; j++)
-                if (Square(a[4 * j + i]) > Square(a[4 * p + i])) p = j;
+                if (Square(a[4 * j + i]) > Square(a[4 * p + i]))
+                    p = j;
             Complex pivot = a[4 * p + i];
-            if (!(Square(pivot) > 1e-24)) return null;
+            if (!(Square(pivot) > 1e-24))
+                return null;
             for (int j = 0; j < 4; j++)
             {
                 int r = 4 * i + j, s = 4 * p + j;
@@ -34,7 +37,8 @@ internal static partial class LiveComplex
             }
             for (int row = 0; row < 16; row += 4)
             {
-                if (row == 4 * i) continue;
+                if (row == 4 * i)
+                    continue;
                 Complex scale = a[row + i];
                 for (int j = 0; j < 4; j++)
                 {
@@ -55,25 +59,32 @@ internal static partial class LiveComplex
         for (int j = 0; j < 4; j++)
         {
             double length = Square(x[j]) + Square(x[4 + j]) + Square(x[8 + j]) + Square(x[12 + j]);
-            if (length > peak) (peak, pivot) = (length, j);
+            if (length > peak)
+                (peak, pivot) = (length, j);
         }
-        if (!(peak > 1e-16)) return;
+        if (!(peak > 1e-16))
+            return;
         Span<Complex> u = stackalloc Complex[4], v = stackalloc Complex[4];
         double scale = 1 / Math.Sqrt(peak);
-        for (int i = 0; i < 4; i++) u[i] = x[4 * i + pivot] * scale;
+        for (int i = 0; i < 4; i++)
+            u[i] = x[4 * i + pivot] * scale;
         double error = 0, norm = 0;
         for (int j = 0; j < 4; j++)
         {
             Complex z = 0;
-            for (int i = 0; i < 4; i++) z += Complex.Conjugate(u[i]) * x[4 * i + j];
+            for (int i = 0; i < 4; i++)
+                z += Complex.Conjugate(u[i]) * x[4 * i + j];
             v[j] = z;
             norm += Square(z);
-            for (int i = 0; i < 4; i++) error += Square(x[4 * i + j] - u[i] * z);
-            if (error > .01 * peak) return;
+            for (int i = 0; i < 4; i++)
+                error += Square(x[4 * i + j] - u[i] * z);
+            if (error > .01 * peak)
+                return;
         }
         error = Math.Sqrt(error / norm);
         scale = 1 / Math.Sqrt(norm);
-        for (int i = 0; i < 4; i++) v[i] *= scale;
+        for (int i = 0; i < 4; i++)
+            v[i] *= scale;
         Retain(primal, u, error);
         Retain(dual, v, error);
     }
@@ -84,24 +95,31 @@ internal static partial class LiveComplex
         for (int k = 0; k < lines.Count; k++)
         {
             Complex dot = 0;
-            for (int i = 0; i < 4; i++) dot += Complex.Conjugate(lines[k].Direction[i]) * v[i];
+            for (int i = 0; i < 4; i++)
+                dot += Complex.Conjugate(lines[k].Direction[i]) * v[i];
             if (Square(dot) > 1 - 1e-10)
             {
-                if (error < lines[k].Error) lines[k] = new(v.ToArray(), error);
+                if (error < lines[k].Error)
+                    lines[k] = new(v.ToArray(), error);
                 return;
             }
-            if (lines[k].Error > lines[worst].Error) worst = k;
+            if (lines[k].Error > lines[worst].Error)
+                worst = k;
         }
-        if (lines.Count < 48) lines.Add(new(v.ToArray(), error));
-        else if (error < lines[worst].Error) lines[worst] = new(v.ToArray(), error);
+        if (lines.Count < 48)
+            lines.Add(new(v.ToArray(), error));
+        else if (error < lines[worst].Error)
+            lines[worst] = new(v.ToArray(), error);
     }
 
     private static Complex[]? Basis(List<Line> lines, List<Line> dual)
     {
         // Dense ill-conditioned gauges can make a higher-rank matrix look
         // nearly rank one. Prefer lines resolved at working precision.
-        if (lines.Count(p => p.Error < 1e-10) >= 4) lines.RemoveAll(p => p.Error >= 1e-10);
-        if (dual.Count(p => p.Error < 1e-10) >= 4) dual.RemoveAll(p => p.Error >= 1e-10);
+        if (lines.Count(p => p.Error < 1e-10) >= 4)
+            lines.RemoveAll(p => p.Error >= 1e-10);
+        if (dual.Count(p => p.Error < 1e-10) >= 4)
+            dual.RemoveAll(p => p.Error >= 1e-10);
         var basis = new Complex[16];
         Span<Complex> orthogonal = stackalloc Complex[16], v = stackalloc Complex[4];
         for (int col = 0; col < 4; col++)
@@ -113,12 +131,15 @@ internal static partial class LiveComplex
                 for (int j = 0; j < col; j++)
                 {
                     Complex dot = 0;
-                    for (int i = 0; i < 4; i++) dot += Complex.Conjugate(orthogonal[4 * j + i]) * v[i];
-                    for (int i = 0; i < 4; i++) v[i] -= dot * orthogonal[4 * j + i];
+                    for (int i = 0; i < 4; i++)
+                        dot += Complex.Conjugate(orthogonal[4 * j + i]) * v[i];
+                    for (int i = 0; i < 4; i++)
+                        v[i] -= dot * orthogonal[4 * j + i];
                 }
                 double length = Math.Sqrt(Square(v[0]) + Square(v[1]) + Square(v[2]) + Square(v[3]));
                 double score = length / (1 + 1000 * error);
-                if (length < 1e-7 || score <= best) continue;
+                if (length < 1e-7 || score <= best)
+                    continue;
                 best = score;
                 for (int i = 0; i < 4; i++)
                 {
@@ -126,9 +147,11 @@ internal static partial class LiveComplex
                     orthogonal[4 * col + i] = v[i] / length;
                 }
             }
-            if (best == 0) return null;
+            if (best == 0)
+                return null;
         }
-        if (Inverse(basis) is not { } inverse) return null;
+        if (Inverse(basis) is not { } inverse)
+            return null;
 
         // A fifth point determines relative column scales on its support.
         // In dual coordinates use B^T (no conjugation) and reciprocal ratios.
@@ -147,13 +170,13 @@ internal static partial class LiveComplex
                     peak = Math.Max(peak, z[i].Magnitude);
                 }
                 for (int i = 0; i < 4; i++)
-                for (int j = 0; j < 4; j++)
-                {
-                    double strength = Math.Min(z[i].Magnitude, z[j].Magnitude) / peak;
-                    double score = strength / (1 + 1000 * error);
-                    if (i != j && strength > 1e-7 && score > edges[i, j].Strength)
-                        edges[i, j] = (score, covector ? z[i] / z[j] : z[j] / z[i]);
-                }
+                    for (int j = 0; j < 4; j++)
+                    {
+                        double strength = Math.Min(z[i].Magnitude, z[j].Magnitude) / peak;
+                        double score = strength / (1 + 1000 * error);
+                        if (i != j && strength > 1e-7 && score > edges[i, j].Strength)
+                            edges[i, j] = (score, covector ? z[i] / z[j] : z[j] / z[i]);
+                    }
             }
         }
         Connect(lines, false);
@@ -165,17 +188,20 @@ internal static partial class LiveComplex
             double best = 0;
             Complex value = 0;
             for (int i = 0; i < 4; i++)
-            for (int j = 0; j < 4; j++)
-            {
-                if (scales[i] == 0 || scales[j] != 0 || edges[i, j].Strength <= best) continue;
-                best = edges[i, j].Strength;
-                next = j;
-                value = scales[i] * edges[i, j].Ratio;
-            }
-            if (next < 0) return null;
+                for (int j = 0; j < 4; j++)
+                {
+                    if (scales[i] == 0 || scales[j] != 0 || edges[i, j].Strength <= best)
+                        continue;
+                    best = edges[i, j].Strength;
+                    next = j;
+                    value = scales[i] * edges[i, j].Ratio;
+                }
+            if (next < 0)
+                return null;
             scales[next] = value;
         }
-        for (int i = 0; i < 16; i++) basis[i] *= scales[i % 4];
+        for (int i = 0; i < 16; i++)
+            basis[i] *= scales[i % 4];
         return basis;
     }
 
@@ -186,9 +212,12 @@ internal static partial class LiveComplex
         for (int t = 0; t < x.Length; t += 16)
         {
             double peak = 0;
-            for (int i = t; i < t + 16; i++) peak = Math.Max(peak, x[i].Magnitude);
-            if (peak == 0) continue;
-            for (int i = t; i < t + 16; i++) normalized[i] = x[i] / peak;
+            for (int i = t; i < t + 16; i++)
+                peak = Math.Max(peak, x[i].Magnitude);
+            if (peak == 0)
+                continue;
+            for (int i = t; i < t + 16; i++)
+                normalized[i] = x[i] / peak;
         }
         Span<Complex> temp = stackalloc Complex[16];
         Complex[][] basis = new Complex[3][], inverse = new Complex[3][];
@@ -198,18 +227,21 @@ internal static partial class LiveComplex
             for (int a = 16 * i; a < x.Length; a += 48)
             {
                 var leg = normalized.AsSpan(a, 16);
-                if (!products) Extract(leg, primal[i], dual[j]);
-                else for (int b = 16 * j; b < x.Length; b += 48)
-                {
-                    // The shared basis cancels between adjacent legs.
-                    Multiply(leg, normalized.AsSpan(b, 16), temp);
-                    Extract(temp, primal[i], dual[(j + 1) % 3]);
-                }
+                if (!products)
+                    Extract(leg, primal[i], dual[j]);
+                else
+                    for (int b = 16 * j; b < x.Length; b += 48)
+                    {
+                        // The shared basis cancels between adjacent legs.
+                        Multiply(leg, normalized.AsSpan(b, 16), temp);
+                        Extract(temp, primal[i], dual[(j + 1) % 3]);
+                    }
             }
         }
         for (int i = 0; i < 3; i++)
         {
-            if (Basis(primal[i], dual[i]) is not { } b || Inverse(b) is not { } inv) return null;
+            if (Basis(primal[i], dual[i]) is not { } b || Inverse(b) is not { } inv)
+                return null;
             basis[i] = b;
             inverse[i] = inv;
         }

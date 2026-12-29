@@ -249,7 +249,10 @@ internal static unsafe class WideChecks
             """;
         cmd.ExecuteNonQuery();
         long Count(string sql)
-        { cmd.CommandText = sql; return (long)cmd.ExecuteScalar()!; }
+        {
+            cmd.CommandText = sql;
+            return (long)cmd.ExecuteScalar()!;
+        }
         for (int i = 0; i < (rows + 31) / 32; i++)
             Batch(48 * i);
         var g = walk.Graph;
@@ -272,31 +275,31 @@ internal static unsafe class WideChecks
             SELECT v.f,e.masks FROM vertices v JOIN exact_roots e ON v.id=e.id ORDER BY v.id LIMIT 32
             """;
         using (var rd = cmd.ExecuteReader())
-        while (rd.Read())
-        {
-            var x = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[0]).ToArray();
-            Array.Sort(x);
-            var cached = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[1]).ToArray();
-            var reference = Enumerable.Range(0, 3).SelectMany(a => ExactSupports.Find(x, a).Select(m => m | ((ulong)a << 48))).Order();
-            Require(cached.SequenceEqual(reference), "cached support set");
-        }
+            while (rd.Read())
+            {
+                var x = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[0]).ToArray();
+                Array.Sort(x);
+                var cached = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[1]).ToArray();
+                var reference = Enumerable.Range(0, 3).SelectMany(a => ExactSupports.Find(x, a).Select(m => m | ((ulong)a << 48))).Order();
+                Require(cached.SequenceEqual(reference), "cached support set");
+            }
         cmd.CommandText = """
             SELECT v.f,t.f,p.steps,p.n FROM exact_paths p JOIN vertices v ON p.a=v.id
             JOIN vertices t ON p.b=t.id ORDER BY p.n DESC LIMIT 128
             """;
         using (var rd = cmd.ExecuteReader())
-        while (rd.Read())
-        {
-            var x = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[0]).ToArray();
-            var y = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[1]).ToArray();
-            Array.Sort(x);
-            var moves = JsonSerializer.Deserialize<PairCircuit.Move[]>(rd.GetString(2))!;
-            Require(moves.Count(m => m.Kind == "exchange") == rd.GetInt32(3), "path depth");
-            foreach (var step in moves)
-                x = PairCircuit.Apply(x, step);
-            PairCircuit.Check(x);
-            Require(new LiveEquivalence(RankBinary.Expand(x)).Equivalent(new LiveEquivalence(RankBinary.Expand(y))), "wrong endpoint");
-        }
+            while (rd.Read())
+            {
+                var x = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[0]).ToArray();
+                var y = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>((byte[])rd[1]).ToArray();
+                Array.Sort(x);
+                var moves = JsonSerializer.Deserialize<PairCircuit.Move[]>(rd.GetString(2))!;
+                Require(moves.Count(m => m.Kind == "exchange") == rd.GetInt32(3), "path depth");
+                foreach (var step in moves)
+                    x = PairCircuit.Apply(x, step);
+                PairCircuit.Check(x);
+                Require(new LiveEquivalence(RankBinary.Expand(x)).Equivalent(new LiveEquivalence(RankBinary.Expand(y))), "wrong endpoint");
+            }
         for (int i = 0; i < 15; i++)
             g.Select(i);
         Require(g.WalkSpanProfiles > 0, "no resident profile");

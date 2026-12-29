@@ -44,8 +44,8 @@ internal static partial class OrbitChecks
                 if (a % 4 == b / 4)
                     product[a / 4 * 4 + b % 4]--;
                 foreach (int x in product)
-                if (x % p != 0)
-                    errors++;
+                    if (x % p != 0)
+                        errors++;
             }
         return errors;
     }

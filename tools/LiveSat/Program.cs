@@ -32,9 +32,9 @@ static int[] Search(int[] best, Random rng, int budget)
     int Remaining() => budget - (int)timer.ElapsedMilliseconds;
     var target = new int[4096];
     for (int i = 0; i < 4; ++i)
-    for (int j = 0; j < 4; ++j)
-    for (int k = 0; k < 4; ++k)
-        target[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k)
+                target[(4 * i + j) * 256 + (4 * j + k) * 16 + 4 * k + i] = 1;
 
     var tensor = new Template("live", 3, target, best, best.Select(x => x != 0).ToArray(), true);
     int score = tensor.Verify(best, checkDomain: false);
@@ -46,7 +46,8 @@ static int[] Search(int[] best, Random rng, int budget)
             (best, score) = Basis.Change(best, score, rng, 3, y => tensor.Verify(y, checkDomain: false),
                 allowTie: rounds > 0, signed: true);
 
-        if (Remaining() <= 20) break;
+        if (Remaining() <= 20)
+            break;
         int width = score switch
         {
             1 => rng.Next(12, 33),
@@ -56,7 +57,8 @@ static int[] Search(int[] best, Random rng, int budget)
         var patch = Patch(target, best, rng, width);
         ++rounds;
         int limit = Math.Min(Remaining(), score <= 2 ? 400 : 850);
-        if (limit <= 10) break;
+        if (limit <= 10)
+            break;
         var answer = Repair.Run(patch, limit, rng.Next(), pairs: true);
         attempts += answer.Attempts;
         solved += answer.Solved;
@@ -77,13 +79,16 @@ static int[] Search(int[] best, Random rng, int budget)
             for (int i = 0; i < patch.Legs.Length; i += 3)
                 products += patch.Legs[i].Length * patch.Legs[i + 1].Length * patch.Legs[i + 2].Length;
             int timeout = Math.Min(400, Remaining() - 160);
-            if (products > 10000 || timeout <= 0) continue;
+            if (products > 10000 || timeout <= 0)
+                continue;
             ++exact;
             var sat = Solvers.Z3(patch, timeout, "sat");
-            if (sat.Status == "UNSAT") ++unsat;
+            if (sat.Status == "UNSAT")
+                ++unsat;
             if (sat.Values is { } hit)
             {
-                if (patch.Verify(hit) != 0) throw new InvalidDataException("SAT witness failed.");
+                if (patch.Verify(hit) != 0)
+                    throw new InvalidDataException("SAT witness failed.");
                 (best, score) = (hit, 0);
             }
         }
@@ -115,7 +120,8 @@ static Template Patch(int[] target, int[] x, Random rng, int width)
     }
     // Local requires at least one available coefficient per leg.
     for (int i = 0; i < mask.Length; i += 16)
-        if (!mask.AsSpan(i, 16).Contains(true)) mask[i + rng.Next(16)] = true;
+        if (!mask.AsSpan(i, 16).Contains(true))
+            mask[i + rng.Next(16)] = true;
     return new Template("live", 3, target, x, mask, true);
 }
 
@@ -131,31 +137,35 @@ internal static class Basis
         int support = x.Count(v => v != 0);
         var trial = new int[x.Length];
         for (int leg = 0; leg < 3; ++leg)
-        for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j)
-        for (int sign = -p / 2; sign <= p / 2; sign++)
-        {
-            if (i == j || sign == 0) continue;
-            x.CopyTo(trial, 0);
-            for (int t = 0; t < x.Length; t += 48)
-            for (int k = 0; k < 4; ++k)
-            {
-                int row = t + leg * 16 + k;
-                int col = t + (leg + 2) % 3 * 16 + k * 4;
-                trial[row + 4 * i] = Reduce(x[row + 4 * i] + sign * x[row + 4 * j]);
-                trial[col + j] = Reduce(x[col + j] - sign * x[col + i]);
-            }
-            int next = errors(trial);
-            if (next > score) continue;
-            // Keep tied perturbations sparse for subsequent masked solves.
-            if (next == score)
-            {
-                if (!allowTie || trial.Count(v => v != 0) > support || rng.Next(++ties) != 0) continue;
-            }
-            else ties = 1;
-            score = next;
-            best = (int[])trial.Clone();
-        }
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j)
+                    for (int sign = -p / 2; sign <= p / 2; sign++)
+                    {
+                        if (i == j || sign == 0)
+                            continue;
+                        x.CopyTo(trial, 0);
+                        for (int t = 0; t < x.Length; t += 48)
+                            for (int k = 0; k < 4; ++k)
+                            {
+                                int row = t + leg * 16 + k;
+                                int col = t + (leg + 2) % 3 * 16 + k * 4;
+                                trial[row + 4 * i] = Reduce(x[row + 4 * i] + sign * x[row + 4 * j]);
+                                trial[col + j] = Reduce(x[col + j] - sign * x[col + i]);
+                            }
+                        int next = errors(trial);
+                        if (next > score)
+                            continue;
+                        // Keep tied perturbations sparse for subsequent masked solves.
+                        if (next == score)
+                        {
+                            if (!allowTie || trial.Count(v => v != 0) > support || rng.Next(++ties) != 0)
+                                continue;
+                        }
+                        else
+                            ties = 1;
+                        score = next;
+                        best = (int[])trial.Clone();
+                    }
         return (best, score);
 
         int Reduce(int v)

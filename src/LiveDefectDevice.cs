@@ -51,7 +51,8 @@ internal static partial class RankGpu
             internal void EnsureCapacity(int count)
             {
                 int bytes = count * 47 * Width;
-                if (capacity >= bytes) return;
+                if (capacity >= bytes)
+                    return;
                 managed = GC.AllocateUninitializedArray<byte>(bytes);
                 Hashes = new int[count];
                 Islands = new int[count];
@@ -68,11 +69,14 @@ internal static partial class RankGpu
             // the pinned region directly and the selector reads those bytes.
             internal bool Pin(int used)
             {
-                if (attempted) return pages != null;
+                if (attempted)
+                    return pages != null;
                 attempted = true;
                 int rc = HostAlloc(out nint address, (nuint)capacity);
-                if (rc == 2) return false; // cudaErrorMemoryAllocation
-                if (rc != 0) throw new InvalidOperationException($"Defect host allocation failed ({rc})");
+                if (rc == 2)
+                    return false; // cudaErrorMemoryAllocation
+                if (rc != 0)
+                    throw new InvalidOperationException($"Defect host allocation failed ({rc})");
                 pages = new(address);
                 managed.AsSpan(0, used).CopyTo(Input);
                 managed = [];
@@ -93,9 +97,12 @@ internal static partial class RankGpu
             {
                 int rc = DiscoverDefect3(s.P, s.Rank, count, x, z, out float ms, out float transfer);
                 GC.KeepAlive(foreground);
-                if (rc != 0) throw new InvalidOperationException($"Discovery GPU error {rc}");
-                if (pinned) pinnedBatches++;
-                else pageableBatches++;
+                if (rc != 0)
+                    throw new InvalidOperationException($"Discovery GPU error {rc}");
+                if (pinned)
+                    pinnedBatches++;
+                else
+                    pageableBatches++;
                 uploadBytes += bytes;
                 uploadMs += transfer;
                 kernelMs += ms;

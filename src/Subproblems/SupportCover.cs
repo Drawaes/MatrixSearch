@@ -43,13 +43,15 @@ internal static partial class RankGpu
 
             for (int u = 0; u < 4096; u++)
             {
-                if (residual[u] == 0 || residual[u] % p == 0) continue;
+                if (residual[u] == 0 || residual[u] % p == 0)
+                    continue;
                 int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
                 ulong a = support[u0], b = support[16 + u1], c = support[32 + u2];
 
                 // A coordinate is visible to the Jacobian if any one product
                 // has two nonzero legs there.
-                if (((a & b) | ((a | b) & c)) != 0) continue;
+                if (((a & b) | ((a | b) & c)) != 0)
+                    continue;
                 invisible++;
                 if ((u0 & 3) == u1 >> 2 && (u1 & 3) == u2 >> 2 && (u2 & 3) == u0 >> 2)
                     targetInv++;
@@ -61,7 +63,8 @@ internal static partial class RankGpu
                     continue;
                 }
 
-                if (bitCount == invCells.Length) continue;
+                if (bitCount == invCells.Length)
+                    continue;
                 invCells[bitCount] = u;
                 UInt128 bit = UInt128.One << bitCount++;
                 AddSlots(sets, a, 0, bit);
@@ -81,7 +84,8 @@ internal static partial class RankGpu
 
             UInt128 allBits = bitCount == 128 ? UInt128.MaxValue : (UInt128.One << bitCount) - 1;
             int maxTouch = 0;
-            foreach (var set in sets) maxTouch = Math.Max(maxTouch, (int)UInt128.PopCount(set));
+            foreach (var set in sets)
+                maxTouch = Math.Max(maxTouch, (int)UInt128.PopCount(set));
 
             int[] slotSpillCost = new int[3 * n];
             for (int t = 0; t < n; t++)
@@ -102,11 +106,13 @@ internal static partial class RankGpu
                 for (int a = 0; a < 3; a++)
                 {
                     UInt128 ma = sets[3 * t + a];
-                    if (ma == UInt128.Zero) continue;
+                    if (ma == UInt128.Zero)
+                        continue;
                     bool sameProdDominated = false;
                     for (int b = 0; b < 3; b++)
                     {
-                        if (b == a) continue;
+                        if (b == a)
+                            continue;
                         UInt128 mb = sets[3 * t + b];
                         if ((ma & mb) == ma && (mb != ma || b < a))
                         {
@@ -121,7 +127,8 @@ internal static partial class RankGpu
             candidates.Sort((a, b) =>
             {
                 int cmp = b.Pop.CompareTo(a.Pop);
-                if (cmp != 0) return cmp;
+                if (cmp != 0)
+                    return cmp;
                 int spCmp = slotSpillCost[a.Slot].CompareTo(slotSpillCost[b.Slot]);
                 return spCmp != 0 ? spCmp : a.Slot.CompareTo(b.Slot);
             });
@@ -135,7 +142,8 @@ internal static partial class RankGpu
                 int bestIdx = -1, bestGain = 0, bestCost = int.MaxValue;
                 for (int i = 0; i < candidates.Count; i++)
                 {
-                    if ((greedyUsed & (1UL << candidates[i].Prod)) != 0) continue;
+                    if ((greedyUsed & (1UL << candidates[i].Prod)) != 0)
+                        continue;
                     int g = (int)UInt128.PopCount(candidates[i].Mask & remGreedy);
                     int sc = slotSpillCost[candidates[i].Slot];
                     if (g > bestGain || (g == bestGain && g > 0 && sc < bestCost))
@@ -145,7 +153,8 @@ internal static partial class RankGpu
                         bestIdx = i;
                     }
                 }
-                if (bestIdx < 0) break;
+                if (bestIdx < 0)
+                    break;
                 greedyPick.Add(candidates[bestIdx].Slot);
                 greedyUsed |= 1UL << candidates[bestIdx].Prod;
                 remGreedy &= ~candidates[bestIdx].Mask;
@@ -166,11 +175,17 @@ internal static partial class RankGpu
                     bool dom = false;
                     for (int j = 0; j < candidates.Count; j++)
                     {
-                        if (i == j) continue;
+                        if (i == j)
+                            continue;
                         UInt128 mj = candidates[j].Mask;
-                        if ((mi & mj) == mi && (mj != mi || j < i)) { dom = true; break; }
+                        if ((mi & mj) == mi && (mj != mi || j < i))
+                        {
+                            dom = true;
+                            break;
+                        }
                     }
-                    if (!dom) relMaximal.Add((mi, candidates[i].Pop));
+                    if (!dom)
+                        relMaximal.Add((mi, candidates[i].Pop));
                 }
                 relMaximal.Sort((a, b) => b.Pop.CompareTo(a.Pop));
                 var relByBit = new int[bitCount][];
@@ -179,7 +194,8 @@ internal static partial class RankGpu
                     UInt128 bit = UInt128.One << b;
                     var list = new List<int>(8);
                     for (int i = 0; i < relMaximal.Count; i++)
-                        if ((relMaximal[i].Mask & bit) != UInt128.Zero) list.Add(i);
+                        if ((relMaximal[i].Mask & bit) != UInt128.Zero)
+                            list.Add(i);
                     relByBit[b] = [.. list];
                 }
                 int relCap = greedyCoveredAll ? greedyPick.Count : n;
@@ -191,10 +207,17 @@ internal static partial class RankGpu
 
                 bool FindRelaxed(UInt128 rem, int left, int depth)
                 {
-                    if (rem == UInt128.Zero) return true;
-                    if (left <= 0 || (int)UInt128.PopCount(rem) > left * maxPopGlobal) return false;
-                    if (relNodes >= maxRelNodes) { relBudgetHit = true; return false; }
-                    if (!relSeen.Add((rem, left))) return false;
+                    if (rem == UInt128.Zero)
+                        return true;
+                    if (left <= 0 || (int)UInt128.PopCount(rem) > left * maxPopGlobal)
+                        return false;
+                    if (relNodes >= maxRelNodes)
+                    {
+                        relBudgetHit = true;
+                        return false;
+                    }
+                    if (!relSeen.Add((rem, left)))
+                        return false;
                     relNodes++;
 
                     int pivBit = (int)UInt128.TrailingZeroCount(rem);
@@ -205,14 +228,22 @@ internal static partial class RankGpu
                         {
                             int b = (int)UInt128.TrailingZeroCount(z);
                             int d = relByBit[b].Length;
-                            if (d < pivDeg) { pivBit = b; pivDeg = d; if (pivDeg <= 1) break; }
+                            if (d < pivDeg)
+                            {
+                                pivBit = b;
+                                pivDeg = d;
+                                if (pivDeg <= 1)
+                                    break;
+                            }
                         }
                     }
-                    if (pivDeg == 0) return false;
+                    if (pivDeg == 0)
+                        return false;
                     foreach (int idx in relByBit[pivBit])
                     {
                         relChosen[depth] = relMaximal[idx].Mask;
-                        if (FindRelaxed(rem & ~relMaximal[idx].Mask, left - 1, depth + 1)) return true;
+                        if (FindRelaxed(rem & ~relMaximal[idx].Mask, left - 1, depth + 1))
+                            return true;
                     }
                     return false;
                 }
@@ -253,7 +284,11 @@ internal static partial class RankGpu
                     for (int i = 0; i < candidates.Count; i++)
                         if ((candidates[i].Mask & targetM) == targetM)
                             oList.Add(i);
-                    if (oList.Count == 0) { allHaveOwners = false; break; }
+                    if (oList.Count == 0)
+                    {
+                        allHaveOwners = false;
+                        break;
+                    }
                     oList.Sort((i1, i2) => slotSpillCost[candidates[i1].Slot].CompareTo(slotSpillCost[candidates[i2].Slot]));
                     ownersPerMask[q] = [.. oList];
                 }
@@ -263,14 +298,17 @@ internal static partial class RankGpu
                     int[] assignedSlot = new int[rk];
                     bool MatchOwners(int pos, ulong used)
                     {
-                        if (pos == rk) return true;
+                        if (pos == rk)
+                            return true;
                         int q = orderQ[pos];
                         foreach (int candIdx in ownersPerMask[q])
                         {
                             ulong pBit = 1UL << candidates[candIdx].Prod;
-                            if ((used & pBit) != 0) continue;
+                            if ((used & pBit) != 0)
+                                continue;
                             assignedSlot[q] = candidates[candIdx].Slot;
-                            if (MatchOwners(pos + 1, used | pBit)) return true;
+                            if (MatchOwners(pos + 1, used | pBit))
+                                return true;
                         }
                         return false;
                     }
@@ -311,8 +349,10 @@ internal static partial class RankGpu
 
                     bool SearchDistinct(UInt128 rem, ulong used, int left, int depth)
                     {
-                        if (rem == UInt128.Zero) return true;
-                        if (left <= 0) return false;
+                        if (rem == UInt128.Zero)
+                            return true;
+                        if (left <= 0)
+                            return false;
 
                         int maxAvailPop = 0;
                         for (int i = 0; i < candidates.Count; i++)
@@ -343,15 +383,18 @@ internal static partial class RankGpu
                             var bOpts = byBit[b];
                             int deg = 0;
                             for (int i = 0; i < bOpts.Length; i++)
-                                if ((used & (1UL << candidates[bOpts[i]].Prod)) == 0) deg++;
+                                if ((used & (1UL << candidates[bOpts[i]].Prod)) == 0)
+                                    deg++;
                             if (deg < pivotDeg)
                             {
                                 pivotBit = b;
                                 pivotDeg = deg;
-                                if (pivotDeg <= 1) break;
+                                if (pivotDeg <= 1)
+                                    break;
                             }
                         }
-                        if (pivotDeg == 0 || pivotBit < 0) return false;
+                        if (pivotDeg == 0 || pivotBit < 0)
+                            return false;
 
                         var opts = byBit[pivotBit];
                         var triedTransitions = opts.Length > 3 ? new HashSet<(UInt128, ulong)>(opts.Length) : null;
@@ -359,14 +402,16 @@ internal static partial class RankGpu
                         {
                             int idx = opts[k];
                             ulong prodBit = 1UL << candidates[idx].Prod;
-                            if ((used & prodBit) != 0) continue;
+                            if ((used & prodBit) != 0)
+                                continue;
                             UInt128 nextRem = rem & ~candidates[idx].Mask;
                             if (triedTransitions != null && !triedTransitions.Add((nextRem, prodBit)))
                                 continue;
                             curPick[depth] = candidates[idx].Slot;
                             if (SearchDistinct(nextRem, used | prodBit, left - 1, depth + 1))
                                 return true;
-                            if (budgetHit) return false;
+                            if (budgetHit)
+                                return false;
                         }
                         return false;
                     }

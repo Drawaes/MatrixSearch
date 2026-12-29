@@ -11,7 +11,8 @@ internal static partial class RankGpu
             var exactList = new List<int>(64);
             var defectiveNeighbors = new List<(int BlockId, int SharedSubmatrices, int SharedCoords, int DeficitScore)>(64);
             Span<int> inverse = stackalloc int[p];
-            for (int v = 1; v < p; v++) inverse[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inverse[v] = Reciprocal(v, p);
             Span<int> products = stackalloc int[64];
 
             for (int b = 0; b < 216; b++)
@@ -20,12 +21,15 @@ internal static partial class RankGpu
                 if (BlocksAreExact(x, p, [b], residual))
                 {
                     exactList.Add(b);
-                    foreach (int t in products[..count]) exactTouch[t]++;
+                    foreach (int t in products[..count])
+                        exactTouch[t]++;
                     continue;
                 }
-                if (b == primaryBlock) continue;
+                if (b == primaryBlock)
+                    continue;
                 int deficit = RecruitDeficit(x, p, b, products[..count], inverse);
-                if (deficit == 0) continue;
+                if (deficit == 0)
+                    continue;
 
                 var (bm0, bm1, bm2) = BlockMaskTriples216[b];
                 int sharedSub = (bm0 == pm0 ? 1 : 0) + (bm1 == pm1 ? 1 : 0) + (bm2 == pm2 ? 1 : 0);
@@ -41,7 +45,8 @@ internal static partial class RankGpu
             {
                 for (int b = 0; b < 216; b++)
                 {
-                    if (b == primaryBlock || exactList.Contains(b)) continue;
+                    if (b == primaryBlock || exactList.Contains(b))
+                        continue;
                     var (bm0, bm1, bm2) = BlockMaskTriples216[b];
                     int sharedSub = (bm0 == pm0 ? 1 : 0) + (bm1 == pm1 ? 1 : 0) + (bm2 == pm2 ? 1 : 0);
                     if (sharedSub > 0)
@@ -66,7 +71,8 @@ internal static partial class RankGpu
                 .ThenByDescending(x => x.DeficitScore + rng.Next(5))
                 .ToList();
             var chosenTargets = new List<int>(3) { primaryBlock, orderedNeighbors[0].BlockId };
-            if (orderedNeighbors.Count > 1) chosenTargets.Add(orderedNeighbors[1].BlockId);
+            if (orderedNeighbors.Count > 1)
+                chosenTargets.Add(orderedNeighbors[1].BlockId);
             var keptExact = new List<int>(4);
             CollectDisjointExact(chosenTargets, exactList, keptExact);
 
@@ -84,7 +90,8 @@ internal static partial class RankGpu
                     chosenTargets[1] = orderedNeighbors[i].BlockId;
                     CollectDisjointExact(chosenTargets, exactList, keptExact);
                 }
-                if (keptExact.Count == 0) chosenTargets[1] = orderedNeighbors[0].BlockId;
+                if (keptExact.Count == 0)
+                    chosenTargets[1] = orderedNeighbors[0].BlockId;
             }
             targets = [.. chosenTargets];
             kept = [.. keptExact];
@@ -110,7 +117,8 @@ internal static partial class RankGpu
                     (SubmatrixMasks36[em2] & m2) == 0)
                 {
                     keptExact.Add(eb);
-                    if (keptExact.Count >= 4) break;
+                    if (keptExact.Count >= 4)
+                        break;
                 }
             }
         }
@@ -119,7 +127,8 @@ internal static partial class RankGpu
             ReadOnlySpan<int> inverse)
         {
             int count = products.Length;
-            if (count < 7) return 16 * (7 - count) + 6 + 3 + 2;
+            if (count < 7)
+                return 16 * (7 - count) + 6 + 3 + 2;
             int deficit = BlockHasFullLocalSpan(x, p, block) ? 0 : 6;
             var bc = BlockCoords216[block];
             Span<int> pairs = stackalloc int[16 * 64];
@@ -156,11 +165,13 @@ internal static partial class RankGpu
                     {
                         int off = Width * product + 16 * a;
                         if ((Mod(x[off + leg[0]], p) * Mod(x[off + leg[3]], p) -
-                            Mod(x[off + leg[1]], p) * Mod(x[off + leg[2]], p)) % p == 0) continue;
+                            Mod(x[off + leg[1]], p) * Mod(x[off + leg[2]], p)) % p == 0)
+                            continue;
                         nonsingular = true;
                         break;
                     }
-                    if (!nonsingular) return deficit + 2;
+                    if (!nonsingular)
+                        return deficit + 2;
                 }
             }
             return deficit;
@@ -175,8 +186,10 @@ internal static partial class RankGpu
             {
                 int a = 0;
                 for (; a < 3; a++)
-                    if (!HitsBlockLeg(x, t, a, coords[a])) break;
-                if (a != 3) continue;
+                    if (!HitsBlockLeg(x, t, a, coords[a]))
+                        break;
+                if (a != 3)
+                    continue;
                 products[count++] = t;
                 mask |= 1UL << t;
             }

@@ -62,19 +62,23 @@ internal static partial class RankGpu
 
             for (int r = 0; r < n; r++)
             {
-                if (active[r]) continue;
+                if (active[r])
+                    continue;
                 int bestPair = -1, bestScore = int.MinValue, bestGain = 0;
                 for (int pair = 0; pair < 256; pair++)
                 {
                     int gain = 0;
                     for (int i = 0; i < 16; i++)
-                        if (res[Index47(a, i, pair)] != 0) gain++;
+                        if (res[Index47(a, i, pair)] != 0)
+                            gain++;
                     int missBonus = (!hasB[pair / 16] ? 1 : 0) + (!hasC[pair % 16] ? 1 : 0);
                     int score = gain > 0 ? 1024 * missBonus + gain : -100 + missBonus;
-                    if (score <= bestScore) continue;
+                    if (score <= bestScore)
+                        continue;
                     tmpPair.Clear();
                     tmpPair[pair] = 1;
-                    if (!basis.Insert(tmpPair, commit: false)) continue;
+                    if (!basis.Insert(tmpPair, commit: false))
+                        continue;
                     bestScore = score;
                     bestPair = pair;
                     bestGain = gain;
@@ -89,42 +93,67 @@ internal static partial class RankGpu
                         for (int jj = 0; jj < 16 && (wantB2 ? j1 < 0 : true); jj++)
                         {
                             int candJ = wantB2 ? jj : j0;
-                            if (wantB2 && (candJ / 4 == j0 / 4 || candJ % 4 == j0 % 4)) continue;
+                            if (wantB2 && (candJ / 4 == j0 / 4 || candJ % 4 == j0 % 4))
+                                continue;
                             for (int kk = 0; kk < 16; kk++)
                             {
                                 int candK = wantC2 ? kk : k0;
-                                if (wantC2 && (candK / 4 == k0 / 4 || candK % 4 == k0 % 4)) continue;
+                                if (wantC2 && (candK / 4 == k0 / 4 || candK % 4 == k0 % 4))
+                                    continue;
                                 tmpPair.Clear();
                                 tmpPair[16 * j0 + k0] = 1;
-                                if (wantB2) tmpPair[16 * candJ + k0] = 1;
-                                if (wantC2) tmpPair[16 * j0 + candK] = 1;
-                                if (wantB2 && wantC2) tmpPair[16 * candJ + candK] = 1;
+                                if (wantB2)
+                                    tmpPair[16 * candJ + k0] = 1;
+                                if (wantC2)
+                                    tmpPair[16 * j0 + candK] = 1;
+                                if (wantB2 && wantC2)
+                                    tmpPair[16 * candJ + candK] = 1;
                                 if (basis.Insert(tmpPair, commit: false))
                                 {
-                                    if (wantB2) j1 = candJ;
-                                    if (wantC2) k1 = candK;
+                                    if (wantB2)
+                                        j1 = candJ;
+                                    if (wantC2)
+                                        k1 = candK;
                                     break;
                                 }
-                                if (!wantC2) break;
+                                if (!wantC2)
+                                    break;
                             }
-                            if ((wantB2 ? j1 >= 0 : true) && (wantC2 ? k1 >= 0 : true)) break;
-                            if (!wantB2) break;
+                            if ((wantB2 ? j1 >= 0 : true) && (wantC2 ? k1 >= 0 : true))
+                                break;
+                            if (!wantB2)
+                                break;
                         }
                     }
                     tmpPair.Clear();
                     tmpPair[16 * j0 + k0] = 1;
-                    if (j1 >= 0) tmpPair[16 * j1 + k0] = 1;
-                    if (k1 >= 0) tmpPair[16 * j0 + k1] = 1;
-                    if (j1 >= 0 && k1 >= 0) tmpPair[16 * j1 + k1] = 1;
+                    if (j1 >= 0)
+                        tmpPair[16 * j1 + k0] = 1;
+                    if (k1 >= 0)
+                        tmpPair[16 * j0 + k1] = 1;
+                    if (j1 >= 0 && k1 >= 0)
+                        tmpPair[16 * j1 + k1] = 1;
                     basis.Insert(tmpPair, commit: true);
                     hasB[j0] = true;
                     hasC[k0] = true;
                     y[Width * r + 16 * b + j0] = 1;
                     y[Width * r + 16 * c + k0] = 1;
-                    if (j1 >= 0) { y[Width * r + 16 * b + j1] = 1; hasB[j1] = true; curSumB += 2; }
-                    else curSumB++;
-                    if (k1 >= 0) { y[Width * r + 16 * c + k1] = 1; hasC[k1] = true; curSumC += 2; }
-                    else curSumC++;
+                    if (j1 >= 0)
+                    {
+                        y[Width * r + 16 * b + j1] = 1;
+                        hasB[j1] = true;
+                        curSumB += 2;
+                    }
+                    else
+                        curSumB++;
+                    if (k1 >= 0)
+                    {
+                        y[Width * r + 16 * c + k1] = 1;
+                        hasC[k1] = true;
+                        curSumC += 2;
+                    }
+                    else
+                        curSumC++;
                     if (bestGain > 0 && j1 < 0 && k1 < 0)
                     {
                         for (int i = 0; i < 16; i++)
@@ -152,15 +181,18 @@ internal static partial class RankGpu
                         for (int jj = 0; jj < 16; jj++)
                         {
                             int bj = y[Width * r + 16 * b + jj];
-                            if (bj == 0) continue;
+                            if (bj == 0)
+                                continue;
                             for (int kk = 0; kk < 16; kk++)
                             {
                                 int ck = y[Width * r + 16 * c + kk];
-                                if (ck == 0) continue;
+                                if (ck == 0)
+                                    continue;
                                 for (int ii = 0; ii < 16; ii++)
                                 {
                                     int ai = y[Width * r + 16 * a + ii];
-                                    if (ai == 0) continue;
+                                    if (ai == 0)
+                                        continue;
                                     int id = Index47(a, ii, 16 * jj + kk);
                                     res[id] = Mod(res[id] - ai * bj * ck, p);
                                 }

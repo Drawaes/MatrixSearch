@@ -49,17 +49,20 @@ internal static partial class RankGpu
 
     private static double FitReward(LocalFit fit, RepairPoint p, double? previous, RepairPoint record, int structural, int wins)
     {
-        if (fit.Exact != null) return 10;
+        if (fit.Exact != null)
+            return 10;
         double value = 2 * structural + .5 * wins;
         if (fit.Grid != null)
         {
             var cost = SplitCost(GridResidual(fit.Grid, p.D));
             int recovered = Wrong(record) - cost.RequiredMisses - cost.Extra;
-            if (recovered > 0) value += .1 * Math.Min(10, recovered);
+            if (recovered > 0)
+                value += .1 * Math.Min(10, recovered);
             if (cost.Energy(p.D) <= record.Energy)
                 value += .05 / (1 + fit.Grid.Sum(x => Math.Abs((double)x)) / p.D);
         }
-        if (fit.Seed == null) return value;
+        if (fit.Seed == null)
+            return value;
         double reference = previous ?? SquaredLoss(record);
         double quality = 1 / (1 + fit.Loss);
         double ratio = reference > 0 ? Math.Clamp(1 - fit.Loss / reference, 0, 1) : 0;
@@ -84,7 +87,8 @@ internal static partial class RankGpu
             if (h != null)
             {
                 h.MaxActive = Math.Max(h.MaxActive, active.Length);
-                if (active.Length == rank) h.FullFits++;
+                if (active.Length == rank)
+                    h.FullFits++;
             }
             double entering = best;
             int steps = active.Length == rank ? 5 : stage == 0 ? 3 : 2;
@@ -93,10 +97,13 @@ internal static partial class RankGpu
                 double previous = best;
                 seed = LocalNewton(seed, active, h, ref ms, stage != 0);
                 best = Loss(seed);
-                if (best >= previous * .9995 || best < 1e-15) break;
+                if (best >= previous * .9995 || best < 1e-15)
+                    break;
             }
-            if (active.Length == rank || best < 1e-15) break;
-            if (stage > 0 && best >= entering * .998 && best > .01) break;
+            if (active.Length == rank || best < 1e-15)
+                break;
+            if (stage > 0 && best >= entering * .998 && best > .01)
+                break;
             int target = new[] { 22, 26, 32, 38, 42, rank }.FirstOrDefault(v => v > active.Length, rank);
             active = ReleaseByGradient(seed, active, Math.Min(rank, target) - active.Length);
         }
@@ -111,11 +118,13 @@ internal static partial class RankGpu
             int size = Math.Min(original.Length / Width, slots.Length + 4);
             var other = Pursue(original, size);
             var alternate = LocalNewton(original, other, h, ref ms, true);
-            if (h != null) h.BranchesTried++;
+            if (h != null)
+                h.BranchesTried++;
             if (Loss(alternate) < Loss(winner) || h != null && h.BranchesTried % 8 == 0)
             {
                 alternate = ImproveLocal(alternate, other, h, ref ms);
-                if (Loss(alternate) < Loss(winner)) winner = alternate;
+                if (Loss(alternate) < Loss(winner))
+                    winner = alternate;
             }
         }
         return winner;
@@ -126,8 +135,12 @@ internal static partial class RankGpu
         double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var routes = (Route[])h.Routes.Clone();
         var r = routes[route];
-        routes[route] = r with { EscapeTrials = r.EscapeTrials + (escape ? 1 : 0),
-            FollowupMs = r.FollowupMs + elapsed, RewardMs = r.RewardMs + elapsed };
+        routes[route] = r with
+        {
+            EscapeTrials = r.EscapeTrials + (escape ? 1 : 0),
+            FollowupMs = r.FollowupMs + elapsed,
+            RewardMs = r.RewardMs + elapsed
+        };
         h.Routes = routes;
     }
 
@@ -139,32 +152,38 @@ internal static partial class RankGpu
         if (prioritizeTrap)
         {
             var traps = pool.Where(m => m.Seed.Loss >= Near && Shape(m.Seed).Share >= .95).ToArray();
-            if (traps.Length != 0) first = traps[rng.Next(traps.Length)];
+            if (traps.Length != 0)
+                first = traps[rng.Next(traps.Length)];
         }
         double share = first.Seed.Loss < Near ? 0 : Shape(first.Seed).Share;
         bool flagged = share >= .95;
-        if (flagged) h.TrapFlags++;
+        if (flagged)
+            h.TrapFlags++;
         // Keep matched exploratory trials. Expand their share only if they
         // actually beat same-parent refinement.
-        int period = h.MatchedEscapes>=8 && h.MatchedEscapeWins*5<h.MatchedControlWins ? 12 :
-            h.MatchedEscapes>=8 && h.MatchedEscapeWins>h.MatchedControlWins ? 2 : 4;
-        bool control = flagged && (h.TrapFlags%10==0 || (h.TrapFlags-1)%period!=0);
-        if(control && h.TrapFlags%10!=0)h.EscapeDeferred++;
-        if (control) h.TrapControls++;
+        int period = h.MatchedEscapes >= 8 && h.MatchedEscapeWins * 5 < h.MatchedControlWins ? 12 :
+            h.MatchedEscapes >= 8 && h.MatchedEscapeWins > h.MatchedControlWins ? 2 : 4;
+        bool control = flagged && (h.TrapFlags % 10 == 0 || (h.TrapFlags - 1) % period != 0);
+        if (control && h.TrapFlags % 10 != 0)
+            h.EscapeDeferred++;
+        if (control)
+            h.TrapControls++;
         bool escape = flagged && !control && (share >= .999 || rng.NextDouble() < (share >= .99 ? .85 : .5));
         var child = escape ? EscapeLocal(h, first, rng, round, ref ms) : ContinueMember(h, first, round, rng, ref ms, control);
         ChargeFollowup(h, first.Route, start, escape);
         // Compare the two methods from the identical parent and keep useful
         // children from either arm. Costs are charged to the originating route.
-        if (escape && (period>=4 || h.MatchedEscapes < 64 || h.EscapeAttempts % 8 == 0))
+        if (escape && (period >= 4 || h.MatchedEscapes < 64 || h.EscapeAttempts % 8 == 0))
         {
             long begin = System.Diagnostics.Stopwatch.GetTimestamp();
             var baseline = ContinueMember(h, first, round, rng, ref ms, true);
             ChargeFollowup(h, first.Route, begin, false);
             double a = child?.Loss ?? first.Seed.Loss, b = baseline?.Loss ?? first.Seed.Loss;
             h.MatchedEscapes++;
-            if (a < b) h.MatchedEscapeWins++;
-            if (b < a) h.MatchedControlWins++;
+            if (a < b)
+                h.MatchedEscapeWins++;
+            if (b < a)
+                h.MatchedControlWins++;
             if (baseline != null)
             {
                 CreditLocal(h, first, baseline, false, false);
@@ -172,9 +191,11 @@ internal static partial class RankGpu
                     return exact;
             }
         }
-        if (child == null) return null;
+        if (child == null)
+            return null;
         CreditLocal(h, first, child, escape, control);
-        if (child.Loss < Near) return Reconstruct(child.Factors) ?? Complete(child.Factors);
+        if (child.Loss < Near)
+            return Reconstruct(child.Factors) ?? Complete(child.Factors);
         return null;
     }
 
@@ -186,17 +207,21 @@ internal static partial class RankGpu
         if (!control && second != null && h.LocalContinued % 2 == 0)
         {
             trial = (double[])trial.Clone();
-            foreach (int t in second.Slots) if (rng.Next(2) == 0)
-                Array.Copy(second.Seed.Factors, t * Width, trial, t * Width, Width);
+            foreach (int t in second.Slots)
+                if (rng.Next(2) == 0)
+                    Array.Copy(second.Seed.Factors, t * Width, trial, t * Width, Width);
             h.LocalCrosses++;
         }
-        else second = null;
+        else
+            second = null;
         int rank = trial.Length / Width;
         // Freeze low projected gradients again before re-expanding.
         int[] hot = ReleaseByGradient(trial, [], Math.Min(rank - 1, Math.Max(12, first.Slots.Length)));
-        h.Refrozen += rank - hot.Length; h.LocalContinued++;
+        h.Refrozen += rank - hot.Length;
+        h.LocalContinued++;
         var next = LocalNewton(trial, hot, h, ref ms, true);
-        if (Loss(next) < first.Seed.Loss * .999) next = ImproveLocal(next, hot, h, ref ms);
+        if (Loss(next) < first.Seed.Loss * .999)
+            next = ImproveLocal(next, hot, h, ref ms);
         double loss = Loss(next);
         return loss < first.Seed.Loss && FitsScale(next)
             ? Link(first.Seed with { Round = round, Factors = next, Loss = loss }, first.Seed, "local-continue", donor: second?.Seed)

@@ -100,21 +100,21 @@ internal static unsafe partial class ScaledChecks
             int attempts = 0;
             var watch = Stopwatch.StartNew();
             for (int seed = 0; seed < 6; seed++)
-            foreach (var x in parents)
-            {
-                LiveScaled.Enqueue(lane, x, q, q);
-                attempts++;
-                int steps = 0;
-                while (lane.Pending.Count > 0 && lane.Pending[0].Modulus == q)
+                foreach (var x in parents)
                 {
-                    RequireScaled(++steps <= 5, "unbounded retry");
-                    LiveScaled.Advance(lane, q, seed);
+                    LiveScaled.Enqueue(lane, x, q, q);
+                    attempts++;
+                    int steps = 0;
+                    while (lane.Pending.Count > 0 && lane.Pending[0].Modulus == q)
+                    {
+                        RequireScaled(++steps <= 5, "unbounded retry");
+                        LiveScaled.Advance(lane, q, seed);
+                    }
+                    foreach (var child in lane.Pending)
+                        RequireScaled(child.Modulus == 2 * q && LiveScaled.Residual(child.X, q, 2 * q).All(v => v == 0),
+                            "invalid replay lift");
+                    lane.Pending.Clear();
                 }
-                foreach (var child in lane.Pending)
-                    RequireScaled(child.Modulus == 2 * q && LiveScaled.Residual(child.X, q, 2 * q).All(v => v == 0),
-                        "invalid replay lift");
-                lane.Pending.Clear();
-            }
             Console.WriteLine($"rank={rank} q={q} savedSignatures={LiveScaled.FrontierSignatures(saved, q)} " +
                 $"parents={parents.Length} trials={attempts} solves={lane.QAttempts} " +
                 $"lifts={lane.QLifts} retryLifts={lane.QRetryLifts} feedback={lane.FeedbackLifts}/{lane.FeedbackRounds} " +

@@ -58,7 +58,8 @@ internal static partial class RankGpu
                 for (int c = 0; c < Width; c++)
                 {
                     int value = x[Width * t + c];
-                    if (value != 0) support[c] |= bit;
+                    if (value != 0)
+                        support[c] |= bit;
                 }
             }
         }
@@ -84,10 +85,12 @@ internal static partial class RankGpu
 
         private static ReadOnlySpan<int> ReducedCoordinates(ReadOnlySpan<int> x, int p)
         {
-            if (p < 2 || !x.ContainsAnyExceptInRange(0, p - 1)) return x;
+            if (p < 2 || !x.ContainsAnyExceptInRange(0, p - 1))
+                return x;
             // Build all activity masks from residues. Nonzero multiples of p are absent.
             int[] reduced = new int[x.Length];
-            for (int i = 0; i < reduced.Length; i++) reduced[i] = Mod(x[i], p);
+            for (int i = 0; i < reduced.Length; i++)
+                reduced[i] = Mod(x[i], p);
             return reduced;
         }
 
@@ -160,7 +163,8 @@ internal static partial class RankGpu
         // Count how many of the 216 <2, 2, 2> blocks compute T_2 with zero error in the given residual.
         internal static int CountExactBlocksFromResidual(ReadOnlySpan<int> residual)
         {
-            if (residual.Length < 4096) return 0;
+            if (residual.Length < 4096)
+                return 0;
             int exact = 0;
             for (int b = 0; b < 216; b++)
             {
@@ -173,23 +177,30 @@ internal static partial class RankGpu
                     {
                         int u01 = u0 | (bc[1][i1] << 4);
                         for (int i2 = 0; i2 < 4; i2++)
-                            if (residual[u01 | bc[2][i2]] != 0) { ok = false; break; }
+                            if (residual[u01 | bc[2][i2]] != 0)
+                            {
+                                ok = false;
+                                break;
+                            }
                     }
                 }
-                if (ok) exact++;
+                if (ok)
+                    exact++;
             }
             return exact;
         }
 
         internal static bool BlocksAreExact(ReadOnlySpan<int> x, int p, ReadOnlySpan<int> blockIds, ReadOnlySpan<int> precomputedResidual = default)
         {
-            if (blockIds.IsEmpty) return true;
+            if (blockIds.IsEmpty)
+                return true;
             int n = x.Length / Width;
             Span<int> act = stackalloc int[64];
             for (int bi = 0; bi < blockIds.Length; bi++)
             {
                 int b = blockIds[bi];
-                if ((uint)b >= 216) continue;
+                if ((uint)b >= 216)
+                    continue;
                 var bc = BlockCoords216[b];
                 if (!precomputedResidual.IsEmpty)
                 {
@@ -200,7 +211,8 @@ internal static partial class RankGpu
                         {
                             int u01 = u0 | (bc[1][i1] << 4);
                             for (int i2 = 0; i2 < 4; i2++)
-                                if (precomputedResidual[u01 | bc[2][i2]] != 0) return false;
+                                if (precomputedResidual[u01 | bc[2][i2]] != 0)
+                                    return false;
                         }
                     }
                     continue;
@@ -215,11 +227,16 @@ internal static partial class RankGpu
                         int off = Width * t + 16 * a;
                         var ca = bc[a];
                         if (x[off + ca[0]] == 0 && x[off + ca[1]] == 0 && x[off + ca[2]] == 0 && x[off + ca[3]] == 0)
-                        { ok = false; break; }
+                        {
+                            ok = false;
+                            break;
+                        }
                     }
-                    if (ok) act[ac++] = t;
+                    if (ok)
+                        act[ac++] = t;
                 }
-                if (ac < 7) return false;
+                if (ac < 7)
+                    return false;
                 for (int i0 = 0; i0 < 4; i0++)
                 {
                     int c0 = bc[0][i0];
@@ -235,14 +252,18 @@ internal static partial class RankGpu
                             {
                                 int t = act[idx];
                                 int v0 = x[Width * t + c0];
-                                if (v0 == 0) continue;
+                                if (v0 == 0)
+                                    continue;
                                 int v1 = x[Width * t + 16 + c1];
-                                if (v1 == 0) continue;
+                                if (v1 == 0)
+                                    continue;
                                 int v2 = x[Width * t + 32 + c2];
-                                if (v2 == 0) continue;
+                                if (v2 == 0)
+                                    continue;
                                 got += v0 * v1 % p * v2;
                             }
-                            if (Mod(want - got, p) != 0) return false;
+                            if (Mod(want - got, p) != 0)
+                                return false;
                         }
                     }
                 }

@@ -57,7 +57,8 @@ internal static partial class RankGpu
             exactTouch.Clear();
             bool spansPass = sub.DeficientBlocks == 0 && sub.SpanDeficientBlocks == 0;
             if (!SelectRecruitTargets(baseX, p, baseRes, PrimaryTarget(sub), spansPass, rng, exactTouch,
-                out int[] targets, out int[] kept)) return false;
+                out int[] targets, out int[] kept))
+                return false;
 
             // Score donors in the same order for either branch. Their random
             // tie-breaks precede the paired-rank edits even on full-span parents.
@@ -69,7 +70,8 @@ internal static partial class RankGpu
             {
                 bool enforceSums = (seed & 3) != 0 || sub.PairedDeficientBlocks == 0;
                 if (!TryRepairPairedTargets(baseX, p, wantOrig ? null : basisInv48, seed, enforceSums, rng,
-                    ref kept, out y, out ulong edited)) return false;
+                    ref kept, out y, out ulong edited))
+                    return false;
                 // Keep only the disjoint exact blocks locked on the GPU.
                 windowIds = RecruitWindowIds(y, p, edited, 14, rng);
             }
@@ -80,7 +82,8 @@ internal static partial class RankGpu
                 if (!FullFeasible(y, p))
                     RestoreRankSumsOutsideBlocks(y, p, targets, kept, team, rng);
                 foreach (int block in targets)
-                    if (ActiveProductsOnBlock(y, block) < 7 || !BlockHasFullLocalSpan(y, p, block)) return false;
+                    if (ActiveProductsOnBlock(y, block) < 7 || !BlockHasFullLocalSpan(y, p, block))
+                        return false;
                 kept = RetainExactBlocks(y, p, kept);
                 recruitedMask = team;
                 windowIds = RecruitWindowIds(y, p, team, 16, rng, coreMask);
@@ -112,7 +115,8 @@ internal static partial class RankGpu
                 TryMultiProductNonlinearRepair(y, p, basis, [], rng, out int[] repaired, out _, out ids, out _, out _))
             {
                 y = repaired;
-                if (ids.Length == 0) residual = FieldResidual(y, p);
+                if (ids.Length == 0)
+                    residual = FieldResidual(y, p);
             }
             if (ids.Length == 0)
                 ids = SelectQuotientWindow(y, residual, p, Math.Min(24, y.Length / Width), rng, out _);
@@ -160,7 +164,8 @@ internal static partial class RankGpu
                 }
             }
             result = yPaired;
-            if (!openedAny || yPaired.AsSpan().SequenceEqual(baseX)) return false;
+            if (!openedAny || yPaired.AsSpan().SequenceEqual(baseX))
+                return false;
             kept = RetainExactBlocks(yPaired, p, kept);
             return true;
         }
@@ -184,19 +189,23 @@ internal static partial class RankGpu
             for (ulong b = edited; b != 0 && count < Math.Min(limit, width); b &= b - 1)
                 Add(BitOperations.TrailingZeroCount(b));
             for (ulong b = frozen & ~edited; b != 0 && count < Math.Min(18, width); b &= b - 1)
-                if (rng.Next(3) == 0) Add(BitOperations.TrailingZeroCount(b));
+                if (rng.Next(3) == 0)
+                    Add(BitOperations.TrailingZeroCount(b));
             foreach (int t in quotient)
             {
-                if (count >= width) break;
+                if (count >= width)
+                    break;
                 Add(t);
             }
-            for (int t = 0; t < n && count < width; t++) Add(t);
+            for (int t = 0; t < n && count < width; t++)
+                Add(t);
             return ids;
 
             void Add(int product)
             {
                 ulong bit = 1UL << product;
-                if ((selected & bit) != 0) return;
+                if ((selected & bit) != 0)
+                    return;
                 selected |= bit;
                 ids[count++] = product;
             }

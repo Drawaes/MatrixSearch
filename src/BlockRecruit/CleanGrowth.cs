@@ -12,11 +12,14 @@ internal static partial class RankGpu
         {
             improvedX = sourceX;
             editedProdsMask = 0;
-            if (p < 2 || sourceX.Length == 0 || sourceX.Length % Width != 0) return false;
-            if (evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis)) return false;
+            if (p < 2 || sourceX.Length == 0 || sourceX.Length % Width != 0)
+                return false;
+            if (evalBasis is { Length: 48 } && !IsIdentityFrame48(evalBasis))
+                return false;
 
             Span<int> inv = stackalloc int[p];
-            for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = Reciprocal(v, p);
             int[] y = sourceX.ToArray();
             Span<int> need = stackalloc int[216];
             int total = 0;
@@ -30,7 +33,8 @@ internal static partial class RankGpu
 
             int[] residual = FieldResidual(y, p);
             int remaining = GrowDeficientBlocks(y, p, residual, need, total, inv, maxGrowSteps, rng, ref editedProdsMask);
-            if (remaining >= total) return false;
+            if (remaining >= total)
+                return false;
             if (remaining == 0)
             {
                 if (TryCompensatedCleanSwapPolish(y, p, evalBasis, maxSwapSteps, rng, out var polished))
@@ -69,9 +73,14 @@ internal static partial class RankGpu
                     for (int v = 1; v < p; v++)
                     {
                         int d = deltas[v];
-                        if (d < bestDe || (d == bestDe && rng.Next(v + 1) == 0)) { bestDe = d; bestV = v; }
+                        if (d < bestDe || (d == bestDe && rng.Next(v + 1) == 0))
+                        {
+                            bestDe = d;
+                            bestV = v;
+                        }
                     }
-                    if (bestDe > 24 || bestV == 0) continue;
+                    if (bestDe > 24 || bestV == 0)
+                        continue;
 
                     int gain = 0;
                     y[j] = bestV;
@@ -82,7 +91,8 @@ internal static partial class RankGpu
                         gain += need[b] - BlockNeed4Law(y, p, b, inv);
                     }
                     y[j] = 0;
-                    if (gain <= 0) continue;
+                    if (gain <= 0)
+                        continue;
                     double ratio = (Math.Max(0.02, bestDe + bias) + rng.NextDouble() * 0.06) / gain;
                     edits.Add((ratio, j, bestV));
                 }
@@ -92,13 +102,15 @@ internal static partial class RankGpu
                 for (int i = 0; i < Math.Min(edits.Count, 24); i++)
                 {
                     var (_, j, val) = edits[i];
-                    if (!TryGrowthEdit(y, p, residual, need, inv, j, val, requireGain: true, out int gain)) continue;
+                    if (!TryGrowthEdit(y, p, residual, need, inv, j, val, requireGain: true, out int gain))
+                        continue;
                     total -= gain;
                     editedProdsMask |= 1UL << (j / Width);
                     accepted = true;
                     break;
                 }
-                if (!accepted) break;
+                if (!accepted)
+                    break;
             }
             return total;
         }
@@ -112,7 +124,8 @@ internal static partial class RankGpu
             var lookup = CoordBlockLookup216;
             for (int b = 0; b < need.Length; b++)
             {
-                if (need[b] == 0) continue;
+                if (need[b] == 0)
+                    continue;
                 var bc = BlockCoords216[b];
                 for (int h = 0; h < x.Length; h += Width)
                 {
@@ -126,12 +139,15 @@ internal static partial class RankGpu
                     }
                     for (int a = 0; a < 3; a++)
                     {
-                        if ((active | (1 << a)) != 7) continue;
+                        if ((active | (1 << a)) != 7)
+                            continue;
                         foreach (int c in bc[a])
                         {
                             int coordinate = 16 * a + c, j = h + coordinate;
-                            if (x[j] != 0) continue;
-                            if (affected[j] == 0) positions[count++] = (ushort)j;
+                            if (x[j] != 0)
+                                continue;
+                            if (affected[j] == 0)
+                                positions[count++] = (ushort)j;
                             affected[j] |= 1UL << (lookup[coordinate][b] - 1);
                         }
                     }
@@ -154,9 +170,11 @@ internal static partial class RankGpu
                     ScoreCoordinateValues(y, p, residual, j, inv, deltas);
                     for (int v = 0; v < p; v++)
                     {
-                        if (v == curV) continue;
+                        if (v == curV)
+                            continue;
                         int de = deltas[v];
-                        if (de < 0) moves.Add((de, rng.Next(16), j, v));
+                        if (de < 0)
+                            moves.Add((de, rng.Next(16), j, v));
                     }
                 }
                 moves.Sort();
@@ -164,12 +182,14 @@ internal static partial class RankGpu
                 for (int i = 0; i < Math.Min(moves.Count, 32); i++)
                 {
                     var (_, _, j, val) = moves[i];
-                    if (!TryGrowthEdit(y, p, residual, need, inv, j, val, requireGain: false, out _)) continue;
+                    if (!TryGrowthEdit(y, p, residual, need, inv, j, val, requireGain: false, out _))
+                        continue;
                     editedProdsMask |= 1UL << (j / Width);
                     moved = true;
                     break;
                 }
-                if (!moved) break;
+                if (!moved)
+                    break;
             }
         }
 
@@ -194,7 +214,8 @@ internal static partial class RankGpu
                 return false;
             }
 
-            for (int i = 0; i < blocks.Length; i++) need[blocks[i]] = next[i];
+            for (int i = 0; i < blocks.Length; i++)
+                need[blocks[i]] = next[i];
             ApplySingleCoordResidualDelta(y, p, residual, j, old, value);
             return true;
         }

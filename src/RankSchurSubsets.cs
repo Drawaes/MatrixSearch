@@ -6,18 +6,25 @@ internal static class BorderSubsets
         int[][] a = [[1, 0, 0, 1], [0, 0, 1, 1], [1, 0, 0, 0], [0, 0, 0, 1], [1, 1, 0, 0], [-1, 0, 1, 0], [0, 1, 0, -1]];
         int[][] b = [[1, 0, 0, 1], [1, 0, 0, 0], [0, 1, 0, -1], [-1, 0, 1, 0], [0, 0, 0, 1], [1, 1, 0, 0], [0, 0, 1, 1]];
         int[][] c = [[1, 0, 0, 1], [0, 1, 0, -1], [0, 0, 1, 1], [1, 1, 0, 0], [-1, 0, 1, 0], [0, 0, 0, 1], [1, 0, 0, 0]];
-        var ans = new int[49 * 48]; int z = 0;
-        for (int i = 0; i < 7; i++) for (int j = 0; j < 7; j++) foreach (var t in new[] { a, b, c })
-        {
-            for (int r = 0; r < 4; r++) for (int k = 0; k < 4; k++) ans[z++] = (p + t[i][r / 2 * 2 + k / 2] * t[j][r % 2 * 2 + k % 2]) % p;
-        }
+        var ans = new int[49 * 48];
+        int z = 0;
+        for (int i = 0; i < 7; i++)
+            for (int j = 0; j < 7; j++)
+                foreach (var t in new[] { a, b, c })
+                {
+                    for (int r = 0; r < 4; r++)
+                        for (int k = 0; k < 4; k++)
+                            ans[z++] = (p + t[i][r / 2 * 2 + k / 2] * t[j][r % 2 * 2 + k % 2]) % p;
+                }
         return ans;
     }
     private static int[,] Legs(int[] data, int[] ix, int a, FiniteBorder f) => New(16, ix.Length, (i, j) => f.Mod(data[48 * ix[j] + 16 * a + i]));
     public static int[] Pick(int[] data, int k, FiniteBorder f, int policy, Random rng)
     {
         int[] all = Enumerable.Range(0, data.Length / 48).ToArray();
-        rng.Shuffle(all); if (policy == 0) return all[..k];
+        rng.Shuffle(all);
+        if (policy == 0)
+            return all[..k];
         // Build short relations on the three modes and greedily union their supports.
         int axis = rng.Next(3);
         ulong support = 0;
@@ -25,35 +32,52 @@ internal static class BorderSubsets
         {
             int a = (axis + j) % 3;
             var nulls = f.Null(Legs(data, all, a, f));
-            int best = int.MaxValue; ulong take = 0;
+            int best = int.MaxValue;
+            ulong take = 0;
             for (int col = 0; col < W(nulls); col++)
             {
                 ulong mask = 0;
-                for (int i = 0; i < all.Length; i++) if (nulls[i, col] != 0) mask |= 1UL << i;
-                int size = (int)ulong.PopCount(mask | support); if (size > k) continue;
+                for (int i = 0; i < all.Length; i++)
+                    if (nulls[i, col] != 0)
+                        mask |= 1UL << i;
+                int size = (int)ulong.PopCount(mask | support);
+                if (size > k)
+                    continue;
                 int score = 4 * size - (int)ulong.PopCount(mask & support) + rng.Next(5);
-                if (score < best) { best = score; take = mask; }
+                if (score < best)
+                {
+                    best = score;
+                    take = mask;
+                }
             }
             support |= take;
         }
-        for (int i = 0; ulong.PopCount(support) < (ulong)k; i++) support |= 1UL << i;
+        for (int i = 0; ulong.PopCount(support) < (ulong)k; i++)
+            support |= 1UL << i;
         return all.Where((_, i) => (support >> i & 1) != 0).ToArray();
     }
     public static int[]? Solve(int[] data, int[] ids, int target, FiniteBorder f, Random rng, out int stage, out int q, bool pivot = false)
     {
-        stage = -1; q = -1;
+        stage = -1;
+        q = -1;
         var legs = Enumerable.Range(0, 3).Select(i => Legs(data, ids, i, f)).ToArray();
         var dims = legs.Select(f.Rank).ToArray();
-        if (dims.Max() > target) return null;
+        if (dims.Max() > target)
+            return null;
         int front = Array.IndexOf(dims, dims.Min());
         int d = Math.Min(dims[(front + 1) % 3], dims[(front + 2) % 3]);
         q = target - d;
-        if (q < 0 || q > 2) return null;
+        if (q < 0 || q > 2)
+            return null;
         var m = f.Slices(legs[front], legs[(front + 1) % 3], legs[(front + 2) % 3]);
         var factors = f.Recover(m, d, q, rng, out stage, false, legs[front], pivot);
-        if (factors.Length == 0) return null;
+        if (factors.Length == 0)
+            return null;
         var result = new int[target * 48];
-        for (int i = 0; i < target; i++) for (int a = 0; a < 3; a++) for (int j = 0; j < 16; j++) result[48 * i + 16 * ((a + front) % 3) + j] = factors[a]![j, i];
+        for (int i = 0; i < target; i++)
+            for (int a = 0; a < 3; a++)
+                for (int j = 0; j < 16; j++)
+                    result[48 * i + 16 * ((a + front) % 3) + j] = factors[a]![j, i];
         return result;
     }
 }
@@ -64,7 +88,12 @@ internal sealed class FiniteBorder(int p)
     private int Inv(int a)
     {
         long r = 1, x = a;
-        for (int i = p - 2; i > 0; i >>= 1) { if ((i & 1) != 0) r = r * x % p; x = x * x % p; }
+        for (int i = p - 2; i > 0; i >>= 1)
+        {
+            if ((i & 1) != 0)
+                r = r * x % p;
+            x = x * x % p;
+        }
         return (int)r;
     }
     public static int H(int[,] a) => a.GetLength(0);
@@ -72,7 +101,9 @@ internal sealed class FiniteBorder(int p)
     public static int[,] New(int m, int n, Func<int, int, int> f)
     {
         var a = new int[m, n];
-        for (int i = 0; i < m; i++) for (int j = 0; j < n; j++) a[i, j] = f(i, j);
+        for (int i = 0; i < m; i++)
+            for (int j = 0; j < n; j++)
+                a[i, j] = f(i, j);
         return a;
     }
     public static int[,] Trans(int[,] a) => New(W(a), H(a), (i, j) => a[j, i]);
@@ -82,37 +113,56 @@ internal sealed class FiniteBorder(int p)
     public static int[,] Stack(int[,] a, int[,] b) => W(a) != W(b) ? throw new ArgumentException() : New(H(a) + H(b), W(a), (i, j) => i < H(a) ? a[i, j] : b[i - H(a), j]);
     public int[,] Mul(int[,] a, int[,] b)
     {
-        if (W(a) != H(b)) throw new ArgumentException();
+        if (W(a) != H(b))
+            throw new ArgumentException();
         var c = new int[H(a), W(b)];
-        for (int i = 0; i < H(a); i++) for (int j = 0; j < W(b); j++)
-        {
-            long r = 0;
-            for (int h = 0; h < W(a); h++)
+        for (int i = 0; i < H(a); i++)
+            for (int j = 0; j < W(b); j++)
             {
-                r += (long)a[i, h] * b[h, j];
-                if (p > 100000000) r %= p;
+                long r = 0;
+                for (int h = 0; h < W(a); h++)
+                {
+                    r += (long)a[i, h] * b[h, j];
+                    if (p > 100000000)
+                        r %= p;
+                }
+                c[i, j] = (int)(r % p);
             }
-            c[i, j] = (int)(r % p);
-        }
         return c;
     }
     public int[,] Sub(int[,] a, int[,] b) => New(H(a), W(a), (i, j) => Mod((long)a[i, j] - b[i, j]));
     public int[,] Comm(int[,] a, int[,] b) => Sub(Mul(a, b), Mul(b, a));
-    public static bool Zero(int[,] a) { foreach (int x in a) if (x != 0) return false; return true; }
+    public static bool Zero(int[,] a)
+    {
+        foreach (int x in a)
+            if (x != 0)
+                return false;
+        return true;
+    }
     public int[] Reduce(int[,] a, int n)
     {
-        int r = 0; var lead = new int[Math.Min(H(a), n)];
+        int r = 0;
+        var lead = new int[Math.Min(H(a), n)];
         for (int j = 0; j < n && r < H(a); j++)
         {
-            int k = r; while (k < H(a) && a[k, j] == 0) k++; if (k == H(a)) continue;
-            if (k != r) for (int h = j; h < W(a); h++) (a[k, h], a[r, h]) = (a[r, h], a[k, h]);
+            int k = r;
+            while (k < H(a) && a[k, j] == 0)
+                k++;
+            if (k == H(a))
+                continue;
+            if (k != r)
+                for (int h = j; h < W(a); h++)
+                    (a[k, h], a[r, h]) = (a[r, h], a[k, h]);
             int scale = Inv(a[r, j]);
-            for (int h = j; h < W(a); h++) a[r, h] = (int)((long)a[r, h] * scale % p);
-            for (int i = 0; i < H(a); i++) if (i != r && a[i, j] != 0)
-            {
-                int f = p - a[i, j];
-                for (int h = j; h < W(a); h++) a[i, h] = (int)((a[i, h] + (long)f * a[r, h]) % p);
-            }
+            for (int h = j; h < W(a); h++)
+                a[r, h] = (int)((long)a[r, h] * scale % p);
+            for (int i = 0; i < H(a); i++)
+                if (i != r && a[i, j] != 0)
+                {
+                    int f = p - a[i, j];
+                    for (int h = j; h < W(a); h++)
+                        a[i, h] = (int)((a[i, h] + (long)f * a[r, h]) % p);
+                }
             lead[r++] = j;
         }
         return lead[..r];
@@ -126,17 +176,23 @@ internal sealed class FiniteBorder(int p)
         for (int j = 0; j < free.Length; j++)
         {
             v[free[j], j] = 1;
-            for (int k = 0; k < lead.Length; k++) v[lead[k], j] = Mod(-t[k, free[j]]);
+            for (int k = 0; k < lead.Length; k++)
+                v[lead[k], j] = Mod(-t[k, free[j]]);
         }
         return v;
     }
     public int[,]? Left(int[,] a)
     {
-        var ix = Reduce(Trans(a), H(a)); if (ix.Length != W(a)) return null;
+        var ix = Reduce(Trans(a), H(a));
+        if (ix.Length != W(a))
+            return null;
         var b = New(W(a), 2 * W(a), (i, j) => j < W(a) ? a[ix[i], j] : j - W(a) == i ? 1 : 0);
-        if (Reduce(b, W(a)).Length != W(a)) throw new Exception("pivot");
+        if (Reduce(b, W(a)).Length != W(a))
+            throw new Exception("pivot");
         var l = new int[W(a), H(a)];
-        for (int i = 0; i < W(a); i++) for (int j = 0; j < W(a); j++) l[i, ix[j]] = b[i, W(a) + j];
+        for (int i = 0; i < W(a); i++)
+            for (int j = 0; j < W(a); j++)
+                l[i, ix[j]] = b[i, W(a) + j];
         return l;
     }
     int[,]? Right(int[,] v) => Left(Trans(v)) is { } l ? Trans(l) : null;
@@ -152,7 +208,9 @@ internal sealed class FiniteBorder(int p)
         foreach (var v in m)
         {
             int z = rng.Next(p);
-            for (int i = 0; i < H(x); i++) for (int j = 0; j < W(x); j++) x[i, j] = (int)((x[i, j] + (long)z * v[i, j]) % p);
+            for (int i = 0; i < H(x); i++)
+                for (int j = 0; j < W(x); j++)
+                    x[i, j] = (int)((x[i, j] + (long)z * v[i, j]) % p);
         }
         return x;
     }
@@ -160,40 +218,75 @@ internal sealed class FiniteBorder(int p)
     // up to a common change of basis in the missing coordinates.
     public int[][,]? Complete(int[][,] slices, int q, Random rng, out int stage)
     {
-        stage = 0; int d = H(slices[0]);
+        stage = 0;
+        int d = H(slices[0]);
         if (q == 0)
         {
-            for (int i = 0; i < slices.Length; i++) for (int j = 0; j < i; j++)
-                if (!Zero(Comm(slices[i], slices[j]))) { stage = 4; return null; }
+            for (int i = 0; i < slices.Length; i++)
+                for (int j = 0; j < i; j++)
+                    if (!Zero(Comm(slices[i], slices[j])))
+                    {
+                        stage = 4;
+                        return null;
+                    }
             stage = 8;
             return slices;
         }
         for (int trial = 0; trial < 8; trial++)
         {
-            var a = Mixed(slices, rng); var b = Mixed(slices, rng); var c = Mixed(slices, rng);
-            var ab = Comm(a, b); var ac = Comm(a, c); var bc = Comm(b, c);
-            var x = Image(ab); var y = Image(ac); var z = Image(bc);
-            if (W(x) > 2 * q || W(y) > 2 * q || W(z) > 2 * q) { stage = 1; return null; }
-            if (W(x) < 2 * q || W(y) < 2 * q || W(z) < 2 * q) { stage = 2; continue; }
-            var u = Meet(x, y); var v = Meet(x, z); var w = Meet(y, z);
+            var a = Mixed(slices, rng);
+            var b = Mixed(slices, rng);
+            var c = Mixed(slices, rng);
+            var ab = Comm(a, b);
+            var ac = Comm(a, c);
+            var bc = Comm(b, c);
+            var x = Image(ab);
+            var y = Image(ac);
+            var z = Image(bc);
+            if (W(x) > 2 * q || W(y) > 2 * q || W(z) > 2 * q)
+            {
+                stage = 1;
+                return null;
+            }
+            if (W(x) < 2 * q || W(y) < 2 * q || W(z) < 2 * q)
+            {
+                stage = 2;
+                continue;
+            }
+            var u = Meet(x, y);
+            var v = Meet(x, z);
+            var w = Meet(y, z);
             stage = 3;
-            if (W(u) != q || W(v) != q || W(w) != q || Rank(Join(Join(u, v), w)) != 3 * q) continue;
-            var lv = Left(Join(v, u)); var lw = Left(Join(w, u)); if (lv == null || lw == null) continue;
-            var vb = Rows(Mul(lv, ab), q, q); var vc = Rows(Mul(lw, ac), q, q);
+            if (W(u) != q || W(v) != q || W(w) != q || Rank(Join(Join(u, v), w)) != 3 * q)
+                continue;
+            var lv = Left(Join(v, u));
+            var lw = Left(Join(w, u));
+            if (lv == null || lw == null)
+                continue;
+            var vb = Rows(Mul(lv, ab), q, q);
+            var vc = Rows(Mul(lw, ac), q, q);
             // vb,vc are minus the lower blocks of b,c. Recover their
             // upper blocks in the same gauge from [b,c] = Ub vc - Uc vb.
-            var right = Right(Stack(vc, vb)); if (right == null) continue;
+            var right = Right(Stack(vc, vb));
+            if (right == null)
+                continue;
             var pair = Mul(bc, right);
             var ub = New(d, q, (i, j) => pair[i, j]);
-            var l = Left(Join(u, ub)); if (l == null) continue;
+            var l = Left(Join(u, ub));
+            if (l == null)
+                continue;
             var va = Rows(Mul(l, ab), q, q);
-            var ra = Right(va); var rb = Right(vb); if (ra == null || rb == null) continue;
+            var ra = Right(va);
+            var rb = Right(vb);
+            if (ra == null || rb == null)
+                continue;
             var lu = Rows(l, 0, q);
             var wa = Rows(Mul(l, Sub(Mul(a, ub), Mul(b, u))), q, q);
             int[,] Extend(int[,] x0)
             {
                 var ax = Comm(a, x0);
-                var d1 = Mul(ax, ra); var d2 = Mul(Comm(x0, b), rb);
+                var d1 = Mul(ax, ra);
+                var d2 = Mul(Comm(x0, b), rb);
                 var ux = Sub(d1, Mul(u, Mul(lu, Sub(d1, d2))));
                 var vx = Mul(lu, Sub(Mul(ux, va), ax));
                 var wx = Mul(lu, Sub(Mul(x0, u), Sub(Mul(a, ux), Mul(ux, wa))));
@@ -201,14 +294,19 @@ internal sealed class FiniteBorder(int p)
             }
             var lifted = slices.Select(Extend).ToArray();
             stage = 4;
-            for (int i = 0; i < lifted.Length; i++) for (int j = 0; j < i; j++) if (!Zero(Comm(lifted[i], lifted[j]))) return null;
-            stage = 8; return lifted;
+            for (int i = 0; i < lifted.Length; i++)
+                for (int j = 0; j < i; j++)
+                    if (!Zero(Comm(lifted[i], lifted[j])))
+                        return null;
+            stage = 8;
+            return lifted;
         }
         return null;
     }
     public int[,]? Split(int[][,] matrices)
     {
-        if (p > 4096) throw new ArgumentException("small prime splitting");
+        if (p > 4096)
+            throw new ArgumentException("small prime splitting");
         int n = H(matrices[0]);
         var groups = new List<int[,]> { Eye(n) };
         foreach (var a in matrices)
@@ -221,20 +319,29 @@ internal sealed class FiniteBorder(int p)
                 for (int h = 0; h < p && need > 0; h++)
                 {
                     var k = Null(New(n, W(g), (i, j) => Mod(ag[i, j] - (long)h * g[i, j])));
-                    if (W(k) == 0) continue;
-                    next.Add(Mul(g, k)); need -= W(k);
+                    if (W(k) == 0)
+                        continue;
+                    next.Add(Mul(g, k));
+                    need -= W(k);
                 }
-                if (need != 0) return null;
+                if (need != 0)
+                    return null;
             }
             groups = next;
-            if (groups.Count == n) break;
+            if (groups.Count == n)
+                break;
         }
         var columns = groups.Aggregate(Join);
-        var inv = Left(columns); if (inv == null) return null;
+        var inv = Left(columns);
+        if (inv == null)
+            return null;
         foreach (var x in matrices)
         {
             var test = Mul(inv, Mul(x, columns));
-            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) if (i != j && test[i, j] != 0) return null;
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++)
+                    if (i != j && test[i, j] != 0)
+                        return null;
         }
         return columns;
     }
@@ -246,7 +353,8 @@ internal sealed class FiniteBorder(int p)
     public bool Same(int[][,] m, int[][,] y) => m.Length == y.Length && m.Zip(y, (u, v) => Zero(Sub(u, v))).All(v => v);
     public int[,]?[] Recover(int[][,] m, int d, int q, Random rng, out int stage, bool planted = false, int[,]? source = null, bool pivot = false)
     {
-        int r = d + q; stage = 0;
+        int r = d + q;
+        stage = 0;
         int[,]? echelon = null;
         if (source != null)
         {
@@ -269,55 +377,76 @@ internal sealed class FiniteBorder(int p)
                     for (int k = 0; k < H(echelon); k++)
                     {
                         int t = rng.Next(1, p);
-                        for (int i = 0; i < v.Length; i++) v[i] = Mod(v[i] + (long)t * echelon[k, i]);
+                        for (int i = 0; i < v.Length; i++)
+                            v[i] = Mod(v[i] + (long)t * echelon[k, i]);
                     }
-                    if (v.AsSpan(0, W(source!)).IndexOf(0) < 0) break;
+                    if (v.AsSpan(0, W(source!)).IndexOf(0) < 0)
+                        break;
                 }
                 int height = H(s[0]), width = W(s[0]);
                 h = new int[height, width];
-                for (int k = 0; k < m.Length; k++) for (int i = 0; i < height; i++) for (int j = 0; j < width; j++)
-                    h[i, j] = Mod(h[i, j] + (long)v[W(source!) + k] * s[k][i, j]);
+                for (int k = 0; k < m.Length; k++)
+                    for (int i = 0; i < height; i++)
+                        for (int j = 0; j < width; j++)
+                            h[i, j] = Mod(h[i, j] + (long)v[W(source!) + k] * s[k][i, j]);
             }
-            else h = planted ? s[0] : Mixed(s, rng);
+            else
+                h = planted ? s[0] : Mixed(s, rng);
             var active = s;
             if (pivot)
             {
                 // Form a full minor of the contracted matrix before choosing projections.
                 int[] cols = Reduce((int[,])h.Clone(), W(h));
-                if (cols.Length < d) continue;
+                if (cols.Length < d)
+                    continue;
                 int[] rows = Reduce(New(d, H(h), (i, j) => h[j, cols[i]]), H(h));
-                if (rows.Length != d) throw new InvalidOperationException("Singular pivot block");
+                if (rows.Length != d)
+                    throw new InvalidOperationException("Singular pivot block");
                 L = New(d, H(h), (i, j) => rows[i] == j ? 1 : 0);
                 R = New(d, W(h), (i, j) => cols[i] == j ? 1 : 0);
                 int[,] Restrict(int[,] v) => New(d, d, (i, j) => v[rows[i], cols[j]]);
                 active = m.Select(Restrict).ToArray();
                 h = Restrict(h);
             }
-            var inv = Left(h); if (inv == null) continue;
+            var inv = Left(h);
+            if (inv == null)
+                continue;
             var x = Complete(active.Select(t => Mul(inv, t)).ToArray(), q, rng, out stage);
-            if (x == null) return [];
-            var e = Split(x); if (e == null) { stage = 5; return []; }
+            if (x == null)
+                return [];
+            var e = Split(x);
+            if (e == null)
+            {
+                stage = 5;
+                return [];
+            }
             stage = 6;
             var ei = Left(e)!;
             var coeff = new int[x.Length, r];
             for (int k = 0; k < x.Length; k++)
             {
                 var z = Mul(ei, Mul(x[k], e));
-                for (int j = 0; j < r; j++) coeff[k, j] = z[j, j];
+                for (int j = 0; j < r; j++)
+                    coeff[k, j] = z[j, j];
             }
             var c0 = Rows(Trans(ei), 0, d);
             var b0 = Mul(h, Rows(e, 0, d));
             int[,]? Restore(int[,] factor, int[,] projection, bool transpose)
             {
                 var kr = New(x.Length * d, r, (i, j) => (int)((long)coeff[i / d, j] * factor[i % d, j] % p));
-                var back = Left(kr); if (back == null) return null;
+                var back = Left(kr);
+                if (back == null)
+                    return null;
                 var list = m.Select(a => Mul(projection, transpose ? Trans(a) : a)).ToArray();
                 return Trans(Mul(back, New(x.Length * d, W(list[0]), (i, j) => list[i / d][i % d, j])));
             }
             stage = 6;
-            var b = Restore(c0, R, true); var c = Restore(b0, L, false);
-            if (b == null || c == null || !Same(m, Slices(coeff, b, c))) return [];
-            stage = 7; return [coeff, b, c];
+            var b = Restore(c0, R, true);
+            var c = Restore(b0, L, false);
+            if (b == null || c == null || !Same(m, Slices(coeff, b, c)))
+                return [];
+            stage = 7;
+            return [coeff, b, c];
         }
         return [];
     }
@@ -351,7 +480,8 @@ internal static partial class RankGpu
 
         private static BorderRun StartLedger(BorderRun run, PivotRun pivots)
         {
-            if (run.Recorded.Length != 0) return run;
+            if (run.Recorded.Length != 0)
+                return run;
             var initial = new[] { 3, 5, 7 }.Select(p => new PivotPoint(p, FieldPoint(ExpansionControl.Value, WalkGrid, p, out _)!));
             var points = initial.Concat(run.Pool).Concat(pivots.Pool)
                 .Concat(pivots.Motion.Pool.Select(v => new PivotPoint(v.P, v.Terms))).ToArray();
@@ -382,11 +512,13 @@ internal static partial class RankGpu
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var run = StartLedger(plan.Border, plan.Pivots);
             bool wide = WideDue(run);
-            if (run.WideOrigin < 0) run = run with { WideOrigin = arm.Ms };
+            if (run.WideOrigin < 0)
+                run = run with { WideOrigin = arm.Ms };
             var stats = (wide ? run.Wide : run.Stats).ToArray();
             int slot = (int)((wide ? run.WideVisits : run.Visits) % stats.Length);
             var t = stats[slot];
-            int p = t.P; var f = new FiniteBorder(p);
+            int p = t.P;
+            var f = new FiniteBorder(p);
             var pool = run.Pool.ToList();
             int[]? proof = null;
             int batch = wide ? 4 : 12;
@@ -396,19 +528,21 @@ internal static partial class RankGpu
                 int seed = unchecked((int)j * 127217 + 449 * t.Source + p * 113 + (wide ? 13071939 : 0));
                 var rng = new Random(seed);
                 int[] data;
-                if (wide) data = WideParent(plan.Pivots, pool, t, rng);
+                if (wide)
+                    data = WideParent(plan.Pivots, pool, t, rng);
                 else if (t.Source == 3)
                 {
                     var options = pool.Concat(plan.Pivots.Pool).Where(v => v.P == p && v.Terms.Length <= 49 * 48).ToArray();
                     data = options.Length == 0 ? ExpansionSeed(p, j, false) : options[rng.Next(options.Length)].Terms;
                 }
-                else data = t.Source switch
-                {
-                    0 => FieldPoint(ExpansionControl.Value, WalkGrid, p, out _)!,
-                    1 => ExpansionSeed(p, j, true),
-                    _ => t.Policy == 0 ? BorderSubsets.TensorSquare(p) :
-                        TwistedSquare.Seed(p, 2, new Random(unchecked(seed * 313 + 37)))
-                };
+                else
+                    data = t.Source switch
+                    {
+                        0 => FieldPoint(ExpansionControl.Value, WalkGrid, p, out _)!,
+                        1 => ExpansionSeed(p, j, true),
+                        _ => t.Policy == 0 ? BorderSubsets.TensorSquare(p) :
+                            TwistedSquare.Seed(p, 2, new Random(unchecked(seed * 313 + 37)))
+                    };
                 int k = wide ? 18 + (int)(j % 6) : t.Source switch
                 {
                     0 => 16 + (int)(j % 4),
@@ -424,7 +558,8 @@ internal static partial class RankGpu
                 if (wide)
                 {
                     bool four = false;
-                    if (t.Policy == 1) ids = FavorRelations(data, ids, p, rng, out four);
+                    if (t.Policy == 1)
+                        ids = FavorRelations(data, ids, p, rng, out four);
                     int drop = data.Length == 49 * 48 && j / 12 % 4 != 0 ? 2 : 1;
                     replacement = RecoverSubset(data, ids, k - drop, f, solve, out int stage, out int projections);
                     t = t with
@@ -461,11 +596,17 @@ internal static partial class RankGpu
                         ReductionSolved = t.ReductionSolved + (!control && solved ? 1 : 0)
                     };
                 }
-                if (replacement == null) continue;
+                if (replacement == null)
+                    continue;
                 var point = data.Chunk(48).Where((_, index) => !ids.Contains(index)).Concat(replacement.Chunk(48)).Where(HasProducts).SelectMany(v => v).ToArray();
-                if (FieldResidual(point, p).Any(x => x != 0)) throw new InvalidDataException("Failed full border check");
+                if (FieldResidual(point, p).Any(x => x != 0))
+                    throw new InvalidDataException("Failed full border check");
                 var key = PivotKey(point, p);
-                if (data.Length == point.Length && PivotKey(data, p) == key) { t = t with { Restored = t.Restored + 1 }; continue; }
+                if (data.Length == point.Length && PivotKey(data, p) == key)
+                {
+                    t = t with { Restored = t.Restored + 1 };
+                    continue;
+                }
                 bool shorter = point.Length < data.Length;
                 if (point.Length > 47 * 48)
                 {
@@ -483,12 +624,14 @@ internal static partial class RankGpu
                         if (fresh)
                             run = run with { Profiles48 = [.. run.Profiles48, profile], LastGain = wide ? run.LastGain : run.Stats.Sum(x => x.Ms) };
                     }
-                    if (pool.Count(v => v.P == p) >= 8) pool.RemoveAt(pool.FindIndex(v => v.P == p));
+                    if (pool.Count(v => v.P == p) >= 8)
+                        pool.RemoveAt(pool.FindIndex(v => v.P == p));
                     pool.Add(new PivotPoint(p, point));
                     t = t with { Changed = t.Changed + 1, Shorter = t.Shorter + (shorter ? 1 : 0) };
                     continue;
                 }
-                if (run.Solutions.Any(v => v.P == p && PivotKey(v.Terms, p) == key)) continue;
+                if (run.Solutions.Any(v => v.P == p && PivotKey(v.Terms, p) == key))
+                    continue;
                 run = run with { Solutions = [.. run.Solutions, new PivotPoint(p, point)] };
                 Array.Resize(ref point, 47 * 48);
                 var lift = LiftField(FillProducts(point, p), p, out _);
@@ -534,7 +677,8 @@ internal static partial class RankGpu
                     !TwistedSquare.Seed(prime, 0, random).SequenceEqual(BorderSubsets.TensorSquare(prime)))
                     throw new Exception("Twisted rank-49 seed");
                 twisted[0] = (twisted[0] + 1) % prime;
-                if (FieldResidual(twisted, prime).All(x => x == 0)) throw new Exception("Twisted corruption");
+                if (FieldResidual(twisted, prime).All(x => x == 0))
+                    throw new Exception("Twisted corruption");
             }
             var rng = new Random(197);
             var record = StartLedger(new BorderRun(), new PivotRun());
@@ -551,22 +695,31 @@ internal static partial class RankGpu
             foreach (int p in new[] { 3, 5, 7 })
             {
                 var m = new FiniteBorder(p);
-                if (FieldResidual(BorderSubsets.TensorSquare(p), p).Any(x => x != 0)) throw new Exception("Tensor square");
+                if (FieldResidual(BorderSubsets.TensorSquare(p), p).Any(x => x != 0))
+                    throw new Exception("Tensor square");
                 for (int q = 0; q <= 2; q++)
                 {
                     int d = 13 - q, good = 0;
                     for (int j = 0; j < 6; j++)
                     {
                         var a = New(12, 13, (i, k) => i == 0 ? 1 : rng.Next(p));
-                        var b = New(d, 13, (i, k) => rng.Next(p)); var c = New(d, 13, (i, k) => rng.Next(p));
+                        var b = New(d, 13, (i, k) => rng.Next(p));
+                        var c = New(d, 13, (i, k) => rng.Next(p));
                         var x = m.Slices(a, b, c);
-                        if (m.Rank(x[0]) < d) { j--; continue; }
+                        if (m.Rank(x[0]) < d)
+                        {
+                            j--;
+                            continue;
+                        }
                         var sol = m.Recover(x, d, q, rng, out _, true);
-                        if (sol.Length > 0 && m.Same(x, m.Slices(sol[0]!, sol[1]!, sol[2]!))) good++;
+                        if (sol.Length > 0 && m.Same(x, m.Slices(sol[0]!, sol[1]!, sol[2]!)))
+                            good++;
                         x[1][0, 0] = (x[1][0, 0] + 1) % p;
-                        if (m.Recover(x, d, q, rng, out _, true).Length != 0) throw new Exception("Border corruption");
+                        if (m.Recover(x, d, q, rng, out _, true).Length != 0)
+                            throw new Exception("Border corruption");
                     }
-                    if (good < 4) throw new Exception("Border recovery");
+                    if (good < 4)
+                        throw new Exception("Border recovery");
                 }
             }
         }

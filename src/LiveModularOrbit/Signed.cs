@@ -38,7 +38,8 @@ internal static partial class RankGpu
             var ids = group.Select((g, i) => (key: Key(g), i)).ToDictionary(t => t.key, t => t.i);
             int[] reps = Enumerable.Range(0, group.Count)
                 .Where(i => i < ids[Key(ComposeActions(group[i], group[fixedBy]))]).ToArray();
-            if (reps.Length * 2 != group.Count) throw new InvalidDataException("Invalid signed cosets");
+            if (reps.Length * 2 != group.Count)
+                throw new InvalidDataException("Invalid signed cosets");
             var signs = Enumerable.Repeat(-1, group.Count).ToArray();
             signs[0] = 0;
             signs[fixedBy] = mask;
@@ -47,7 +48,8 @@ internal static partial class RankGpu
 
         internal static Field SignedField(string name, int p, OrbitLibrary library)
         {
-            if (name is "SkewS3" or "Cycle") return new Field(name, p);
+            if (name is "SkewS3" or "Cycle")
+                return new Field(name, p);
             List<int[]> group = [Enumerable.Range(1, 48).ToArray()];
             if (name == "A4")
             {

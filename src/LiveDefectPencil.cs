@@ -16,7 +16,8 @@ internal static partial class RankGpu
             Span<int> masks = stackalloc int[3];
             masks.Clear();
             foreach (int h in e.Support)
-                for (int a = 0; a < 3; a++) masks[a] |= 1 << ((h >> (16 - 4 * a)) & 15);
+                for (int a = 0; a < 3; a++)
+                    masks[a] |= 1 << ((h >> (16 - 4 * a)) & 15);
             var goal = new int[4096];
             byte[] x = e.Factors;
             for (int t = 0; t < x.Length; t += Width)
@@ -25,20 +26,30 @@ internal static partial class RankGpu
                 // rank unless the opposite pair belongs to the row span.
                 // In that case both opposite legs lie in their mode spans.
                 int outside = 0;
-                for (int a = 0; a < 3; a++) if (e.ResidualRanks[a] >= 2)
-                    for (int j = 0; j < 16; j++) if (x[t + 16 * a + j] != 0 && (masks[a] & (1 << j)) == 0)
-                    { outside++; break; }
-                if (outside >= 2) continue;
+                for (int a = 0; a < 3; a++)
+                    if (e.ResidualRanks[a] >= 2)
+                        for (int j = 0; j < 16; j++)
+                            if (x[t + 16 * a + j] != 0 && (masks[a] & (1 << j)) == 0)
+                            {
+                                outside++;
+                                break;
+                            }
+                if (outside >= 2)
+                    continue;
                 Array.Clear(goal);
-                foreach (int h in e.Support) goal[h >> 8] = h & 255;
-                for (int i = 0; i < 16; i++) if (x[t + i] != 0)
-                    for (int j = 0; j < 16; j++) if (x[t + 16 + j] != 0)
-                        for (int k = 0; k < 16; k++)
-                        {
-                            int id = 256 * i + 16 * j + k;
-                            goal[id] = (goal[id] + x[t + i] * x[t + 16 + j] * x[t + 32 + k]) % p;
-                        }
-                if (RankTwo(goal, p)) return true;
+                foreach (int h in e.Support)
+                    goal[h >> 8] = h & 255;
+                for (int i = 0; i < 16; i++)
+                    if (x[t + i] != 0)
+                        for (int j = 0; j < 16; j++)
+                            if (x[t + 16 + j] != 0)
+                                for (int k = 0; k < 16; k++)
+                                {
+                                    int id = 256 * i + 16 * j + k;
+                                    goal[id] = (goal[id] + x[t + i] * x[t + 16 + j] * x[t + 32 + k]) % p;
+                                }
+                if (RankTwo(goal, p))
+                    return true;
             }
             return false;
         }
@@ -54,15 +65,20 @@ internal static partial class RankGpu
                 for (int i = 0; i < r; i++)
                 {
                     int v = row[pivots[i]];
-                    if (v == 0) continue;
-                    for (int j = 0; j < width; j++) row[j] = (row[j] + (p - v) * data[width * i + j]) % p;
+                    if (v == 0)
+                        continue;
+                    for (int j = 0; j < width; j++)
+                        row[j] = (row[j] + (p - v) * data[width * i + j]) % p;
                 }
                 int k = row.IndexOfAnyExcept(0);
-                if (k < 0) continue;
-                if (r == 2) return 3;
+                if (k < 0)
+                    continue;
+                if (r == 2)
+                    return 3;
                 pivots[r] = k;
                 int inv = InverseFor(p)[row[k]];
-                for (int j = 0; j < width; j++) data[r * width + j] = row[j] * inv % p;
+                for (int j = 0; j < width; j++)
+                    data[r * width + j] = row[j] * inv % p;
                 r++;
             }
             return r;
@@ -71,7 +87,8 @@ internal static partial class RankGpu
         internal static bool RankTwo(int[] goal, int p)
         {
             int r = Basis(goal, 256, p);
-            if (r != 2) return r == 0 || r == 1 && Basis(goal.AsSpan(0, 256), 16, p) <= 2;
+            if (r != 2)
+                return r == 0 || r == 1 && Basis(goal.AsSpan(0, 256), 16, p) <= 2;
             // A two-dimensional slice space has tensor rank two iff
             // it contains two distinct projective rank-one matrices.
             Span<int> matrix = stackalloc int[256];
@@ -80,7 +97,8 @@ internal static partial class RankGpu
             {
                 for (int j = 0; j < 256; j++)
                     matrix[j] = v == p ? goal[256 + j] : (goal[j] + v * goal[256 + j]) % p;
-                if (Basis(matrix, 16, p) == 1 && ++simple == 2) return true;
+                if (Basis(matrix, 16, p) == 1 && ++simple == 2)
+                    return true;
             }
             return false;
         }
@@ -91,14 +109,17 @@ internal static partial class RankGpu
         // above k-1 on either quotient rules out the original window.
         internal static bool Substitute(int[] goal, int p, int limit)
         {
-            if (limit is < 2 or > 24) return false;
+            if (limit is < 2 or > 24)
+                return false;
             Span<int> slice = stackalloc int[256];
             for (int a = 0; a < 3; a++)
                 for (int i = 0; i < 16; i++)
                 {
-                    for (int h = 0; h < 256; h++) slice[h] = goal[Index47(a, i, h)];
+                    for (int h = 0; h < 256; h++)
+                        slice[h] = goal[Index47(a, i, h)];
                     int pivot = slice.IndexOfAnyExcept(0);
-                    if (pivot < 0 || Basis(slice, 16, p) != 1) continue;
+                    if (pivot < 0 || Basis(slice, 16, p) != 1)
+                        continue;
                     for (int side = 0; side < 2; side++)
                     {
                         int b = (a + 1 + side) % 3;
@@ -117,7 +138,8 @@ internal static partial class RankGpu
                         }
                         int subTrials = limit >= 22 ? 1 : 3;
                         if (RankLineCover.Koszul(quotient, p, limit - 1, 3) ||
-                            RankLineCover.KoszulFive(quotient, p, limit - 1, subTrials)) return true;
+                            RankLineCover.KoszulFive(quotient, p, limit - 1, subTrials))
+                            return true;
                     }
                     break;
                 }

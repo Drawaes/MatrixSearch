@@ -28,11 +28,13 @@ internal static partial class RankGpu
 
         internal static int Invert(int x)
         {
-            if (x == 0) throw new DivideByZeroException();
+            if (x == 0)
+                throw new DivideByZeroException();
             int result = 1;
             for (int e = ShadowPrime - 2; e != 0; e >>= 1)
             {
-                if ((e & 1) != 0) result = Residue((long)result * x);
+                if ((e & 1) != 0)
+                    result = Residue((long)result * x);
                 x = Residue((long)x * x);
             }
             return result;
@@ -46,7 +48,8 @@ internal static partial class RankGpu
 
         internal static IEnumerable<int[]> ShadowCharts(int[] f, bool frame)
         {
-            if (!HasProducts(f)) yield break;
+            if (!HasProducts(f))
+                yield break;
             for (int pass = 0; pass < (frame ? 2 : 1); pass++)
             {
                 if (pass == 1)
@@ -59,18 +62,19 @@ internal static partial class RankGpu
                 {
                     var g = (int[])f.Clone();
                     for (int t = 0; t < f.Length; t += Width)
-                    for (int axis = 0; axis < 3; axis++)
-                    {
-                        if (axis == carrier) continue;
-                        int a = t + 16 * axis, c = t + 16 * carrier;
-                        int pivot = f[a + f.AsSpan(a, 16).IndexOfAnyExcept(0)];
-                        long inverse = Invert(pivot);
-                        for (int j = 0; j < 16; j++)
+                        for (int axis = 0; axis < 3; axis++)
                         {
-                            g[a + j] = Residue(f[a + j] * inverse);
-                            g[c + j] = Residue((long)g[c + j] * pivot);
+                            if (axis == carrier)
+                                continue;
+                            int a = t + 16 * axis, c = t + 16 * carrier;
+                            int pivot = f[a + f.AsSpan(a, 16).IndexOfAnyExcept(0)];
+                            long inverse = Invert(pivot);
+                            for (int j = 0; j < 16; j++)
+                            {
+                                g[a + j] = Residue(f[a + j] * inverse);
+                                g[c + j] = Residue((long)g[c + j] * pivot);
+                            }
                         }
-                    }
                     yield return g;
                 }
             }
@@ -95,9 +99,11 @@ internal static partial class RankGpu
             for (int i = 0; i < f.Length; i++)
             {
                 var (n, d) = ShadowFraction(f[i]);
-                if (d == 0 || Scale % d != 0) return null;
+                if (d == 0 || Scale % d != 0)
+                    return null;
                 long v = (long)n * (Scale / d);
-                if (v is <= int.MinValue or > int.MaxValue) return null;
+                if (v is <= int.MinValue or > int.MaxValue)
+                    return null;
                 scaled[i] = (int)v;
             }
             return HasProducts(scaled) && Exact(scaled) ? scaled : null;
@@ -115,9 +121,11 @@ internal static partial class RankGpu
             foreach (var chart in ShadowCharts(f, true))
             {
                 var fractions = Array.ConvertAll(chart, ShadowFraction);
-                if (fractions.Any(x => x.D == 0)) continue;
+                if (fractions.Any(x => x.D == 0))
+                    continue;
                 var json = LiveReconstruction.RationalCertificate(fractions, "prime shadow walk");
-                if (json != null) return json;
+                if (json != null)
+                    return json;
             }
             return null;
         }
@@ -130,44 +138,48 @@ internal static partial class RankGpu
             int n = f.Length / Width;
             int start = random.Next(n), axis = random.Next(3);
             for (int k = 0; k < 3; k++)
-            for (int q = 0; q < n; q++)
-            {
-                int a = 16 * ((axis + k) % 3), b = (a + 16) % Width, c = 48 - a - b;
-                int i = (start + q) % n * Width;
-                int h = f.AsSpan(i + a, 16).IndexOfAnyExcept(0);
-                if (h < 0) continue;
-                long x = f[i + a + h];
-                for (int j = 0; j < f.Length; j += Width)
+                for (int q = 0; q < n; q++)
                 {
-                    long u = f[j + a + h];
-                    if (i == j || u == 0) continue;
-                    int l = 0;
-                    for (; l < 16; l++)
-                        if (Residue(x * f[j + a + l] - u * f[i + a + l]) != 0) break;
-                    if (l != 16) continue;
-                    long t = (random.Next(2) == 0 ? -1L : 1L) * (random.Next(3) == 0 ? Invert(random.Next(2, 8)) : 1);
-                    if (cancel)
+                    int a = 16 * ((axis + k) % 3), b = (a + 16) % Width, c = 48 - a - b;
+                    int i = (start + q) % n * Width;
+                    int h = f.AsSpan(i + a, 16).IndexOfAnyExcept(0);
+                    if (h < 0)
+                        continue;
+                    long x = f[i + a + h];
+                    for (int j = 0; j < f.Length; j += Width)
                     {
-                        // Pick a scalar cancelling one coordinate on either
-                        // changed leg. This also allows an exact inverse move.
-                        int choices = 0;
-                        for (int h0 = 0; h0 < 16; h0++)
+                        long u = f[j + a + h];
+                        if (i == j || u == 0)
+                            continue;
+                        int l = 0;
+                        for (; l < 16; l++)
+                            if (Residue(x * f[j + a + l] - u * f[i + a + l]) != 0)
+                                break;
+                        if (l != 16)
+                            continue;
+                        long t = (random.Next(2) == 0 ? -1L : 1L) * (random.Next(3) == 0 ? Invert(random.Next(2, 8)) : 1);
+                        if (cancel)
                         {
-                            if (f[i+c+h0] != 0 && f[j+c+h0] != 0 && random.Next(++choices) == 0)
-                                t = Residue((long)f[j+c+h0]*Invert(f[i+c+h0]));
-                            if (f[i+b+h0] != 0 && f[j+b+h0] != 0 && random.Next(++choices) == 0)
-                                t = Residue((long)Residue(-x*f[i+b+h0])*Invert(Residue(u*f[j+b+h0])));
+                            // Pick a scalar cancelling one coordinate on either
+                            // changed leg. This also allows an exact inverse move.
+                            int choices = 0;
+                            for (int h0 = 0; h0 < 16; h0++)
+                            {
+                                if (f[i + c + h0] != 0 && f[j + c + h0] != 0 && random.Next(++choices) == 0)
+                                    t = Residue((long)f[j + c + h0] * Invert(f[i + c + h0]));
+                                if (f[i + b + h0] != 0 && f[j + b + h0] != 0 && random.Next(++choices) == 0)
+                                    t = Residue((long)Residue(-x * f[i + b + h0]) * Invert(Residue(u * f[j + b + h0])));
+                            }
                         }
+                        long tr = Residue(Residue(t * u) * (long)Invert((int)x));
+                        for (l = 0; l < 16; l++)
+                        {
+                            f[i + b + l] = Residue(f[i + b + l] + tr * f[j + b + l]);
+                            f[j + c + l] = Residue(f[j + c + l] - t * f[i + c + l]);
+                        }
+                        return true;
                     }
-                    long tr = Residue(Residue(t * u) * (long)Invert((int)x));
-                    for (l = 0; l < 16; l++)
-                    {
-                        f[i + b + l] = Residue(f[i + b + l] + tr * f[j + b + l]);
-                        f[j + c + l] = Residue(f[j + c + l] - t * f[i + c + l]);
-                    }
-                    return true;
                 }
-            }
             return false;
         }
 
@@ -209,7 +221,8 @@ internal static partial class RankGpu
                 for (int j = 0; j < i; j++)
                 {
                     long factor = row[pivots[j]];
-                    if (factor == 0) continue;
+                    if (factor == 0)
+                        continue;
                     var prior = buffer.AsSpan(j * stride, stride);
                     for (int h = pivots[j]; h < stride; h++)
                         row[h] = Residue(row[h] - factor * prior[h]);
@@ -219,14 +232,15 @@ internal static partial class RankGpu
                 {
                     long inverse = Invert(row[pivot]);
                     pivots[i] = pivot;
-                    for (int h = pivot; h < stride; h++) row[h] = Residue(row[h] * inverse);
+                    for (int h = pivot; h < stride; h++)
+                        row[h] = Residue(row[h] * inverse);
                     continue;
                 }
 
                 var g = (int[])f.Clone();
                 for (int j = 0; j < i; j++)
-                for (int h = axis * 16; h < axis * 16 + 16; h++)
-                    g[j * Width + h] = Residue(f[j * Width + h] - (long)row[256 + j] * f[i * Width + h]);
+                    for (int h = axis * 16; h < axis * 16 + 16; h++)
+                        g[j * Width + h] = Residue(f[j * Width + h] - (long)row[256 + j] * f[i * Width + h]);
                 Array.Clear(g, i * Width, Width);
                 return g.Chunk(Width).Where(HasProducts).SelectMany(t => t).ToArray();
             }
@@ -255,7 +269,7 @@ internal static partial class RankGpu
             bool discovery = f.Length >= 2 * Width && f.Length <= 47 * Width;
             if (f.Length < 2 * Width || RecoverShadow(f, frame: discovery) is not { } result)
             {
-                if (discovery && ShadowCertificate(f) is {} proof)
+                if (discovery && ShadowCertificate(f) is { } proof)
                 {
                     ShadowProofs.Enqueue(proof);
                     Minimum = Math.Min(Minimum, f.Length / Width);
@@ -271,14 +285,16 @@ internal static partial class RankGpu
             {
                 if (result.Length <= 54 * Width && !ShadowParents.Any(x => x.AsSpan().SequenceEqual(result)))
                 {
-                    if (ShadowParents.Count >= 8) ShadowParents.Dequeue();
+                    if (ShadowParents.Count >= 8)
+                        ShadowParents.Dequeue();
                     ShadowParents.Enqueue(result);
                 }
                 return;
             }
             string key = string.Concat(result.Chunk(Width)
                 .Select(t => Convert.ToBase64String(MemoryMarshal.AsBytes(t.AsSpan()))).Order(StringComparer.Ordinal));
-            if (!Hits.Add($"0/{Scale}/{key}")) return;
+            if (!Hits.Add($"0/{Scale}/{key}"))
+                return;
             Minimum = Math.Min(Minimum, result.Length / Width);
             ShadowHits++;
             Pending.Enqueue(new Hit(0, Scale, result));

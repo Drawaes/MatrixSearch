@@ -9,9 +9,9 @@ internal static partial class RankGpu
         internal Progress Snapshot()
         {
             Progress copy = (Progress)MemberwiseClone();
-            copy.CurveArchive=CurveArchive.Select(e=>e with {Next=(long[])e.Next.Clone()}).ToList();
-            copy.CurveKeys=[];
-            copy.CurveQueues=NewCurveQueues();
+            copy.CurveArchive = CurveArchive.Select(e => e with { Next = (long[])e.Next.Clone() }).ToList();
+            copy.CurveKeys = [];
+            copy.CurveQueues = NewCurveQueues();
             copy.Sparse = Sparse with { };
             copy.Cyclic = Cyclic with { };
             copy.Dense = Dense with { };

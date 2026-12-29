@@ -65,8 +65,10 @@ internal static partial class RankGpu
             ArrayMultiWitnessCache.AddOrUpdate(x, builtMulti);
             lock (WitnessDictLock)
             {
-                if (HashWitnessCache.Count >= 512) HashWitnessCache.Clear();
-                if (HashMultiWitnessCache.Count >= 512) HashMultiWitnessCache.Clear();
+                if (HashWitnessCache.Count >= 512)
+                    HashWitnessCache.Clear();
+                if (HashMultiWitnessCache.Count >= 512)
+                    HashMultiWitnessCache.Clear();
                 HashWitnessCache[hash] = single;
                 HashMultiWitnessCache[hash] = builtMulti;
             }
@@ -106,8 +108,10 @@ internal static partial class RankGpu
                 ArrayWitnessCache.AddOrUpdate(x, single);
                 lock (WitnessDictLock)
                 {
-                    if (HashWitnessCache.Count >= 512) HashWitnessCache.Clear();
-                    if (HashMultiWitnessCache.Count >= 512) HashMultiWitnessCache.Clear();
+                    if (HashWitnessCache.Count >= 512)
+                        HashWitnessCache.Clear();
+                    if (HashMultiWitnessCache.Count >= 512)
+                        HashMultiWitnessCache.Clear();
                     HashWitnessCache[hash] = single;
                     HashMultiWitnessCache[hash] = built;
                 }
@@ -124,7 +128,8 @@ internal static partial class RankGpu
             for (int offset = 0; offset < row.Length;)
             {
                 int next = row[offset..].IndexOfAnyExcept((byte)0);
-                if (next < 0) break;
+                if (next < 0)
+                    break;
                 offset += next;
                 packed[index++] = (ushort)(((start + offset) << 4) | modP[row[offset] * scale]);
                 offset++;
@@ -141,9 +146,11 @@ internal static partial class RankGpu
             quotient = null;
             int n = x.Length / Width;
             Span<byte> inv = stackalloc byte[16];
-            for (int v = 1; v < p; v++) inv[v] = (byte)Reciprocal(v, p);
+            for (int v = 1; v < p; v++)
+                inv[v] = (byte)Reciprocal(v, p);
             Span<byte> modP = stackalloc byte[256];
-            for (int u = 0; u < 256; u++) modP[u] = (byte)(u % p);
+            for (int u = 0; u < 256; u++)
+                modP[u] = (byte)(u % p);
 
             var rows = new ushort[]?[4096];
             byte[] rowTouched = new byte[4096];
@@ -166,25 +173,31 @@ internal static partial class RankGpu
                         for (int j = 0; j < 16; j++)
                         {
                             int bv = Mod(x[offB + j], p);
-                            if (bv == 0) continue;
+                            if (bv == 0)
+                                continue;
                             int cellAB = cellA | (j << shB);
                             for (int k = 0; k < 16; k++)
                             {
                                 int cv = Mod(x[offC + k], p);
-                                if (cv == 0) continue;
+                                if (cv == 0)
+                                    continue;
                                 int cell = cellAB | (k << shC);
                                 rowTouched[cell] = 1;
                                 work[cell] = modP[work[cell] + bv * cv];
-                                if (cell < minCell) minCell = cell;
-                                if (cell > maxCell) maxCell = cell;
+                                if (cell < minCell)
+                                    minCell = cell;
+                                if (cell > maxCell)
+                                    maxCell = cell;
                             }
                         }
-                        if (minCell > maxCell) continue;
+                        if (minCell > maxCell)
+                            continue;
 
                         for (int cur = minCell; cur <= maxCell; cur++)
                         {
                             int next = work.AsSpan(cur, maxCell - cur + 1).IndexOfAnyExcept((byte)0);
-                            if (next < 0) break;
+                            if (next < 0)
+                                break;
                             cur += next;
                             byte f = work[cur];
                             var pivRow = rows[cur];
@@ -203,7 +216,8 @@ internal static partial class RankGpu
                                     ushort pk = pivRow[rIdx];
                                     int colCell = pk >> 4;
                                     work[colCell] = modP[work[colCell] + mult * (pk & 15)];
-                                    if (colCell > maxCell) maxCell = colCell;
+                                    if (colCell > maxCell)
+                                        maxCell = colCell;
                                 }
                             }
                         }
@@ -220,8 +234,10 @@ internal static partial class RankGpu
                 if (rv != 0)
                 {
                     work[u] = (byte)rv;
-                    if (u < rMin) rMin = u;
-                    if (u > rMax) rMax = u;
+                    if (u < rMin)
+                        rMin = u;
+                    if (u > rMax)
+                        rMax = u;
                 }
             }
             if (rMin > rMax)
@@ -233,7 +249,8 @@ internal static partial class RankGpu
             for (int cur = rMin; cur <= rMax; cur++)
             {
                 byte f = work[cur];
-                if (f == 0) continue;
+                if (f == 0)
+                    continue;
                 var pivRow = rows[cur];
                 if (pivRow == null)
                 {
@@ -247,7 +264,8 @@ internal static partial class RankGpu
                     ushort pk = pivRow[rIdx];
                     int colCell = pk >> 4;
                     work[colCell] = modP[work[colCell] + mult * (pk & 15)];
-                    if (colCell > rMax) rMax = colCell;
+                    if (colCell > rMax)
+                        rMax = colCell;
                 }
             }
 
@@ -265,7 +283,8 @@ internal static partial class RankGpu
 
             int invCount = 0;
             for (int i = 0; i < normalPivots.Count; i++)
-                if (normalPivots[i].IsZeroRow) invCount++;
+                if (normalPivots[i].IsZeroRow)
+                    invCount++;
 
             int extractCap = Math.Min(normalWeight, Math.Max(maxWitnesses, Math.Min(normalWeight, invCount + 16)));
             int backSubPool = Math.Min(normalWeight, Math.Max(extractCap, Math.Min(40, extractCap + 12)));
@@ -287,7 +306,8 @@ internal static partial class RankGpu
                 for (int k = uCell - 1; k >= 0; k--)
                 {
                     var pivRow = rows[k];
-                    if (pivRow == null) continue;
+                    if (pivRow == null)
+                        continue;
                     int dot = 0;
                     for (int rIdx = 1; rIdx < pivRow.Length; rIdx++)
                     {
@@ -334,7 +354,8 @@ internal static partial class RankGpu
             int tier0Cnt = 0, tier1Cnt = 0, tier2Cnt = 0;
             for (int u = 0; u < 4096; u++)
             {
-                if (rows[u] != null || isInhomNormal[u]) continue;
+                if (rows[u] != null || isInhomNormal[u])
+                    continue;
                 int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
                 bool isTgt = (u0 & 3) == ((u1 >> 2) & 3) && (u1 & 3) == ((u2 >> 2) & 3) && (u2 & 3) == ((u0 >> 2) & 3);
                 if (isTgt && tier0Cnt < 12)
@@ -352,7 +373,8 @@ internal static partial class RankGpu
                     homCandidates.Add((2, u));
                     tier2Cnt++;
                 }
-                if (tier0Cnt >= 12 && tier1Cnt >= 10 && tier2Cnt >= 18) break;
+                if (tier0Cnt >= 12 && tier1Cnt >= 10 && tier2Cnt >= 18)
+                    break;
             }
 
             var homList = new List<(int Tier, int WeightLen, int Order, (int Cell, int Weight)[] Vec)>(homCandidates.Count);
@@ -370,7 +392,8 @@ internal static partial class RankGpu
                 for (int k = uCell - 1; k >= 0; k--)
                 {
                     var pivRow = rows[k];
-                    if (pivRow == null) continue;
+                    if (pivRow == null)
+                        continue;
                     int dot = 0;
                     for (int rIdx = 1; rIdx < pivRow.Length; rIdx++)
                     {
@@ -397,7 +420,8 @@ internal static partial class RankGpu
             homList.Sort((a, b) =>
             {
                 int cmp = a.WeightLen.CompareTo(b.WeightLen);
-                if (cmp != 0) return cmp;
+                if (cmp != 0)
+                    return cmp;
                 cmp = a.Tier.CompareTo(b.Tier);
                 return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
             });

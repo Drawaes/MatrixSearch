@@ -11,14 +11,16 @@ internal static class RankSpanProjection
     internal static int Axis(int[] f, int p, int a, Random? rng = null)
     {
         Span<int> order = stackalloc int[256];
-        for (int i = 0; i < order.Length; i++) order[i] = i;
+        for (int i = 0; i < order.Length; i++)
+            order[i] = i;
         rng?.Shuffle(order);
 
         int rank = f.Length / 48;
         int width = rank + 16;
         int b = 16 * ((a + 1) % 3), c = 16 * ((a + 2) % 3);
         Span<ulong> active = stackalloc ulong[32];
-        if (rank <= 64) MarkActiveProducts(f, b, c, active);
+        if (rank <= 64)
+            MarkActiveProducts(f, b, c, active);
 
         // Work directly in the next free row. Only independent rows survive
         // to the next iteration, and a dependent row is overwritten in full.
@@ -39,7 +41,8 @@ internal static class RankSpanProjection
                 if (rank <= 64)
                 {
                     ulong mask = active[j / 16] & active[16 + j % 16];
-                    if (mask == 0 && !target) continue;
+                    if (mask == 0 && !target)
+                        continue;
                     row.Clear();
                     for (; mask != 0; mask &= mask - 1)
                     {
@@ -49,19 +52,25 @@ internal static class RankSpanProjection
                 }
                 else
                 {
-                    for (int t = 0; t < rank; t++) row[t] = f[48 * t + left] * f[48 * t + right] % p;
+                    for (int t = 0; t < rank; t++)
+                        row[t] = f[48 * t + left] * f[48 * t + right] % p;
                     row[rank..].Clear();
                 }
-                if (target) row[rank + 4 * (j % 4) + j / 64] = 1;
+                if (target)
+                    row[rank + 4 * (j % 4) + j / 64] = 1;
 
                 int pivot = ReduceRow(row, p, basis, pivots);
-                if (pivot < 0) continue;
+                if (pivot < 0)
+                    continue;
                 pivots[pivot] = offset;
-                if (pivot >= rank) deficit++;
-                if (++count == width) break;
+                if (pivot >= rank)
+                    deficit++;
+                if (++count == width)
+                    break;
             }
 
-            if (rng != null) BackSubstitute(f, p, a, basis, pivots[..rank]);
+            if (rng != null)
+                BackSubstitute(f, p, a, basis, pivots[..rank]);
             return deficit;
         }
         finally
@@ -79,8 +88,10 @@ internal static class RankSpanProjection
             ulong bit = 1UL << t;
             for (int i = 0; i < 16; i++)
             {
-                if (f[48 * t + b + i] != 0) active[i] |= bit;
-                if (f[48 * t + c + i] != 0) active[16 + i] |= bit;
+                if (f[48 * t + b + i] != 0)
+                    active[i] |= bit;
+                if (f[48 * t + c + i] != 0)
+                    active[16 + i] |= bit;
             }
         }
     }
@@ -91,13 +102,15 @@ internal static class RankSpanProjection
     {
         for (int t = 0; t < row.Length; t++)
         {
-            if (row[t] == 0) continue;
+            if (row[t] == 0)
+                continue;
             int offset = pivots[t];
             if (offset < 0)
             {
                 int inverse = RankGpu.Reciprocal(row[t], p);
                 if (inverse != 1)
-                    for (int k = t + 1; k < row.Length; k++) row[k] = row[k] * inverse % p;
+                    for (int k = t + 1; k < row.Length; k++)
+                        row[k] = row[k] * inverse % p;
                 return t;
             }
 
@@ -105,7 +118,8 @@ internal static class RankSpanProjection
             for (int k = t + 1; k < row.Length; k++)
             {
                 int value = basis[offset + k];
-                if (value != 0) row[k] = (row[k] + scale * value) % p;
+                if (value != 0)
+                    row[k] = (row[k] + scale * value) % p;
             }
         }
         return -1;
@@ -118,17 +132,21 @@ internal static class RankSpanProjection
         for (int j = rank - 1; j >= 0; j--)
         {
             int offset = pivots[j];
-            if (offset < 0) continue;
+            if (offset < 0)
+                continue;
             var dest = f.AsSpan(48 * j + 16 * axis, 16);
             basis.AsSpan(offset + rank, 16).CopyTo(dest);
             for (int t = j + 1; t < rank; t++)
             {
                 int coefficient = basis[offset + t];
-                if (coefficient == 0) continue;
+                if (coefficient == 0)
+                    continue;
                 var source = f.AsSpan(48 * t + 16 * axis, 16);
-                for (int i = 0; i < 16; i++) dest[i] += (p - coefficient) * source[i];
+                for (int i = 0; i < 16; i++)
+                    dest[i] += (p - coefficient) * source[i];
             }
-            for (int i = 0; i < 16; i++) dest[i] %= p;
+            for (int i = 0; i < 16; i++)
+                dest[i] %= p;
         }
     }
 
@@ -145,23 +163,28 @@ internal static class RankSpanProjection
             int a = (start + j) % 3;
             x.CopyTo(copy, 0);
             int da = Axis(copy, p, a, rng);
-            if (copy.AsSpan().SequenceEqual(x) || !RankGpu.HasProducts(copy)) continue;
+            if (copy.AsSpan().SequenceEqual(x) || !RankGpu.HasProducts(copy))
+                continue;
             int next = da + Axis(copy, p, (a + 1) % 3);
-            if (next > best) continue;
+            if (next > best)
+                continue;
             next += Axis(copy, p, (a + 2) % 3);
-            if (next > best) continue;
+            if (next > best)
+                continue;
             int wrong = Wrong(copy, p);
             if (next < best || wrong < err)
             {
                 best = next;
                 err = wrong;
                 (x, copy) = (copy, x);
-                if (err == 0) break;
+                if (err == 0)
+                    break;
             }
         }
         changed = 0;
         for (int t = 0; t < seed.Length; t += 48)
-            if (!x.AsSpan(t, 48).SequenceEqual(seed.AsSpan(t, 48))) changed++;
+            if (!x.AsSpan(t, 48).SequenceEqual(seed.AsSpan(t, 48)))
+                changed++;
         return changed == 0 ? null : x;
     }
 }

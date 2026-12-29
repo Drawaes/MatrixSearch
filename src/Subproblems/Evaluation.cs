@@ -20,14 +20,16 @@ internal static partial class RankGpu
         private static void RequireOutside(Dictionary<ulong, byte> map, ulong mask, byte need)
         {
             ref byte current = ref CollectionsMarshal.GetValueRefOrAddDefault(map, mask, out _);
-            if (need > current) current = need;
+            if (need > current)
+                current = need;
         }
 
         private static (ulong CoLoopMask, byte NeedOutside)[] SnapshotCovers(Dictionary<ulong, byte> map)
         {
             var covers = new (ulong, byte)[map.Count];
             int i = 0;
-            foreach (var pair in map) covers[i++] = (pair.Key, pair.Value);
+            foreach (var pair in map)
+                covers[i++] = (pair.Key, pair.Value);
             return covers;
         }
 
@@ -43,7 +45,8 @@ internal static partial class RankGpu
 
             Span<int> inv = stackalloc int[Math.Max(2, p)];
             if (p >= 2)
-                for (int v = 1; v < p; v++) inv[v] = Reciprocal(v, p);
+                for (int v = 1; v < p; v++)
+                    inv[v] = Reciprocal(v, p);
 
             int minActive = n + 1;
             int deficientBlocks = 0;
@@ -77,9 +80,12 @@ internal static partial class RankGpu
 
             void AddCover(ulong coLoopMask, int need)
             {
-                if (need <= 0) return;
-                if (need > maxCoLoopNeed) maxCoLoopNeed = need;
-                if (p < 2) return;
+                if (need <= 0)
+                    return;
+                if (need > maxCoLoopNeed)
+                    maxCoLoopNeed = need;
+                if (p < 2)
+                    return;
                 RequireOutside(coLoopNeeds ??= BeginCovers(), coLoopMask, (byte)need);
             }
 
@@ -109,11 +115,14 @@ internal static partial class RankGpu
                         {
                             int u01 = u0 | (bc[1][i1] << 4);
                             for (int i2 = 0; i2 < 4; i2++)
-                                if (residual[u01 | bc[2][i2]] != 0) resHits++;
+                                if (residual[u01 | bc[2][i2]] != 0)
+                                    resHits++;
                         }
                     }
-                    if (resHits == 0) exactBlocks++;
-                    else blockInexact[b] = 1;
+                    if (resHits == 0)
+                        exactBlocks++;
+                    else
+                        blockInexact[b] = 1;
                 }
                 else if (count < 7)
                 {
@@ -140,7 +149,8 @@ internal static partial class RankGpu
                             // Post-edit local rank sum <= sigma + |S \cap A_b^(1)| + 2|S \ A_b| <= sigma + 2|S \ A_b^(2)|,
                             // hence |S \ A_b^(2,a)| >= ceil((8 - sigma) / 2).
                             AddCover(rank2ActiveMask, (8 - sigma + 1) / 2);
-                            if (sigma < minSig) minSig = sigma;
+                            if (sigma < minSig)
+                                minSig = sigma;
                         }
                         int sRk = RestrictedLegRank(x, p, a, ca, active, actProds[..ac], support, inv, legMat, out ulong sCoLoops);
                         if (sRk < 4)
@@ -149,22 +159,40 @@ internal static partial class RankGpu
                             AddCover(sCoLoops, 4 - sRk);
                             spanDefCoLoopUnion |= sCoLoops;
                         }
-                        if (sRk < minS) minS = sRk;
+                        if (sRk < minS)
+                            minS = sRk;
 
                         int pRk = RestrictedPairedRank(x, p, a, bc, active, actProds[..ac], support, inv, pairMat, out ulong pCoLoops);
                         if (pRk < 7)
                         {
                             AddCover(pCoLoops, 7 - pRk);
-                            if (sRk == 4) spanDefCoLoopUnion |= pCoLoops;
-                            if (pRk < minP) minP = pRk;
+                            if (sRk == 4)
+                                spanDefCoLoopUnion |= pCoLoops;
+                            if (pRk < minP)
+                                minP = pRk;
                         }
                     }
                     blockMinSpan[b] = minS;
                     blockMinPaired[b] = minP;
                     blockMinRankSum[b] = minSig;
-                    if (minS < 4) { spanDeficientBlocks++; if (residual.IsEmpty) blockInexact[b] = 1; }
-                    if (minP < 7) { pairedDeficientBlocks++; if (residual.IsEmpty) blockInexact[b] = 1; }
-                    if (minSig < 8) { localRankSumDeficientBlocks++; if (residual.IsEmpty) blockInexact[b] = 1; }
+                    if (minS < 4)
+                    {
+                        spanDeficientBlocks++;
+                        if (residual.IsEmpty)
+                            blockInexact[b] = 1;
+                    }
+                    if (minP < 7)
+                    {
+                        pairedDeficientBlocks++;
+                        if (residual.IsEmpty)
+                            blockInexact[b] = 1;
+                    }
+                    if (minSig < 8)
+                    {
+                        localRankSumDeficientBlocks++;
+                        if (residual.IsEmpty)
+                            blockInexact[b] = 1;
+                    }
                     if (minS < 4 || minP < 7 || minSig < 8)
                     {
                         int sc = 512 * minS + 64 * minP + 8 * minSig + count - resHits;
@@ -214,8 +242,10 @@ internal static partial class RankGpu
                                     sumStruct += structLb;
                                     sumLb += Math.Max(blockInexact[b], structLb);
                                 }
-                        if (sumLb > partitionFloor) partitionFloor = sumLb;
-                        if (sumStruct > structuralPartitionFloor) structuralPartitionFloor = sumStruct;
+                        if (sumLb > partitionFloor)
+                            partitionFloor = sumLb;
+                        if (sumStruct > structuralPartitionFloor)
+                            structuralPartitionFloor = sumStruct;
                     }
 
             return new(
@@ -254,7 +284,8 @@ internal static partial class RankGpu
             Span<int> origX = x.Length <= 64 * Width ? stackalloc int[x.Length] : new int[x.Length];
             RestoreOriginalFrame(x, basisInv48, p, origX);
             Span<int> origRes = residual.IsEmpty ? [] : stackalloc int[4096];
-            if (!residual.IsEmpty) FieldResidual(origX, p, origRes);
+            if (!residual.IsEmpty)
+                FieldResidual(origX, p, origRes);
             var orig = Evaluate216SingleFrame(origX, origRes, fromOriginalFrame: true, p: p);
 
             // Merge co-loop cover inequalities across both frames (product index t is invariant under basis change!).
@@ -266,7 +297,8 @@ internal static partial class RankGpu
             else if (orig.CoLoopCovers is { Length: > 0 })
             {
                 var map = BeginCovers();
-                foreach (var (m, need) in mergedCovers) map[m] = need;
+                foreach (var (m, need) in mergedCovers)
+                    map[m] = need;
                 foreach (var (m, need) in orig.CoLoopCovers)
                     RequireOutside(map, m, need);
                 mergedCovers = SnapshotCovers(map);

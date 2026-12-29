@@ -45,7 +45,10 @@ internal static unsafe partial class QuotientChecks
             var broken = survey.Results[0].Terms.ToArray();
             broken[0] ^= 2;
             try
-            { Neighborhood.Replay(survey.Root, new(broken, survey.Results[0].Steps)); throw new Exception("bad path accepted"); }
+            {
+                Neighborhood.Replay(survey.Root, new(broken, survey.Results[0].Steps));
+                throw new Exception("bad path accepted");
+            }
             catch (InvalidDataException) { }
             Console.WriteLine($"Graph survey layers={string.Join(',', survey.Layers)}, reduction branches={survey.Drops}.");
         }
@@ -74,7 +77,10 @@ internal static unsafe partial class QuotientChecks
         var bad = (int[])f.Clone();
         bad[16] ^= 1;
         try
-        { graph.Observe(0, bad, true); throw new Exception("corrupted sum admitted"); }
+        {
+            graph.Observe(0, bad, true);
+            throw new Exception("corrupted sum admitted");
+        }
         catch (InvalidDataException) { }
         // Add cancelling pairs. These have repeated terms, unlike the seed list.
         int[] pair = [.. f, .. f[..48], .. f[..48]];
@@ -133,12 +139,12 @@ internal static unsafe partial class QuotientChecks
             ancestry.Assisted.Sum() <= .5, "delayed credit");
         var school = new double[96 * 64];
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        for (int k = 0; k < 4; k++)
-        {
-            int t = 96 * (16 * i + 4 * j + k);
-            school[t + 4 * i + j] = school[t + 16 + 4 * j + k] = school[t + 80 + 4 * k + i] = 1;
-        }
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                {
+                    int t = 96 * (16 * i + 4 * j + k);
+                    school[t + 4 * i + j] = school[t + 16 + 4 * j + k] = school[t + 80 + 4 * k + i] = 1;
+                }
         Check(LiveBorder.Replay(school).Linear == 0, "polynomial identity");
         school[80] += .1;
         var damaged = LiveBorder.Replay(school);
@@ -157,11 +163,11 @@ internal static unsafe partial class QuotientChecks
         }
         integral[32] = 1;
         for (int t = 0; t < 64 * 48; t += 48)
-        for (int j = 0; j < 4; j++)
-        {
-            integral[t + j] += 17 * integral[t + 4 + j];
-            integral[t + 32 + 4 * j + 1] = Canon(integral[t + 32 + 4 * j + 1] - 17 * integral[t + 32 + 4 * j], modulus);
-        }
+            for (int j = 0; j < 4; j++)
+            {
+                integral[t + j] += 17 * integral[t + 4 + j];
+                integral[t + 32 + 4 * j + 1] = Canon(integral[t + 32 + 4 * j + 1] - 17 * integral[t + 32 + 4 * j], modulus);
+            }
         var framed = PrimeFrame(integral, 5, modulus);
         Check(RecoverPrime(framed, 5, modulus) != null, "projective lift");
         Array.Clear(framed, 0, 16);
@@ -171,8 +177,8 @@ internal static unsafe partial class QuotientChecks
         {
             int[] raw = new int[64 * 48];
             for (int t = 0; t < 64; t++)
-            for (int i = 0; i < 48; i++)
-                raw[t * 48 + i] = (i >= 32 ? q : 1) * (int)school[t * 96 + i + (i >= 32 ? 48 : 0)];
+                for (int i = 0; i < 48; i++)
+                    raw[t * 48 + i] = (i >= 32 ? q : 1) * (int)school[t * 96 + i + (i >= 32 ? 48 : 0)];
             raw[32] = q;
             Check(LiveScaled.Extend(raw, q, new()) != null, "scaled exact");
             raw[32] ^= 1;

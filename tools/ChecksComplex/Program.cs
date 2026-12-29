@@ -44,40 +44,43 @@ for (int seed = 1; seed <= 12; seed++)
                 im[j] *= 1.2;
             }
             Check("damaged weight", re, im, true);
-            for (int j = 0; j < 48; j += 16) im[j + seed] += 1;
+            for (int j = 0; j < 48; j += 16)
+                im[j + seed] += 1;
             Check("corrupted triple", re, im, false);
         }
     }
 }
 
 foreach (string dir in new[] { "controls", "extraControls", "core" })
-foreach (var file in Directory.GetFiles(Path.Combine(Archive, dir), "*.json"))
-{
-    string filename = Path.GetFileName(file);
-    if (!filename.Contains("-C") || (dir != "core" && filename.EndsWith("-C.json") && !filename.Contains("ridge"))) continue;
-    using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
-    double[] Read(string key) => doc.RootElement.GetProperty(key).Deserialize<double[]>()!;
-    Check(dir, Read("real"), Read("imaginary"), dir != "core", stored: doc.RootElement.GetProperty("final").GetDouble());
-}
+    foreach (var file in Directory.GetFiles(Path.Combine(Archive, dir), "*.json"))
+    {
+        string filename = Path.GetFileName(file);
+        if (!filename.Contains("-C") || (dir != "core" && filename.EndsWith("-C.json") && !filename.Contains("ridge")))
+            continue;
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
+        double[] Read(string key) => doc.RootElement.GetProperty(key).Deserialize<double[]>()!;
+        Check(dir, Read("real"), Read("imaginary"), dir != "core", stored: doc.RootElement.GetProperty("final").GetDouble());
+    }
 
 foreach (int rank in new[] { 46, 47 })
-foreach (double ridge in new[] { 1e-8, 1e-6 })
-{
-    var random = new Random(rank);
-    var re = source[..(48 * rank)].Select(x => x + .001 * (random.NextDouble() - .5)).ToArray();
-    var im = re.Select(_ => .02 * (random.NextDouble() - .5)).ToArray();
-    for (int restart = 0; restart < 2; restart++)
+    foreach (double ridge in new[] { 1e-8, 1e-6 })
     {
-        var qr = new LiveQR.Session(re, im, ridge).Advance(8);
-        var recovered = Check($"QR rank {rank}", qr.Real, qr.Imaginary, false, stored: qr.Relative);
-        var restored = JsonSerializer.Deserialize<Checkpoint>(JsonSerializer.Serialize(recovered))!;
-        if (restored.Imaginary == null || !restored.Imaginary.Any(v => v != 0) ||
-            !restored.Imaginary.SequenceEqual(recovered.Imaginary!) || !restored.Real.SequenceEqual(recovered.Real)
-            || restored.Relative != recovered.Relative) throw new Exception("Complex restart lost data");
-        re = restored.Real;
-        im = restored.Imaginary;
+        var random = new Random(rank);
+        var re = source[..(48 * rank)].Select(x => x + .001 * (random.NextDouble() - .5)).ToArray();
+        var im = re.Select(_ => .02 * (random.NextDouble() - .5)).ToArray();
+        for (int restart = 0; restart < 2; restart++)
+        {
+            var qr = new LiveQR.Session(re, im, ridge).Advance(8);
+            var recovered = Check($"QR rank {rank}", qr.Real, qr.Imaginary, false, stored: qr.Relative);
+            var restored = JsonSerializer.Deserialize<Checkpoint>(JsonSerializer.Serialize(recovered))!;
+            if (restored.Imaginary == null || !restored.Imaginary.Any(v => v != 0) ||
+                !restored.Imaginary.SequenceEqual(recovered.Imaginary!) || !restored.Real.SequenceEqual(recovered.Real)
+                || restored.Relative != recovered.Relative)
+                throw new Exception("Complex restart lost data");
+            re = restored.Real;
+            im = restored.Imaginary;
+        }
     }
-}
 
 double[] imaginary = new double[source.Length];
 imaginary[0] = .001;
@@ -103,7 +106,8 @@ Checkpoint Check(string name, double[] re, double[]? im, bool? expected, bool re
     long start = Stopwatch.GetTimestamp();
     var result = baseline ? LiveComplex.Recover(re, im!) : LiveComplexExplore.Recover(re, im!, 64729 + times.Count);
     times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-    if (!re.SequenceEqual(r) || !saved.SequenceEqual(i)) throw new Exception("Mutated input");
+    if (!re.SequenceEqual(r) || !saved.SequenceEqual(i))
+        throw new Exception("Mutated input");
     var after = r.SequenceEqual(result.Real) && saved.SequenceEqual(result.Imaginary)
         ? before : large ? ExactContract(result.Real, result.Imaginary) : Contract(result.Real, result.Imaginary);
     double drift = Math.Sqrt(after.Zip(before, (a, b) => Square(a - b)).Sum()) / 8;
@@ -112,7 +116,8 @@ Checkpoint Check(string name, double[] re, double[]? im, bool? expected, bool re
     maxDrift = Math.Max(maxDrift, drift);
     maxReplay = Math.Max(maxReplay, Math.Abs(replay - result.Relative));
     if (!(drift <= tol && Math.Abs(result.Relative - replay) <= tol) ||
-        (stored != null && Math.Abs(replay - stored.Value) > tol)) throw new Exception($"Replay failed for {name}");
+        (stored != null && Math.Abs(replay - stored.Value) > tol))
+        throw new Exception($"Replay failed for {name}");
     bool aligned = true;
     if (realFrame)
     {
@@ -120,9 +125,11 @@ Checkpoint Check(string name, double[] re, double[]? im, bool? expected, bool re
         double fraction = Math.Sqrt(imag / (imag + result.Real.Sum(x => x * x)));
         maxImag = Math.Max(maxImag, fraction);
         aligned = fraction <= 1e-8;
-        if (!aligned) Console.WriteLine($"{name} residual imag fraction {fraction:E4}");
+        if (!aligned)
+            Console.WriteLine($"{name} residual imag fraction {fraction:E4}");
     }
-    if (result.Proof is { } proof) Verify(proof, re.Length);
+    if (result.Proof is { } proof)
+        Verify(proof, re.Length);
     var (hits, count) = counts.GetValueOrDefault(name);
     counts[name] = (hits + (result.Proof == null ? 0 : 1), count + 1);
     if ((expected.HasValue && (result.Proof != null) != expected) || !aligned)
@@ -135,7 +142,8 @@ Checkpoint Check(string name, double[] re, double[]? im, bool? expected, bool re
 
 static void ExpectInvalid(Action run)
 {
-    try { run(); }
+    try
+    { run(); }
     catch (ArgumentException) { return; }
     throw new Exception("Invalid input accepted");
 }
@@ -147,15 +155,16 @@ static Complex[] Contract(double[] re, double[] im)
     Complex[] x = re.Zip(im, (r, i) => new Complex(r, i)).ToArray();
     var result = new Complex[4096];
     for (int a = 0; a < 16; a++)
-    for (int b = 0; b < 16; b++)
-    for (int c = 0; c < 16; c++)
-    {
-        Complex sum = 0;
-        for (int t = x.Length - 48; t >= 0; t -= 48)
-            sum += x[t + a] * (x[t + 16 + b] * x[t + 32 + c]);
-        if (a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4) sum -= 1;
-        result[256 * a + 16 * b + c] = sum;
-    }
+        for (int b = 0; b < 16; b++)
+            for (int c = 0; c < 16; c++)
+            {
+                Complex sum = 0;
+                for (int t = x.Length - 48; t >= 0; t -= 48)
+                    sum += x[t + a] * (x[t + 16 + b] * x[t + 32 + c]);
+                if (a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4)
+                    sum -= 1;
+                result[256 * a + 16 * b + c] = sum;
+            }
     return result;
 }
 
@@ -166,7 +175,8 @@ static Complex[] ExactContract(double[] re, double[] im)
     static BigInteger Encode(double a)
     {
         BigInteger n = (BigInteger)Math.ScaleB(a, bits);
-        if (Math.ScaleB((double)n, -bits) != a) throw new Exception("Lossy encoding");
+        if (Math.ScaleB((double)n, -bits) != a)
+            throw new Exception("Lossy encoding");
         return n;
     }
     var r = re.Select(Encode).ToArray();
@@ -174,23 +184,24 @@ static Complex[] ExactContract(double[] re, double[] im)
     var real = new BigInteger[4096];
     var imag = new BigInteger[4096];
     for (int t = 0; t < r.Length; t += 48)
-    for (int a = 0; a < 16; a++)
-    for (int b = 0; b < 16; b++)
-    {
-        int u = t + a, v = t + 16 + b;
-        BigInteger x = r[u] * r[v] - i[u] * i[v], y = i[u] * r[v] + r[u] * i[v];
-        for (int c = 0; c < 16; c++)
-        {
-            int w = t + 32 + c, k = 256 * a + 16 * b + c;
-            real[k] += x * r[w] - y * i[w];
-            imag[k] += x * i[w] + y * r[w];
-        }
-    }
+        for (int a = 0; a < 16; a++)
+            for (int b = 0; b < 16; b++)
+            {
+                int u = t + a, v = t + 16 + b;
+                BigInteger x = r[u] * r[v] - i[u] * i[v], y = i[u] * r[v] + r[u] * i[v];
+                for (int c = 0; c < 16; c++)
+                {
+                    int w = t + 32 + c, k = 256 * a + 16 * b + c;
+                    real[k] += x * r[w] - y * i[w];
+                    imag[k] += x * i[w] + y * r[w];
+                }
+            }
     var result = new Complex[4096];
     for (int k = 0; k < result.Length; k++)
     {
         int a = k / 256, b = k / 16 % 16, c = k % 16;
-        if (a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4) real[k] -= BigInteger.One << (3 * bits);
+        if (a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4)
+            real[k] -= BigInteger.One << (3 * bits);
         result[k] = new(Math.ScaleB((double)real[k], -3 * bits), Math.ScaleB((double)imag[k], -3 * bits));
     }
     return result;
@@ -198,21 +209,26 @@ static Complex[] ExactContract(double[] re, double[] im)
 
 static void Verify(int[] proof, int length)
 {
-    if (proof.Length != length) throw new Exception("Wrong proof length");
+    if (proof.Length != length)
+        throw new Exception("Wrong proof length");
     BigInteger unit = BigInteger.Pow(720720, 3);
     var sums = new BigInteger[4096];
     for (int t = 0; t < length; t += 48)
-    for (int a = 0; a < 16; a++)
-    for (int b = 0; b < 16; b++)
-    {
-        long ab = (long)proof[t + a] * proof[t + 16 + b];
-        if (ab == 0) continue;
-        for (int c = 0; c < 16; c++) sums[256 * a + 16 * b + c] += (BigInteger)ab * proof[t + 32 + c];
-    }
+        for (int a = 0; a < 16; a++)
+            for (int b = 0; b < 16; b++)
+            {
+                long ab = (long)proof[t + a] * proof[t + 16 + b];
+                if (ab == 0)
+                    continue;
+                for (int c = 0; c < 16; c++)
+                    sums[256 * a + 16 * b + c] += (BigInteger)ab * proof[t + 32 + c];
+            }
     for (int i = 0; i < 4; i++)
-    for (int j = 0; j < 4; j++)
-    for (int k = 0; k < 4; k++) sums[256 * (4 * i + j) + 16 * (4 * j + k) + 4 * k + i] -= unit;
-    if (sums.Any(x => x != 0)) throw new Exception("Invalid certificate");
+        for (int j = 0; j < 4; j++)
+            for (int k = 0; k < 4; k++)
+                sums[256 * (4 * i + j) + 16 * (4 * j + k) + 4 * k + i] -= unit;
+    if (sums.Any(x => x != 0))
+        throw new Exception("Invalid certificate");
 }
 
 static double[] Source()

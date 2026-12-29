@@ -13,24 +13,30 @@ internal static partial class RankGpu
             for (int i = 0; i < 256; i++)
             {
                 int a = planes[p + rank * 256 + i];
-                foreach (int t in slots) a += planes[p + t * 256 + i];
+                foreach (int t in slots)
+                    a += planes[p + t * 256 + i];
                 m[i] = Mod(a, Prime);
             }
             int pivot = 0;
             for (; pivot <= k; pivot++)
             {
                 int row = pivot;
-                while (row < 16 && m[row * 16 + pivot] == 0) row++;
-                if (row == 16) break;
-                for (int j = pivot; j <= k; j++) (m[pivot * 16 + j], m[row * 16 + j]) = (m[row * 16 + j], m[pivot * 16 + j]);
+                while (row < 16 && m[row * 16 + pivot] == 0)
+                    row++;
+                if (row == 16)
+                    break;
+                for (int j = pivot; j <= k; j++)
+                    (m[pivot * 16 + j], m[row * 16 + j]) = (m[row * 16 + j], m[pivot * 16 + j]);
                 long inv = Inverse(m[pivot * 16 + pivot]);
                 for (int i = pivot + 1; i < 16; i++)
                 {
                     long factor = m[i * 16 + pivot] * inv % Prime;
-                    for (int j = pivot; j <= k; j++) m[16 * i + j] = Mod(m[16 * i + j] - factor * m[16 * pivot + j], Prime);
+                    for (int j = pivot; j <= k; j++)
+                        m[16 * i + j] = Mod(m[16 * i + j] - factor * m[16 * pivot + j], Prime);
                 }
             }
-            if (pivot > k) return l + 1;
+            if (pivot > k)
+                return l + 1;
         }
         return 0;
     }
@@ -43,7 +49,8 @@ internal static partial class RankGpu
         int[] residual = GridResidual(f, d), planes = ProjectGroups(f, residual);
         TestExterior(f, d, control, rng);
         int[] missing = MissingDirections(residual) ?? throw new InvalidOperationException("Rank-one detection failed");
-        if (MissingDirections(new int[4096]) != null) throw new InvalidOperationException("Zero residual classified as rank one");
+        if (MissingDirections(new int[4096]) != null)
+            throw new InvalidOperationException("Zero residual classified as rank one");
         // Three products forming the skew-symmetric cross in the first two modes.
         // Four rank-one summands have disjoint column relations on the two axes.
         int[] cross = new int[3 * Width], extra = new int[Width];
@@ -51,7 +58,8 @@ internal static partial class RankGpu
         cross[0] = cross[17] = cross[33] = 1;
         cross[Width + 1] = cross[Width + 18] = cross[Width + 32] = 1;
         cross[2 * Width + 2] = cross[2 * Width + 18] = cross[2 * Width + 33] = 1;
-        int[] defect = new int[4096]; defect[0] = 1;
+        int[] defect = new int[4096];
+        defect[0] = 1;
         if (!SingularGroup(cross, extra, [0, 1, 2], LocalTensor(cross, defect, [0, 1, 2])) ||
            SingularGroup(f, missing, [0, 1], new int[4096]))
             throw new InvalidOperationException("Invalid singularity decision");
@@ -85,22 +93,28 @@ internal static partial class RankGpu
         int[] transformed = RepairControl(source, 1, out int e)!;
         int[] permuted = new int[control.Length];
         for (int i = 0; i < 48; i++)
-            for (int j = 0; j < Width; j++) permuted[(47 - i) * Width + j] = control[i * Width + j] * (j < 32 ? -1 : 1);
+            for (int j = 0; j < Width; j++)
+                permuted[(47 - i) * Width + j] = control[i * Width + j] * (j < 32 ? -1 : 1);
         ulong key = StructureKey(control, d, [0, 2]);
-        TestExactSearch(source,control,d,transformed,e,permuted);
+        TestExactSearch(source, control, d, transformed, e, permuted);
         if (key != StructureKey(transformed, e, [0, 2]) || key != StructureKey(permuted, d, [47, 45]) ||
-           key == StructureKey(control, d, [])) throw new InvalidOperationException("Structure key mismatch");
+           key == StructureKey(control, d, []))
+            throw new InvalidOperationException("Structure key mismatch");
         Progress h = new();
         if (!NewStructure(h, control, d, [0, 2]) || NewStructure(h, transformed, e, [0, 2]))
             throw new InvalidOperationException("Duplicate structure accepted");
         int generated = 0;
-        for (int i = 0; i < 12; i++) if (CompoundControl(source, rng, out _) != null) generated++;
-        if (generated == 0) throw new InvalidOperationException("No compound basis changes");
+        for (int i = 0; i < 12; i++)
+            if (CompoundControl(source, rng, out _) != null)
+                generated++;
+        if (generated == 0)
+            throw new InvalidOperationException("No compound basis changes");
         RememberRepair(h, f, d, residual, 1);
         var point = h.RepairPool[0];
         var triples = ThreeWay(point, 20, 128, rng);
         var support = PoolFor(point).Axes;
-        if (triples.Length == 0 || triples.Length % 20 != 0) throw new InvalidOperationException("No three-axis controls");
+        if (triples.Length == 0 || triples.Length % 20 != 0)
+            throw new InvalidOperationException("No three-axis controls");
         foreach (var group in triples.Chunk(20))
         {
             ulong mask = group.Aggregate(0UL, (m, t) => m | (1UL << t));
@@ -108,7 +122,8 @@ internal static partial class RankGpu
                 throw new InvalidOperationException("Incomplete dependency");
         }
         var gradient = PursuitGroups(point, 16, 64, rng);
-        if (gradient.Length == 0 || gradient.Chunk(16).Any(g => g.Distinct().Count() != 16)) throw new InvalidOperationException("Repeated pursuit terms");
+        if (gradient.Length == 0 || gradient.Chunk(16).Any(g => g.Distinct().Count() != 16))
+            throw new InvalidOperationException("Repeated pursuit terms");
         var flipped = ShuffleProducts(ExpandControl(control, rng, true), rng);
         if (MergePair(flipped) is not { } reduced || reduced.Length != control.Length || VerifiedGrid(reduced, d) == null)
             throw new InvalidOperationException("Rank 49 reduction failed");
@@ -122,39 +137,47 @@ internal static partial class RankGpu
         var other = DropProducts(transformed, e, 47, rng, true, true);
         var alt = RememberRepair(h, other, e, GridResidual(other, e), 2);
         SwitchCursor(h, alt);
-        if (h.GroupLanes[0].Cursor != 0) throw new InvalidOperationException("New anchor inherited a cursor");
+        if (h.GroupLanes[0].Cursor != 0)
+            throw new InvalidOperationException("New anchor inherited a cursor");
         SwitchCursor(h, point);
-        if (h.GroupLanes[0].Cursor != priorCursor || h.CursorRestores != 1) throw new InvalidOperationException("Cursor restore failed");
+        if (h.GroupLanes[0].Cursor != priorCursor || h.CursorRestores != 1)
+            throw new InvalidOperationException("Cursor restore failed");
         foreach (var seed in new[] { RecursiveSeed, MixedSeed })
         {
             var wide = Array.ConvertAll(seed, v => (int)(v * 4));
-            if (VerifiedGrid(wide, 4) == null) throw new InvalidOperationException("Invalid alternate control");
+            if (VerifiedGrid(wide, 4) == null)
+                throw new InvalidOperationException("Invalid alternate control");
             var dropped = DropProducts(wide, 4, 34, rng, true, true);
             var lower = new Progress();
             RememberRepair(lower, dropped, 4, GridResidual(dropped, 4), 2);
             lower.GroupVisits = 3;
             lower.Routes[3] = new Route(Visits: 10);
             SearchGroups(lower, 34, 3, rng, ref ms);
-            if (lower.GroupLanes[^1].Fitted != 1 || lower.MaxActive < 32) throw new InvalidOperationException("Wide search unavailable");
+            if (lower.GroupLanes[^1].Fitted != 1 || lower.MaxActive < 32)
+                throw new InvalidOperationException("Wide search unavailable");
             ValidateResearch(lower, 34);
         }
         var pairs = new Progress();
         for (int i = 0; i < 10; i++)
             BlockSearch(f, d, 3, pairs, new Random(2713 + i), 3 + i % 2, true);
-        if (pairs.WideBlocks.Any(b => b.Tested == 0)) throw new InvalidOperationException("No multi-product controls");
+        if (pairs.WideBlocks.Any(b => b.Tested == 0))
+            throw new InvalidOperationException("No multi-product controls");
         Console.WriteLine($"Validated {pairs.ModularLifts} GPU block scores on the rank-47 fixture.");
         var recover = GroupControl(source, 7, 0, 256);
-        if (recover.Exact == null || !Exact(recover.Exact)) throw new InvalidOperationException("Local recovery failed");
+        if (recover.Exact == null || !Exact(recover.Exact))
+            throw new InvalidOperationException("Local recovery failed");
         Console.WriteLine($"Verified {tested} CUDA filter decisions, positive controls, structure keys, cursors and seven-product recovery.");
     }
 
     internal static void GroupBenchmark(string[] args)
     {
-        if (args.Length != 2) throw new ArgumentException("Supply one saved repair point JSON file");
+        if (args.Length != 2)
+            throw new ArgumentException("Supply one saved repair point JSON file");
         var p = System.Text.Json.JsonSerializer.Deserialize<RepairPoint>(File.ReadAllText(args[1]))
             ?? throw new InvalidDataException();
         int rank = p.Values.Length / Width;
-        if (rank is < 34 or > 47) throw new InvalidDataException();
+        if (rank is < 34 or > 47)
+            throw new InvalidDataException();
         Progress h = new() { RepairPool = [p] };
         ValidateRepair(h, rank);
         double ms = 0;
@@ -201,7 +224,8 @@ internal static partial class RankGpu
             }
         }
         int[] residual = GridResidual(broken, d);
-        if (!residual.AsSpan().ContainsAnyExcept(0)) throw new InvalidOperationException("Undamaged group");
+        if (!residual.AsSpan().ContainsAnyExcept(0))
+            throw new InvalidOperationException("Undamaged group");
         var local = LocalTensor(broken, residual, slots);
         int[] decision = [0];
         ScreenExterior(broken, residual, slots, k, decision);
@@ -226,7 +250,12 @@ internal static partial class RankGpu
             {
                 var fit = GroupControl(source, k, i, starts);
                 ms += fit.Milliseconds;
-                if (fit.Exact != null) { recovered++; if (i >= 4) hard++; }
+                if (fit.Exact != null)
+                {
+                    recovered++;
+                    if (i >= 4)
+                        hard++;
+                }
             }
             rows.Add(new
             {

@@ -31,7 +31,8 @@ string? Check(string name, Complex[] f, int? expected, int denominator = 1, bool
             File.WriteAllText(Path.Combine(directory, $"improvement-{name}.json"), json);
         }
     }
-    else failed++;
+    else
+        failed++;
     return json;
 }
 
@@ -112,7 +113,8 @@ foreach (int den in new[] { 17, 25, 32, 225, 65537 })
     var family = Family(1);
     Shear(family, 1, 0, 2, 1d / den);
     Check($"rank48-den-{den}", family, 0, den, true);
-    if (den <= 32) Check($"noisy-den-{den}", Perturb(family, 1e-5, den), 0, den);
+    if (den <= 32)
+        Check($"noisy-den-{den}", Perturb(family, 1e-5, den), 0, den);
 }
 // Independent term scales make the tensor LCM larger than Int128.
 var wide = Family(1);
@@ -151,7 +153,8 @@ if (example != null)
 {
     var node = JsonNode.Parse(example)!;
     node["Terms"]![0]!["U"]![0]![1] = "123";
-    if (Replay.Check(node.ToJsonString(), 48, -1)) throw new Exception("Undetected corruption");
+    if (Replay.Check(node.ToJsonString(), 48, -1))
+        throw new Exception("Undetected corruption");
 }
 
 foreach (var (name, f, d) in new[] { ("rational", rational, 0), ("gaussian", gaussian, -1), ("omega", omega, -3) })

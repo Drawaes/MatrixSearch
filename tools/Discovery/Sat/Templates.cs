@@ -20,20 +20,23 @@ sealed class Template(string name, int modulus, int[] target, int[] start, bool[
         List<Triple>[] rows = Enumerable.Range(0, 4096).Select(_ => new List<Triple>()).ToArray();
         for (int t = 0; t < Legs.Length; t += 3)
             foreach (int a in Legs[t])
-            foreach (int b in Legs[t + 1])
-            foreach (int c in Legs[t + 2])
-                rows[(a % 16 * 16 + b % 16) * 16 + c % 16].Add(new(a, b, c));
+                foreach (int b in Legs[t + 1])
+                    foreach (int c in Legs[t + 2])
+                        rows[(a % 16 * 16 + b % 16) * 16 + c % 16].Add(new(a, b, c));
         return rows;
     }
 
     // Independent dense evaluation, without consulting the encoded products, objective or cell builder.
     public int Verify(int[] x, bool checkDomain = true)
     {
-        if (x.Length != start.Length || x.Length % 48 != 0) throw new InvalidDataException();
+        if (x.Length != start.Length || x.Length % 48 != 0)
+            throw new InvalidDataException();
         for (int i = 0; i < x.Length; ++i)
         {
-            if (x[i] > 1 || x[i] < (modulus == 2 ? 0 : -1)) throw new InvalidDataException("Alphabet");
-            if (!checkDomain) continue;
+            if (x[i] > 1 || x[i] < (modulus == 2 ? 0 : -1))
+                throw new InvalidDataException("Alphabet");
+            if (!checkDomain)
+                continue;
             if (!mask[i] && x[i] != 0 || !flexible && mask[i] && x[i] == 0)
                 throw new InvalidDataException("Support");
             if (i % 16 == 0 && !x.AsSpan(i, 16).ContainsAnyExcept(0))
@@ -46,7 +49,8 @@ sealed class Template(string name, int modulus, int[] target, int[] start, bool[
             for (int j = 0; j < x.Length; j += 48)
                 total += x[j + (u >> 8)] * x[j + 16 + ((u >> 4) & 15)] * x[j + 32 + (u & 15)];
             int d = total - target[u];
-            if ((modulus == 0 ? d : d % modulus) != 0) errors++;
+            if ((modulus == 0 ? d : d % modulus) != 0)
+                errors++;
         }
         return errors;
     }
@@ -58,13 +62,14 @@ static class Instances
     {
         int[] target = new int[4096];
         for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-        for (int k = 0; k < 4; k++)
-        {
-            int a = 4 * i + j;
-            if (restricted && a is 0 or 15) continue;
-            target[256 * a + 16 * (4 * j + k) + 4 * k + i] = 1;
-        }
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                {
+                    int a = 4 * i + j;
+                    if (restricted && a is 0 or 15)
+                        continue;
+                    target[256 * a + 16 * (4 * j + k) + 4 * k + i] = 1;
+                }
         return target;
     }
 
@@ -72,13 +77,15 @@ static class Instances
     {
         using var zip = ZipFile.OpenRead("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz");
         using var r = new BinaryReader(zip.GetEntry("4,4,4.npy")!.Open());
-        if (r.ReadBytes(8)[6] != 1) throw new InvalidDataException();
+        if (r.ReadBytes(8)[6] != 1)
+            throw new InvalidDataException();
         string header = System.Text.Encoding.ASCII.GetString(r.ReadBytes(r.ReadUInt16()));
         if (!header.Contains("(3, 16, 47)") || !header.Contains("'<i8'") || !header.Contains("False"))
             throw new InvalidDataException(header);
         int[] x = new int[47 * 48];
         for (int j = 0; j < 48; j++)
-        for (int t = 0; t < 47; t++) x[48 * t + j] = (int)(r.ReadInt64() & 1);
+            for (int t = 0; t < 47; t++)
+                x[48 * t + j] = (int)(r.ReadInt64() & 1);
         return x;
     }
 
@@ -94,17 +101,19 @@ static class Instances
         int V(char c) => c == '+' ? 1 : c == '-' ? -1 : 0;
         List<int> result = [];
         foreach (var outer in s)
-        foreach (var inner in s)
-        {
-            int[] term = new int[48];
-            for (int leg = 0; leg < 3; leg++)
-            for (int i = 0; i < 4; i++)
-            for (int j = 0; j < 4; j++)
-                term[16 * leg + i * 4 + j] = V(outer[leg][2 * (i / 2) + j / 2]) * V(inner[leg][2 * (i % 2) + j % 2]);
-            term[0] = term[15] = 0;
-            if (term.AsSpan(0, 16).ContainsAnyExcept(0)) result.AddRange(term);
-        }
-        if (result.Count != 47 * 48) throw new InvalidDataException();
+            foreach (var inner in s)
+            {
+                int[] term = new int[48];
+                for (int leg = 0; leg < 3; leg++)
+                    for (int i = 0; i < 4; i++)
+                        for (int j = 0; j < 4; j++)
+                            term[16 * leg + i * 4 + j] = V(outer[leg][2 * (i / 2) + j / 2]) * V(inner[leg][2 * (i % 2) + j % 2]);
+                term[0] = term[15] = 0;
+                if (term.AsSpan(0, 16).ContainsAnyExcept(0))
+                    result.AddRange(term);
+            }
+        if (result.Count != 47 * 48)
+            throw new InvalidDataException();
         return result.ToArray();
     }
 
@@ -116,7 +125,8 @@ static class Instances
         {
             var zeros = Enumerable.Range(i, 16).Where(j => !mask[j]).ToArray();
             random.Shuffle(zeros);
-            foreach (int j in zeros.Take(extra)) mask[j] = true;
+            foreach (int j in zeros.Take(extra))
+                mask[j] = true;
         }
         return mask;
     }
@@ -129,12 +139,14 @@ static class Instances
         var rows = temp.Cells();
         for (int u = 0; u < rows.Length; u++)
         {
-            if (!temp.Wrong(rows[u].Sum(t => x[t.A] * x[t.B] * x[t.C]) - target[u])) continue;
+            if (!temp.Wrong(rows[u].Sum(t => x[t.A] * x[t.B] * x[t.C]) - target[u]))
+                continue;
             var choices = Enumerable.Range(0, x.Length / 48)
                 .Select(t => new[] { 48 * t + u / 256, 48 * t + 16 + u / 16 % 16, 48 * t + 32 + u % 16 })
                 .Where(idx => idx.Any(i => x[i] == 0)).OrderBy(idx => idx.Count(i => x[i] == 0));
             foreach (var idx in choices.Take(width))
-                foreach (var i in idx) mask[i] = true;
+                foreach (var i in idx)
+                    mask[i] = true;
         }
     }
 
@@ -146,13 +158,14 @@ static class Instances
         return terms.Where((_, t) => t != omit).SelectMany(t => t).ToArray();
     }
 
-    public static IEnumerable<Template> Residual(string name,string file,int errors)
+    public static IEnumerable<Template> Residual(string name, string file, int errors)
     {
-        var x = File.ReadAllText("tools/Discovery/Sat/"+file).Trim()
+        var x = File.ReadAllText("tools/Discovery/Sat/" + file).Trim()
             .Select(c => c == '2' ? -1 : c - '0').ToArray();
-        if (x.Length != 2256 || Audit.Check(name, x, 3) != errors) throw new InvalidDataException("Fixture");
+        if (x.Length != 2256 || Audit.Check(name, x, 3) != errors)
+            throw new InvalidDataException("Fixture");
         var full = Tensor(false);
-        yield return new(name+"-sign", 3, full, x, Expand(x, 0, 0), false);
+        yield return new(name + "-sign", 3, full, x, Expand(x, 0, 0), false);
         foreach (int n in new[] { 2, 8, 47 })
         {
             var mask = Expand(x, 0, 0);
@@ -175,7 +188,8 @@ static class Instances
         {
             string field = p == 3 ? "f3" : "z";
             var positive = new Template($"{field}-restricted", p, restricted, s, Expand(s, 0, 0), false);
-            if (positive.Verify(s) != 0) throw new InvalidDataException("Strassen control");
+            if (positive.Verify(s) != 0)
+                throw new InvalidDataException("Strassen control");
             yield return positive;
             yield return new($"{field}-corrupt", p, corrupted, s, Expand(s, 0, 0), false);
         }
@@ -215,7 +229,8 @@ static class Instances
             var mask = Expand(x, 0, 0);
             Patch(mask, x, 3, 4);
             yield return new($"f3-flex-{i}", 3, full, x, mask, true);
-            if (i >= 3) continue;
+            if (i >= 3)
+                continue;
             var y = Drop(x, i);
             var wide = Expand(y, 1, 165 + i);
             Patch(wide, y, 3, 6);

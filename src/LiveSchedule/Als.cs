@@ -64,15 +64,23 @@ internal static partial class LiveSchedule
             for (int cycle = 0; cycle < cycles; cycle++)
                 for (int phase = 0; phase < 6; phase++)
                 {
-                    if (search.Expired || !double.IsFinite(metrics.Error + metrics.Ratio)) return;
+                    if (search.Expired || !double.IsFinite(metrics.Error + metrics.Ratio))
+                        return;
                     Step step = constant;
-                    if (policy is { Length: 6 }) step = Menu[policy[phase] - '0'];
+                    if (policy is { Length: 6 })
+                        step = Menu[policy[phase] - '0'];
                     else if (policy != null)
                     {
                         // The Q trial switches to omega 1.5 after the first 30 sweeps.
                         int bin = metrics.Error switch
                         {
-                            < .16 => 0, < .21 => 1, < .30 => 2, < .50 => 3, < .9 => 4, < 1.25 => 5, _ => 6
+                            < .16 => 0,
+                            < .21 => 1,
+                            < .30 => 2,
+                            < .50 => 3,
+                            < .9 => 4,
+                            < 1.25 => 5,
+                            _ => 6
                         };
                         int index = 15 * phase + 2 * bin + (metrics.Ratio > 32 ? 1 : 0);
                         step = cycle == 0 ? Menu[policy[index] - '0'] : Menu[2];
@@ -80,7 +88,8 @@ internal static partial class LiveSchedule
                     for (int sweep = 0; sweep < 5; sweep++)
                     {
                         for (int m = 0; m < 3; m++)
-                            if (!Update(16 * m, 16 * ((m + 1) % 3), 16 * ((m + 2) % 3), step)) return;
+                            if (!Update(16 * m, 16 * ((m + 1) % 3), 16 * ((m + 2) % 3), step))
+                                return;
                         Balance();
                     }
                     metrics = search.Consider(x);
@@ -98,20 +107,25 @@ internal static partial class LiveSchedule
                     for (int k = 0; k < 4; k++)
                     {
                         double v = step.Prox * x[p + a + h * 4 + k];
-                        for (int j = 0; j < 4; j++) v += x[p + b + k * 4 + j] * x[p + c + j * 4 + h];
+                        for (int j = 0; j < 4; j++)
+                            v += x[p + b + k * 4 + j] * x[p + c + j * 4 + h];
                         rhs[i * 16 + h * 4 + k] = v;
                     }
 
                 for (int j = 0; j <= i; j++)
                 {
                     double g = Dot(x, p + b, x, j * 48 + b) * Dot(x, p + c, x, j * 48 + c);
-                    if (i == j) g += step.Prox + step.Ridge + 1e-9;
-                    for (int k = 0; k < j; k++) g -= lower[row + k] * lower[j * rank + k];
+                    if (i == j)
+                        g += step.Prox + step.Ridge + 1e-9;
+                    for (int k = 0; k < j; k++)
+                        g -= lower[row + k] * lower[j * rank + k];
                     if (i == j)
                     {
-                        if (!(g > 0) || !double.IsFinite(g)) return false;
+                        if (!(g > 0) || !double.IsFinite(g))
+                            return false;
                         lower[row + i] = 1 / Math.Sqrt(g);
-                        for (int d = i * 16; d < i * 16 + 16; d++) rhs[d] *= lower[row + i];
+                        for (int d = i * 16; d < i * 16 + 16; d++)
+                            rhs[d] *= lower[row + i];
                     }
                     else
                     {
@@ -122,7 +136,8 @@ internal static partial class LiveSchedule
             }
             for (int i = rank - 1; i >= 0; i--)
             {
-                for (int j = i + 1; j < rank; j++) Add(rhs, i * 16, -lower[j * rank + i], rhs, j * 16);
+                for (int j = i + 1; j < rank; j++)
+                    Add(rhs, i * 16, -lower[j * rank + i], rhs, j * 16);
                 for (int d = 0; d < 16; d++)
                 {
                     rhs[i * 16 + d] *= lower[i * rank + i];
@@ -145,13 +160,15 @@ internal static partial class LiveSchedule
                     lengths[m] = Math.Sqrt(Dot(x, i, x, i));
                     product *= lengths[m];
                 }
-                if (product < 1e-30) continue;
+                if (product < 1e-30)
+                    continue;
                 double common = Math.Cbrt(product);
                 for (int m = 0; m < 3; m++)
                 {
                     double scale = common / lengths[m];
                     int i = p + 16 * m;
-                    for (int j = i; j < i + 16; j++) x[j] *= scale;
+                    for (int j = i; j < i + 16; j++)
+                        x[j] *= scale;
                 }
             }
         }

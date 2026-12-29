@@ -39,17 +39,28 @@ internal static partial class RankGpu
             foreach (var v in list)
             {
                 var w = v.Select(R).ToArray();
-                for (int i = 0; i < 16; i++) if (w[i] != 0)
-                {
-                    int x = w[i];
-                    if (basis[i] != null) { for (int j = i; j < w.Length; j++) w[j] = R(w[j] - x * basis[i][j]); }
-                    else { basis[i] = w.Select(y => y * x).ToArray(); break; }
-                }
+                for (int i = 0; i < 16; i++)
+                    if (w[i] != 0)
+                    {
+                        int x = w[i];
+                        if (basis[i] != null)
+                        { for (int j = i; j < w.Length; j++) w[j] = R(w[j] - x * basis[i][j]); }
+                        else
+                        {
+                            basis[i] = w.Select(y => y * x).ToArray();
+                            break;
+                        }
+                    }
             }
-            for (int i = 15; i >= 0; i--) if (basis[i] != null) for (int j = 0; j < i; j++) if (basis[j] != null && basis[j][i] != 0)
-            {
-                int x = basis[j][i]; for (int k = i; k < basis[j].Length; k++) basis[j][k] = R(basis[j][k] - x * basis[i][k]);
-            }
+            for (int i = 15; i >= 0; i--)
+                if (basis[i] != null)
+                    for (int j = 0; j < i; j++)
+                        if (basis[j] != null && basis[j][i] != 0)
+                        {
+                            int x = basis[j][i];
+                            for (int k = i; k < basis[j].Length; k++)
+                                basis[j][k] = R(basis[j][k] - x * basis[i][k]);
+                        }
             return basis;
         }
         private static int[][] Kernel(IEnumerable<int[]> list)
@@ -65,22 +76,33 @@ internal static partial class RankGpu
             for (int a = 0; a < 3; a++)
             {
                 int[][] Legs(int g) => groups[g].Select(i => seed[i][(16 * a)..(16 * a + 16)].Select(R).ToArray()).ToArray();
-                var u = Legs(s); var v = Legs(t);
+                var u = Legs(s);
+                var v = Legs(t);
                 var shared = Kernel(Kernel(u).Concat(Kernel(v))).ToList();
-                if (shared.Count != (a == 0 ? 0 : 4)) throw new Exception("span");
+                if (shared.Count != (a == 0 ? 0 : 4))
+                    throw new Exception("span");
                 var selected = shared.ToList();
-                foreach (var row in u.Concat(v)) if (Rank(selected.Append(row)) > selected.Count) selected.Add(row);
+                foreach (var row in u.Concat(v))
+                    if (Rank(selected.Append(row)) > selected.Count)
+                        selected.Add(row);
                 int count = selected.Count;
-                if (count != (a == 0 ? 16 : 12)) throw new Exception("joint span");
+                if (count != (a == 0 ? 16 : 12))
+                    throw new Exception("joint span");
                 var m = map[a] = selected.ToArray();
                 var b = Echelon(m.Select((row, i) => row.Concat(Enumerable.Range(0, count).Select(j => i == j ? 1 : 0)).ToArray()));
                 int j = 0;
                 foreach (var row in u.Concat(v))
                 {
                     var z = new int[count];
-                    for (int k = 0; k < 16; k++) if (b[k] != null) for (int l = 0; l < count; l++) z[l] = R(z[l] + b[k][16 + l] * row[k]);
-                    for (int k = 0; k < 16; k++) if (R(z.Select((w, l) => m[l][k] * w).Sum()) != row[k]) throw new Exception("coordinate");
-                    f[3 * j + a] = Pack(z); j++;
+                    for (int k = 0; k < 16; k++)
+                        if (b[k] != null)
+                            for (int l = 0; l < count; l++)
+                                z[l] = R(z[l] + b[k][16 + l] * row[k]);
+                    for (int k = 0; k < 16; k++)
+                        if (R(z.Select((w, l) => m[l][k] * w).Sum()) != row[k])
+                            throw new Exception("coordinate");
+                    f[3 * j + a] = Pack(z);
+                    j++;
                 }
             }
             return (f, map);
@@ -90,23 +112,31 @@ internal static partial class RankGpu
             int[] r = new int[4096];
             for (int i = 0; i < f.Length; i += 3)
             {
-                for (int a = 0; a < 16; a++) if (Val(f[i], a) != 0) for (int b = 0; b < 16; b++) if (Val(f[i + 1], b) != 0)
-                {
-                    int k = Val(f[i], a) * Val(f[i + 1], b);
-                    for (int c = 0; c < 16; c++) r[a * 256 + b * 16 + c] += k * Val(f[i + 2], c);
-                }
+                for (int a = 0; a < 16; a++)
+                    if (Val(f[i], a) != 0)
+                        for (int b = 0; b < 16; b++)
+                            if (Val(f[i + 1], b) != 0)
+                            {
+                                int k = Val(f[i], a) * Val(f[i + 1], b);
+                                for (int c = 0; c < 16; c++)
+                                    r[a * 256 + b * 16 + c] += k * Val(f[i + 2], c);
+                            }
             }
             return r.Select(R).ToArray();
         }
         private static uint[] Target(int[] t)
         {
             uint[] dst = new uint[768];
-            for (int a = 0; a < 16; a++) for (int b = 0; b < 16; b++) for (int c = 0; c < 16; c++)
-            {
-                int v = t[256 * a + 16 * b + c];
-                void Place(int d, int i, int j, int k) => dst[256 * d + 32 * (j % 8) + 16 * (j / 8) + i] |= Bit(v, k);
-                Place(0, a, b, c); Place(1, b, c, a); Place(2, c, a, b);
-            }
+            for (int a = 0; a < 16; a++)
+                for (int b = 0; b < 16; b++)
+                    for (int c = 0; c < 16; c++)
+                    {
+                        int v = t[256 * a + 16 * b + c];
+                        void Place(int d, int i, int j, int k) => dst[256 * d + 32 * (j % 8) + 16 * (j / 8) + i] |= Bit(v, k);
+                        Place(0, a, b, c);
+                        Place(1, b, c, a);
+                        Place(2, c, a, b);
+                    }
             return dst;
         }
         private static int Error(uint[] f, int[] target) => Tensor(f).Zip(target, (x, y) => x != y ? 1 : 0).Sum();
@@ -114,19 +144,30 @@ internal static partial class RankGpu
         private static uint Flip(uint v) => (v >> 16) | (v << 16);
         private static (int newPairs, int newTerms, int left, int right, uint mask) Stats(uint[] f, uint[] sample, int index)
         {
-            int a = 0, b = 0, x = 0, y = 0; uint mask = 0;
+            int a = 0, b = 0, x = 0, y = 0;
+            uint mask = 0;
             for (int j = 0; j < 23; j++)
             {
-                int offset = index * 69 + 3 * j; uint x0 = sample[offset], x1 = sample[offset + 1], x2 = sample[offset + 2];
-                if ((x0 & 0xff00ffu) != 0) x++; if ((x0 & 0xff00ff00u) != 0) y++;
+                int offset = index * 69 + 3 * j;
+                uint x0 = sample[offset], x1 = sample[offset + 1], x2 = sample[offset + 2];
+                if ((x0 & 0xff00ffu) != 0)
+                    x++;
+                if ((x0 & 0xff00ff00u) != 0)
+                    y++;
                 bool pair = false, term = false;
                 for (int t = 0; t < 72; t += 3)
                 {
-                    if ((x1 != f[t + 1] && Flip(x1) != f[t + 1]) || (x2 != f[t + 2] && Flip(x2) != f[t + 2])) continue;
-                    pair = true; mask |= 1u << (t / 3);
-                    if (((x1 == f[t + 1]) == (x2 == f[t + 2]) ? x0 : Flip(x0)) == f[t]) term = true;
+                    if ((x1 != f[t + 1] && Flip(x1) != f[t + 1]) || (x2 != f[t + 2] && Flip(x2) != f[t + 2]))
+                        continue;
+                    pair = true;
+                    mask |= 1u << (t / 3);
+                    if (((x1 == f[t + 1]) == (x2 == f[t + 2]) ? x0 : Flip(x0)) == f[t])
+                        term = true;
                 }
-                if (!pair) a++; if (!term) b++;
+                if (!pair)
+                    a++;
+                if (!term)
+                    b++;
             }
             return (a, b, x, y, mask);
         }
@@ -137,37 +178,48 @@ internal static partial class RankGpu
             var target = Tensor(f);
             var outside = Enumerable.Range(0, 48).Except(groups[s]).Except(groups[t]).SelectMany(i => seed[i]).Select(x => Mod(x, 3)).ToArray();
             var triples = new List<int[]>();
-            for (int i = 0; i < 24; i++) for (int j = 0; j < i; j++) for (int k = 0; k < j; k++)
-            {
-                if ((i < 12) != (k < 12)) continue;
-                if (Rank(new[] { i, j, k }.Select(a => Enumerable.Range(0, 16).Select(b => Val(f[3 * a], b)).ToArray())) == 2) triples.Add([i, j, k]);
-            }
-            if (triples.Count != 8 || triples.SelectMany(a => a).Distinct().Count() != 24) throw new Exception("triples");
+            for (int i = 0; i < 24; i++)
+                for (int j = 0; j < i; j++)
+                    for (int k = 0; k < j; k++)
+                    {
+                        if ((i < 12) != (k < 12))
+                            continue;
+                        if (Rank(new[] { i, j, k }.Select(a => Enumerable.Range(0, 16).Select(b => Val(f[3 * a], b)).ToArray())) == 2)
+                            triples.Add([i, j, k]);
+                    }
+            if (triples.Count != 8 || triples.SelectMany(a => a).Distinct().Count() != 24)
+                throw new Exception("triples");
             var masks = triples.Select(v => v.Aggregate(0u, (m, i) => m | (1u << i))).ToArray();
             var chart = new PairChart(f, map, Target(target).Concat(f).ToArray(), target, outside, triples.ToArray(), masks);
-            if (FieldResidual(Expand(chart, f), 3).Any(x => x != 0)) throw new InvalidDataException("Paired chart");
+            if (FieldResidual(Expand(chart, f), 3).Any(x => x != 0))
+                throw new InvalidDataException("Paired chart");
             return chart;
         }
         // Correlated BC edits share an off-diagonal outer product between two slots.
         // The orientations vary, and the signs follow the relation in each A triple.
         private static uint[] Cross(PairChart chart, int n, Random rand, int spread, bool pencil)
         {
-            var f = chart.Products; var triples = chart.Triples;
+            var f = chart.Products;
+            var triples = chart.Triples;
             var data = new uint[n * 69];
             var active = new int[8][];
             int[] ids = new int[24];
             for (int lane = 0; lane < n; lane++)
             {
-                triples.CopyTo(active, 0); rand.Shuffle(active);
+                triples.CopyTo(active, 0);
+                rand.Shuffle(active);
                 var opposite = Array.FindIndex(active, 1, q => (q[0] < 12) != (active[0][0] < 12));
                 (active[1], active[opposite]) = (active[opposite], active[1]);
                 int offset = lane * 69;
-                for (int u = 0; u < 8; u++) active[u].CopyTo(ids, 3 * u);
-                for (int j = 0; j < 15; j += 3) rand.Shuffle(ids.AsSpan(j, 3));
+                for (int u = 0; u < 8; u++)
+                    active[u].CopyTo(ids, 3 * u);
+                for (int j = 0; j < 15; j += 3)
+                    rand.Shuffle(ids.AsSpan(j, 3));
                 rand.Shuffle(ids.AsSpan(15));
                 for (int k = 0; k < 23; k++)
                 {
-                    int id = ids[k + 1]; Array.Copy(f, 3 * id, data, offset + 3 * k, 3);
+                    int id = ids[k + 1];
+                    Array.Copy(f, 3 * id, data, offset + 3 * k, 3);
                     if (k >= 14 && k < 14 + spread)
                     {
                         int extra = rand.Next(12) + (id < 12 ? 12 : 0);
@@ -193,16 +245,29 @@ internal static partial class RankGpu
                             int rule = rand.Next(5);
                             if (rule < 2)
                             {
-                                if (rule == 1) { q = Flip(q); z = Flip(z); }
-                                data[at + 1] = Sum(p, q); data[at + 2] = Flip(Sum(r, z));
-                                data[at + 4] = Sum(p, Flip(q)); data[at + 5] = Flip(Sum(r, Flip(z)));
+                                if (rule == 1)
+                                {
+                                    q = Flip(q);
+                                    z = Flip(z);
+                                }
+                                data[at + 1] = Sum(p, q);
+                                data[at + 2] = Flip(Sum(r, z));
+                                data[at + 4] = Sum(p, Flip(q));
+                                data[at + 5] = Flip(Sum(r, Flip(z)));
                             }
                             else
                             {
-                                if (rule == 3) (p, q, r, z) = (q, p, z, r);
-                                if (rand.Next(2) == 0) { q = Flip(q); z = Flip(z); }
-                                data[at + 1] = Sum(p, q); data[at + 2] = r;
-                                data[at + 4] = q; data[at + 5] = Sum(z, Flip(r));
+                                if (rule == 3)
+                                    (p, q, r, z) = (q, p, z, r);
+                                if (rand.Next(2) == 0)
+                                {
+                                    q = Flip(q);
+                                    z = Flip(z);
+                                }
+                                data[at + 1] = Sum(p, q);
+                                data[at + 2] = r;
+                                data[at + 4] = q;
+                                data[at + 5] = Sum(z, Flip(r));
                             }
                             data[at] = data[at + 3] = plus ? Flip(b) : b;
                             at += 6;
@@ -215,22 +280,28 @@ internal static partial class RankGpu
                     {
                         uint x = f[3 * ids[block]], y = f[3 * ids[block + 1]], w = f[3 * ids[block + 2]];
                         int a = Sum(x, y) == w || Sum(x, y) == Flip(w) ? 1 : -1;
-                        if (j == 0) return 1; if (j == 1) return a;
+                        if (j == 0)
+                            return 1;
+                        if (j == 1)
+                            return a;
                         return Sum(x, a == 1 ? y : Flip(y)) == w ? -1 : 1;
                     }
                     uint Times(uint w, int a) => a == 1 ? w : Flip(w);
                     void Mix(int i, int j, int a, int b)
                     {
-                        if (rand.Next(2) == 0) (i, j, a, b) = (j, i, b, a);
+                        if (rand.Next(2) == 0)
+                            (i, j, a, b) = (j, i, b, a);
                         int u = offset + 3 * (i - 1), v = offset + 3 * (j - 1);
                         data[u + 1] = Sum(data[u + 1], Times(data[v + 1], a));
                         data[v + 2] = Sum(data[v + 2], Times(data[u + 2], b));
                     }
                     int x = rand.Next(2) * 2 - 1, y = rand.Next(2) * 2 - 1;
                     Mix(1, 2, x * Sign(0, 1), x * Sign(0, 2));
-                    for (int j = 0; j < 3; j++) Mix(3 + j, 6 + j, x * Sign(3, j), y * Sign(6, j));
+                    for (int j = 0; j < 3; j++)
+                        Mix(3 + j, 6 + j, x * Sign(3, j), y * Sign(6, j));
                     int u = rand.Next(2) * 2 - 1, v = rand.Next(2) * 2 - 1;
-                    for (int j = 0; j < 3; j++) Mix(9 + j, 12 + j, u * Sign(9, j), v * Sign(12, j));
+                    for (int j = 0; j < 3; j++)
+                        Mix(9 + j, 12 + j, u * Sign(9, j), v * Sign(12, j));
                     for (int j = 0; j < lane % 8; j++)
                     {
                         int h = offset + rand.Next(23) * 3;
@@ -251,7 +322,8 @@ internal static partial class RankGpu
                 for (int j = 0; j < 16; j++)
                 {
                     int v = 0;
-                    for (int k = 0; k < map.Length; k++) v += map[k][j] * Val(sample[i], k);
+                    for (int k = 0; k < map.Length; k++)
+                        v += map[k][j] * Val(sample[i], k);
                     values[16 * i + j] = Mod(v, 3);
                 }
             }
@@ -264,57 +336,70 @@ internal static partial class RankGpu
         {
             int rank = sample.Length / 3;
             int[][] basis = new int[rank][];
-            for (int j = 0; j < 16; j++) for (int k = 0; k < 16; k++)
-            {
-                int[] row = new int[rank + 16];
-                for (int i = 0; i < rank; i++) row[i] = Val(sample[3 * i + (a + 1) % 3], j) * Val(sample[3 * i + (a + 2) % 3], k);
-                for (int i = 0; i < 16; i++) row[rank + i] = chart.Target[a == 0 ? 256 * i + 16 * j + k : a == 1 ? 256 * k + 16 * i + j : 256 * j + 16 * k + i];
-                for (int i = 0; i < rank; i++) if (row[i] != 0)
+            for (int j = 0; j < 16; j++)
+                for (int k = 0; k < 16; k++)
                 {
-                    int p = row[i];
-                    if (basis[i] == null)
-                    {
-                        basis[i] = row.Select(v => v * p).ToArray();
-                        row = [];
-                        break;
-                    }
-                    for (int l = i; l < row.Length; l++) row[l] = R(row[l] - p * basis[i][l]);
+                    int[] row = new int[rank + 16];
+                    for (int i = 0; i < rank; i++)
+                        row[i] = Val(sample[3 * i + (a + 1) % 3], j) * Val(sample[3 * i + (a + 2) % 3], k);
+                    for (int i = 0; i < 16; i++)
+                        row[rank + i] = chart.Target[a == 0 ? 256 * i + 16 * j + k : a == 1 ? 256 * k + 16 * i + j : 256 * j + 16 * k + i];
+                    for (int i = 0; i < rank; i++)
+                        if (row[i] != 0)
+                        {
+                            int p = row[i];
+                            if (basis[i] == null)
+                            {
+                                basis[i] = row.Select(v => v * p).ToArray();
+                                row = [];
+                                break;
+                            }
+                            for (int l = i; l < row.Length; l++)
+                                row[l] = R(row[l] - p * basis[i][l]);
+                        }
+                    if (row.Any(x => x != 0))
+                        throw new InvalidDataException("False zero span deficit");
                 }
-                if (row.Any(x => x != 0)) throw new InvalidDataException("False zero span deficit");
-            }
             uint[] result = sample.ToArray();
             for (int i = rank - 1; i >= 0; i--)
             {
                 uint bits = 0;
-                if (basis[i] != null) for (int j = 0; j < 16; j++)
-                {
-                    int val = basis[i][rank + j];
-                    for (int l = i + 1; l < rank; l++) val -= basis[i][l] * Val(result[3 * l + a], j);
-                    bits |= Bit(R(val), j);
-                }
+                if (basis[i] != null)
+                    for (int j = 0; j < 16; j++)
+                    {
+                        int val = basis[i][rank + j];
+                        for (int l = i + 1; l < rank; l++)
+                            val -= basis[i][l] * Val(result[3 * l + a], j);
+                        bits |= Bit(R(val), j);
+                    }
                 result[3 * i + a] = bits;
             }
-            if (Error(result, chart.Target) != 0) throw new InvalidDataException("Invalid paired solve");
+            if (Error(result, chart.Target) != 0)
+                throw new InvalidDataException("Invalid paired solve");
             return result;
         }
 
         private static unsafe (int[] costs, int[] ranks) Evaluate(PairChart c, uint[] x, int n, int rank, int force, int tie)
         {
-            if (n < 1 || x.Length != 3 * n * rank || c.Packed.Length != 840) throw new InvalidDataException("Paired input size");
+            if (n < 1 || x.Length != 3 * n * rank || c.Packed.Length != 840)
+                throw new InvalidDataException("Paired input size");
             int[] costs = new int[3 * n], ranks = new int[4 * n];
             fixed (uint* samples = x, goal = c.Packed)
             fixed (int* scores = costs, stats = ranks)
             {
                 int rc = CoupledFit(samples, goal, scores, n, rank, 8, force, tie);
-                if (rc == 0) rc = CoupledStats(samples, goal, stats, n, rank);
-                if (rc != 0) throw new InvalidOperationException($"Paired CUDA {rc}");
+                if (rc == 0)
+                    rc = CoupledStats(samples, goal, stats, n, rank);
+                if (rc != 0)
+                    throw new InvalidOperationException($"Paired CUDA {rc}");
             }
             return (costs, ranks);
         }
 
         public static bool Due(CoupledRun run, CoreArm arm)
         {
-            if (arm.Visits == 0) return false;
+            if (arm.Visits == 0)
+                return false;
             double share = run.Trials.Any(x => x.Modular > 0) ? .35 :
                 run.Trials.Any(x => x.Two > 0) ? .15 : .03;
             double elapsed = Math.Max(0, arm.Ms - run.Origin);
@@ -356,7 +441,8 @@ internal static partial class RankGpu
             for (int i = 0; i < n; i++)
             {
                 int errors = costs[3 * i + 1];
-                if (errors < 0 || errors > 2304) throw new InvalidDataException("Paired score");
+                if (errors < 0 || errors > 2304)
+                    throw new InvalidDataException("Paired score");
                 int d0 = ranks[i], d1 = ranks[i + n], d2 = ranks[i + 2 * n];
                 int d = Math.Min(d0 % 32, Math.Min(d1 % 32, d2 % 32));
                 if (i == 0 || errors == 0 || d == 0)
@@ -364,33 +450,54 @@ internal static partial class RankGpu
                     var sample = data.AsSpan(69 * i, 69).ToArray();
                     if (Error(sample, chart.Target) != errors || Mixed(sample) != costs[3 * i + 2] || errors == 0 && d != 0)
                         throw new InvalidDataException("Paired audit");
-                    for (int a = 0; a < 3; a++) if (ranks[i + a * n] % 32 == 0)
-                    {
-                        var solved = Solve(chart, sample, a);
-                        var point = Expand(chart, solved);
-                        if (!HasProducts(point)) point = FillProducts(point, 3);
-                        if (FieldResidual(point, 3).Any(v => v != 0)) throw new InvalidDataException("Paired reconstruction");
-                        if (run.Identities.Any(p => p.SequenceEqual(point))) continue;
-                        run = run with { Identities = [.. run.Identities, point] };
-                        var lift = LiftField(point, 3, out int power);
-                        proof ??= lift;
-                        t = t with { Modular = t.Modular + 1, Lifted = t.Lifted + (lift == null ? 0 : 1), Power = Math.Max(t.Power, power) };
-                    }
+                    for (int a = 0; a < 3; a++)
+                        if (ranks[i + a * n] % 32 == 0)
+                        {
+                            var solved = Solve(chart, sample, a);
+                            var point = Expand(chart, solved);
+                            if (!HasProducts(point))
+                                point = FillProducts(point, 3);
+                            if (FieldResidual(point, 3).Any(v => v != 0))
+                                throw new InvalidDataException("Paired reconstruction");
+                            if (run.Identities.Any(p => p.SequenceEqual(point)))
+                                continue;
+                            run = run with { Identities = [.. run.Identities, point] };
+                            var lift = LiftField(point, 3, out int power);
+                            proof ??= lift;
+                            t = t with { Modular = t.Modular + 1, Lifted = t.Lifted + (lift == null ? 0 : 1), Power = Math.Max(t.Power, power) };
+                        }
                 }
                 // All modular hits are processed before applying research filters.
-                if (d0 / 32 != 23 || d1 / 32 != 23 || d2 / 32 != 23) continue;
+                if (d0 / 32 != 23 || d1 / 32 != 23 || d2 / 32 != 23)
+                    continue;
                 full++;
-                if (costs[3 * i + 2] < 4) continue;
+                if (costs[3 * i + 2] < 4)
+                    continue;
                 var z = Stats(chart.Products, data, i);
-                if (z.left < 13 || z.right < 13 || z.newPairs < 14 || z.newTerms < 12) continue;
+                if (z.left < 13 || z.right < 13 || z.newPairs < 14 || z.newTerms < 12)
+                    continue;
                 int missing = 0;
-                foreach (uint m in chart.Masks) if ((m & z.mask) == 0) missing++;
+                foreach (uint m in chart.Masks)
+                    if ((m & z.mask) == 0)
+                        missing++;
                 int extra = ranks[3 * n + i];
                 int debt = Math.Max(0, extra + 1 - missing);
-                if (d0 % 32 < debt) throw new InvalidDataException("Paired dimension inequality");
-                if (missing < 5 || extra < 4 || extra > 7) continue;
-                broad++; if (debt == 0) eligible++; if (d <= 4) four++; if (d <= 3) three++; if (d <= 2) two++;
-                best = Math.Min(best, d); low = Math.Min(low, errors); gap = Math.Min(gap, debt);
+                if (d0 % 32 < debt)
+                    throw new InvalidDataException("Paired dimension inequality");
+                if (missing < 5 || extra < 4 || extra > 7)
+                    continue;
+                broad++;
+                if (debt == 0)
+                    eligible++;
+                if (d <= 4)
+                    four++;
+                if (d <= 3)
+                    three++;
+                if (d <= 2)
+                    two++;
+                best = Math.Min(best, d);
+                low = Math.Min(low, errors);
+                gap = Math.Min(gap, debt);
             }
             double ms = timer.Elapsed.TotalMilliseconds;
             trials[slot] = t with
@@ -427,7 +534,8 @@ internal static partial class RankGpu
                 {
                     var x = f.ToArray();
                     x[a] = 0;
-                    if (Error(x, c.Target) == 0 || !Solve(c, x, a).SequenceEqual(f)) throw new Exception("Paired recovery");
+                    if (Error(x, c.Target) == 0 || !Solve(c, x, a).SequenceEqual(f))
+                        throw new Exception("Paired recovery");
                 }
                 var pair = f.Concat(f).ToArray();
                 pair[72] = 0;
@@ -441,7 +549,8 @@ internal static partial class RankGpu
             }
             var plan = new CorePlan();
             var arm = plan.Arms[5];
-            for (int j = 0; j < 16; j++) Round(ref plan, ref arm, 65);
+            for (int j = 0; j < 16; j++)
+                Round(ref plan, ref arm, 65);
             Validate(System.Text.Json.JsonSerializer.Deserialize<CoupledRun>(System.Text.Json.JsonSerializer.Serialize(plan.Coupled))!);
         }
     }

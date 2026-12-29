@@ -35,7 +35,8 @@ public class JointBenchmarks
 
         int tiedTerms = PrepareTied().PackedTerms.Length;
         int signedTerms = PrepareSigned().PackedTerms.Length;
-        if (tiedTerms == 0 || signedTerms == 0) throw new InvalidDataException("Empty orbit system.");
+        if (tiedTerms == 0 || signedTerms == 0)
+            throw new InvalidDataException("Empty orbit system.");
         _packed = new int[Math.Max(tiedTerms, signedTerms)];
     }
 

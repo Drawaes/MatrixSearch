@@ -9,7 +9,8 @@ internal static partial class RankGpu
             {
                 activeNlMask = 0;
                 DrawFirstLeg(trial, rng);
-                if (!ReduceWitnesses(mSolve, trial, ref adaptiveTried, out adaptivePivot)) return false;
+                if (!ReduceWitnesses(mSolve, trial, ref adaptiveTried, out adaptivePivot))
+                    return false;
                 DrawSecondLeg(trial, lockedCol48, rng);
 
                 baseX.CopyTo(cand, 0);
@@ -19,11 +20,14 @@ internal static partial class RankGpu
                     bool hasDa = false, hasDb = false;
                     for (int c = 0; c < 16; c++)
                     {
-                        if (deltaA[16 * sl + c] != 0) hasDa = true;
-                        if (deltaB[16 * sl + c] != 0) hasDb = true;
+                        if (deltaA[16 * sl + c] != 0)
+                            hasDa = true;
+                        if (deltaB[16 * sl + c] != 0)
+                            hasDb = true;
                     }
                     // Include product t in nonlinearMask iff BOTH non-fixed legs genuinely change relative to baseX.
-                    if (!hasDa || !hasDb) continue;
+                    if (!hasDa || !hasDb)
+                        continue;
                     var (t, fAx, _) = chosen[sl];
                     int ori = curOri[sl];
                     int aAx = ori == 0 ? (fAx + 1) % 3 : (fAx + 2) % 3;
@@ -32,8 +36,10 @@ internal static partial class RankGpu
                     for (int c = 0; c < 16; c++)
                     {
                         int da = deltaA[16 * sl + c], db = deltaB[16 * sl + c];
-                        if (da != 0) ApplyDelta(cand, cRes, offA + c, da);
-                        if (db != 0) ApplyDelta(cand, cRes, offB + c, db);
+                        if (da != 0)
+                            ApplyDelta(cand, cRes, offA + c, da);
+                        if (db != 0)
+                            ApplyDelta(cand, cRes, offB + c, db);
                     }
                     if (!baseX.AsSpan(offA, 16).SequenceEqual(cand.AsSpan(offA, 16)) &&
                         !baseX.AsSpan(offB, 16).SequenceEqual(cand.AsSpan(offB, 16)))
@@ -86,9 +92,11 @@ internal static partial class RankGpu
                             int cell = uList[ui];
                             int ca = (cell >> shA) & 15, cb = (cell >> shB) & 15, cf = (cell >> shF) & 15;
                             int fv = Mod(baseX[offF + cf], p);
-                            if (fv == 0) continue;
+                            if (fv == 0)
+                                continue;
                             int rhsOverF = Mod(res[cell], p) * inv[fv] % p;
-                            if (rhsOverF == 0) continue;
+                            if (rhsOverF == 0)
+                                continue;
                             if (cbAnchorCa[cb] < 0)
                             {
                                 cbAnchorCa[cb] = ca;
@@ -105,15 +113,21 @@ internal static partial class RankGpu
 
                         for (int ca = 0; ca < 16; ca++)
                         {
-                            if (((rCa >> ca) & 1) == 0 || deltaA[16 * sl + ca] != 0) continue;
+                            if (((rCa >> ca) & 1) == 0 || deltaA[16 * sl + ca] != 0)
+                                continue;
                             int curVal = Mod(baseX[offA + ca], p);
                             int bestDa = 0, bestSp = int.MaxValue;
                             for (int dTry = 1; dTry < p; dTry++)
                             {
                                 int da = 1 + (dTry - 1 + trial + sl) % (p - 1);
-                                if ((curVal + da) % p == 0) continue;
+                                if ((curVal + da) % p == 0)
+                                    continue;
                                 int sp = ScoreFirstLegLinearSpill(t, aAx, bAx, fAx, ca, da) + (trial > 0 ? rng.Next(3) : 0);
-                                if (sp < bestSp) { bestSp = sp; bestDa = da; }
+                                if (sp < bestSp)
+                                {
+                                    bestSp = sp;
+                                    bestDa = da;
+                                }
                             }
                             deltaA[16 * sl + ca] = bestDa != 0 ? bestDa : DrawNonCancellingDelta(curVal, p, rng);
 
@@ -122,9 +136,11 @@ internal static partial class RankGpu
                             {
                                 int cell = uList[ui];
                                 int uCa = (cell >> shA) & 15, uCb = (cell >> shB) & 15, uCf = (cell >> shF) & 15;
-                                if (cbAnchorCa[uCb] != ca || uCa == ca || deltaA[16 * sl + uCa] != 0) continue;
+                                if (cbAnchorCa[uCb] != ca || uCa == ca || deltaA[16 * sl + uCa] != 0)
+                                    continue;
                                 int fv = Mod(baseX[offF + uCf], p);
-                                if (fv == 0) continue;
+                                if (fv == 0)
+                                    continue;
                                 int rhsOverF = Mod(res[cell], p) * inv[fv] % p;
                                 int linkedDa = deltaA[16 * sl + ca] * rhsOverF % p * inv[cbAnchorRatio[uCb]] % p;
                                 if (linkedDa != 0 && Mod(baseX[offA + uCa] + linkedDa, p) != 0)
@@ -154,7 +170,8 @@ internal static partial class RankGpu
                     else
                     {
                         var caOpts = trial < 10 ? preferredCaPerSlotOri[ko] : activeCaPerSlotOri[ko];
-                        if (caOpts.Length == 0) continue;
+                        if (caOpts.Length == 0)
+                            continue;
                         int bestC1 = caOpts[0], bestDa = 1, bestSp = int.MaxValue;
                         int sampleCnt = Math.Min(caOpts.Length, 6);
                         for (int si = 0; si < sampleCnt; si++)
@@ -163,40 +180,49 @@ internal static partial class RankGpu
                             int curVal = Mod(baseX[offA + candC], p);
                             int da = DrawNonCancellingDelta(curVal, p, rng);
                             int sp = (curVal == 0 ? 0 : 4) + ScoreFirstLegLinearSpill(t, aAx, bAx, fAx, candC, da);
-                            if (sp < bestSp) { bestSp = sp; bestC1 = candC; bestDa = da; }
+                            if (sp < bestSp)
+                            {
+                                bestSp = sp;
+                                bestC1 = candC;
+                                bestDa = da;
+                            }
                         }
                         deltaA[16 * sl + bestC1] = bestDa;
                     }
                 }
             }
 
-                // Exact zero-cell linear spill scorer for setting deltaA[ca] = daVal on slot (t, aAx, bAx, fAx).
-                private int ScoreFirstLegLinearSpill(int prod, int aAx, int bAx, int fAx, int ca, int daVal)
+            // Exact zero-cell linear spill scorer for setting deltaA[ca] = daVal on slot (t, aAx, bAx, fAx).
+            private int ScoreFirstLegLinearSpill(int prod, int aAx, int bAx, int fAx, int ca, int daVal)
+            {
+                int offB = Width * prod + 16 * bAx, offF = Width * prod + 16 * fAx;
+                int spill = 0;
+                for (int jb = 0; jb < 16; jb++)
                 {
-                    int offB = Width * prod + 16 * bAx, offF = Width * prod + 16 * fAx;
-                    int spill = 0;
-                    for (int jb = 0; jb < 16; jb++)
+                    int bv = Mod(baseX[offB + jb], p);
+                    if (bv == 0)
+                        continue;
+                    int dab = daVal * bv % p;
+                    for (int kf = 0; kf < 16; kf++)
                     {
-                        int bv = Mod(baseX[offB + jb], p);
-                        if (bv == 0) continue;
-                        int dab = daVal * bv % p;
-                        for (int kf = 0; kf < 16; kf++)
+                        int fv = Mod(baseX[offF + kf], p);
+                        if (fv == 0)
+                            continue;
+                        int idx = aAx switch
                         {
-                            int fv = Mod(baseX[offF + kf], p);
-                            if (fv == 0) continue;
-                            int idx = aAx switch
-                            {
-                                0 => bAx == 1 ? (ca << 8) | (jb << 4) | kf : (ca << 8) | (kf << 4) | jb,
-                                1 => bAx == 2 ? (kf << 8) | (ca << 4) | jb : (jb << 8) | (ca << 4) | kf,
-                                _ => bAx == 0 ? (jb << 8) | (kf << 4) | ca : (kf << 8) | (jb << 4) | ca,
-                            };
-                            int rv = Mod(res[idx], p);
-                            if (rv == 0) spill += 2;
-                            else if ((rv - dab * fv) % p == 0) spill -= 3;
-                        }
+                            0 => bAx == 1 ? (ca << 8) | (jb << 4) | kf : (ca << 8) | (kf << 4) | jb,
+                            1 => bAx == 2 ? (kf << 8) | (ca << 4) | jb : (jb << 8) | (ca << 4) | kf,
+                            _ => bAx == 0 ? (jb << 8) | (kf << 4) | ca : (kf << 8) | (jb << 4) | ca,
+                        };
+                        int rv = Mod(res[idx], p);
+                        if (rv == 0)
+                            spill += 2;
+                        else if ((rv - dab * fv) % p == 0)
+                            spill -= 3;
                     }
-                    return spill;
                 }
+                return spill;
+            }
 
             private void DrawSecondLeg(int trial, ReadOnlySpan<bool> lockedCol48, Random rng)
             {
@@ -208,7 +234,8 @@ internal static partial class RankGpu
                 // pivots along the nullspace to keep all retained equations valid.
                 for (int col = 0; col < colsB; col++)
                 {
-                    if (!isReqCbCol[col] || isPivCol[col]) continue;
+                    if (!isReqCbCol[col] || isPivCol[col])
+                        continue;
                     int sl = col / 16, cb = col % 16;
                     int fAx = chosen[sl].FixedAxis;
                     int bAx = curOri[sl] == 0 ? (fAx + 2) % 3 : (fAx + 1) % 3;
@@ -235,45 +262,59 @@ internal static partial class RankGpu
                 for (int rPiv = 0; rPiv < rkG; rPiv++)
                 {
                     int pCol = pivColG[rPiv];
-                    if (!isReqCbCol[pCol]) continue;
+                    if (!isReqCbCol[pCol])
+                        continue;
                     int pSl = pCol / 16, pCb = pCol % 16;
                     int pFAx = chosen[pSl].FixedAxis;
                     int pBAx = curOri[pSl] == 0 ? (pFAx + 2) % 3 : (pFAx + 1) % 3;
                     int baseValP = Mod(baseX[Width * chosen[pSl].Prod + 16 * pBAx + pCb], p);
-                    if ((baseValP + deltaB[pCol]) % p != 0) continue;
+                    if ((baseValP + deltaB[pCol]) % p != 0)
+                        continue;
 
                     bool fixedPivot = false;
                     for (int passAux = 0; passAux < 2 && !fixedPivot; passAux++)
                     {
                         for (int auxCol = 0; auxCol < colsB && !fixedPivot; auxCol++)
                         {
-                            if (isPivCol[auxCol]) continue;
-                            if (passAux == 0 && isReqCbCol[auxCol]) continue;
-                            if (passAux == 1 && !isReqCbCol[auxCol]) continue;
-                            if (matG[rPiv * strideG + auxCol] == 0) continue;
+                            if (isPivCol[auxCol])
+                                continue;
+                            if (passAux == 0 && isReqCbCol[auxCol])
+                                continue;
+                            if (passAux == 1 && !isReqCbCol[auxCol])
+                                continue;
+                            if (matG[rPiv * strideG + auxCol] == 0)
+                                continue;
                             int aSl = auxCol / 16, aCb = auxCol % 16;
                             int aFAx = chosen[aSl].FixedAxis;
                             int aBAx = curOri[aSl] == 0 ? (aFAx + 2) % 3 : (aFAx + 1) % 3;
-                            if (lockedCol48[16 * aBAx + aCb]) continue;
+                            if (lockedCol48[16 * aBAx + aCb])
+                                continue;
                             int baseAux = Mod(baseX[Width * chosen[aSl].Prod + 16 * aBAx + aCb], p);
 
                             for (int dVal = 1; dVal < p; dVal++)
                             {
                                 int newAux = (deltaB[auxCol] + dVal) % p;
-                                if (isReqCbCol[auxCol] && (newAux == 0 || (baseAux + newAux) % p == 0)) continue;
+                                if (isReqCbCol[auxCol] && (newAux == 0 || (baseAux + newAux) % p == 0))
+                                    continue;
                                 bool safe = true;
                                 for (int r = 0; r < rkG; r++)
                                 {
                                     int cR = matG[r * strideG + auxCol];
-                                    if (cR == 0) continue;
+                                    if (cR == 0)
+                                        continue;
                                     int oCol = pivColG[r];
-                                    if (!isReqCbCol[oCol]) continue;
+                                    if (!isReqCbCol[oCol])
+                                        continue;
                                     int oSl = oCol / 16, oCb = oCol % 16;
                                     int oFAx = chosen[oSl].FixedAxis;
                                     int oBAx = curOri[oSl] == 0 ? (oFAx + 2) % 3 : (oFAx + 1) % 3;
                                     int oBase = Mod(baseX[Width * chosen[oSl].Prod + 16 * oBAx + oCb], p);
                                     int oNew = Mod(deltaB[oCol] - dVal * cR, p);
-                                    if (oNew == 0 || (oBase + oNew) % p == 0) { safe = false; break; }
+                                    if (oNew == 0 || (oBase + oNew) % p == 0)
+                                    {
+                                        safe = false;
+                                        break;
+                                    }
                                 }
                                 if (safe)
                                 {
@@ -281,7 +322,8 @@ internal static partial class RankGpu
                                     for (int r = 0; r < rkG; r++)
                                     {
                                         int cR = matG[r * strideG + auxCol];
-                                        if (cR != 0) deltaB[pivColG[r]] = Mod(deltaB[pivColG[r]] - dVal * cR, p);
+                                        if (cR != 0)
+                                            deltaB[pivColG[r]] = Mod(deltaB[pivColG[r]] - dVal * cR, p);
                                     }
                                     fixedPivot = true;
                                     break;
@@ -299,30 +341,42 @@ internal static partial class RankGpu
                 {
                     bool hasSlotB = false;
                     for (int c = 0; c < 16; c++)
-                        if (deltaB[16 * sl + c] != 0) { hasSlotB = true; break; }
-                    if (hasSlotB) continue;
+                        if (deltaB[16 * sl + c] != 0)
+                        {
+                            hasSlotB = true;
+                            break;
+                        }
+                    if (hasSlotB)
+                        continue;
                     int fAx = chosen[sl].FixedAxis;
                     int bAx = curOri[sl] == 0 ? (fAx + 2) % 3 : (fAx + 1) % 3;
                     for (int cb = 0; cb < 16; cb++)
                     {
                         int freeCol = 16 * sl + ((cb + trial) & 15);
-                        if (isPivCol[freeCol] || lockedCol48[16 * bAx + (freeCol & 15)]) continue;
+                        if (isPivCol[freeCol] || lockedCol48[16 * bAx + (freeCol & 15)])
+                            continue;
                         int baseB = Mod(baseX[Width * chosen[sl].Prod + 16 * bAx + (freeCol & 15)], p);
                         for (int v = 1; v < p; v++)
                         {
-                            if ((baseB + v) % p == 0) continue;
+                            if ((baseB + v) % p == 0)
+                                continue;
                             bool safe = true;
                             for (int r = 0; r < rkG; r++)
                             {
                                 int cR = matG[r * strideG + freeCol];
-                                if (cR == 0 || !isReqCbCol[pivColG[r]]) continue;
+                                if (cR == 0 || !isReqCbCol[pivColG[r]])
+                                    continue;
                                 int oCol = pivColG[r];
                                 int oSl = oCol / 16, oCb = oCol % 16;
                                 int oFAx = chosen[oSl].FixedAxis;
                                 int oBAx = curOri[oSl] == 0 ? (oFAx + 2) % 3 : (oFAx + 1) % 3;
                                 int oBase = Mod(baseX[Width * chosen[oSl].Prod + 16 * oBAx + oCb], p);
                                 int oNew = Mod(deltaB[oCol] - v * cR, p);
-                                if (oNew == 0 || (oBase + oNew) % p == 0) { safe = false; break; }
+                                if (oNew == 0 || (oBase + oNew) % p == 0)
+                                {
+                                    safe = false;
+                                    break;
+                                }
                             }
                             if (safe)
                             {
@@ -340,7 +394,8 @@ internal static partial class RankGpu
 
             private static int DrawNonCancellingDelta(int curValModP, int prime, Random random)
             {
-                if (curValModP == 0 || prime <= 2) return 1 + random.Next(prime - 1);
+                if (curValModP == 0 || prime <= 2)
+                    return 1 + random.Next(prime - 1);
                 int cancel = prime - curValModP;
                 int raw = 1 + random.Next(prime - 2);
                 return raw >= cancel ? raw + 1 : raw;

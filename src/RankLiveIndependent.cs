@@ -34,7 +34,8 @@ internal static partial class RankGpu
         // vertex the cyclic product has trace two and need not be idempotent.
         internal static int[] TraceStart(int rank, int p, Random rng, bool balanced)
         {
-            if (rank is < 40 or > 47) throw new ArgumentOutOfRangeException(nameof(rank));
+            if (rank is < 40 or > 47)
+                throw new ArgumentOutOfRangeException(nameof(rank));
             int[] cells = Enumerable.Range(0, 64).ToArray();
             rng.Shuffle(cells);
             int[] f = new int[rank * Width];
@@ -44,18 +45,21 @@ internal static partial class RankGpu
                 if (b < 64)
                 {
                     int k = b;
-                    while (k < 64 && Differences(a, cells[k]) < 2) k++;
+                    while (k < 64 && Differences(a, cells[k]) < 2)
+                        k++;
                     if (k == 64)
                     {
                         // The as-yet unused singles outnumber the nine
                         // cells differing from a in just one vertex.
                         k = 64 - rank;
-                        while (Differences(a, cells[k]) < 2) k++;
+                        while (Differences(a, cells[k]) < 2)
+                            k++;
                     }
                     (cells[b], cells[k]) = (cells[k], cells[b]);
                 }
                 Put(a);
-                if (b < 64) Put(cells[b]);
+                if (b < 64)
+                    Put(cells[b]);
                 if (!balanced)
                     for (int i = 0; i < 3; i++)
                         f[t * Width + rng.Next(Width)] = rng.Next(1, p);
@@ -81,7 +85,8 @@ internal static partial class RankGpu
             {
                 foreach (int rank in Skip47 ? new[] { 40, 41, 42, 43, 44, 45, 46 } : new[] { 44, 45, 46, 47 })
                 {
-                    if (PrimeLanes.Any(l => l.P == p && l.Rank == rank && l.Origin == "trace")) continue;
+                    if (PrimeLanes.Any(l => l.P == p && l.Rank == rank && l.Origin == "trace"))
+                        continue;
                     var x = TraceStart(rank, p, new Random(47 * p + rank), true);
                     AddPrime(p, "trace", x, CountFieldErrors(x, p));
                 }
@@ -95,7 +100,8 @@ internal static partial class RankGpu
                         continue;
                     }
                     var x = SignedStart(name, p, new Random(46 * p + name[1]));
-                    if (!HasProducts(x)) throw new InvalidDataException("Empty signed orbit");
+                    if (!HasProducts(x))
+                        throw new InvalidDataException("Empty signed orbit");
                     var row = controls.RootElement.EnumerateArray().Single(r =>
                         r.GetProperty("P").GetInt32() == p && r.GetProperty("Origin").GetString() == name);
                     int[] best = Array.ConvertAll(row.GetProperty("Factors").GetBytesFromBase64(), b => (int)b);
@@ -121,7 +127,8 @@ internal static partial class RankGpu
                 int p = row.GetProperty("P").GetInt32();
                 string name = "orbit/" + row.GetProperty("Origin").GetString();
                 int rank = row.GetProperty("Rank").GetInt32();
-                if (PrimeLanes.Any(l => l.Rank == rank && l.P == p && l.Origin == name)) continue;
+                if (PrimeLanes.Any(l => l.Rank == rank && l.P == p && l.Origin == name))
+                    continue;
                 int[] x = Array.ConvertAll(row.GetProperty("Factors").GetBytesFromBase64(), b => (int)b);
                 OfferOrbit(p, name, x, row.GetProperty("Errors").GetInt32());
             }
@@ -204,7 +211,8 @@ internal static partial class RankGpu
             var urgent = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
                 l.PendingBurst > 0 && l.Rank <= rank && (rank - l.Rank) % 2 == 0)
                 .OrderBy(l => l.Errors).ThenBy(l => l.Visits).FirstOrDefault();
-            if (urgent != null) return urgent;
+            if (urgent != null)
+                return urgent;
             // Retire stagnant donors from the fast rotation. A periodic
             // revisit reseeds their trajectory without losing any record.
             long turn = simDispatches++;
@@ -213,23 +221,28 @@ internal static partial class RankGpu
                 int r = rank - (((turn >> 3) & 1) == 0 ? 0 : 2);
                 var traceLane = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
                     l.Origin == "trace" && l.Rank == r).MinBy(l => l.Visits);
-                if (traceLane != null) return traceLane;
+                if (traceLane != null)
+                    return traceLane;
             }
             var pool = PrimeLanes.Where(l => (exclude == null || !exclude.Contains(l)) &&
                 l.Origin != "trace" && l.Rank <= rank && (rank - l.Rank) % 2 == 0).ToArray();
             if (pool.Length == 0)
                 return PrimeLanes.Where(l => exclude == null || !exclude.Contains(l)).MinBy(l => l.Visits)
                     ?? PrimeLanes.First(l => l.Rank == rank);
-            if (pool.FirstOrDefault(l => l.Visits == 0) is { } unvisited) return unvisited;
+            if (pool.FirstOrDefault(l => l.Visits == 0) is { } unvisited)
+                return unvisited;
             if ((turn & 7) is 1 or 2 or 3)
             {
                 var feasibleFocus = pool.Where(l => l.P is 7 or 11 && l.FeasibleBest.Length > 0 && l.FeasibleErrors <= 36)
                     .MinBy(l => (l.Visits / (4 * l.FrontierWeight), l.IsPriorityFrontier ? 0 : 1, l.FeasibleErrors + l.FeasibleCrossFloor, l.Visits));
-                if (feasibleFocus != null) return feasibleFocus;
+                if (feasibleFocus != null)
+                    return feasibleFocus;
             }
             var active = pool.Where(l => l.Visits - l.LastGain < 48 || l.Visits - l.LastReseed < 12).ToArray();
-            if ((turn & 15) == 15 && active.Length < pool.Length) pool = pool.Except(active).ToArray();
-            else if (active.Length > 0) pool = active;
+            if ((turn & 15) == 15 && active.Length < pool.Length)
+                pool = pool.Except(active).ToArray();
+            else if (active.Length > 0)
+                pool = active;
             return pool.MinBy(l => l.Visits)!;
         }
 
@@ -256,7 +269,8 @@ internal static partial class RankGpu
                             x[t + h] = (x[t + h] + images[c][h] + scale * images[other][h]) % p;
                     }
                 }
-                if (HasProducts(x) && MinMatrixRankSum(x, p) >= 64) return x;
+                if (HasProducts(x) && MinMatrixRankSum(x, p) >= 64)
+                    return x;
             }
             return x;
         }
@@ -290,8 +304,10 @@ internal static partial class RankGpu
         {
             int p = lane.P;
             lane.KernelMs += ms;
-            if (errors == 0) return (Lift(CompactHit(x), p, 48), 4);
-            if (!HasProducts(x)) return (null, 0);
+            if (errors == 0)
+                return (Lift(CompactHit(x), p, 48), 4);
+            if (!HasProducts(x))
+                return (null, 0);
             lane.Current = x;
             double reward = UpdateFeasibleChampions(lane, x, errors, out bool feasRecord);
             if (feasRecord && errors <= 128 && OfferOrbit(p, "orbit/" + lane.Origin, x, errors) is { } bridgedFeas)
@@ -375,9 +391,11 @@ internal static partial class RankGpu
                 {
                     long pos = tDisp++;
                     tLane = TiedLanes[(int)(pos % TiedLanes.Count)];
-                    if (!simTiedVisits.TryGetValue(tLane, out tVis)) tVis = tLane.Visits;
+                    if (!simTiedVisits.TryGetValue(tLane, out tVis))
+                        tVis = tLane.Visits;
                     // Admit every new lane once, then rank 40 on one full sweep in eight.
-                    if (!Skip47 || tLane.Rank != 40 || tVis == 0 || ((pos / TiedLanes.Count) & 7) == 0) break;
+                    if (!Skip47 || tLane.Rank != 40 || tVis == 0 || ((pos / TiedLanes.Count) & 7) == 0)
+                        break;
                 }
                 bool tReseed = tVis % 18 == 0 || tLane.Current.Length != tLane.Rank * Width;
                 simTiedVisits[tLane] = tVis + 1;
@@ -406,7 +424,8 @@ internal static partial class RankGpu
             // A prefetch can overlap a live solve. Transfer the spare buffers as a unit.
             // A failed or discarded batch owns ordinary arrays and needs no pool cleanup.
             var workspaces = Interlocked.Exchange(ref spareSignedWorkspaces, null);
-            if (workspaces == null || workspaces.Length < total) workspaces = new TiedColumnWorkspace[total];
+            if (workspaces == null || workspaces.Length < total)
+                workspaces = new TiedColumnWorkspace[total];
             Parallel.For(0, total, idx =>
             {
                 var workspace = workspaces[idx] ??= new();
@@ -441,7 +460,8 @@ internal static partial class RankGpu
 
         internal void StageSignedBatch(int seed, int pairs = 6, int signedTrials = 4096, int tiedTrials = 4096)
         {
-            if (stagedSigned != null || SignedLanes.Count == 0 || TiedLanes.Count == 0) return;
+            if (stagedSigned != null || SignedLanes.Count == 0 || TiedLanes.Count == 0)
+                return;
             var plan = PlanSignedJobsReadOnly(seed, pairs, signedTrials, tiedTrials);
             stagedSigned = Task.Run(() => BuildPreparedSignedBatch(plan));
         }
@@ -490,7 +510,8 @@ internal static partial class RankGpu
 
                 var tLane = item.TiedLane;
                 tLane.Visits++;
-                if (item.TiedReseed) tLane.Reseeds++;
+                if (item.TiedReseed)
+                    tLane.Reseeds++;
                 tLane.Current = preps[2 * k + 1].X;
             }
         }

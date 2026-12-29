@@ -11,11 +11,16 @@ internal static partial class RankGpu
 
         internal void StartLoops(int[] seeds)
         {
-            if (loopWork != null) { LoopBusy++; return; }
+            if (loopWork != null)
+            {
+                LoopBusy++;
+                return;
+            }
             int[] pool = Skip47 && (LoopBatches & 3) != 0 && Loops.All(l => l.Visits > 0)
                 ? Enumerable.Range(0, Loops.Count).Where(i => Loops[i].Rank >= 42).ToArray()
                 : Enumerable.Range(0, Loops.Count).ToArray();
-            if (pool.Length == 0) return;
+            if (pool.Length == 0)
+                return;
             int count = Math.Min(seeds.Length, pool.Length);
             var ids = Enumerable.Range(0, count).Select(i => pool[(int)((LoopVisits + i) % pool.Length)]).ToArray();
             var copies = ids.Select(i => Loops[i].Snapshot()).ToArray();
@@ -32,11 +37,13 @@ internal static partial class RankGpu
 
         internal int[]? ApplyLoopSat(int index, int[] z, int[] sectors, int loopErrors, int[] expanded, int tensorErrors)
         {
-            if ((uint)index >= (uint)Loops.Count) return null;
+            if ((uint)index >= (uint)Loops.Count)
+                return null;
             var lane = Loops[index];
             int p = lane.P;
             bool fullSpans = LegRank(expanded, 0, p) == 16 && LegRank(expanded, 1, p) == 16 && LegRank(expanded, 2, p) == 16;
-            if (fullSpans && tensorErrors < lane.SpanMinTensor) lane.SpanMinTensor = tensorErrors;
+            if (fullSpans && tensorErrors < lane.SpanMinTensor)
+                lane.SpanMinTensor = tensorErrors;
             bool fullFeasible = false;
             if (fullSpans && (tensorErrors < lane.FeasibleMinTensor ||
                 tensorErrors == lane.FeasibleMinTensor && loopErrors < lane.FeasibleTensorBestLoop))
@@ -96,7 +103,8 @@ internal static partial class RankGpu
 
         internal int[]? CollectLoops(bool finish)
         {
-            if (loopWork == null || (!finish && !loopWork.IsCompleted)) return null;
+            if (loopWork == null || (!finish && !loopWork.IsCompleted))
+                return null;
             var batch = loopWork.GetAwaiter().GetResult();
             loopWork = null;
             LoopBatches++;
@@ -142,17 +150,20 @@ internal static partial class RankGpu
                 {
                     // A different exact endpoint still deserves a lift after an earlier obstruction.
                     var hit = Lift(lane.Plan!.Expand(lane.Current), lane.P, 48);
-                    if (hit != null && (proof == null || hit.Length < proof.Length)) proof = hit;
+                    if (hit != null && (proof == null || hit.Length < proof.Length))
+                        proof = hit;
                 }
                 else if (newFeasibleTensor)
                 {
                     var bridged = OfferOrbit(lane.P, "loop/" + lane.Name, lane.FeasibleTensorBest, lane.FeasibleMinTensor);
-                    if (bridged != null && (proof == null || bridged.Length < proof.Length)) proof = bridged;
+                    if (bridged != null && (proof == null || bridged.Length < proof.Length))
+                        proof = bridged;
                 }
                 else if (newMinTensor)
                 {
                     var bridged = OfferOrbit(lane.P, "loop/" + lane.Name, lane.TensorBest, lane.MinTensor);
-                    if (bridged != null && (proof == null || bridged.Length < proof.Length)) proof = bridged;
+                    if (bridged != null && (proof == null || bridged.Length < proof.Length))
+                        proof = bridged;
                 }
                 Allocation.Signal[8] += result.Reward;
                 Allocation.LifetimeReward[8] += result.Reward;

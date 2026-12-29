@@ -170,7 +170,10 @@ internal static unsafe partial class WalkChecks
         var state = new LiveWalk();
         state.Pending.Enqueue(new Hit(0, Scale, exact!));
         try
-        { state.Step(1, 1, out _); throw new Exception("overrank rational hit accepted"); }
+        {
+            state.Step(1, 1, out _);
+            throw new Exception("overrank rational hit accepted");
+        }
         catch (InvalidDataException) { }
     }
 
@@ -232,7 +235,10 @@ internal static unsafe partial class WalkChecks
                     times[arm, trial] = ms;
                     launch.VerifySamples(p);
                     if (arm == 1)
-                    { tests += launch.Metrics[0]; drops += launch.Metrics[4]; }
+                    {
+                        tests += launch.Metrics[0];
+                        drops += launch.Metrics[4];
+                    }
                 }
             double Median(int arm) => Enumerable.Range(0, 5).Select(i => times[arm, i]).Order().ElementAt(2);
             Console.WriteLine($"p={p} count={count} steps=1024 planMs={Median(0):F3} circuitsMs={Median(1):F3} " +

@@ -7,7 +7,8 @@ internal static partial class RankGpu
         {
             CommitJobSelections(batch, feasibleLanesForDecay);
             var liveMap = batch.LiveMap;
-            if (liveMap.Length == 0) return (null, 0, batch.Jobs.Length == 0 ? 7 : batch.Jobs[0].P);
+            if (liveMap.Length == 0)
+                return (null, 0, batch.Jobs.Length == 0 ? 7 : batch.Jobs[0].P);
 
             // The first three passes rotate all live windows. Only recruitment
             // gets a fourth pass. Mutate the archive in the original job order.
@@ -16,7 +17,8 @@ internal static partial class RankGpu
             for (int pass = 0; pass < 4; pass++)
             {
                 int[] slots = pass < 3 ? liveMap : Array.FindAll(liveMap, k => batch.Progress[k].BlockRecruitMode);
-                if (slots.Length == 0) break;
+                if (slots.Length == 0)
+                    break;
                 JointPrepared[] preps = pass == 0 ? batch.Pass0Preps : PrepareRotatedPass(batch, slots, pass, trials);
                 var solved = JointBatchStep(preps);
                 JointSolves += slots.Length;
@@ -28,7 +30,8 @@ internal static partial class RankGpu
                     var result = solved[i];
                     JointMs += result.Ms;
                     totalMs += result.Ms;
-                    if (LowerGpu is { } budget) budget.JointMs[st.ParentRank - 40] += result.Ms;
+                    if (LowerGpu is { } budget)
+                        budget.JointMs[st.ParentRank - 40] += result.Ms;
                     if (result.Errors == 0)
                         return (CompactJointHit(st, state, result.X), totalMs, st.P);
 
@@ -59,22 +62,27 @@ internal static partial class RankGpu
             {
                 ref var st = ref batch.ActiveStates[k];
                 ref var state = ref batch.Progress[k];
-                if (st.PrimeLane == null || !(state.BlockRecruitMode || state.WitnessEscaped)) continue;
+                if (st.PrimeLane == null || !(state.BlockRecruitMode || state.WitnessEscaped))
+                    continue;
                 if (state.BlockRecruitMode && state.BlockRecruitUnapplied)
                 {
                     int[] parent = Array.ConvertAll(st.Parent.Factors, static b => (int)b);
-                    if (st.X.AsSpan().SequenceEqual(LiveState.UnapplyBasisFrame(parent, st.PrimeLane.BasisInv, st.P))) continue;
+                    if (st.X.AsSpan().SequenceEqual(LiveState.UnapplyBasisFrame(parent, st.PrimeLane.BasisInv, st.P)))
+                        continue;
                 }
-                else if (SameParent(st.X, st.Parent.Factors)) continue;
+                else if (SameParent(st.X, st.Parent.Factors))
+                    continue;
                 if (st.Accept == null || st.Accept(st.X))
                     OfferJointCandidate(ref st, ref state, st.X, state.BeforeCudaErrors, fromGpuPass: false);
             }
 
             static bool SameParent(int[] x, byte[] parent)
             {
-                if (x.Length != parent.Length) return false;
+                if (x.Length != parent.Length)
+                    return false;
                 for (int i = 0; i < x.Length; i++)
-                    if (x[i] != parent[i]) return false;
+                    if (x[i] != parent[i])
+                        return false;
                 return true;
             }
         }
@@ -90,7 +98,8 @@ internal static partial class RankGpu
             foreach (int k in slots)
             {
                 ref readonly var state = ref batch.Progress[k];
-                if (!state.ExactMode || !state.ExactViable) continue;
+                if (!state.ExactMode || !state.ExactViable)
+                    continue;
                 ref readonly var st = ref batch.ActiveStates[k];
                 if (LiveState.CanCloseAll216InOnePass(st.X, st.P, st.Starts, st.Axes, st.Blocks, out _))
                     JointExactRotatedPassViable++;
@@ -104,21 +113,26 @@ internal static partial class RankGpu
                 preps[i] = PrepareJoint(st.X, st.P, st.Starts, st.Axes, null, st.Rng.Next(), trials, blocks: st.Blocks,
                     accept: st.Accept, scoreCeiling: ComputeScoreCeiling(st, batch.Progress[k], pass));
             }
-            if (slots.Length == 1) Prepare(0);
-            else Parallel.For(0, slots.Length, Prepare);
+            if (slots.Length == 1)
+                Prepare(0);
+            else
+                Parallel.For(0, slots.Length, Prepare);
             return preps;
         }
 
         private static int ComputeScoreCeiling(in JointWindow st, in JointProgress state, int pass)
         {
             bool isLastForSlot = state.BlockRecruitMode ? pass == 3 : pass == 2;
-            if (!isLastForSlot) return int.MaxValue;
+            if (!isLastForSlot)
+                return int.MaxValue;
             int blockCeil = LiveState.BlockErrorCeiling(st.ParentRank);
             int cleanCap = Math.Max(blockCeil, Math.Min(LiveState.CleanErrorCeiling(st.ParentRank), Math.Max(blockCeil, st.Parent.Errors - 1)));
             if (state.BlockRecruitMode)
                 return st.PrimeLane != null && (state.ParentFourLawClean || st.Parent.Errors > blockCeil) ? cleanCap : blockCeil;
-            if (st.PrimeLane == null) return Math.Max(0, st.Best - 1);
-            if (state.ParentFourLawClean) return cleanCap;
+            if (st.PrimeLane == null)
+                return Math.Max(0, st.Best - 1);
+            if (state.ParentFourLawClean)
+                return cleanCap;
             int feasCap = st.PrimeLane.FeasibleBest.Length == 0 ? blockCeil : Math.Max(st.PrimeLane.FeasibleErrors, LiveState.CrossErrorCeiling(st.ParentRank));
             return Math.Max(st.Best - 1, feasCap);
         }

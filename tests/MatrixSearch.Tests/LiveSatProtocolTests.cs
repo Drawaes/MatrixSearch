@@ -96,7 +96,8 @@ public sealed class LiveSatProtocolTests
     {
         const int length = 47 * 48;
         byte[] response = new byte[length + trailingBytes];
-        if (trailingBytes > 0) response[length] = count;
+        if (trailingBytes > 0)
+            response[length] = count;
         using var reply = new MemoryStream(response);
 
         Assert.ThrowsAny<IOException>(() => LiveSatClient.Exchange(Stream.Null, reply, new int[length], 2, 0, 5, null));

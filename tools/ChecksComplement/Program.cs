@@ -2,7 +2,8 @@ using System.Text.Json;
 
 static void Require(bool ok, string message)
 {
-    if (!ok) throw new InvalidDataException(message);
+    if (!ok)
+        throw new InvalidDataException(message);
 }
 
 static double[] Residual(double[] x)
@@ -13,7 +14,8 @@ static double[] Residual(double[] x)
         int a = h / 256, b = h / 16 % 16, c = h % 16;
         for (int t = 0; t < x.Length; t += 48)
             r[h] += x[t + a] * x[t + 16 + b] * x[t + 32 + c];
-        if (a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4) r[h]--;
+        if (a % 4 == b / 4 && b % 4 == c / 4 && c % 4 == a / 4)
+            r[h]--;
     }
     return r;
 }
@@ -25,13 +27,15 @@ static LiveComplement.Result? Check(double[][] samples)
     var saved = samples.Select(x => x.ToArray()).ToArray();
     var result = LiveComplement.Search(samples, 705);
     Require(saved.Zip(samples).All(p => p.First.SequenceEqual(p.Second)), "Input mutated");
-    if (result == null) return null;
+    if (result == null)
+        return null;
     var x = saved[result.First];
     var y = saved[result.Second];
     var z = result.Factors;
     Require(x.Length == y.Length && x.Length == z.Length && result.First != result.Second, "Pair");
     Require(result.Trials is > 0 and <= 76 && LiveFamily.Norm(z) is >= 1 and <= 4096, "Budget");
-    for (int t = 0; t < z.Length; t += 48) Require(LiveFamily.Weight(z, t) > 0, "Dead term");
+    for (int t = 0; t < z.Length; t += 48)
+        Require(LiveFamily.Weight(z, t) > 0, "Dead term");
     var a = Residual(x);
     var b = Residual(y);
     double cosine = a.Zip(b, (u, v) => u * v).Sum() / (64 * Error(a) * Error(b));
@@ -67,7 +71,8 @@ foreach (int rank in new[] { 46, 47 })
     Require(LiveComplement.Search([null!, bad, new double[48], new double[x.Length], x, other, x], 0) == null, "Invalid pair");
     var optimal = x.ToArray();
     for (int i = 32; i < optimal.Length; i += 48)
-        for (int j = i; j < i + 16; j++) optimal[j] = Math.Sign(optimal[j]);
+        for (int j = i; j < i + 16; j++)
+            optimal[j] = Math.Sign(optimal[j]);
     Require(LiveComplement.Search([optimal, y], 705) == null, "Accepted a tie or regression");
     var random = new Random(rank);
     var unrelated = x.Select(_ => random.NextDouble() - .5).ToArray();
@@ -93,6 +98,7 @@ foreach (string path in args)
         var pool = leaders.EnumerateArray()
             .Where(c => c.ValueKind == JsonValueKind.Object && c.GetProperty("Rank").GetInt32() == rank)
             .Select(c => c.GetProperty("Factors").Deserialize<double[]>()!).ToArray();
-        if (Check(pool) == null) Console.WriteLine($"rank={rank} no gain among {pool.Length} leads");
+        if (Check(pool) == null)
+            Console.WriteLine($"rank={rank} no gain among {pool.Length} leads");
     }
 }

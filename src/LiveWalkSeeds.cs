@@ -10,10 +10,12 @@ internal static partial class RankGpu
             var original = RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47);
             using var file = JsonDocument.Parse(File.ReadAllBytes("fixtures/binary47.json"));
             int[][] family = [original, .. file.RootElement.GetProperty("seeds").Deserialize<int[][]>()!];
-            if (family.Length != 48) throw new InvalidDataException("Expected 47 binary exchanges");
+            if (family.Length != 48)
+                throw new InvalidDataException("Expected 47 binary exchanges");
             foreach (var f in family)
             {
-                if (f.Length != 47 * Width) throw new InvalidDataException("Binary seed rank");
+                if (f.Length != 47 * Width)
+                    throw new InvalidDataException("Binary seed rank");
                 Verify(f, 2, 1);
             }
             return family;
@@ -22,7 +24,8 @@ internal static partial class RankGpu
         internal static readonly Lazy<HashSet<string>> Obstructed = new(() =>
         {
             var keys = Binary.Value.Select(f => Key(Pack(f), 2)).ToHashSet();
-            if (keys.Count != 48) throw new InvalidDataException("Repeated binary exchange");
+            if (keys.Count != 48)
+                throw new InvalidDataException("Repeated binary exchange");
             return keys;
         });
 
@@ -31,17 +34,23 @@ internal static partial class RankGpu
         private static void PackRow(Span<ulong> row, ReadOnlySpan<ulong> terms)
         {
             uint hash = 0;
-            foreach (ulong term in terms) hash = unchecked(hash + (uint)term + (uint)(term >> 32));
+            foreach (ulong term in terms)
+                hash = unchecked(hash + (uint)term + (uint)(term >> 32));
             row[0] = hash;
             for (int i = 1; i < terms.Length; i++)
-                if (terms[..i].Contains(terms[i])) { row[0] |= 1UL << 32; break; }
+                if (terms[..i].Contains(terms[i]))
+                {
+                    row[0] |= 1UL << 32;
+                    break;
+                }
             terms.CopyTo(row[1..]);
         }
 
         internal static readonly Lazy<ulong[]> DeviceKnown = new(() =>
         {
             var rows = new ulong[48 * 48];
-            for (int i = 0; i < 48; i++) PackRow(rows.AsSpan(i * 48, 48), RankBinary.Pack(Binary.Value[i]));
+            for (int i = 0; i < 48; i++)
+                PackRow(rows.AsSpan(i * 48, 48), RankBinary.Pack(Binary.Value[i]));
             return rows;
         });
 
@@ -57,7 +66,8 @@ internal static partial class RankGpu
                 selected = null;
             var keys = Hits.Where(k => k.Length == prefix.Length + encodedLength &&
                 k.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
-            if (keys.Length == 0 && selected == null) return DeviceKnown.Value;
+            if (keys.Length == 0 && selected == null)
+                return DeviceKnown.Value;
             var rows = new ulong[48 * (48 + keys.Length + (selected == null ? 0 : 1))];
             DeviceKnown.Value.CopyTo(rows, 0);
             int offset = 48 * 48;
@@ -70,7 +80,8 @@ internal static partial class RankGpu
                 PackRow(rows.AsSpan(offset, 48), terms);
                 offset += 48;
             }
-            if (selected != null) PackRow(rows.AsSpan(offset), RankBinary.Pack(representative!));
+            if (selected != null)
+                PackRow(rows.AsSpan(offset), RankBinary.Pack(representative!));
             return rows;
         }
 
@@ -95,9 +106,9 @@ internal static partial class RankGpu
                 {
                     int[] w = uniform ? v : Sandwich(v, 0, 2, axis, dst, 1 - dst);
                     for (int a = 0; a < 12; a += 4)
-                    for (int i = 0; i < 4; i++)
-                    for (int j = 0; j < 4; j++)
-                        f[index++] = u[a + i / 2 * 2 + j / 2] * w[a + i % 2 * 2 + j % 2];
+                        for (int i = 0; i < 4; i++)
+                            for (int j = 0; j < 4; j++)
+                                f[index++] = u[a + i / 2 * 2 + j / 2] * w[a + i % 2 * 2 + j % 2];
                 }
             }
             return f;
@@ -115,7 +126,8 @@ internal static partial class RankGpu
             DependencySearch? check = null;
             foreach (var sample in samples)
             {
-                if (sample.Data.Length != 48 * Width) continue;
+                if (sample.Data.Length != 48 * Width)
+                    continue;
                 int[] f = Unpack(sample);
                 if (bank.Any(parent => Changed(Unpack(parent), f) < 3))
                 {
@@ -129,9 +141,13 @@ internal static partial class RankGpu
                     continue;
                 }
                 Verify(f, 2, 1);
-                if (bank.Count >= 16) bank.RemoveAt(0);
+                if (bank.Count >= 16)
+                    bank.RemoveAt(0);
                 bank.Add(sample);
-                if (block) BlockAccepted++; else SquareAccepted++;
+                if (block)
+                    BlockAccepted++;
+                else
+                    SquareAccepted++;
                 profile.Accepted48++;
                 accepted(sample);
             }
@@ -157,7 +173,8 @@ internal static partial class RankGpu
                 for (int step = 0; step < 40; step++)
                 {
                     var moves = RankBinary.Moves(f, 16);
-                    if (moves.Length == 0) break;
+                    if (moves.Length == 0)
+                        break;
                     var move = moves[rng.Next(moves.Length)];
                     RankBinary.Flip(f, 16, move);
                     if (!HasProducts(f))
@@ -166,15 +183,18 @@ internal static partial class RankGpu
                         continue;
                     }
                     int changed = Changed(root, f);
-                    if (changed <= distance || check.Analyze(f, false).Relations.Count != 0) continue;
+                    if (changed <= distance || check.Analyze(f, false).Relations.Count != 0)
+                        continue;
                     distance = changed;
                     best = (int[])f.Clone();
                 }
-                if (best == null || !keys.Add(Key(Pack(best), 2))) continue;
+                if (best == null || !keys.Add(Key(Pack(best), 2)))
+                    continue;
                 Verify(best, 2, 1);
                 bank.Add(best);
             }
-            if (bank.Count == 0) throw new InvalidDataException("No independent binary rank-48 seeds");
+            if (bank.Count == 0)
+                throw new InvalidDataException("No independent binary rank-48 seeds");
             return bank.ToArray();
         });
 
@@ -183,13 +203,13 @@ internal static partial class RankGpu
             int size = side * side;
             int[] g = (int[])f.Clone();
             for (int t = 0; t < f.Length; t += 3 * size)
-            for (int h = 0; h < side; h++)
-            {
-                int l = t + size * a + side * dst + h, r = t + size * ((a + 2) % 3) + side * h + src;
-                int x = f[l] + f[l + side * (src - dst)], y = f[r] - f[r + dst - src];
-                g[l] = p == 0 ? x : Mod(x, p);
-                g[r] = p == 0 ? y : Mod(y, p);
-            }
+                for (int h = 0; h < side; h++)
+                {
+                    int l = t + size * a + side * dst + h, r = t + size * ((a + 2) % 3) + side * h + src;
+                    int x = f[l] + f[l + side * (src - dst)], y = f[r] - f[r + dst - src];
+                    g[l] = p == 0 ? x : Mod(x, p);
+                    g[r] = p == 0 ? y : Mod(y, p);
+                }
             return g;
         }
 
@@ -209,8 +229,13 @@ internal static partial class RankGpu
                 {
                     ulong mask = 65535UL << a, difference = (words[i] ^ words[j]) & mask;
                     foreach (ulong word in words)
-                        if ((word & mask) == difference) { aligned = true; break; }
-                    if (!aligned) continue;
+                        if ((word & mask) == difference)
+                        {
+                            aligned = true;
+                            break;
+                        }
+                    if (!aligned)
+                        continue;
                 }
                 int k = p == 0 ? 2 * random.Next(2) - 1 : random.Next(1, p);
                 int q = p == 0 ? 2 * random.Next(2) - 1 : random.Next(1, p);
@@ -225,9 +250,11 @@ internal static partial class RankGpu
                     g[f.Length + a + h] = f[j + a + h];
                     g[f.Length + c + h] = Reduce(q * f[j + c + h] - k * f[i + c + h]);
                 }
-                if (!HasProducts(g) || g.AsSpan().ContainsAnyExceptInRange(-127, 127)) continue;
+                if (!HasProducts(g) || g.AsSpan().ContainsAnyExceptInRange(-127, 127))
+                    continue;
                 Exchanges++;
-                if (aligned) Aligned++;
+                if (aligned)
+                    Aligned++;
                 return g;
             }
             throw new InvalidDataException("No admissible walk exchange");
@@ -243,17 +270,18 @@ internal static partial class RankGpu
         {
             var f = (int[])factors.Clone();
             for (int t = 0; t < f.Length; t += Width)
-            for (int a = t; a < t + 32; a += 16)
-            {
-                int first = f.AsSpan(a, 16).IndexOfAnyExcept(0);
-                if (first < 0) throw new InvalidDataException("Empty product in walk bridge");
-                int x = f[a + first], inverse = Reciprocal(x, p);
-                for (int k = 0; k < 16; k++)
+                for (int a = t; a < t + 32; a += 16)
                 {
-                    f[a + k] = f[a + k] * inverse % p;
-                    f[t + 32 + k] = f[t + 32 + k] * x % p;
+                    int first = f.AsSpan(a, 16).IndexOfAnyExcept(0);
+                    if (first < 0)
+                        throw new InvalidDataException("Empty product in walk bridge");
+                    int x = f[a + first], inverse = Reciprocal(x, p);
+                    for (int k = 0; k < 16; k++)
+                    {
+                        f[a + k] = f[a + k] * inverse % p;
+                        f[t + 32 + k] = f[t + 32 + k] * x % p;
+                    }
                 }
-            }
             return f;
         }
 
@@ -266,11 +294,14 @@ internal static partial class RankGpu
                 .Select(x => NormalizeProducts(x.Factors, p)).ToList();
             foreach (var item in samples.Where(x => x.Data.Length == 48 * Width).OrderByDescending(x => x.Changed))
             {
-                if (sent == 2 || ToDefect.Count >= 24 || ToDefect.Count(x => x.P == p) >= 8) break;
+                if (sent == 2 || ToDefect.Count >= 24 || ToDefect.Count(x => x.P == p) >= 8)
+                    break;
                 var f = NormalizeProducts(Unpack(item), p);
-                if (existing.Any(x => Changed(f, x) < 4)) continue;
+                if (existing.Any(x => Changed(f, x) < 4))
+                    continue;
                 Verify(f, p, 1);
-                if (!Remember("defect/" + Key(Pack(f), p), p, 1)) continue;
+                if (!Remember("defect/" + Key(Pack(f), p), p, 1))
+                    continue;
                 ToDefect.Enqueue(new Hit(p, 1, f));
                 existing.Add(f);
                 sent++;
@@ -289,7 +320,8 @@ internal static partial class RankGpu
             for (int slot = 0; slot < 32; slot++)
             {
                 int pos = events[2 + slot];
-                if (pos == 0) continue;
+                if (pos == 0)
+                    continue;
                 int lane = pos & 65535, step = pos >> 16;
                 if (lane >= count || step is < 1 or > 1024 || (slot < 16) != (step <= 32))
                     throw new InvalidDataException("Invalid GPU rank-48 sample");
@@ -309,8 +341,10 @@ internal static partial class RankGpu
                     journal.Profile.Ineligible48++;
                     continue;
                 }
-                if (journal.IsBlock) BlockCaptures++;
-                else if (p == 2) SquareCaptures++;
+                if (journal.IsBlock)
+                    BlockCaptures++;
+                else if (p == 2)
+                    SquareCaptures++;
                 int[] root = seeds[lane % seeds.Length];
                 int distance = Changed(root, f);
                 if (root.Length == f.Length && Changed(NormalizeProducts(root, p), NormalizeProducts(f, p)) == 0)
@@ -319,7 +353,8 @@ internal static partial class RankGpu
                 candidates.Add(parent);
                 positions.Add(parent.Data, pos);
             }
-            if (candidates.Count == 0) return;
+            if (candidates.Count == 0)
+                return;
             if (p == 2)
             {
                 KeepIndependentReturns(candidates, journal.Profile, item =>
@@ -334,7 +369,8 @@ internal static partial class RankGpu
                 Bridge(p, candidates, item =>
                 {
                     EarlyDefect++;
-                    if (journal.DefectRecorded) return;
+                    if (journal.DefectRecorded)
+                        return;
                     int pos = positions[item.Data];
                     journal.Save("defect", pos & 65535, pos >> 16, item.Data);
                     journal.DefectRecorded = true;
@@ -354,13 +390,15 @@ internal static partial class RankGpu
         {
             if (p is not (3 or 5 or 7) || factors.Length % Width != 0 ||
                 factors.Length / Width is < 46 or > 49 || !HasProducts(factors) ||
-                factors.AsSpan().ContainsAnyExceptInRange(0, p - 1)) return false;
+                factors.AsSpan().ContainsAnyExceptInRange(0, p - 1))
+                return false;
             var f = (int[])factors.Clone();
             int[] residual = FieldResidual(f, p);
             int pivot = residual.AsSpan().IndexOfAnyExcept(0);
             if (pivot >= 0)
             {
-                if (f.Length > 47 * Width) return false;
+                if (f.Length > 47 * Width)
+                    return false;
                 int inv = Reciprocal(residual[pivot], p);
                 int offset = f.Length;
                 Array.Resize(ref f, offset + Width);
@@ -370,7 +408,8 @@ internal static partial class RankGpu
                     f[offset + 16 + h] = residual[(pivot & ~240) + 16 * h] * inv % p;
                     f[offset + 32 + h] = residual[(pivot & ~15) + h] * inv % p;
                 }
-                if (FieldResidual(f, p).AsSpan().ContainsAnyExcept(0)) return false;
+                if (FieldResidual(f, p).AsSpan().ContainsAnyExcept(0))
+                    return false;
             }
             Verify(f, p, 1);
             if (f.Length <= 47 * Width)
@@ -386,8 +425,10 @@ internal static partial class RankGpu
         {
             string key = Key(Pack(f), p);
             if (Offers.Any(x => x.P == p && Key(Pack(x.Factors), p) == key) ||
-                !Remember("offer/" + key, p, 1)) return false;
-            if (Offers.Count >= 24) Offers.RemoveAt(0);
+                !Remember("offer/" + key, p, 1))
+                return false;
+            if (Offers.Count >= 24)
+                Offers.RemoveAt(0);
             Offers.Add(new Hit(p, 1, (int[])f.Clone()));
             Offered++;
             return true;
@@ -398,7 +439,8 @@ internal static partial class RankGpu
             for (int trial = 0; trial < 24; trial++)
             {
                 int[] point;
-                if (chart) point = ChartBank.Value[random.Next(ChartBank.Value.Length)];
+                if (chart)
+                    point = ChartBank.Value[random.Next(ChartBank.Value.Length)];
                 else
                 {
                     var (a, b) = LaurentParameters[random.Next(LaurentParameters.Length)];
@@ -408,13 +450,15 @@ internal static partial class RankGpu
                 if (p == 0)
                 {
                     const int unit = Scale / 16;
-                    if (point.Any(x => x % unit != 0 || Math.Abs(x / unit) > 127)) continue;
+                    if (point.Any(x => x % unit != 0 || Math.Abs(x / unit) > 127))
+                        continue;
                     f = Array.ConvertAll(point, x => x / unit);
                 }
                 else
                 {
                     f = FieldPoint(point, Scale, p, out int zeros);
-                    if (f == null) continue;
+                    if (f == null)
+                        continue;
                     if (zeros != 0)
                     {
                         int[] reduced = f.Chunk(Width).Where(HasProducts).SelectMany(t => t).ToArray();
@@ -422,7 +466,10 @@ internal static partial class RankGpu
                         continue;
                     }
                 }
-                if (chart) ChartStarts++; else LaurentStarts++;
+                if (chart)
+                    ChartStarts++;
+                else
+                    LaurentStarts++;
                 return f;
             }
             return p == 0 ? ExpansionControl.Value : FieldPoint(ExpansionControl.Value, 16, p, out _)!;
@@ -454,7 +501,11 @@ internal static partial class RankGpu
                     {
                         int dst = random.Next(4);
                         var mixed = Sandwich(f, p, 4, random.Next(3), dst, (dst + random.Next(1, 4)) % 4);
-                        if (!mixed.AsSpan().ContainsAnyExceptInRange(-127, 127)) { f = mixed; Sandwiches++; }
+                        if (!mixed.AsSpan().ContainsAnyExceptInRange(-127, 127))
+                        {
+                            f = mixed;
+                            Sandwiches++;
+                        }
                     }
                 }
                 seeds[i] = pass % 2 == 0 ? f : Exchange(f, p, random);
