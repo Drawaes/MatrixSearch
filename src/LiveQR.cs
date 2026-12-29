@@ -89,7 +89,7 @@ internal static class LiveQR
             Complex[] result = qr.Factors;
             double relative = Replay(result);
             if (Math.Abs(relative - qr.Relative) > 1e-9 * Math.Max(1, relative))
-                throw new ArithmeticException("QR residual disagrees with scalar replay.");
+                throw new ArithmeticException("QR residual disagrees with independent replay.");
 
             // Nearly singular projections can lose precision. Retain the lowest
             // regularized objective verified by independent contraction.
