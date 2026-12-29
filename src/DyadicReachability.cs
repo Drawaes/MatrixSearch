@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 internal record DyadicCertificate(int Version, int Side, int Grid, DyadicBounds Bounds, DyadicTerm[] Initial, DyadicTerm[] Target, DyadicMove[] Moves);
@@ -8,7 +7,10 @@ internal static class DyadicReachability
 {
     private const string ReferenceDirectory = "results/dyadic-reference";
 
-    internal static DyadicTerm[] StartingFormula() => JsonSerializer.Deserialize<Scheme[]>(File.ReadAllText("results/imported-schemes.json"))!.First(scheme => scheme.Side == 4 && scheme.Terms.Length == 49).Terms.Select(DyadicRules.Convert).ToArray();
+    internal static DyadicTerm[] StartingFormula() =>
+        FileInput.ReadJson<Scheme[]>("results/imported-schemes.json")
+            .First(scheme => scheme.Side == 4 && scheme.Terms.Length == 49)
+            .Terms.Select(DyadicRules.Convert).ToArray();
 
     internal static DyadicTerm[] Reference()
     {
@@ -16,7 +18,7 @@ internal static class DyadicReachability
         foreach (JsonElement file in provenance.RootElement.GetProperty("files").EnumerateArray())
         {
             string path = Path.Combine(ReferenceDirectory, file.GetProperty("name").GetString()!);
-            if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) != file.GetProperty("sha256").GetString())
+            if (FileInput.Sha256(path) != file.GetProperty("sha256").GetString())
                 throw new InvalidOperationException("Reference hash mismatch");
         }
         int[,] Read(string name, int rows, int columns)
@@ -131,7 +133,8 @@ internal static class DyadicReachability
         string directory = "results/dyadic-reachability";
         Directory.CreateDirectory(directory);
         string path = Path.Combine(directory, "certificate.json");
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(certificate));
+        using (FileStream output = File.Create(path + ".tmp"))
+            JsonSerializer.Serialize(output, certificate);
         File.Move(path + ".tmp", path, true);
         Program.Save(Path.Combine(directory, "target.json"), Export(target, "published rational rank-48 reference; imported, not discovered"));
         Program.Save(Path.Combine(directory, "report.json"), new
@@ -146,11 +149,11 @@ internal static class DyadicReachability
             bounds = certificate.Bounds,
             endpointDenominator = 8,
             moveCounts = moves.GroupBy(move => move.Kind).ToDictionary(group => group.Key, group => group.Count()),
-            certificateSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))),
+            certificateSha256 = FileInput.Sha256(path),
             seconds = timer.Elapsed.TotalSeconds,
             classification = "target-informed exact reachability certificate under expanded CPU rules; not blind rediscovery or a GPU performance result",
             gpuCompatible = replay.PeakTerms <= 64 && replay.PeakDenominator == 1,
-            sourceSha256 = Directory.EnumerateFiles("src", "Dyadic*.cs").ToDictionary(file => file, file => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))))
+            sourceSha256 = Directory.EnumerateFiles("src", "Dyadic*.cs").ToDictionary(file => file, FileInput.Sha256)
         });
         Console.WriteLine($"Verified 49 -> 48 path: {moves.Length} moves, peak {replay.PeakTerms} terms, |coefficient| <= {replay.PeakUnits / (double)DyadicRules.Grid}, denominators <= {replay.PeakDenominator}; {timer.Elapsed.TotalSeconds:F2}s");
     }

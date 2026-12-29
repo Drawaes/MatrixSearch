@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 [StructLayout(LayoutKind.Sequential)]
@@ -336,7 +335,7 @@ internal static partial class DyadicGpu
         string certificatePath = "results/dyadic-reachability/certificate.json";
         if (!File.Exists(certificatePath))
             DyadicReachability.Run();
-        DyadicCertificate certificate = JsonSerializer.Deserialize<DyadicCertificate>(File.ReadAllText(certificatePath))!;
+        DyadicCertificate certificate = FileInput.ReadJson<DyadicCertificate>(certificatePath, out string certificateSha256);
         var encoded = EncodePath(certificate.Initial, certificate.Bounds, certificate.Moves);
         Stopwatch timer = Stopwatch.StartNew();
         var replay = Replay(certificate.Initial, certificate.Bounds, encoded.Operations, encoded.Before, encoded.After);
@@ -363,7 +362,7 @@ internal static partial class DyadicGpu
             everyConsumedAndProducedCoefficientMatchesCpu = true,
             peakSlots = replay.Peak,
             finalRank = replay.Terms.Length,
-            certificateSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(certificatePath))),
+            certificateSha256,
             replayWallSeconds = timer.Elapsed.TotalSeconds,
             scope = "CUDA rule implementation, exact CPU differential traces and target-informed rank-49 to rank-48 path replay; not blind rediscovery"
         });
@@ -495,9 +494,9 @@ internal static partial class DyadicGpu
         Console.WriteLine(JsonSerializer.Serialize(results, Program.Json));
     }
 
-    internal static void ReplayWitness(string path)
+    internal static (DyadicGpuWitness Witness, string Sha256) ReplayWitness(string path)
     {
-        DyadicGpuWitness witness = JsonSerializer.Deserialize<DyadicGpuWitness>(File.ReadAllText(path))!;
+        DyadicGpuWitness witness = FileInput.ReadJson<DyadicGpuWitness>(path, out string sha256);
         if (witness.Grid != 512 || witness.Walk < 0 || witness.Walk >= 8192 || witness.Steps < 0 || witness.Steps > 1048576 || witness.Policy < 0 || witness.Policy > 4)
             throw new InvalidOperationException("Unsupported GPU witness");
         _ = new DyadicState(witness.Initial, 4, witness.Bounds);
@@ -523,6 +522,7 @@ internal static partial class DyadicGpu
                 throw new InvalidOperationException("CUDA witness replay mismatch");
         }
         Console.WriteLine($"CUDA dyadic witness replay passed: rank {witness.Candidate.Length}, {witness.Steps} steps");
+        return (witness, sha256);
     }
 }
 

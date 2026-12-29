@@ -24,13 +24,13 @@ internal static partial class RankGpu
                 double p = LargestPeak(f);
                 var constraints = new List<(double goal, double[] g, double sq)>();
                 var changes = planes.Select(z =>
-{
-    var b = f.ToArray();
-    RotateBasis(b, z.a, z.u, z.v, 1e-7);
-    for (int j = 0; j < b.Length; j++)
-        b[j] = (b[j] - f[j]) * 1e7;
-    return b;
-}).ToArray();
+                {
+                    var b = f.ToArray();
+                    RotateBasis(b, z.a, z.u, z.v, 1e-7);
+                    for (int j = 0; j < b.Length; j++)
+                        b[j] = (b[j] - f[j]) * 1e7;
+                    return b;
+                }).ToArray();
                 double slack = Math.Min(.25, Math.Max(.00001, p - 63.995));
                 double bound = p - slack;
                 double range = it < 3 ? .3 : .04;

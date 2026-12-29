@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text.Json;
 
 internal static partial class DyadicGpuSearch
 {
@@ -91,10 +89,9 @@ internal static partial class DyadicGpuSearch
         }
         else
         {
-            DyadicGpu.ReplayWitness(startWitness);
-            DyadicGpuWitness witness = JsonSerializer.Deserialize<DyadicGpuWitness>(File.ReadAllText(startWitness))!;
+            var (witness, sha256) = DyadicGpu.ReplayWitness(startWitness);
             initial = witness.Candidate;
-            seedOrigin = $"Verified candidate from {startWitness}; SHA256={Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(startWitness)))}";
+            seedOrigin = $"Verified candidate from {startWitness}; SHA256={sha256}";
             Program.Save(Path.Combine(directory, "seed-witness.json"), witness);
         }
         if (policy is 3 or 4 && initial.Length > 64)
@@ -115,13 +112,7 @@ internal static partial class DyadicGpuSearch
         DyadicGpuBatch? latest = null;
         double? firstImprovementSeconds = null;
         double gpuMilliseconds = 0, lastBatchMilliseconds = 0, nextReport = 0;
-        bool cancelled = false;
-        ConsoleCancelEventHandler handler = (_, eventArgs) =>
-{
-    eventArgs.Cancel = true;
-    cancelled = true;
-};
-        Console.CancelKeyPress += handler;
+        using var stop = new SearchStop(Path.Combine(directory, "stop"));
         Stopwatch timer = Stopwatch.StartNew();
         DateTime startedUtc = DateTime.UtcNow;
         bool keepAwake = false;
@@ -178,7 +169,13 @@ internal static partial class DyadicGpuSearch
                 scope = "Exact dyadic CUDA search from the recorded verified seed; finite random search has no rank-reduction guarantee"
             });
         }
-        string[] sources = ["native/dyadic.cu", "src/DyadicGpu.cs", "src/DyadicGpuSearch.cs", "src/DyadicRules.cs", "dyadic_gpu_verify.py", Path.Combine(AppContext.BaseDirectory, "matrix_dyadic.dll"), Path.Combine(AppContext.BaseDirectory, "MatrixSearch.dll")];
+        string dyadicLibrary = OperatingSystem.IsWindows() ? "matrix_dyadic.dll" : "libmatrix_dyadic.so";
+        string[] sources =
+        [
+            "native/dyadic.cu", "src/DyadicGpu.cs", "src/DyadicGpuSearch.cs", "src/DyadicRules.cs",
+            "dyadic_gpu_verify.py", Path.Combine(AppContext.BaseDirectory, dyadicLibrary),
+            Path.Combine(AppContext.BaseDirectory, "MatrixSearch.dll")
+        ];
         Program.Save(Path.Combine(directory, "settings.json"), new
         {
             version = 2,
@@ -196,7 +193,7 @@ internal static partial class DyadicGpuSearch
             seedOrigin,
             backend = "CUDA exact scaled int32 with int64 intermediates",
             startedUtc,
-            sourceSha256 = sources.ToDictionary(path => path, path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))),
+            sourceSha256 = sources.ToDictionary(path => path, FileInput.Sha256),
             score = "nonzero rank first, then nonzero coefficient count; legal proposed worsening accepted; no addition or runtime claim",
             restartParent = "Three of four episodes start from the best verified formula; every fourth starts from the recorded initial seed",
             policyDescription = "Bridge-tabu skips split and flip alternatives found in a 1024-entry direct-mapped per-walk formula hash cache. Bridge scans all pairs for flips and merges, splits toward existing factors and tries a paired flip, with 1/2/4 extra slots and 64/128/256/512-step restores. Guided walks prefer exact cancellation ratios, canonical rescaling and merges; split/insert proposals limited to best rank plus 0/1/2/4 slots. Stalled guided walks restore their own best state every 2048/4096/8192 steps without resetting RNG. Mixed keeps one in 32 walks exploratory. Portfolio uses guided batches for 90% of each wall-time period and exploratory batches for 10%; switches start fresh episodes."
@@ -213,7 +210,7 @@ internal static partial class DyadicGpuSearch
                     throw new InvalidOperationException("Could not prevent idle sleep during the GPU search");
                 keepAwake = true;
             }
-            while (batches < batchLimit && timer.Elapsed.TotalMinutes < minutes && !cancelled && !File.Exists(Path.Combine(directory, "stop")))
+            while (batches < batchLimit && timer.Elapsed.TotalMinutes < minutes && !stop.IsRequested)
             {
                 int activePolicy = policy == 5 ? (timer.Elapsed.TotalSeconds % portfolioPeriodSeconds < portfolioPeriodSeconds * .9 ? 1 : 0) : policy;
                 bool reset = episodeBatches == 0 || episodeBatches >= restartBatches || activePolicy != episodePolicy, audit = batches % 8 == 0;
@@ -280,7 +277,7 @@ internal static partial class DyadicGpuSearch
             SaveStatus();
             DyadicGpu.ReplayWitness(Path.Combine(directory, "best-witness.json"));
             Verify(directory);
-            phase = cancelled || File.Exists(Path.Combine(directory, "stop")) ? "stopped" : "completed";
+            phase = stop.IsRequested ? "stopped" : "completed";
             SaveStatus();
             Console.WriteLine($"CUDA dyadic search {phase}: {proposals:N0} proposals, best rank {best.Length}; independent Fraction verification passed");
         }
@@ -299,7 +296,6 @@ internal static partial class DyadicGpuSearch
                 keepAwake = false;
                 SaveStatus();
             }
-            Console.CancelKeyPress -= handler;
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Xunit;
 
@@ -6,6 +7,48 @@ namespace MatrixSearch.Tests;
 /// <summary>Verifies checkpoint capture, publication and fallback on a temporary filesystem.</summary>
 public sealed class CheckpointTests
 {
+    /// <summary>The digest covers the original bytes including the preamble, spaces and final newline.</summary>
+    [Fact]
+    public void ReplayPreservesInputDigest()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            byte[] raw = [0xef, 0xbb, 0xbf, .. "[ 7, 11, 13 ]\r\n"u8];
+            File.WriteAllBytes(path, raw);
+            Assert.Equal([7, 11, 13], FileInput.ReadJson<int[]>(path, out string digest));
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(raw)), digest);
+            Assert.Equal(digest, FileInput.Sha256(path));
+            File.WriteAllText(path, "null");
+            Assert.Throws<InvalidDataException>(() => FileInput.ReadJson<int[]>(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Only the search that owns a stop file should stop at the next boundary.</summary>
+    [Fact]
+    public void StopFileIsLocalToOneCampaign()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(folder.FullName, "stop");
+            using var live = new SearchStop(path);
+            using var other = new SearchStop();
+            Assert.False(live.IsRequested);
+            File.WriteAllText(path, "stop");
+            Assert.True(live.IsRequested);
+            Assert.False(other.IsRequested);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Strict checkpoint serialization fails before rotating either valid copy.</summary>
     [Fact]
     public void NonfiniteLiveMetricsCannotReplaceAValidCheckpoint()

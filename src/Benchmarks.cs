@@ -114,7 +114,7 @@ internal static partial class Benchmarks
                 throw new InvalidOperationException($"Benchmark {name} failed: {status}");
         }
         if (mode == 6 && workspace <= (nuint)(12L * side * side))
-            throw new InvalidOperationException("Rebuild matrix_bench.dll with fused 4x4 support");
+            throw new InvalidOperationException("Rebuild the matrix_bench CUDA library with fused 4x4 support");
         double tolerance = 0.000001;
         if (pattern == 4)
             for (int row = 0; row < side; row++)

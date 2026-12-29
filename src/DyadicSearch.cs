@@ -32,12 +32,7 @@ internal static class DyadicSearch
         List<DyadicMove> accepted = [];
         Dictionary<string, int> moveCounts = [];
         int attempted = 0, rejected = 0, bestPrefix = 0;
-        bool cancelled = false;
-        Console.CancelKeyPress += (_, eventArgs) =>
-{
-    eventArgs.Cancel = true;
-    cancelled = true;
-};
+        using var stop = new SearchStop();
         long Score(DyadicTerm[] terms) => terms.Length * 1000000L + terms.Sum(term => term.U.Count(value => value != 0) + term.V.Count(value => value != 0) + term.W.Count(value => value != 0));
         long bestScore = Score(best);
         Stopwatch timer = Stopwatch.StartNew();
@@ -52,7 +47,7 @@ internal static class DyadicSearch
             initialRank = initial.Length,
             classification = "blind heuristic walk from integer rank 49; no known rank-48 seed; no discovery-time guarantee"
         });
-        for (; attempted < steps && !cancelled; attempted++)
+        for (; attempted < steps && !stop.IsRequested; attempted++)
         {
             DyadicTerm[] current = state.Snapshot;
             DyadicMove? proposal;
@@ -99,7 +94,7 @@ internal static class DyadicSearch
             DyadicReachability.Export(best, $"CPU dyadic walk seed={seed}; accepted prefix={bestPrefix}; zero terms omitted"));
         Program.Save(Path.Combine(directory, "status.json"), new
         {
-            phase = cancelled ? "stopped" : "completed",
+            phase = stop.IsRequested ? "stopped" : "completed",
             attempted,
             accepted = accepted.Count,
             rejected,

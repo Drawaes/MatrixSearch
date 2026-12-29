@@ -108,12 +108,7 @@ internal static partial class FlipSearch
         }
         Dictionary<int, int> scheduleCosts = schedules.ToDictionary(pair => pair.Key, pair => Formulas.Generate(pair.Value, "", "", false));
         Stopwatch watch = Stopwatch.StartNew();
-        bool cancelled = false;
-        Console.CancelKeyPress += (_, eventArgs) =>
-{
-    eventArgs.Cancel = true;
-    cancelled = true;
-};
+        using var stop = new SearchStop("results/stop-flips");
         List<object> tuning = [];
         foreach (Scheme scheme in imported.Take(1))
         {
@@ -152,7 +147,7 @@ internal static partial class FlipSearch
             }
         Program.Save("results/flip-tuning.json", tuning);
         double savedAt = 0;
-        while (watch.Elapsed.TotalMinutes < minutes && !cancelled && !File.Exists("results/stop-flips"))
+        while (watch.Elapsed.TotalMinutes < minutes && !stop.IsRequested)
         {
             int side = seed % 2 == 0 ? 3 : 4;
             Scheme initial = seed % 5 == 0 ? imported[(int)(seed % (uint)imported.Length)] : best[side];

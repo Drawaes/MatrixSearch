@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 internal record StructuralSeed(string Family, string Hash, Scheme Scheme);
 internal record StructuralAnalysis(Scheme Scheme, long Score, int Cost, bool Verified, double VerificationSeconds);
@@ -128,7 +127,7 @@ internal static class StructuralSearch
         return (best!, bestKey!);
     }
 
-    private static Scheme[] ReadSchemes(string path) => JsonSerializer.Deserialize<Scheme[]>(File.ReadAllText(path))!;
+    private static Scheme[] ReadSchemes(string path) => FileInput.ReadJson<Scheme[]>(path);
 
     private static StructuralSeed[] Prepare(string directory)
     {
@@ -241,12 +240,19 @@ internal static class StructuralSearch
         bool resume = args.Contains("--resume");
         if (!resume && (File.Exists(checkpoint) || File.Exists(seedPath)))
             throw new InvalidOperationException("Existing experiment: use --resume or a new --output directory");
-        StructuralSeed[] bank = resume ? JsonSerializer.Deserialize<StructuralSeed[]>(File.ReadAllText(seedPath))! : Prepare(directory);
-        string bankHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(seedPath)));
+        StructuralSeed[] bank;
+        string bankHash;
+        if (resume)
+            bank = FileInput.ReadJson<StructuralSeed[]>(seedPath, out bankHash);
+        else
+        {
+            bank = Prepare(directory);
+            bankHash = FileInput.Sha256(seedPath);
+        }
         StructuralState state;
         if (resume)
         {
-            state = JsonSerializer.Deserialize<StructuralState>(File.ReadAllText(checkpoint))!;
+            state = FileInput.ReadJson<StructuralState>(checkpoint);
             if (state.Version != 1 || state.BankHash != bankHash || state.LocalBest.Length != bank.Length || state.Visits.Length != bank.Length)
                 throw new InvalidOperationException("Checkpoint/seed-bank mismatch");
         }
@@ -276,7 +282,12 @@ internal static class StructuralSearch
                 createdUtc = DateTimeOffset.UtcNow,
                 requestedMinutes = minutes,
                 requestedBatchLimit = batchLimit,
-                sourceSha256 = Directory.EnumerateFiles("src", "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Concat(Directory.EnumerateFiles("native", "*.cu")).Append("structural_verify.py").Append("replay.py").ToDictionary(path => path, path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))))
+                sourceSha256 = Directory.EnumerateFiles("src", "*.cs", SearchOption.AllDirectories)
+                    .Order(StringComparer.Ordinal)
+                    .Concat(Directory.EnumerateFiles("native", "*.cu"))
+                    .Append("structural_verify.py")
+                    .Append("replay.py")
+                    .ToDictionary(path => path, FileInput.Sha256)
             });
         }
         Scheme[] rawBest = state.RawBest, scheduleBest = state.ScheduleBest, localBest = state.LocalBest;
@@ -288,7 +299,7 @@ internal static class StructuralSearch
         double gpuMilliseconds = state.GpuMilliseconds, verificationSeconds = state.VerificationSeconds;
         Stopwatch watch = Stopwatch.StartNew();
         double savedAt = 0;
-        bool cancelled = false;
+        using var stop = new SearchStop(Path.Combine(directory, "stop"));
         const int steps = 1024;
         Task<SelectedFlipBatch>? pending = null;
         uint pendingSeed = 0;
@@ -304,16 +315,14 @@ internal static class StructuralSearch
             minutes,
             batchLimit,
             resumedAtBatch = batches,
-            sourceSha256 = Directory.EnumerateFiles("src", "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Append("native/flips.cu").ToDictionary(path => path, path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))))
+            sourceSha256 = Directory.EnumerateFiles("src", "*.cs", SearchOption.AllDirectories)
+                .Order(StringComparer.Ordinal)
+                .Append("native/flips.cu")
+                .ToDictionary(path => path, FileInput.Sha256)
         });
-        Console.CancelKeyPress += (_, eventArgs) =>
-{
-    eventArgs.Cancel = true;
-    cancelled = true;
-};
         long startedBatches = batches;
         Save("running");
-        while (watch.Elapsed.TotalMinutes < minutes && batches - startedBatches < batchLimit && !cancelled && !File.Exists(Path.Combine(directory, "stop")))
+        while (watch.Elapsed.TotalMinutes < minutes && batches - startedBatches < batchLimit && !stop.IsRequested)
         {
             Stopwatch batchTimer = Stopwatch.StartNew();
             uint seed = nextSeed;
@@ -338,7 +347,7 @@ internal static class StructuralSearch
             visits[seedIndex]++;
             gpuMilliseconds += batch.Milliseconds;
             legalMoves += checked((long)batch.LegalMoves);
-            if (pipeline && batches % 4 != 3 && batches - startedBatches < batchLimit && watch.Elapsed.TotalMinutes < minutes && !File.Exists(Path.Combine(directory, "stop")))
+            if (pipeline && batches % 4 != 3 && batches - startedBatches < batchLimit && watch.Elapsed.TotalMinutes < minutes && !stop.IsRequested)
             {
                 uint futureSeed = seed + 1;
                 Scheme futureInitial = Shuffle(bank[nextBase % bank.Length].Scheme, futureSeed);
@@ -437,7 +446,7 @@ internal static class StructuralSearch
             Save("verification-failed");
             throw new InvalidOperationException("Independent structural verification failed");
         }
-        Save(batchLimit == 0 ? "prepared" : cancelled || File.Exists(Path.Combine(directory, "stop")) ? "stopped" : "completed", false);
+        Save(batchLimit == 0 ? "prepared" : stop.IsRequested ? "stopped" : "completed", false);
 
         void Save(string phase, bool writeCheckpoint = true)
         {

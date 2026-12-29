@@ -18,7 +18,7 @@ internal static partial class RankGpu
                 throw new InvalidDataException("Invalid rank population");
             if (!saved.Portfolio && Directory.EnumerateFiles(request.Directory, "improvement-*.json").Any())
                 throw new InvalidOperationException("This run already saved an exact candidate");
-            return checkpoint;
+            return ApplyLiveSettings(checkpoint, request);
         }
 
         fallback = false;
@@ -31,7 +31,25 @@ internal static partial class RankGpu
             ImportParents(parent, ranks, initial);
         Candidate[][] imported = ImportWarmStarts(settings.WarmStarts ?? [], ranks, initial,
             settings.Explore, settings.Sweeps, settings.Penalty);
-        return new(settings, 0, imported, 0, initial);
+        return ApplyLiveSettings(new(settings, 0, imported, 0, initial), request);
+    }
+
+    // The initial checkpoint is published before the scheduler runs its first batch.
+    private static Checkpoint ApplyLiveSettings(Checkpoint checkpoint, RunArguments request)
+    {
+        if (!request.Live && checkpoint.Live == null)
+        {
+            if (request.Skip47)
+                throw new ArgumentException("--skip-47 requires a live campaign");
+            return checkpoint;
+        }
+        Options settings = checkpoint.Options;
+        if (request.Core || request.SymmetrySeconds > 0 || !settings.Portfolio || !settings.Explore || settings.Blind)
+            throw new ArgumentException("--live requires an exploratory portfolio without --core or a symmetry trial");
+        LiveState live = checkpoint.Live ?? new LiveState();
+        if (request.Skip47)
+            live.Allocation.Exclude47();
+        return checkpoint with { Live = live };
     }
 
     private static Progress[] RestoreRunHistory(Checkpoint checkpoint, string directory, bool useCore)

@@ -3,8 +3,6 @@ using System.Text.Json;
 
 internal static partial class Program
 {
-    private static volatile bool cancelled;
-
     private const string Help = """
         Usage
           dotnet bin/MatrixSearch.dll <command> [options]
@@ -71,11 +69,6 @@ internal static partial class Program
         try
         {
             var run = ResolveCommand(args.Length == 0 ? "test" : args[0]);
-            Console.CancelKeyPress += static (_, e) =>
-            {
-                e.Cancel = true;
-                cancelled = true;
-            };
             Directory.CreateDirectory("results");
             run(args);
             return 0;

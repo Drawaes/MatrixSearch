@@ -395,6 +395,7 @@ internal static partial class Program
 
     private static void Search(string[] args)
     {
+        using var stop = new SearchStop("results/stop-family");
         double minutes = 45;
         string checkpoint = "results/family-checkpoint.json";
         for (int index = 1; index < args.Length; index++)
@@ -482,7 +483,7 @@ internal static partial class Program
             Checkpoint();
         }
 
-        while (!cancelled && watch.Elapsed.TotalMinutes < minutes && !File.Exists("results/stop-family"))
+        while (watch.Elapsed.TotalMinutes < minutes && !stop.IsRequested)
         {
             double target = new[] { 2.26, 2.255, 2.2525 }[Random(0, 3)];
             ScheduleCandidate[] batch = new ScheduleCandidate[512];

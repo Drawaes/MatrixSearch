@@ -265,14 +265,8 @@ internal static partial class RankGpu
         string sourceCopy = Path.Combine(directory, "source.json");
         Checkpoint checkpoint = OpenRunCheckpoint(request, checkpointPath, sourceCopy, out bool fallback);
         Options settings = checkpoint.Options;
-        LiveState? live = checkpoint.Live ?? (request.Live ? new LiveState() : null);
-        if (request.Skip47 && live == null)
-            throw new ArgumentException("--skip-47 requires a live campaign");
-        if (request.Skip47)
-            live!.Allocation.Exclude47();
+        LiveState? live = checkpoint.Live;
         bool skip47 = live?.Allocation.Skip47 == true;
-        if (live != null && (request.Core || request.SymmetrySeconds > 0 || !settings.Portfolio || !settings.Explore || settings.Blind))
-            throw new ArgumentException("--live requires an exploratory portfolio without --core or a symmetry trial");
         Budget budget = checkpoint.Schedule ?? new();
         if (settings.Portfolio)
             budget.Restore(checkpoint.Rounds - (checkpoint.History?.FirstOrDefault()?.Core?.Rounds ?? 0));
@@ -321,8 +315,7 @@ internal static partial class RankGpu
             }
         using CheckpointWriter writer = new(checkpointPath, completed);
         live?.Initialize(population, completed, directory, verifiedRank);
-        string stop = Path.Combine(directory, "stop");
-        bool cancelled = false;
+        using var stop = new SearchStop(Path.Combine(directory, "stop"));
         Stopwatch timer = Stopwatch.StartNew();
         bool Finished() => verifiedRank != null && (!settings.Portfolio || verifiedRank <= OrdinaryFloor);
         Checkpoint Snapshot() => new(settings, completed, population, checkpoint.Seconds + timer.Elapsed.TotalSeconds,
@@ -345,11 +338,6 @@ internal static partial class RankGpu
             DyadicGpuSearch.Verify(directory);
             verifiedControl = true;
         }
-        ConsoleCancelEventHandler handler = (_, eventArgs) =>
-{
-    eventArgs.Cancel = true;
-    Volatile.Write(ref cancelled, true);
-};
         DateTime started = DateTime.UtcNow;
         SymmetryTrial? trial = request.SymmetrySeconds > 0 && verifiedRank == null ? new(started, request.SymmetrySeconds) : null;
         DateTime? deadline = request.DeadlineUtc;
@@ -446,7 +434,6 @@ internal static partial class RankGpu
             else if (++deferredReports == 1)
                 Console.Error.WriteLine("Status replacement blocked. Continuing with the last published report until the next update.");
         }
-        Console.CancelKeyPress += handler;
         try
         {
             var audits = new ReleaseWorker();
@@ -456,7 +443,7 @@ internal static partial class RankGpu
             Status("running");
             double nextReport = 0, nextCoreStatus = 0;
             while (!Finished() && completed - checkpoint.Rounds < request.Rounds && timer.Elapsed.TotalMinutes < minutes &&
-                (deadline == null || DateTime.UtcNow < deadline) && !Volatile.Read(ref cancelled) && !File.Exists(stop))
+                (deadline == null || DateTime.UtcNow < deadline) && !stop.IsRequested)
             {
                 int? previousRank = verifiedRank;
                 if (live != null && verifiedRank is null or 47)
@@ -760,7 +747,7 @@ internal static partial class RankGpu
             }
             audits.Tick(history, settings.Ranks, verifiedRank ?? (skip47 ? 47 : 48), true);
             trial?.End(directory);
-            string phase = Finished() ? "verified" : cancelled || File.Exists(stop) ? "stopped" : "completed";
+            string phase = Finished() ? "verified" : stop.IsRequested ? "stopped" : "completed";
             writer.Save(Snapshot(), final: true);
             Status(phase);
             Console.WriteLine($"Rank search {phase} after {completed} complete rounds. Exact solution: {verifiedRank.HasValue}");
@@ -772,7 +759,6 @@ internal static partial class RankGpu
         }
         finally
         {
-            Console.CancelKeyPress -= handler;
             live?.Dispose();
         }
     }

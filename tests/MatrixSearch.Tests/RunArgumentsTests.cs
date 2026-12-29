@@ -22,6 +22,45 @@ public sealed class RunArgumentsTests
         Assert.Equal(["one.json", "two.json"], request.Injections);
     }
 
+    /// <summary>Recover the saved live policy after publication but before the first batch.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RoundZeroResumeRetainsLowerRankPolicy(bool upgradeExistingPortfolio)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(folder.FullName, "checkpoint.json");
+            var fresh = RankGpu.ParseRunArguments(["rank-gpu", "--output", folder.FullName, "--source", "none"]);
+            var resume = RankGpu.ParseRunArguments(["rank-gpu", "--output", folder.FullName, "--resume"]);
+            if (upgradeExistingPortfolio)
+            {
+                var seed = RankGpu.OpenRunCheckpoint(fresh, path, "", out _);
+                Assert.Null(seed.Live);
+                Program.SaveCheckpoint(path, seed);
+                Assert.Throws<ArgumentException>(() =>
+                    RankGpu.OpenRunCheckpoint(resume with { Skip47 = true }, path, "", out _));
+            }
+
+            var lower = (upgradeExistingPortfolio ? resume : fresh) with { Live = true, Skip47 = true };
+            var initial = RankGpu.OpenRunCheckpoint(lower, path, "", out _);
+            using var first = initial.Live;
+            Program.SaveCheckpoint(path, initial);
+
+            var recovered = RankGpu.OpenRunCheckpoint(resume, path, "", out bool fallback);
+            using var live = recovered.Live;
+            Assert.False(fallback);
+            Assert.Equal(0, recovered.Rounds);
+            Assert.NotNull(live);
+            Assert.True(live.Skip47);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Reject conflicting flags before taking an output lock.</summary>
     [Theory]
     [InlineData("rank-gpu --skip-47")]
