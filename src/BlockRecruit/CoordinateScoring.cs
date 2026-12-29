@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
         // Each nonzero pair coefficient c determines exactly one replacement value
         // that clears the cell: old + residual / c. All other replacements lose
         // the cells that are already correct. Tally all p choices in one scan.
-        private static void ScoreCoordinateValues(ReadOnlySpan<int> x, int p, ReadOnlySpan<int> residual,
+        internal static void ScoreCoordinateValues(ReadOnlySpan<int> x, int p, ReadOnlySpan<int> residual,
             int index, ReadOnlySpan<int> inverse, Span<int> deltas)
         {
             deltas.Clear();

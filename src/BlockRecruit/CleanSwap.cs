@@ -116,7 +116,7 @@ internal static unsafe partial class RankGpu
                                 var look = CoordBlockLookup216[off];
                                 bool coversAll = true;
                                 for (int bi = 1; bi < badList.Count; bi++)
-                                    if (!look[badList[bi]]) { coversAll = false; break; }
+                                    if (look[badList[bi]] == 0) { coversAll = false; break; }
                                 if (!coversAll) continue;
                                 int u = (a + 1) % 3, v = (a + 2) % 3;
                                 for (int z = 0; z < y.Length; z += Width)

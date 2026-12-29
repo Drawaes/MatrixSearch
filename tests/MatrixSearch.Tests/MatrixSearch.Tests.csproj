@@ -11,5 +11,7 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <None Include="../../fixtures/field/clean_lower40_45.json" Link="clean_lower40_45.json"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../fixtures/checks/nonlinear-controls.json" Link="nonlinear-controls.json"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
