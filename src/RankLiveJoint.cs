@@ -70,6 +70,11 @@ internal static partial class RankGpu
         public long JointGains { get; set; }
         public long JointStructGains { get; set; }
         public double JointMs { get; set; }
+        // Passes, kernel time, retained gains and exact closures on windows the exact flat solver proved dead.
+        public long JointDeadFlatSolves { get; set; }
+        public double JointDeadFlatMs { get; set; }
+        public long JointDeadFlatGains { get; set; }
+        public long JointDeadFlatClosed { get; set; }
 
         public sealed record PartialTarget(int Id, int P, Entry Leader, long Visits = 0, long Solves = 0);
         public PartialTarget[] Targets { get; set; } = [];

@@ -84,6 +84,7 @@ internal static partial class RankGpu
             // Accepting a tight-loop improvement can enqueue another CPU polish.
             CollectTightLoopStep(finish);
             CollectCleanCpuPolish(finish);
+            CollectExactFlats(finish);
         }
         internal int[]? TakeWorkerProof(int ceiling = 48)
         {
