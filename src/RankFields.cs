@@ -59,10 +59,12 @@ internal static unsafe partial class RankGpu
     internal static void FieldResidual(ReadOnlySpan<int> factors, int modulus, Span<int> residual)
     {
         ArgumentOutOfRangeException.ThrowIfNotEqual(residual.Length, 4096);
+        ArgumentOutOfRangeException.ThrowIfNotEqual(factors.Length % Width, 0, nameof(factors));
+        ArgumentOutOfRangeException.ThrowIfLessThan(modulus, 2);
         FieldTarget4.CopyTo(residual);
         // With at most 64 canonical products this accumulates at most 64 * 255^3 in
         // each signed lane. Delay reduction until every product has been subtracted.
-        if (modulus is >= 2 and <= 256 && factors.Length <= 64 * Width &&
+        if (modulus <= 256 && factors.Length <= 64 * Width &&
             !factors.ContainsAnyExceptInRange(0, modulus - 1))
         {
             Span<Vector512<int>> rows = MemoryMarshal.Cast<int, Vector512<int>>(residual);
@@ -74,12 +76,18 @@ internal static unsafe partial class RankGpu
                 {
                     int a = term[i];
                     if (a == 0) continue;
+                    var plane = rows.Slice(16 * i, 16);
                     for (int j = 0; j < 16; j++)
                     {
                         int b = term[16 + j];
-                        if (b != 0) rows[16 * i + j] -= c * (a * b);
+                        if (b != 0) plane[j] -= c * (a * b);
                     }
                 }
+            }
+            if (modulus <= 13 && Vector128.IsHardwareAccelerated)
+            {
+                ReduceSmallField(rows, modulus);
+                return;
             }
             foreach (ref int value in residual)
             {
@@ -103,6 +111,22 @@ internal static unsafe partial class RankGpu
                 int index = i * 256 + j * 16 + k;
                 residual[index] = Mod(residual[index] - ab * factors[t + 32 + k], modulus);
             }
+        }
+    }
+
+    // The unreduced value v satisfies 0 < p - v <= 13 + 64 * 12^3 < 2^17.
+    // Bias the reciprocal strictly down, including for powers of two. Before
+    // truncation the estimate is less than (p-v)/p by less than one. Thus
+    // -p < v + q*p < p. Even the largest product, 110605 * 10082, fits in int.
+    private static void ReduceSmallField(Span<Vector512<int>> rows, int p)
+    {
+        var modulus = Vector512.Create(p);
+        var multiplier = Vector512.Create(((1 << 17) - 1) / p);
+        foreach (ref var value in rows)
+        {
+            var q = ((modulus - value) * multiplier) >> 17;
+            var r = value + q * modulus;
+            value = r + ((r >> 31) & modulus);
         }
     }
 

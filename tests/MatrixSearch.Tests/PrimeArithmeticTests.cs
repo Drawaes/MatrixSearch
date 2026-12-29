@@ -8,8 +8,15 @@ public sealed class PrimeArithmeticTests
 {
     /// <summary>Checks canonical, signed and large-modulus paths, including overflow limits.</summary>
     [Theory]
+    [InlineData(0, 2, false)]
+    [InlineData(39, 2, false)]
+    [InlineData(40, 3, false)]
+    [InlineData(44, 5, false)]
     [InlineData(40, 7, false)]
+    [InlineData(40, 11, false)]
     [InlineData(46, 13, false)]
+    [InlineData(64, 13, false)]
+    [InlineData(64, 17, false)]
     [InlineData(64, 256, false)]
     [InlineData(65, 11, false)]
     [InlineData(47, 257, false)]
@@ -20,8 +27,8 @@ public sealed class PrimeArithmeticTests
         int[] factors = new int[48 * rank];
         for (int i = 0; i < factors.Length; i++)
         {
-            factors[i] = modulus == 256
-                ? 255
+            factors[i] = rank == 64
+                ? modulus - 1
                 : random.Next(signed ? -modulus : 0, modulus);
         }
         var expected = ScalarResidual(factors, modulus);

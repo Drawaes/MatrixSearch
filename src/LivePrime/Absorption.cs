@@ -178,10 +178,12 @@ internal static partial class RankGpu
 
                 for (int i = rank + 1; i < 256; i++)
                     EliminatePair(matrix.Slice(i * stride, stride), row, column, p);
-                pivots[rank++] = column;
+                if (!pivots.IsEmpty)
+                    pivots[rank] = column;
+                rank++;
             }
 
-            if (rank != stride)
+            if (!pivots.IsEmpty && rank != stride)
                 for (int i = rank - 1; i > 0; i--)
                 {
                     var row = matrix.Slice(i * stride, stride);

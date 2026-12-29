@@ -1,3 +1,5 @@
+using System.Buffers;
+
 internal static unsafe partial class RankGpu
 {
     sealed partial class LiveState
@@ -222,42 +224,39 @@ internal static unsafe partial class RankGpu
 
         internal static int[] PairedRanks(int[] x, int p)
         {
-            int n = x.Length / Width;
             int[] ranks = new int[3];
-            int[] m = new int[256 * n];
-            for (int a = 0; a < 3; a++)
-            {
-                int b = (a + 1) % 3, c = (a + 2) % 3;
-                Array.Clear(m);
-                for (int t = 0; t < n; t++)
-                    for (int j = 0; j < 16; j++)
-                    {
-                        int bj = x[Width * t + 16 * b + j];
-                        if (bj == 0) continue;
-                        for (int k = 0; k < 16; k++)
-                            m[(16 * j + k) * n + t] = bj * x[Width * t + 16 * c + k] % p;
-                    }
-                int rk = 0;
-                for (int col = 0; col < n && rk < 256; col++)
-                {
-                    int piv = rk;
-                    while (piv < 256 && m[piv * n + col] == 0) piv++;
-                    if (piv == 256) continue;
-                    if (piv != rk)
-                        for (int j = col; j < n; j++) (m[rk * n + j], m[piv * n + j]) = (m[piv * n + j], m[rk * n + j]);
-                    int inv = Reciprocal(m[rk * n + col], p);
-                    for (int j = col + 1; j < n; j++) m[rk * n + j] = m[rk * n + j] * inv % p;
-                    for (int i = rk + 1; i < 256; i++)
-                    {
-                        int f = m[i * n + col];
-                        if (f == 0) continue;
-                        for (int j = col + 1; j < n; j++) m[i * n + j] = Mod(m[i * n + j] - f * m[rk * n + j], p);
-                    }
-                    rk++;
-                }
-                ranks[a] = rk;
-            }
+            MeasurePairedRanks(x, p, ranks, skipMode: -1, requireFull: false);
             return ranks;
+        }
+
+        private static bool MeasurePairedRanks(ReadOnlySpan<int> factors, int p, Span<int> ranks,
+            int skipMode, bool requireFull)
+        {
+            int n = factors.Length / Width;
+            int[] rented = ArrayPool<int>.Shared.Rent(256 * n);
+            try
+            {
+                Span<int> matrix = rented.AsSpan(0, 256 * n);
+                for (int a = 0; a < 3; a++)
+                {
+                    if (a == skipMode)
+                        continue;
+                    int b = (a + 1) % 3, c = (a + 2) % 3;
+                    matrix.Clear();
+                    for (int t = 0; t < n; t++)
+                        WritePairColumn(factors, t, b, c, p, matrix, n, t);
+                    int rank = ReducePairs(matrix, n, n, p, pivots: default);
+                    if (requireFull && rank != n)
+                        return false;
+                    if (!ranks.IsEmpty)
+                        ranks[a] = rank;
+                }
+                return true;
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(rented);
+            }
         }
 
         [ThreadStatic]
@@ -284,7 +283,7 @@ internal static unsafe partial class RankGpu
         private static bool FullPairedRanksCore(int[] x, int p, int skipMode)
         {
             int n = x.Length / Width;
-            if (n > 64 || p > 15) return FullPairedRanksGeneral(x, p, skipMode);
+            if (n > 64 || p > 15) return MeasurePairedRanks(x, p, default, skipMode, requireFull: true);
             byte[] basis = tlsPairedBasis ??= new byte[64 * 256];
             Span<byte> row = stackalloc byte[256];
             Span<int> pivCol = stackalloc int[64];
@@ -345,43 +344,6 @@ internal static unsafe partial class RankGpu
                             int rv = row[col];
                             if (rv != 0) basis[dst + col] = modP[rv * scale];
                         }
-                    }
-                }
-            }
-            return true;
-        }
-
-        private static bool FullPairedRanksGeneral(int[] x, int p, int skipMode = -1)
-        {
-            int n = x.Length / Width;
-            int[] m = new int[256 * n];
-            for (int a = 0; a < 3; a++)
-            {
-                if (a == skipMode) continue;
-                int b = (a + 1) % 3, c = (a + 2) % 3;
-                Array.Clear(m);
-                for (int t = 0; t < n; t++)
-                    for (int j = 0; j < 16; j++)
-                    {
-                        int bj = x[Width * t + 16 * b + j];
-                        if (bj == 0) continue;
-                        for (int k = 0; k < 16; k++)
-                            m[(16 * j + k) * n + t] = bj * x[Width * t + 16 * c + k] % p;
-                    }
-                for (int col = 0; col < n; col++)
-                {
-                    int piv = col;
-                    while (piv < 256 && m[piv * n + col] == 0) piv++;
-                    if (piv == 256) return false;
-                    if (piv != col)
-                        for (int j = col; j < n; j++) (m[col * n + j], m[piv * n + j]) = (m[piv * n + j], m[col * n + j]);
-                    int inv = Reciprocal(m[col * n + col], p);
-                    for (int j = col + 1; j < n; j++) m[col * n + j] = m[col * n + j] * inv % p;
-                    for (int i = col + 1; i < 256; i++)
-                    {
-                        int f = m[i * n + col];
-                        if (f == 0) continue;
-                        for (int j = col + 1; j < n; j++) m[i * n + j] = Mod(m[i * n + j] - f * m[col * n + j], p);
                     }
                 }
             }
