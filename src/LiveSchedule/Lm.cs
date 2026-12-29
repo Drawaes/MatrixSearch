@@ -1,3 +1,7 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.InteropServices;
+
 internal static partial class LiveSchedule
 {
     private enum Path { Polish, Direct, Ramp, Predict }
@@ -100,20 +104,49 @@ internal static partial class LiveSchedule
         // identities and cross-mode blocks are outer products.
         private void Normal(double[] p, double[] y)
         {
-            Array.Clear(y);
             for (int i = 0; i < rank; i++)
+            {
+                // Each block row has three independent accumulators. Keep them local
+                // across j and retain the two additions per leg in their original order.
+                int o = 48 * i;
+                LegSum aSum = default, bSum = default, cSum = default;
                 for (int j = 0; j < rank; j++)
                 {
-                    int o = 48 * i, k = 48 * j, q = (i * rank + j) * 3;
+                    int k = 48 * j, q = (i * rank + j) * 3;
                     double a = gram[q], b = gram[q + 1], c = gram[q + 2];
-                    double u = Dot(unit, o, p, k), v = Dot(unit, o + 16, p, k + 16), w = Dot(unit, o + 32, p, k + 32);
-                    Add(y, o, b * c, p, k);
-                    Add(y, o, v * c + w * b, unit, k);
-                    Add(y, o + 16, c * a, p, k + 16);
-                    Add(y, o + 16, u * c + w * a, unit, k + 16);
-                    Add(y, o + 32, a * b, p, k + 32);
-                    Add(y, o + 32, u * b + v * a, unit, k + 32);
+                    double u = Dot(unit, o, p, k);
+                    double v = Dot(unit, o + 16, p, k + 16);
+                    double w = Dot(unit, o + 32, p, k + 32);
+                    aSum.Add(p, k, b * c);
+                    aSum.Add(unit, k, v * c + w * b);
+                    bSum.Add(p, k + 16, c * a);
+                    bSum.Add(unit, k + 16, u * c + w * a);
+                    cSum.Add(p, k + 32, a * b);
+                    cSum.Add(unit, k + 32, u * b + v * a);
                 }
+                aSum.Store(y, o);
+                bSum.Store(y, o + 16);
+                cSum.Store(y, o + 32);
+            }
+        }
+
+        private struct LegSum
+        {
+            private Vector512<double> lo, hi;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal void Add(double[] x, int offset, double factor)
+            {
+                var scale = Vector512.Create(factor);
+                lo += scale * Vector512.LoadUnsafe(ref x[offset]);
+                hi += scale * Vector512.LoadUnsafe(ref x[offset + 8]);
+            }
+
+            internal readonly void Store(double[] y, int offset)
+            {
+                lo.StoreUnsafe(ref y[offset]);
+                hi.StoreUnsafe(ref y[offset + 8]);
+            }
         }
 
         private static double Inner(double[] a, double[] b)
@@ -129,18 +162,25 @@ internal static partial class LiveSchedule
             r.CopyTo(direction, 0);
             double rr = Inner(r, r), stop = rr * 1e-14;
             if (!(rr > 0) || !double.IsFinite(rr)) return false;
+            // Each working vector has 48 doubles per term, so every slice is full.
+            var residuals = MemoryMarshal.Cast<double, Vector512<double>>(r.AsSpan());
+            var directions = MemoryMarshal.Cast<double, Vector512<double>>(direction.AsSpan());
+            var products = MemoryMarshal.Cast<double, Vector512<double>>(product.AsSpan());
+            var steps = MemoryMarshal.Cast<double, Vector512<double>>(step.AsSpan());
             for (int it = 0; it < cg && rr > stop; it++)
             {
                 if (search.Expired) return false;
                 Normal(direction, product);
                 double alpha = rr / (Inner(direction, product) + damping * Inner(direction, direction));
-                for (int i = 0; i < r.Length; i++)
+                for (int i = 0; i < residuals.Length; i++)
                 {
-                    step[i] += alpha * direction[i];
-                    r[i] -= alpha * (product[i] + damping * direction[i]);
+                    var d = directions[i];
+                    steps[i] += alpha * d;
+                    residuals[i] -= alpha * (products[i] + damping * d);
                 }
                 double next = Inner(r, r);
-                for (int i = 0; i < r.Length; i++) direction[i] = r[i] + next / rr * direction[i];
+                double beta = next / rr;
+                for (int i = 0; i < residuals.Length; i++) directions[i] = residuals[i] + beta * directions[i];
                 rr = next;
             }
             return true;
