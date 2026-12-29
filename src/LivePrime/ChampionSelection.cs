@@ -198,8 +198,12 @@ internal static partial class RankGpu
                 if (dFast != 0 || sFast != 0 || !(precheckedFeasible ?? FullFeasible(y, p)))
                     return 0;
                 int[] cleanRes = residual ?? FieldResidual(y, p);
+                long tClean = Phases.Mark();
                 var cleanSub = precomputedSub216 ?? Evaluate216(y, p, lane.BasisInv, cleanRes);
+                Phases.Named("champ.evaluate216", tClean);
+                long tC = Phases.Mark();
                 double cleanRew = UpdateProtectedCleanArchive(lane, y, errors, cleanRes, in cleanSub, isRefresh, out bool cRec);
+                Phases.Named("champ.cleanArchive", tC);
                 if (cRec)
                 {
                     anyRecord = true;
@@ -215,12 +219,16 @@ internal static partial class RankGpu
                 return 0;
             EnsureBaselineSupport(lane);
             int[] res = residual ?? FieldResidual(y, p);
+            long tE = Phases.Mark();
             var sub216 = precomputedSub216 ?? Evaluate216(y, p, lane.BasisInv, res);
+            Phases.Named("champ.evaluate216", tE);
             double cleanRewardBelow = 0;
             if (sub216.DeficientBlocks == 0 && sub216.SpanDeficientBlocks == 0 &&
                 sub216.PairedDeficientBlocks == 0 && sub216.LocalRankSumDeficientBlocks == 0)
             {
+                long tC = Phases.Mark();
                 cleanRewardBelow = UpdateProtectedCleanArchive(lane, y, errors, res, in sub216, isRefresh, out bool cBelow);
+                Phases.Named("champ.cleanArchive", tC);
                 if (cBelow)
                     anyRecord = true;
             }
@@ -243,13 +251,17 @@ internal static partial class RankGpu
             int rankSumDefBlocks = sub216.LocalRankSumDeficientBlocks;
             int exactBlocks = sub216.ExactBlocks;
 
+            long tF = Phases.Mark();
             int[] cfRanks = precomputedCfRanks ?? CrossFlatteningRanks(y, p, res);
+            Phases.Named("champ.crossFlattening", tF);
             int cfMin = cfRanks.Min();
             int cfFloor = Math.Max(0, 64 - cfMin);
             int inherited = lane.BaselineSupport.Length > 0 ? CountInheritedErrors(lane, res) : errors;
             int targetHoles = CountTargetHoles(res);
             double reward = cleanRewardBelow;
+            long tN = Phases.Mark();
             var feasCover = errors <= lane.FeasibleErrors + 4 ? ComputeNonlinearSupportCover(y, p, res) : default;
+            Phases.Named("champ.nonlinearCover", tN);
             int candNlCover = errors <= lane.FeasibleErrors + 4 ? feasCover.TwoLegCoverSize + feasCover.ColdErrors : 99;
 
             // (1) Independent minimum feasible tensor-error champion (tie-breaking on cross-flattening floor, nonlinear support cover, local 2x2x2 laws, and exact blocks).
@@ -277,7 +289,9 @@ internal static partial class RankGpu
                     lane.ResetWindowStats();
                 if (errors > lane.FeasibleErrors + 4)
                 {
+                    long tN2 = Phases.Mark();
                     feasCover = ComputeNonlinearSupportCover(y, p, res);
+                    Phases.Named("champ.nonlinearCover", tN2);
                     candNlCover = feasCover.TwoLegCoverSize + feasCover.ColdErrors;
                 }
                 lane.FeasibleBest = y;
@@ -305,9 +319,11 @@ internal static partial class RankGpu
             if (errors <= repCeil)
             {
                 int maxUseful = lane.ComputeMaxUsefulRepairBound(errors, cfMin, in sub216, targetHoles);
+                long tR = Phases.Mark();
                 int repBound = computedRep ?? (maxUseful > 0
                     ? MinReplacementBoundBounded(y, p, res, cfMin, maxUseful, lane.BasisInv, sub216)
                     : lane.MinRepairBound + 1);
+                Phases.Named("champ.replacementBound", tR);
                 computedRep = repBound;
                 if (lane.RepairBest.Length != lane.Rank * Width ||
                     repBound < lane.MinRepairBound ||
@@ -422,8 +438,13 @@ internal static partial class RankGpu
                 int maxUseful = lane.ComputeMaxUsefulRepairBound(errors, cfMin, in sub216, targetHoles);
                 if (maxUseful > 0)
                 {
+                    long tR2 = Phases.Mark();
                     int repForPareto = computedRep ?? MinReplacementBoundBounded(y, p, res, cfMin, maxUseful, lane.BasisInv, sub216);
-                    if (TryInsertParetoPoint(lane, new(y, errors, cfMin, repForPareto, defBlocks, blockDeficit, targetHoles, spanDefBlocks, exactBlocks, pairedDefBlocks, rankSumDefBlocks)))
+                    Phases.Named("champ.replacementBound", tR2);
+                    long tP = Phases.Mark();
+                    bool inserted = TryInsertParetoPoint(lane, new(y, errors, cfMin, repForPareto, defBlocks, blockDeficit, targetHoles, spanDefBlocks, exactBlocks, pairedDefBlocks, rankSumDefBlocks));
+                    Phases.Named("champ.pareto", tP);
+                    if (inserted)
                         anyRecord = true;
                 }
             }

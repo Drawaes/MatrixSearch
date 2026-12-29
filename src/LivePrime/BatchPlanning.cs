@@ -37,6 +37,8 @@ internal static partial class RankGpu
             int TotalTerms);
 
         private readonly Task<PreparedPrimeBatch>?[] stagedPrime = new Task<PreparedPrimeBatch>?[2];
+        // The index of the prime engine among Engines.
+        private const int PrimeEngine = 7;
         private readonly HashSet<PrimeLane> lastPlannedPrimeLanes = [];
         private readonly HashSet<PrimeLane> cleanAnchoredInSession = [];
 
@@ -266,27 +268,68 @@ internal static partial class RankGpu
             int batchCount = 16, int trials = 2048, Action? beforeLaunch = null)
         {
             CollectPrimeWorkers(finish: false);
+            // The previous batch of this slot has been post-processing on the thread pool
+            // since its CUDA call. Its outcome is reported with the batch launched here.
+            int[]? hit = null;
+            double reward = 0;
+            if ((uint)slot < 2 && pendingPrime[slot] is { } prior)
+            {
+                pendingPrime[slot] = null;
+                (hit, _, reward) = FinishPrimeBatch(prior);
+            }
             if (TakeWorkerProof() is { } workerHit)
-                return (workerHit, 0, 0);
+                return (workerHit, 0, reward);
             if ((uint)slot < 2 && stagedPrime[slot] is { } task)
             {
                 stagedPrime[slot] = null;
                 long waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var prepared = task.GetAwaiter().GetResult();
                 PrimePrepWaitMs += System.Diagnostics.Stopwatch.GetElapsedTime(waitStart).TotalMilliseconds;
+                Phases.Add(PrimeEngine, Phases.Stage, waitStart);
                 if (prepared.Plan.Rank == rank && prepared.Plan.Trials == trials)
                 {
                     long refreshStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     prepared = ValidateOrRefreshPrefetchedContinuations(prepared);
                     PrimePrepWaitMs += System.Diagnostics.Stopwatch.GetElapsedTime(refreshStart).TotalMilliseconds;
-                    return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
+                    Phases.Add(PrimeEngine, Phases.Rebuild, refreshStart);
+                    return Defer(LaunchPrimeBatch(prepared, beforeLaunch));
                 }
             }
             long syncStart = System.Diagnostics.Stopwatch.GetTimestamp();
             var syncPlan = PlanPrimeJobsReadOnly(rank, seed, batchCount, trials);
             var syncPrepared = BuildPreparedPrimeBatch(syncPlan);
             PrimePrepWaitMs += System.Diagnostics.Stopwatch.GetElapsedTime(syncStart).TotalMilliseconds;
-            return CommitAndExecutePrimeBatch(syncPrepared, beforeLaunch);
+            Phases.Add(PrimeEngine, Phases.Rebuild, syncStart);
+            return Defer(LaunchPrimeBatch(syncPrepared, beforeLaunch));
+
+            (int[]? Hit, double Ms, double Reward) Defer(PrimePending launched)
+            {
+                if ((uint)slot >= 2)
+                {
+                    // Without a slot to remember it, the batch finishes now.
+                    launched.Work.GetAwaiter().GetResult();
+                    var (own, ms, ownReward) = FinishPrimeBatch(launched);
+                    return (own ?? hit, ms, reward + ownReward);
+                }
+                pendingPrime[slot] = launched;
+                return (hit, launched.BatchMs, reward);
+            }
+        }
+
+        // Commit every batch still waiting for the scheduler. A proof found there waits in
+        // deferredProofs for the next TakeWorkerProof, because Lift has already recorded it.
+        private readonly Queue<int[]> deferredProofs = new();
+
+        private void FinishPendingPrime()
+        {
+            for (int slot = 0; slot < 2; slot++)
+            {
+                if (pendingPrime[slot] is not { } pending)
+                    continue;
+                pendingPrime[slot] = null;
+                if (FinishPrimeBatch(pending).Hit is { } proof)
+                    deferredProofs.Enqueue(proof);
+            }
         }
 
         private PreparedPrimeBatch ValidateOrRefreshPrefetchedContinuations(PreparedPrimeBatch prepared)

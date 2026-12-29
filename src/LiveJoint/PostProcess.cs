@@ -73,6 +73,7 @@ internal static partial class RankGpu
         private (int[]? Hit, double Ms, int P) FinishJointBatch(PreparedJointBatch batch, double totalMs)
         {
             var results = new JointPostResult[batch.LiveMap.Length];
+            long finishCheck = Phases.Mark();
             void Check(int i)
             {
                 int k = batch.LiveMap[i];
@@ -83,6 +84,7 @@ internal static partial class RankGpu
             else
                 Parallel.For(0, results.Length, Check);
 
+            Phases.Named("joint.finishCheck", finishCheck);
             for (int i = 0; i < results.Length; i++)
             {
                 int k = batch.LiveMap[i];

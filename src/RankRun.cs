@@ -194,12 +194,16 @@ internal static partial class RankGpu
             // Save only complete rounds. A promotion must reach disk before searching the next rank.
             completed++;
             bool promoted = previousRank != verifiedRank;
+            long tSave = Phases.Mark();
             SaveCheckpoint(writer, archive, final: promoted);
+            Phases.Named("run.saveCheckpoint", tSave);
             if (scheduler != null)
             {
                 if (timer.Elapsed.TotalSeconds < nextReport && !promoted)
                     return;
+                long tStatus = Phases.Mark();
                 Status(writer, archive, "running");
+                Phases.Named("run.status", tStatus);
                 Console.WriteLine($"Round {completed}, live visits {string.Join('/', scheduler.Visits)}, walks {scheduler.Walk.Walks}");
             }
             else if (core is { } result)
@@ -231,19 +235,27 @@ internal static partial class RankGpu
             int slot = scheduler.NextSlot(verifiedRank);
             int rank = settings.Ranks[slot];
             double start = timer.Elapsed.TotalMilliseconds;
+            long roundTotal = Phases.Mark();
             List<Candidate> additions = [];
             var result = scheduler.Round(slot, completed, settings, history[slot], population[slot], additions, verifiedRank);
+            long tPop = Phases.Mark();
             if (additions.Count > 0)
             {
                 population[slot] = SelectPopulation(population[slot].Concat(additions), history[slot]);
                 records?.CaptureRank(rank, completed, population[slot], history[slot]);
             }
+            Phases.Named("run.population", tPop);
+            long tCommit = Phases.Mark();
             archive?.Commit();
+            Phases.Named("run.archiveCommit", tCommit);
             budget.Record(slot, skip47 || verifiedRank == 47 ? [0, 100, 0, 0, 0, 0] : [60, 40, 0, 0, 0, 0], result.DeviceMs);
             if (result.Proof is { } proof)
                 PromoteLive(proof);
+            long tPromote = Phases.Mark();
             scheduler.PromoteResearch(completed, population, history, ref verifiedRank, ref source);
+            Phases.Named("run.promoteResearch", tPromote);
             scheduler.Elapsed[slot] += timer.Elapsed.TotalMilliseconds - start;
+            Phases.Named("run.roundTotal", roundTotal);
         }
 
         private void PromoteLive(int[] proof)

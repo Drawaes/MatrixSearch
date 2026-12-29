@@ -2,6 +2,9 @@ using System.Diagnostics;
 
 internal static partial class RankGpu
 {
+    // Walk, defect, polish, orbit, als, complex, scaled, prime, signed, joint.
+    internal const int EngineCount = 10;
+
     internal static readonly string[] OrbitLayouts = ["SkewS3","Split","Cycle","Skew","SplitS3",
         "C5","C15","D5","A4","S4","Q8","D4","Z2^3"];
 
@@ -229,14 +232,20 @@ internal static partial class RankGpu
                 throw new InvalidOperationException("Rank 47 is disabled");
             int rank = 47 - slot;
             int seed = unchecked(settings.Seed + round * 1640531527) & int.MaxValue;
+            long roundStart = Phases.Mark();
             int engine = ReadyEngine(slot, settings.Seed, verified);
             int index = 2 * engine + slot;
+            Phases.Current = engine;
+            Phases.Add(Phases.Plan, roundStart);
             Visits[slot]++;
             double circuitMs = !Skip47 && verified == null && (engine == 0 || (round & 63) == 0)
                 ? GraphStep(round) : 0;
             var hit = Collect(slot, round, fresh, false);
             if (hit != null)
+            {
+                Phases.Step(engine, roundStart);
                 return (hit, circuitMs);
+            }
             // Credit only results produced by this engine. Concurrent QR, gauge
             // and schedule completions use the same leaders but a separate ledger.
             double previousBest = RankBest[slot];
@@ -258,11 +267,19 @@ internal static partial class RankGpu
                         var graph = Walk.Graph;
                         long classes = graph.NewEndpoints;
                         if (Walk.Batches % 4 == 0)
+                        {
+                            long feedStart = Phases.Mark();
                             FeedWalk(seed);
+                            Phases.Add(Phases.Plan, feedStart);
+                        }
+                        long stepStart = Phases.Mark();
                         var x = Walk.Step(seed, 16384, out int p, affine: Walk.Batches % 4 != 0);
+                        double stepMs = Stopwatch.GetElapsedTime(stepStart).TotalMilliseconds;
                         while (Walk.ShadowProofs.TryDequeue(out var proof))
                             Publish(proof);
                         ms = Walk.KernelMs - before;
+                        Phases.Add(Phases.Gpu, ms);
+                        Phases.Add(Phases.Process, stepMs - ms);
                         WalkMs += watch.Elapsed.TotalMilliseconds;
                         hit = Lift(x, p, 48);
                         reward = 2 * (graph.NewEndpoints - classes);
@@ -286,7 +303,9 @@ internal static partial class RankGpu
                         try
                         { x = Defect.Step(p, rank, ProposalSeed(settings.Seed, slot, step), 8192); }
                         finally { Defect.BeforeScore = null; }
+                        long measureStart = Phases.Mark();
                         reward = Defect.MeasureCompleted(Allocation.Measure);
+                        Phases.Add(Phases.Commit, measureStart);
                         ms = Defect.KernelMs - before;
                         DefectMs += watch.Elapsed.TotalMilliseconds;
                         hit ??= Lift(x, p, verified ?? 48);
@@ -370,6 +389,7 @@ internal static partial class RankGpu
             if (hit != null)
                 reward += 10;
             Allocation.Charge(engine, ms, elapsed, reward);
+            Phases.Step(engine, roundStart);
             return (hit, ms + circuitMs);
         }
 

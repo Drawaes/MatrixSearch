@@ -145,7 +145,9 @@ internal static partial class RankGpu
             if ((uint)slot < 2 && stagedJoint[slot] is { } task)
             {
                 stagedJoint[slot] = null;
+                long waitStart = Phases.Mark();
                 var prepBatch = task.GetAwaiter().GetResult();
+                Phases.Add(Phases.Stage, waitStart);
                 if (prepBatch.Rank == rank)
                     return CommitAndExecuteJointBatch(prepBatch, trials, feasibleLanes);
             }
@@ -155,8 +157,10 @@ internal static partial class RankGpu
         internal (int[]? Hit, double Ms, int P) JointRepairBatch(int rank, int seed, int batchSize = 4, int trials = 2048,
             IReadOnlyList<LiveState.PrimeLane>? feasibleLanes = null)
         {
+            long syncStart = Phases.Mark();
             var (requestedCount, jobs) = PlanJointJobsReadOnly(rank, seed, batchSize, feasibleLanes, slotBias: 0);
             var prepBatch = BuildPreparedJointBatch(rank, requestedCount, jobs, trials);
+            Phases.Add(Phases.Rebuild, syncStart);
             return CommitAndExecuteJointBatch(prepBatch, trials, feasibleLanes);
         }
     }
