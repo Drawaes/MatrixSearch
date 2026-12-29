@@ -27,6 +27,13 @@ internal static unsafe partial class RankGpu
                 }
                 else if (job.SourceKind == 1 && job.PrimeLane != null)
                 {
+                    // Only the dispatch thread updates checkpointed counters. A
+                    // replacement champion resets the previous width history.
+                    if (ReferenceEquals(job.WidthAnchor, job.PrimeLane.FeasibleBest))
+                    {
+                        state.InitialScreen?.Commit(job.PrimeLane);
+                        state.RetryScreen?.Commit(job.PrimeLane);
+                    }
                     JointPrimeSelected++;
                     job.PrimeLane.JointVisits++;
                     job.PrimeLane.RecentJointVisits++;

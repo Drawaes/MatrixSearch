@@ -91,23 +91,25 @@ internal static unsafe partial class RankGpu
                 ids = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: false);
             }
             mask = ToMask(ids);
-            bool viable = TryScreenWidth(job, primeLane, rng, prof, parentBound, wIdx, wSize, ref ids, ref mask, ref state);
-            if (!viable && wIdx < 3)
+            var screen = ScreenWidth(job, primeLane, rng, prof, parentBound, wIdx, wSize, ref ids, ref mask, ref state);
+            state.InitialScreen = screen;
+            if (!screen.Viable && wIdx < 3)
             {
                 wSize = Math.Min(parentRank, 24);
                 ids = LiveState.SelectQuotientWindowCore(prof, p, wSize, rng, out _, diversify: false);
                 mask = ToMask(ids);
-                viable = TryScreenWidth(job, primeLane, rng, prof, parentBound, 3, wSize, ref ids, ref mask, ref state);
+                screen = ScreenWidth(job, primeLane, rng, prof, parentBound, 3, wSize, ref ids, ref mask, ref state);
+                state.RetryScreen = screen;
             }
-            state.ExactViable = viable;
-            state.ExactFallback = !viable;
+            state.ExactViable = screen.Viable;
+            state.ExactFallback = !screen.Viable;
             primeLane.RememberWindow(mask);
             return ids;
         }
 
         // Record the first screen for the width even if an alternative passes.
         // At maximum width retain a fallback for exploratory descent.
-        private static bool TryScreenWidth(PlannedJointJob job, LiveState.PrimeLane lane, Random rng,
+        private static WindowScreen ScreenWidth(PlannedJointJob job, LiveState.PrimeLane lane, Random rng,
             LiveState.QuotientProfile profile, int bound, int widthIndex, int width, ref int[] ids, ref ulong mask,
             ref JointProgress state)
         {
@@ -148,8 +150,7 @@ internal static unsafe partial class RankGpu
                     ids = FromMask(mask);
                 }
             }
-            lane.RecordWindowScreen(widthIndex, excluded, viable);
-            return viable;
+            return new(widthIndex, excluded, viable);
         }
 
         private static ulong ToMask(ReadOnlySpan<int> ids)

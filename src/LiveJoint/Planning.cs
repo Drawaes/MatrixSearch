@@ -16,7 +16,10 @@ internal static unsafe partial class RankGpu
             long CutTurn,
             Entry Parent,
             LiveState.PrimeLane? PrimeLane,
-            int Seed);
+            int Seed)
+        {
+            internal int[]? WidthAnchor { get; } = PrimeLane?.FeasibleBest;
+        }
 
         private (int RequestedCount, PlannedJointJob[] Jobs) PlanJointJobsReadOnly(
             int rank, int seed, int batchSize, IReadOnlyList<LiveState.PrimeLane>? feasibleLanes, int slotBias = 0)

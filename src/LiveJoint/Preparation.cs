@@ -2,6 +2,11 @@ internal static unsafe partial class RankGpu
 {
     sealed partial class LiveDefect
     {
+        private readonly record struct WindowScreen(int Width, bool Excluded, bool Viable)
+        {
+            internal void Commit(LiveState.PrimeLane lane) => lane.RecordWindowScreen(Width, Excluded, Viable);
+        }
+
         // Preparation is parallel. Every worker owns one state until ordered commit
         // updates the lane counters and publishes retained candidates.
         private struct JointProgress
@@ -10,6 +15,7 @@ internal static unsafe partial class RankGpu
             internal bool Escaped;
             internal bool Screened;
             internal bool ExactMode;
+            internal WindowScreen? InitialScreen, RetryScreen;
             internal bool ExactViable;
             internal bool ExactFirstPassViable;
             internal bool ExactRawFirstPassViable;

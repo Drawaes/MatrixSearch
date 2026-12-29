@@ -6,6 +6,84 @@ namespace MatrixSearch.Tests;
 /// <summary>Verifies checkpoint capture, publication and fallback on a temporary filesystem.</summary>
 public sealed class CheckpointTests
 {
+    /// <summary>A pending fingerprint belongs to the same durable prefix as its counter.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SaveCommitsArchiveBeforeCapturingItsMark(bool live)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(folder.FullName, "checkpoint.json");
+            var options = new RankGpu.Options(7, 0, 0, [46], null, Explore: true);
+            using var solver = live ? new RankGpu.LiveState() : null;
+            RankGpu.Progress[] history = [new()];
+            using (var index = new RankGpu.StartIndex(folder.FullName, null, options.Ranks, history))
+            using (var writer = new RankGpu.CheckpointWriter(path, 0))
+            {
+                Assert.True(index.Insert(46, 123));
+                history[0].Archived++;
+                var state = new RankGpu.Checkpoint(options, 1, [[]], 1, history, Archive: index.Mark, Live: solver);
+                writer.Save(state, final: true);
+            }
+
+            var saved = RankGpu.LoadCheckpoint(path, out bool fallback);
+            using var restored = saved.Live;
+            Assert.False(fallback);
+            Assert.Equal(1, saved.Archive!.Rows);
+            using var resumed = new RankGpu.StartIndex(folder.FullName, saved.Archive, options.Ranks, saved.History!);
+            Assert.False(resumed.Insert(46, 123));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Detached checkpoints keep the supplied reference to an external archive.</summary>
+    [Fact]
+    public void DetachedHistoryPreservesArchiveMark()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(folder.FullName, "checkpoint.json");
+            var options = new RankGpu.Options(7, 0, 0, [46], null, Explore: true);
+            var mark = new RankGpu.ArchiveMark("external", 17);
+            var state = new RankGpu.Checkpoint(options, 1, [[]], 1, [new() { Archived = 17 }], Archive: mark);
+            using var writer = new RankGpu.CheckpointWriter(path, 0);
+            writer.Save(state, final: true);
+            Assert.Equal(mark, RankGpu.LoadCheckpoint(path, out _).Archive);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Discarding a speculative joint batch must not change the persisted window statistics.</summary>
+    [Fact]
+    public void DiscardedJointPrefetchDoesNotPublishWindowScreens()
+    {
+        // The first 46 products of schoolbook multiplication leave 18 uncovered monomials.
+        int[] factors = new int[46 * 48];
+        for (int t = 0; t < 46; t++)
+        {
+            int i = t / 16, j = t / 4 % 4, k = t % 4;
+            factors[t * 48 + 4 * i + j] = factors[t * 48 + 16 + 4 * j + k] = factors[t * 48 + 32 + 4 * k + i] = 1;
+        }
+        var lane = new RankGpu.LiveState.PrimeLane { P = 7, Rank = 46, FeasibleBest = factors, FeasibleErrors = 18 };
+        var defect = new RankGpu.LiveDefect();
+        lane.RecordWindowScreen(1, firstExcluded: true, foundViable: false);
+        defect.StageJointBatch(0, 46, 37, 1, 1, [lane]);
+        defect.DrainStagedJoint();
+
+        Assert.Equal(new[] { 0, 1, 0, 0 }, lane.WidthTested);
+        Assert.Equal(new[] { 0, 1, 0, 0 }, lane.WidthExcluded);
+        Assert.Equal(0, lane.JointVisits);
+    }
+
     /// <summary>Capture must isolate in-flight data. A final save always publishes the latest state.</summary>
     [Fact]
     public void LiveCheckpointCapturesMutableStateAndRecoversPreviousRound()

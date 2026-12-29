@@ -50,7 +50,13 @@ internal static unsafe partial class RankGpu
             // Always include the final CPU proof and cursor, even within a save interval.
             if (!final && !Due(state))
                 return;
-            state.History?[0].Index?.Commit();
+            // A pending insertion has already incremented Progress.Archived. Capture
+            // the matching SQLite row count only once the transaction is durable.
+            if (state.History is [{ Index: { } index }, ..])
+            {
+                index.Commit();
+                state = state with { Archive = index.Mark };
+            }
             _pending = QueueSnapshot(state);
             _queued = state.Rounds;
             _lastTime = state.Seconds;
