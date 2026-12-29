@@ -20,7 +20,8 @@ if (args[0] == "summary")
 }
 if (args[0] == "verify")
 {
-    foreach (string path in args.Skip(1)) Replay.DirectoryCheck(path);
+    foreach (string path in args.Skip(1))
+        Replay.DirectoryCheck(path);
     return;
 }
 string output = args[0];
@@ -54,7 +55,8 @@ Z[] Start(int rank, int seed, string start, bool complex)
         double real = Draw(), imag = Draw();
         return complex ? new Z(real, imag) / Math.Sqrt(2) : new Z(real, 0);
     }
-    if (start == "random") return Enumerable.Range(0, rank * 48).Select(_ => 0.45 * Noise()).ToArray();
+    if (start == "random")
+        return Enumerable.Range(0, rank * 48).Select(_ => 0.45 * Noise()).ToArray();
     Z[] x;
     if (start == "drop" || start == "square")
     {
@@ -65,7 +67,8 @@ Z[] Start(int rank, int seed, string start, bool complex)
     }
     else if (start == "control")
         x = complex ? Verify.Control(known, seed % 2 == 1) : known.ToArray();
-    else x = elites[rank].ToArray();
+    else
+        x = elites[rank].ToArray();
     double scale = start switch
     {
         "control" => 0.0002,
@@ -83,7 +86,8 @@ Z[] Start(int rank, int seed, string start, bool complex)
     for (int a = 0; a < x.Length; a += 16)
     {
         double mag = scale * Norm(x, a) / 4;
-        for (int i = a; i < a + 16; i++) x[i] += Noise() * mag;
+        for (int i = a; i < a + 16; i++)
+            x[i] += Noise() * mag;
     }
     return x;
 }
@@ -110,19 +114,32 @@ Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 2 }, job =
     var watch = Stopwatch.StartNew();
     switch (method)
     {
-        case "qr": opt.Minimize(x, steps, 0); break;
-        case "soft": opt.Minimize(x, steps, 1e-13); break;
-        case "ridge":
-            foreach (double ridge in new[] { 1e-2, 1e-4, 1e-6, 1e-8 }) opt.Minimize(x, steps / 4, ridge);
+        case "qr":
+            opt.Minimize(x, steps, 0);
             break;
-        case "full": opt.Minimize(x, steps, null); break;
-        case "lm": opt.LM(x, lmSteps); break;
-        case "weighted": opt.Minimize(x, steps, 0, true); break;
-        default: throw new ArgumentException(method);
+        case "soft":
+            opt.Minimize(x, steps, 1e-13);
+            break;
+        case "ridge":
+            foreach (double ridge in new[] { 1e-2, 1e-4, 1e-6, 1e-8 })
+                opt.Minimize(x, steps / 4, ridge);
+            break;
+        case "full":
+            opt.Minimize(x, steps, null);
+            break;
+        case "lm":
+            opt.LM(x, lmSteps);
+            break;
+        case "weighted":
+            opt.Minimize(x, steps, 0, true);
+            break;
+        default:
+            throw new ArgumentException(method);
     }
     watch.Stop();
     double final = Verify.Error(x), remaining = Imag(x);
-    if (complex ? !(remaining > 0 && imag > 0) : remaining != 0) throw new Exception("Field");
+    if (complex ? !(remaining > 0 && imag > 0) : remaining != 0)
+        throw new Exception("Field");
     var terms = Enumerable.Range(0, rank).Select(i => Norm(x, 48 * i) * Norm(x, 48 * i + 16) * Norm(x, 48 * i + 32)).ToArray();
     double frob = Math.Sqrt(terms.Sum(m => m * m));
     string field = complex ? "C" : "R", id = $"{start}-{rank}-{method}-{field}";
@@ -131,17 +148,21 @@ Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 2 }, job =
     var scaled = Replay.Rescale(x, original);
     foreach (var omega in new[] { false, true })
         foreach (int denominator in new[] { 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 })
-            if (Verify.Exact(x, omega, denominator) || Verify.Exact(scaled, omega, denominator)) hits.Add($"{(omega ? "omega" : "i")}/{denominator}");
-    foreach (var hit in hits) Replay.Check(x, scaled, hit);
+            if (Verify.Exact(x, omega, denominator) || Verify.Exact(scaled, omega, denominator))
+                hits.Add($"{(omega ? "omega" : "i")}/{denominator}");
+    foreach (var hit in hits)
+        Replay.Check(x, scaled, hit);
     string line = $"{start},{rank},{seed},{method},{field},{initial:R},{opt.ProjectedStart:R},{final:R},{imag:R},{remaining:R},{frob:R},{terms.Max():R},{opt.Accepted},{opt.Evaluations},{opt.Products},{opt.Lambda:R},{watch.Elapsed.TotalMilliseconds:F3},{string.Join('|', hits)}";
     lock (best)
     {
         writer.WriteLine(line);
-        if (hits.Count > 0) Console.WriteLine($"EXACT {line}");
+        if (hits.Count > 0)
+            Console.WriteLine($"EXACT {line}");
         if (final < best.GetValueOrDefault(id, double.PositiveInfinity) || hits.Count > 0 || final < 1e-8)
         {
             bool improved = final < best.GetValueOrDefault(id, double.PositiveInfinity);
-            if (improved) best[id] = final;
+            if (improved)
+                best[id] = final;
             string data = JsonSerializer.Serialize(new
             {
                 seed,
@@ -157,8 +178,10 @@ Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 2 }, job =
                 real = x.Select(z => z.Real),
                 imaginary = x.Select(z => z.Imaginary)
             });
-            if (improved) File.WriteAllText(Path.Combine(output, id + ".json"), data);
-            if (hits.Count > 0 || final < 1e-8) File.WriteAllText(Path.Combine(output, id + "-" + seed + ".json"), data);
+            if (improved)
+                File.WriteAllText(Path.Combine(output, id + ".json"), data);
+            if (hits.Count > 0 || final < 1e-8)
+                File.WriteAllText(Path.Combine(output, id + "-" + seed + ".json"), data);
             Console.WriteLine($"{id} {seed} {initial:G6} -> {final:G8} imag {remaining:G4} peak {terms.Max():G4} {watch.Elapsed.TotalSeconds:F2}s");
         }
     }

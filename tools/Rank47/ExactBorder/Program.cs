@@ -8,7 +8,8 @@ internal static class Program
     static int[] E(params int[] indices)
     {
         var v = new int[16];
-        foreach (int i in indices) v[i]++;
+        foreach (int i in indices)
+            v[i]++;
         return v;
     }
     static int[] Difference(int[] a, int[] b) => a.Zip(b, (v, w) => v - w).ToArray();
@@ -79,34 +80,44 @@ internal static class Program
         {
             var col = new int[4096];
             var coeff = new int[n];
-            if (v == n) col = target.ToArray();
+            if (v == n)
+                col = target.ToArray();
             else
             {
                 int[][] term = bases[v / 48].ToArray();
                 term[v / 16 % 3] = E(v % 16);
-                foreach (var rotated in Orbit(term)) AddProduct(col, rotated, 1);
+                foreach (var rotated in Orbit(term))
+                    AddProduct(col, rotated, 1);
                 coeff[v] = -1; // col + A * coeff remains zero during elimination.
             }
             for (int h = 0; h < col.Length; h++)
             {
                 int value = col[h];
-                if (value == 0) continue;
+                if (value == 0)
+                    continue;
                 if (pivots[h] is not { } p)
                 {
-                    if (v == n) throw new Exception($"Inconsistent equation at {h}");
-                    if (Math.Abs(value) != 1) throw new Exception($"Nonunit pivot at {v}: {value}");
+                    if (v == n)
+                        throw new Exception($"Inconsistent equation at {h}");
+                    if (Math.Abs(value) != 1)
+                        throw new Exception($"Nonunit pivot at {v}: {value}");
                     if (value < 0)
                     {
-                        for (int i = h; i < col.Length; i++) col[i] = -col[i];
-                        for (int i = 0; i < n; i++) coeff[i] = -coeff[i];
+                        for (int i = h; i < col.Length; i++)
+                            col[i] = -col[i];
+                        for (int i = 0; i < n; i++)
+                            coeff[i] = -coeff[i];
                     }
                     pivots[h] = new(col, coeff);
                     break;
                 }
-                for (int i = h; i < col.Length; i++) col[i] -= value * p.Column[i];
-                for (int i = 0; i < n; i++) coeff[i] -= value * p.Combination[i];
+                for (int i = h; i < col.Length; i++)
+                    col[i] -= value * p.Column[i];
+                for (int i = 0; i < n; i++)
+                    coeff[i] -= value * p.Combination[i];
             }
-            if (v == n) answer = coeff;
+            if (v == n)
+                answer = coeff;
         }
         Console.WriteLine($"Constant system: {n} unknowns, {pivots.Count(v => v != null)} pivots, {answer.Count(v => v != 0)} nonzero slopes, max {answer.Max(Math.Abs)}");
         return answer;
@@ -122,7 +133,8 @@ internal static class Program
         first[8][2] = Difference(E(), E(2));
         var y = first.SelectMany(Orbit).ToArray();
         var target = Target();
-        foreach (var term in s) AddProduct(target, term, -1);
+        foreach (var term in s)
+            AddProduct(target, term, -1);
         var coeff = Solve([.. Leading, .. Middle], target);
         var slopes = coeff.Chunk(16).Chunk(3).SelectMany(Orbit).ToArray();
         var data = new Identity(x, y, slopes[..33], m, slopes[33..], s);
@@ -158,7 +170,8 @@ internal static class Program
         Expand(2, identity.S);
         tensor[2] = Difference(tensor[2], Target());
         Console.WriteLine("Nonzero residuals by degree 0..6: " + string.Join(" ", tensor.Select(t => t.Count(v => v != 0))));
-        if (tensor.Take(3).Any(t => t.Any(v => v != 0))) throw new Exception("Failed coefficient check");
+        if (tensor.Take(3).Any(t => t.Any(v => v != 0)))
+            throw new Exception("Failed coefficient check");
         // This entry rules out an exact specialization at any nonzero finite t.
         int witness = 256 * 2 + 16 * 3 + 12;
         if (!tensor.Select(t => t[witness]).SequenceEqual(new[] { 0, 0, 0, -1, 0, 0, 0 }))

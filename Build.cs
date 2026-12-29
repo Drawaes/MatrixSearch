@@ -149,11 +149,13 @@ static int CudaJobs()
 static string Run(string file, IEnumerable<string> args, bool capture = false)
 {
     var start = new ProcessStartInfo(file) { UseShellExecute = false, RedirectStandardOutput = capture };
-    foreach (string arg in args) start.ArgumentList.Add(arg);
+    foreach (string arg in args)
+        start.ArgumentList.Add(arg);
     using var child = Process.Start(start) ?? throw new InvalidOperationException($"Failed to launch {file}");
     string output = capture ? child.StandardOutput.ReadToEnd().Trim() : "";
     child.WaitForExit();
-    if (child.ExitCode != 0) throw new InvalidOperationException($"{file} failed ({child.ExitCode}) {output}");
+    if (child.ExitCode != 0)
+        throw new InvalidOperationException($"{file} failed ({child.ExitCode}) {output}");
     return output;
 }
 
@@ -172,7 +174,8 @@ static string? Locate(string executable)
 // CUDACXX selects one installation; otherwise CUDA_HOME or CUDA_PATH, then the PATH.
 static string FindNvcc()
 {
-    if (Environment.GetEnvironmentVariable("CUDACXX") is string selected) return selected;
+    if (Environment.GetEnvironmentVariable("CUDACXX") is string selected)
+        return selected;
     string executable = OperatingSystem.IsWindows() ? "nvcc.exe" : "nvcc";
     foreach (string variable in new[] { "CUDA_HOME", "CUDA_PATH" })
         if (Environment.GetEnvironmentVariable(variable) is string home && File.Exists(Path.Combine(home, "bin", executable)))
@@ -187,7 +190,8 @@ static string? DetectArchitecture()
     {
         var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "nvidia-smi.exe" : "nvidia-smi")
         { UseShellExecute = false, RedirectStandardOutput = true };
-        foreach (string argument in new[] { "--query-gpu=compute_cap", "--format=csv,noheader" }) start.ArgumentList.Add(argument);
+        foreach (string argument in new[] { "--query-gpu=compute_cap", "--format=csv,noheader" })
+            start.ArgumentList.Add(argument);
         using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not query the driver");
         string capability = child.StandardOutput.ReadToEnd().Split('\n').Select(line => line.Trim())
             .FirstOrDefault(line => Regex.IsMatch(line, @"^\d+\.\d+$")) ?? "";
@@ -206,7 +210,8 @@ static string FindHostCompiler()
     if (Environment.GetEnvironmentVariable("VCToolsInstallDir") is string tools)
     {
         string selected = Path.Combine(tools, "bin", "Hostx64", "x64");
-        if (File.Exists(Path.Combine(selected, "cl.exe"))) return selected;
+        if (File.Exists(Path.Combine(selected, "cl.exe")))
+            return selected;
     }
     string vswhere = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
         "Microsoft Visual Studio", "Installer", "vswhere.exe");
@@ -215,11 +220,13 @@ static string FindHostCompiler()
     {
         string install = Run(vswhere, ["-latest","-products","*","-version",version,"-requires",
             "Microsoft.VisualStudio.Component.VC.Tools.x86.x64","-property","installationPath"], true);
-        if (install.Length == 0) continue;
+        if (install.Length == 0)
+            continue;
         string vc = Path.Combine(install, "VC");
         string toolset = File.ReadAllText(Path.Combine(vc, "Auxiliary", "Build", "Microsoft.VCToolsVersion.default.txt")).Trim();
         string dir = Path.Combine(vc, "Tools", "MSVC", toolset, "bin", "Hostx64", "x64");
-        if (File.Exists(Path.Combine(dir, "cl.exe"))) return dir;
+        if (File.Exists(Path.Combine(dir, "cl.exe")))
+            return dir;
     }
     throw new FileNotFoundException("Install Visual Studio C++ build tools or set VCToolsInstallDir.");
 }
@@ -229,7 +236,8 @@ static void LoadCompilerEnvironment(string compiler)
     // nvcc also invokes the host linker and Windows SDK tools from PATH.
     // Import the vendor setup once, after MSBuild has resolved AnyCPU paths.
     string setup = Path.GetFullPath(Path.Combine(compiler, @"..\..\..\..\..\..\Auxiliary\Build\vcvars64.bat"));
-    if (!File.Exists(setup)) throw new FileNotFoundException($"Missing Visual Studio environment script {setup}");
+    if (!File.Exists(setup))
+        throw new FileNotFoundException($"Missing Visual Studio environment script {setup}");
     var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
     {
         Arguments = "/d /u /c call \"%MATRIX_VCVARS%\" >nul && set",
@@ -241,10 +249,12 @@ static void LoadCompilerEnvironment(string compiler)
     using var process = Process.Start(start)!;
     string variables = process.StandardOutput.ReadToEnd();
     process.WaitForExit();
-    if (process.ExitCode != 0) throw new InvalidOperationException("Visual Studio environment setup failed");
+    if (process.ExitCode != 0)
+        throw new InvalidOperationException("Visual Studio environment setup failed");
     foreach (string line in variables.Split("\r\n", StringSplitOptions.RemoveEmptyEntries))
     {
         int sep = line.IndexOf('=');
-        if (sep > 0) Environment.SetEnvironmentVariable(line[..sep], line[(sep + 1)..]);
+        if (sep > 0)
+            Environment.SetEnvironmentVariable(line[..sep], line[(sep + 1)..]);
     }
 }

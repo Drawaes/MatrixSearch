@@ -16,7 +16,8 @@ internal static class Verify
                 for (int k = 0; k < 4; k++)
                     reconstructed[256 * (i * 4 + j) + 16 * (j * 4 + k) + k * 4 + i]--;
         double error = Math.Sqrt(reconstructed.Sum(v => v * v)) / 8;
-        if (!(Math.Abs(error - result.Error) < 1e-10)) throw new InvalidDataException("Residual mismatch");
+        if (!(Math.Abs(error - result.Error) < 1e-10))
+            throw new InvalidDataException("Residual mismatch");
     }
 
     // Ordered by tensor entry, early exit on first failed equation.
@@ -31,7 +32,8 @@ internal static class Verify
                         long sum = 0;
                         for (int t = 0; t < x[0].Length; t += 16)
                             sum += (long)x[0][t + i] * x[1][t + j] * x[2][t + k];
-                        if (sum != (i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4 ? d * d * d : 0)) return false;
+                        if (sum != (i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4 ? d * d * d : 0))
+                            return false;
                     }
         }
         return true;
@@ -64,8 +66,10 @@ internal static class Verify
                     for (int c = 0; c < 4; c++)
                     {
                         BigInteger expected = 0;
-                        for (int k = 0; k < 4; k++) expected += left[r, k] * right[k, c];
-                        if (actual[r, c] != expected * d * d * d) return false;
+                        for (int k = 0; k < 4; k++)
+                            expected += left[r, k] * right[k, c];
+                        if (actual[r, c] != expected * d * d * d)
+                            return false;
                     }
             }
         return true;
@@ -84,7 +88,8 @@ internal static class Verify
                 u = Math.Max(u, Math.Abs(x[0][j]));
                 v = Math.Max(v, Math.Abs(x[1][j]));
             }
-            if (u * v == 0) continue;
+            if (u * v == 0)
+                continue;
             for (int j = t; j < t + 16; j++)
             {
                 normalized[0][j] = x[0][j] / u;
@@ -95,9 +100,12 @@ internal static class Verify
         for (int d = 1; d <= 16; d *= 2)
         {
             for (int m = 0; m < 3; m++)
-                for (int j = 0; j < n; j++) rounded[m][j] = checked((int)Math.Round(normalized[m][j] * d));
-            if (!Tensor(rounded, d)) continue;
-            if (!Multiply(rounded, d)) throw new InvalidDataException("Exact verifiers disagree");
+                for (int j = 0; j < n; j++)
+                    rounded[m][j] = checked((int)Math.Round(normalized[m][j] * d));
+            if (!Tensor(rounded, d))
+                continue;
+            if (!Multiply(rounded, d))
+                throw new InvalidDataException("Exact verifiers disagree");
             if (folder != null)
             {
                 string path = Path.Combine(folder, $"hit-{n / 16}-{Guid.NewGuid():N}.json");
@@ -115,19 +123,24 @@ internal static class Verify
         {
             int[][] grid = x.Select(row => row.Select(v => (int)(v * d)).ToArray()).ToArray();
             var s = new Solver(x);
-            if (s.Measure().Error != 0 || !Tensor(grid, d) || !Multiply(grid, d)) throw new Exception("Bad fixture");
+            if (s.Measure().Error != 0 || !Tensor(grid, d) || !Multiply(grid, d))
+                throw new Exception("Bad fixture");
             grid[0][0]++;
-            if (Tensor(grid, d) || Multiply(grid, d)) throw new Exception("Corruption accepted");
+            if (Tensor(grid, d) || Multiply(grid, d))
+                throw new Exception("Corruption accepted");
         }
         var perturbed = new Solver(Start.Square);
         var rng = new Random(331);
         foreach (var mode in perturbed.X)
-            for (int j = 0; j < mode.Length; j++) mode[j] += .002 * rng.NextDouble() - .001;
+            for (int j = 0; j < mode.Length; j++)
+                mode[j] += .002 * rng.NextDouble() - .001;
         double before = perturbed.Measure().Error;
         perturbed.Balance();
-        for (int i = 0; i < 5; i++) perturbed.Sweep(Step.Menu[0]);
+        for (int i = 0; i < 5; i++)
+            perturbed.Sweep(Step.Menu[0]);
         double after = perturbed.Measure().Error;
-        if (after >= before || !TryRecover(perturbed.X, null)) throw new Exception("Recovery control failed");
+        if (after >= before || !TryRecover(perturbed.X, null))
+            throw new Exception("Recovery control failed");
         Console.WriteLine($"Exact 48/49 and damaged controls passed. Noisy 49 {before:G7} -> {after:G7}, exact recovery passed.");
     }
 }

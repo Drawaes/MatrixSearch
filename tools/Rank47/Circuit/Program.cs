@@ -25,7 +25,8 @@ internal static partial class Program
             {
                 var h = Add(Scale(g[free][i], w[i]), g[free][j], w[j] * Cosine(a, i, j) * Cosine(shared, i, j));
                 h = Add(h, g[free][d], w[d] * coeff * Cosine(shared, i, d));
-                foreach (int m in Range(3)) f[m][i] = m == free ? h : g[m][i];
+                foreach (int m in Range(3))
+                    f[m][i] = m == free ? h : g[m][i];
             }
             Fold(p, r, c, b, (u - y * v) / (1 - y * y));
             Fold(q, t, b, c, (v - y * u) / (1 - y * y));
@@ -43,7 +44,8 @@ internal static partial class Program
             int i = pivots[k] < 0 ? Range(33).MaxBy(j => Norm(v[j])) : pivots[k];
             pivots[k] = i;
             var e = Scale(v[i], 1 / Norm(v[i]));
-            var b = new double[11]; b[k] = 1;
+            var b = new double[11];
+            b[k] = 1;
             b = Scale(Add(b, result[i], -1), 1 / Norm(v[i]));
             for (int j = 0; j < 33; j++)
             {

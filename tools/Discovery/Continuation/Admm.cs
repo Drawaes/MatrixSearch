@@ -41,7 +41,8 @@ internal sealed class Admm
                 {
                     int q = j * 48;
                     double s = Dot(x, p + b, x, q + b) * Dot(x, p + c, x, q + c);
-                    for (int k = 0; k < j; k++) s -= gram[i * r + k] * gram[j * r + k];
+                    for (int k = 0; k < j; k++)
+                        s -= gram[i * r + k] * gram[j * r + k];
                     if (i == j)
                         gram[i * r + i] = Math.Sqrt(s + rho);
                     else
@@ -50,13 +51,15 @@ internal sealed class Admm
                         Add(rhs, 16 * i, -gram[i * r + j], rhs, 16 * j);
                     }
                 }
-                for (int h = 0; h < 16; h++) rhs[i * 16 + h] /= gram[i * r + i];
+                for (int h = 0; h < 16; h++)
+                    rhs[i * 16 + h] /= gram[i * r + i];
             }
             for (int i = r - 1; i >= 0; i--)
             {
                 for (int j = i + 1; j < r; j++)
                     Add(rhs, 16 * i, -gram[j * r + i], x, j * 48 + a);
-                for (int h = 0; h < 16; h++) x[i * 48 + a + h] = rhs[i * 16 + h] / gram[i * r + i];
+                for (int h = 0; h < 16; h++)
+                    x[i * 48 + a + h] = rhs[i * 16 + h] / gram[i * r + i];
             }
         }
     }
@@ -74,7 +77,8 @@ internal sealed class Admm
         {
             double y = x[i] + u[i];
             double soft = Math.CopySign(Math.Max(0, Math.Abs(y) - threshold), y);
-            if (Math.Abs(soft) > Bound) Clipped++;
+            if (Math.Abs(soft) > Bound)
+                Clipped++;
             double next = Math.Clamp(soft, -Bound, Bound);
             d += (next - z[i]) * (next - z[i]);
             z[i] = next;

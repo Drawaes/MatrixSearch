@@ -43,25 +43,30 @@ internal sealed class Experiment(int rank, int fold, string output, bool penaliz
         for (int phase = 0; phase < Phases; phase++)
         {
             Step step;
-            if (plan.Fixed is Step fixedStep) step = fixedStep;
+            if (plan.Fixed is Step fixedStep)
+                step = fixedStep;
             else
             {
                 actions[phase] = plan.Schedule?[phase] ?? learner.Choose(phase, m, rng, epsilon);
                 step = Step.Menu[actions[phase]];
             }
-            for (int sweep = 0; sweep < Sweeps; sweep++) solver.Sweep(step);
+            for (int sweep = 0; sweep < Sweeps; sweep++)
+                solver.Sweep(step);
             m = solver.Measure();
         }
-        if (rng != null && plan.Fixed == null && plan.Schedule == null) learner.Update(m);
+        if (rng != null && plan.Fixed == null && plan.Schedule == null)
+            learner.Update(m);
         int hits = Verify.TryRecover(solver.X, output) ? 1 : 0;
         Metrics? polished = null;
         if (rng == null)
         {
             Verify.CheckError(solver.X, m);
-            for (int i = 0; i < Polish; i++) solver.Sweep(Step.Menu[2]);
+            for (int i = 0; i < Polish; i++)
+                solver.Sweep(Step.Menu[2]);
             polished = solver.Measure();
             Verify.CheckError(solver.X, polished.Value);
-            if (Verify.TryRecover(solver.X, output)) hits++;
+            if (Verify.TryRecover(solver.X, output))
+                hits++;
         }
         return new(plan.Fixed == null ? string.Concat(actions) : plan.ToString(), m, polished, hits);
     }
@@ -96,8 +101,10 @@ internal sealed class Experiment(int rank, int fold, string output, bool penaliz
                 double epsilon = .45 - .4 * i / (Budget - 1);
                 var batch = train.Select(s => Run(s, candidate, learner, rng, epsilon)).ToArray();
                 double reward = -batch.Average(r => Log(r.End, penalize));
-                if (method == "uct") tree.Update(reward);
-                if (method == "evolution") evolution.Update(candidate.Schedule!, reward);
+                if (method == "uct")
+                    tree.Update(reward);
+                if (method == "evolution")
+                    evolution.Update(candidate.Schedule!, reward);
                 if (reward > best)
                 {
                     best = reward;

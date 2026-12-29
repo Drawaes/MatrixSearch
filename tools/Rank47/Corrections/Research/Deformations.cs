@@ -22,11 +22,13 @@ public sealed partial class Deformations
             foreach (int a in axes)
             {
                 var leg = terms[t].GetProperty("UVW"[a].ToString());
-                for (int i = 0; i < 16; i++) origin.Increment(768 * a + 16 * t + i, Rational.Parse(leg[i].GetString()!));
+                for (int i = 0; i < 16; i++)
+                    origin.Increment(768 * a + 16 * t + i, Rational.Parse(leg[i].GetString()!));
             }
         Sparse check = [];
         Product(check, origin, origin, origin);
-        foreach (int h in Tensor.Target) check.Increment(h, -1);
+        foreach (int h in Tensor.Target)
+            check.Increment(h, -1);
         Check(check.Count == 0, "Reference tensor");
         foreach (int a in axes)
         {
@@ -64,22 +66,27 @@ public sealed partial class Deformations
                 }
             }
         }
-        foreach (var row in gaugeRows) gauges.Insert(row);
+        foreach (var row in gaugeRows)
+            gauges.Insert(row);
         Check(gauges.Rank == 141, "Gauge dimension");
     }
 
     private static void Product(Sparse dest, Sparse x, Sparse y, Sparse z)
     {
-        if (x.Count == 0 || y.Count == 0 || z.Count == 0) return;
+        if (x.Count == 0 || y.Count == 0 || z.Count == 0)
+            return;
         foreach (var (h, u) in x)
         {
-            if (h >= 768) continue;
+            if (h >= 768)
+                continue;
             int start = (h / 16) * 16;
             for (int j = 0; j < 16; j++)
             {
-                if (!y.TryGetValue(768 + start + j, out var v)) continue;
+                if (!y.TryGetValue(768 + start + j, out var v))
+                    continue;
                 for (int k = 0; k < 16; k++)
-                    if (z.TryGetValue(1536 + start + k, out var w)) dest.Increment(256 * (h % 16) + 16 * j + k, u * v * w);
+                    if (z.TryGetValue(1536 + start + k, out var w))
+                        dest.Increment(256 * (h % 16) + 16 * j + k, u * v * w);
             }
         }
     }
@@ -87,7 +94,8 @@ public sealed partial class Deformations
     private (Elimination Matrix, List<Sparse> Kernel) Tangents(int fixedAxis, int pin, bool last)
     {
         HashSet<int> exclude = [];
-        if (fixedAxis < 0) exclude.UnionWith(gauges.Pins);
+        if (fixedAxis < 0)
+            exclude.UnionWith(gauges.Pins);
         else
         {
             exclude.UnionWith(Enumerable.Range(768 * fixedAxis, 768));
@@ -102,10 +110,13 @@ public sealed partial class Deformations
         List<Sparse> tangent = [];
         for (int i = 0; i < jacobian.Length; i++)
         {
-            if (exclude.Contains(i)) continue;
-            if (matrix.Insert(jacobian[i], i) is not { } direction) continue;
+            if (exclude.Contains(i))
+                continue;
+            if (matrix.Insert(jacobian[i], i) is not { } direction)
+                continue;
             Sparse residual = [];
-            foreach (var (j, x) in direction) residual.Accumulate(jacobian[j], x);
+            foreach (var (j, x) in direction)
+                residual.Accumulate(jacobian[j], x);
             Check(residual.Count == 0, "Jacobian mismatch");
             tangent.Add(direction);
         }
@@ -137,7 +148,8 @@ public sealed partial class Deformations
         List<int> chosen = [];
         void Visit(int start)
         {
-            if (chosen.Count > best.Length) best = [.. chosen];
+            if (chosen.Count > best.Length)
+                best = [.. chosen];
             for (int j = start; j < n && n - j + chosen.Count > best.Length; j++)
                 if (ok[j, j] && chosen.All(i => ok[i, j]))
                 {
@@ -153,7 +165,8 @@ public sealed partial class Deformations
     private static BigInteger Lcm(IEnumerable<Rational> values)
     {
         BigInteger n = 1;
-        foreach (var x in values) n = n / BigInteger.GreatestCommonDivisor(n, x.Denominator) * x.Denominator;
+        foreach (var x in values)
+            n = n / BigInteger.GreatestCommonDivisor(n, x.Denominator) * x.Denominator;
         return n;
     }
 
@@ -177,18 +190,23 @@ public sealed partial class Deformations
             Sparse row = [];
             for (int k = d + 1; k < seq.Count; k++)
                 foreach (var (h, v) in seq[k - shift])
-                    if (h / 768 != fixedAxis) row[k * 2304 + h] = v;
+                    if (h / 768 != fixedAxis)
+                        row[k * 2304 + h] = v;
             return row;
         }
-        for (int j = 1; j <= d; j++) equations.Insert(Column(j), j);
+        for (int j = 1; j <= d; j++)
+            equations.Insert(Column(j), j);
         var (rem, q) = equations.Reduce(Column(0));
-        if (rem.Count != 0) return null;
+        if (rem.Count != 0)
+            return null;
         q[0] = 1;
         Sparse[] numerator = Enumerable.Range(0, d + 1).Select(_ => new Sparse()).ToArray();
         for (int k = 0; k <= d; k++)
             foreach (var (j, x) in q)
-                if (j <= k) numerator[k].Accumulate(seq[k - j], x);
-        while (d > 0 && !q.ContainsKey(d) && numerator[d].Count == 0) d--;
+                if (j <= k)
+                    numerator[k].Accumulate(seq[k - j], x);
+        while (d > 0 && !q.ContainsKey(d) && numerator[d].Count == 0)
+            d--;
         for (int n = 0; n <= 3 * d; n++)
         {
             Sparse residual = [];
@@ -200,8 +218,10 @@ public sealed partial class Deformations
                     expected += q.GetValueOrDefault(i) * q.GetValueOrDefault(j) * q.GetValueOrDefault(k);
                     Product(residual, numerator[i], numerator[j], numerator[k]);
                 }
-            foreach (int h in Tensor.Target) residual.Increment(h, -expected);
-            if (residual.Count != 0) return null;
+            foreach (int h in Tensor.Target)
+                residual.Increment(h, -expected);
+            if (residual.Count != 0)
+                return null;
         }
         BigInteger scale = Lcm(q.Values.Concat(numerator.SelectMany(row => row.Where(e => e.Key / 768 != fixedAxis).Select(e => e.Value))));
         var den = Enumerable.Range(0, d + 1).Select(i => (int)((q.GetValueOrDefault(i) * scale).Numerator)).ToArray();
@@ -217,9 +237,11 @@ public sealed partial class Deformations
             Sparse r = [];
             for (int i = 0; i < n; i++)
                 for (int j = 0; j <= Math.Min(n - 1, n - i); j++)
-                    if (n - i - j < n) Product(r, seq[i], seq[j], seq[n - i - j]);
+                    if (n - i - j < n)
+                        Product(r, seq[i], seq[j], seq[n - i - j]);
             var (rem, x) = matrix.Reduce(r);
-            if (rem.Count != 0) break;
+            if (rem.Count != 0)
+                break;
             seq.Add(x);
         }
         return seq;
@@ -233,15 +255,20 @@ public sealed partial class Deformations
         List<object> charts = [], curves = [], movingCharts = [], movingCurves = [];
         foreach (var (axis, pin, last) in new[] { (0, 2, false), (0, 2, true), (0, 1, false), (0, 1, true), (1, 2, false), (2, 1, false) })
         {
-            if (movingOnly && axis == 0) continue;
-            if (axis > 0 && degree < 14) break;
+            if (movingOnly && axis == 0)
+                continue;
+            if (axis > 0 && degree < 14)
+                break;
             var (matrix, directions) = Tangents(axis, pin, last);
             var ids = Flat(directions, Quadratic);
             var flat = ids.Select(i => Integral(directions[i], axis, Lcm(directions[i].Values))).ToArray();
             Console.WriteLine($"Fixed {axis}, pin {pin}, last={last}, tangents {directions.Count}, flat [{string.Join(',', ids)}]");
-            if (axis == 0) charts.Add(flat);
-            else movingCharts.Add(new { Fixed = axis, Directions = flat });
-            if (axis == 0 && charts.Count != 1) continue;
+            if (axis == 0)
+                charts.Add(flat);
+            else
+                movingCharts.Add(new { Fixed = axis, Directions = flat });
+            if (axis == 0 && charts.Count != 1)
+                continue;
             int count = directions.Count;
             if (axis == 0)
             {
@@ -249,15 +276,19 @@ public sealed partial class Deformations
                 for (int i = 0; i < mixed; i++)
                 {
                     Sparse v = [];
-                    for (int j = 0; j < count; j++) v.Accumulate(directions[j], rng.Next(-2, 3));
-                    if (v.Count > 0) directions.Add(v);
+                    for (int j = 0; j < count; j++)
+                        v.Accumulate(directions[j], rng.Next(-2, 3));
+                    if (v.Count > 0)
+                        directions.Add(v);
                 }
             }
             for (int i = 0; i < directions.Count; i++)
             {
-                if (axis > 0 && gauges.Reduce(directions[i]).Residual.Count == 0) continue;
+                if (axis > 0 && gauges.Reduce(directions[i]).Residual.Count == 0)
+                    continue;
                 var seq = Extend(matrix, directions[i], degree);
-                if (seq.Count != degree + 1 || Curve(seq, axis, i) is not { } c) continue;
+                if (seq.Count != degree + 1 || Curve(seq, axis, i) is not { } c)
+                    continue;
                 (axis == 0 ? curves : movingCurves).Add(c);
             }
         }
@@ -276,7 +307,9 @@ public sealed partial class Deformations
             foreach (var g in gaugeRows)
             {
                 Sparse row = [];
-                foreach (var (h, x) in g) if (h / 768 == axis) row[h] = x;
+                foreach (var (h, x) in g)
+                    if (h / 768 == axis)
+                        row[h] = x;
                 projected.Insert(row);
             }
             int dim = Tangents(axis, -1, false).Kernel.Count - gauges.Rank + projected.Rank;
@@ -288,7 +321,9 @@ public sealed partial class Deformations
         foreach (var g in basis)
         {
             Sparse col = [];
-            foreach (var (h, x) in g) if (h < 768) col[h] = x;
+            foreach (var (h, x) in g)
+                if (h < 768)
+                    col[h] = x;
             u.Insert(col);
         }
         Console.WriteLine($"Gauge {gauges.Rank}, rank {matrix.Rank}, intrinsic {basis.Count}, independent U motions {u.Rank - rank}");
@@ -298,8 +333,10 @@ public sealed partial class Deformations
             for (int j = i; j < basis.Count; j++)
             {
                 var r = Quadratic(basis[i], basis[j]);
-                if (i != j) r.Accumulate(Quadratic(basis[j], basis[i]), 1);
-                if (matrix.Reduce(r).Residual.Count == 0) solved++;
+                if (i != j)
+                    r.Accumulate(Quadratic(basis[j], basis[i]), 1);
+                if (matrix.Reduce(r).Residual.Count == 0)
+                    solved++;
             }
         Console.WriteLine($"Quadratic pairs solved {solved}/55");
         Check(solved == 55, "Quadratic obstruction");
@@ -309,7 +346,8 @@ public sealed partial class Deformations
         {
             var seq = Extend(matrix, basis[i], degree);
             Console.WriteLine($"Direction {i} through order {seq.Count - 1}");
-            if (seq.Count == degree + 1) unresolved.Add(i, seq);
+            if (seq.Count == degree + 1)
+                unresolved.Add(i, seq);
             for (int d = 2; d < seq.Count; d += 2)
                 if (Curve(seq.Take(d + 1).ToList(), -1, i) is { } c)
                 {
@@ -319,7 +357,8 @@ public sealed partial class Deformations
                 }
         }
         Console.WriteLine($"Full rational paths {result.Count}");
-        foreach (int p in new[] { 7, 11, 13 }) new PlaneScan(p).Scan(origin, unresolved);
+        foreach (int p in new[] { 7, 11, 13 })
+            new PlaneScan(p).Scan(origin, unresolved);
         var moving = Charts(degree < 14 ? 16 : degree, 0, null, true);
         Check(moving.Count == 12, "Moving-U curve count");
         result.AddRange(moving);

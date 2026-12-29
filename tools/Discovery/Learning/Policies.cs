@@ -25,7 +25,8 @@ internal sealed class Tree
                 schedule[t] = action;
                 path.Add(node.Children[action] = new Node());
                 deepest = Math.Max(deepest, t + 1);
-                for (int j = t + 1; j < schedule.Length; j++) schedule[j] = rng.Next(Step.Menu.Length);
+                for (int j = t + 1; j < schedule.Length; j++)
+                    schedule[j] = rng.Next(Step.Menu.Length);
                 break;
             }
             double Uct(int a)
@@ -60,7 +61,8 @@ internal sealed class Evolution
 
     internal int[] Propose(Random rng)
     {
-        if (pool.Count < 16) return Uniform(rng);
+        if (pool.Count < 16)
+            return Uniform(rng);
         int[] Tournament() => Enumerable.Range(0, 3).Select(_ => pool[rng.Next(pool.Count)]).MaxBy(p => p.Reward).Genes;
         var x = Tournament().ToArray();
         var y = Tournament();
@@ -76,7 +78,8 @@ internal sealed class Evolution
     internal void Update(int[] genes, double reward)
     {
         pool.Add((genes, reward));
-        if (pool.Count > 16) pool.RemoveAt(pool.IndexOf(pool.MinBy(p => p.Reward)));
+        if (pool.Count > 16)
+            pool.RemoveAt(pool.IndexOf(pool.MinBy(p => p.Reward)));
     }
 }
 
@@ -97,15 +100,18 @@ internal sealed class Learner(bool penalize)
         int key = Key(phase, m);
         if (!table.TryGetValue(key, out var row))
         {
-            if (rng == null) return 0;
+            if (rng == null)
+                return 0;
             row = table[key] = new Row(new double[Step.Menu.Length], new int[Step.Menu.Length]);
         }
         int action = Enumerable.Range(0, row.Q.Length).MaxBy(a => row.Visits[a] == 0 ? double.NegativeInfinity : row.Q[a]);
         if (rng != null)
         {
             int[] fresh = Enumerable.Range(0, row.Q.Length).Where(a => row.Visits[a] == 0).ToArray();
-            if (fresh.Length > 0) action = fresh[rng.Next(fresh.Length)];
-            else if (rng.NextDouble() < epsilon) action = rng.Next(row.Q.Length);
+            if (fresh.Length > 0)
+                action = fresh[rng.Next(fresh.Length)];
+            else if (rng.NextDouble() < epsilon)
+                action = rng.Next(row.Q.Length);
             trajectory.Add((key, action, Experiment.Log(m, penalize)));
         }
         return action;

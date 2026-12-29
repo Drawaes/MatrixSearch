@@ -17,15 +17,16 @@ internal sealed class Frames
             // Adjacent products transform by the two outer bases. Even when
             // both factors have rank > 1, their product can have rank one.
             for (int a = 0; a < matrices.Length; a++)
-            for (int b = (a + 1) % 3; b < matrices.Length; b += 3)
-            {
-                M ab = matrices[a] * matrices[b];
-                var svd = ab.Svd();
-                if (svd.S[0] < 1e-9 * matrices[a].FrobeniusNorm() * matrices[b].FrobeniusNorm()) continue;
-                double error = svd.S[1] / svd.S[0];
-                lines[a % 3].Add((svd.U.Column(0), error));
-                dual[(a + 2) % 3].Add((svd.VT.Row(0), error));
-            }
+                for (int b = (a + 1) % 3; b < matrices.Length; b += 3)
+                {
+                    M ab = matrices[a] * matrices[b];
+                    var svd = ab.Svd();
+                    if (svd.S[0] < 1e-9 * matrices[a].FrobeniusNorm() * matrices[b].FrobeniusNorm())
+                        continue;
+                    double error = svd.S[1] / svd.S[0];
+                    lines[a % 3].Add((svd.U.Column(0), error));
+                    dual[(a + 2) % 3].Add((svd.VT.Row(0), error));
+                }
             // Keep distinct directions so one repeated image cannot fill the pool.
             foreach (var set in lines.Concat(dual))
             {
@@ -33,9 +34,11 @@ internal sealed class Frames
                 set.Clear();
                 foreach (var p in ordered)
                 {
-                    if (set.Any(q => Math.Abs(p.Line.DotProduct(q.Line)) > 1 - 1e-9)) continue;
+                    if (set.Any(q => Math.Abs(p.Line.DotProduct(q.Line)) > 1 - 1e-9))
+                        continue;
                     set.Add(p);
-                    if (set.Count == 32) break;
+                    if (set.Count == 32)
+                        break;
                 }
             }
             return;
@@ -44,7 +47,8 @@ internal sealed class Frames
         {
             var svd = matrices[k].Svd();
             int i = k % 3, j = (i + 1) % 3;
-            if (svd.S[0] == 0) throw new ArgumentException("Zero leg");
+            if (svd.S[0] == 0)
+                throw new ArgumentException("Zero leg");
             double error = svd.S[1] / svd.S[0];
             lines[i].Add((svd.U.Column(0), error));
             dual[j].Add((svd.VT.Row(0), error));
@@ -70,17 +74,22 @@ internal sealed class Frames
             foreach (var (line, error) in points)
             {
                 V v = line;
-                foreach (var u in orthogonal) v -= v.DotProduct(u) * u;
+                foreach (var u in orthogonal)
+                    v -= v.DotProduct(u) * u;
                 double length = v.L2Norm();
-                if (length < 1e-7) continue;
+                if (length < 1e-7)
+                    continue;
                 double score = length / (1 + 1000 * error);
-                if (trial != 0) score *= 0.35 + random.NextDouble();
-                if (score <= best) continue;
+                if (trial != 0)
+                    score *= 0.35 + random.NextDouble();
+                if (score <= best)
+                    continue;
                 best = score;
                 pivot = line;
                 orth = v / length;
             }
-            if (pivot == null) return null;
+            if (pivot == null)
+                return null;
             columns.Add(pivot);
             orthogonal.Add(orth!);
         }
@@ -95,27 +104,33 @@ internal sealed class Frames
         {
             double norm = x.InfinityNorm();
             for (int i = 0; i < 4; i++)
-            for (int j = 0; j < 4; j++)
-            {
-                double strength = Math.Min(Math.Abs(x[i]), Math.Abs(x[j])) / norm;
-                if (i == j || !(strength > 1e-7)) continue;
-                double score = strength / (1 + 1000 * error);
-                if (trial > 0) score *= 0.55 + random.NextDouble();
-                edges.Add((i, j, isDual ? x[i] / x[j] : x[j] / x[i], score));
-            }
+                for (int j = 0; j < 4; j++)
+                {
+                    double strength = Math.Min(Math.Abs(x[i]), Math.Abs(x[j])) / norm;
+                    if (i == j || !(strength > 1e-7))
+                        continue;
+                    double score = strength / (1 + 1000 * error);
+                    if (trial > 0)
+                        score *= 0.55 + random.NextDouble();
+                    edges.Add((i, j, isDual ? x[i] / x[j] : x[j] / x[i], score));
+                }
         }
-        foreach (var (v, error) in points) Add(inv * v, error, false);
+        foreach (var (v, error) in points)
+            Add(inv * v, error, false);
         double threshold = dual[space].Count(p => p.Error < 1e-9) >= 4 ? 1e-9 : double.PositiveInfinity;
         foreach (var (v, error) in dual[space])
-            if (error <= threshold) Add(b.TransposeThisAndMultiply(v), error, true);
+            if (error <= threshold)
+                Add(b.TransposeThisAndMultiply(v), error, true);
         double[] scale = [1, 0, 0, 0];
         for (int k = 1; k < 4; k++)
         {
             var edge = edges.Where(e => scale[e.From] != 0 && scale[e.To] == 0).MaxBy(e => e.Score);
-            if (edge.Score <= 0) return null;
+            if (edge.Score <= 0)
+                return null;
             scale[edge.To] = scale[edge.From] * edge.Ratio;
         }
-        for (int k = 0; k < 4; k++) b.SetColumn(k, columns[k] * scale[k]);
+        for (int k = 0; k < 4; k++)
+            b.SetColumn(k, columns[k] * scale[k]);
         return b.ConditionNumber() < 1e7 ? b : null;
     }
 
@@ -124,7 +139,8 @@ internal sealed class Frames
         M[] b = new M[3];
         for (int i = 0; i < 3; i++)
         {
-            if (Basis(i, trial) is not {} basis) return null;
+            if (Basis(i, trial) is not { } basis)
+                return null;
             b[i] = basis;
         }
         var inv = b.Select(m => m.Inverse()).ToArray();

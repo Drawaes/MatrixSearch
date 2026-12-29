@@ -7,10 +7,13 @@ partial class Search
     void BoxControl(int k)
     {
         int[][] s = [E(0), E(1), E(2), V(1, 1), V(1, 0, 1), V(0, 1, 1)];
-        if (k == 5) s = Range(5).Select(t => V(1, t, t * t)).ToArray();
-        if (k == 3) s = [E(0), E(1), V(1, 1)];
+        if (k == 5)
+            s = Range(5).Select(t => V(1, t, t * t)).ToArray();
+        if (k == 3)
+            s = [E(0), E(1), V(1, 1)];
         var x = Range(k).Select(i => new Term(E(i), s[i], s[i])).ToArray();
-        if (k == 4) x = [new(E(0),E(0),E(0)),new(E(1),E(1),E(1)),
+        if (k == 4)
+            x = [new(E(0),E(0),E(0)),new(E(1),E(1),E(1)),
             new(E(2),V(1,1),E(2)),new(E(3),V(1,2),V(1,1,1))];
         var rng = new Random(420 + k);
         int[] RandomVec() => Range(16).Select(i => rng.Next(p)).ToArray();
@@ -33,7 +36,8 @@ partial class Search
         {
             var y = Rewrite(x, ids, alt, eval);
             int changed = ids.Count(i => !y[i].A.SequenceEqual(x[i].A) || !Pair(y[i]).SequenceEqual(Pair(x[i])));
-            if (changed == k) full++;
+            if (changed == k)
+                full++;
             max = Math.Max(max, changed);
         }
         var z = Rewrite(x, ids, alts[0], eval);
@@ -53,12 +57,14 @@ partial class Search
             var rng = new Random(1000 + seed);
             int k = 2 + seed % 2;
             var truePairs = new List<Term> { new(E(0), E(0), E(0)), new(E(1), E(1), E(1)) };
-            if (k == 3) truePairs.Add(new(E(2), V(1, 1), V(1, 1)));
+            if (k == 3)
+                truePairs.Add(new(E(2), V(1, 1), V(1, 1)));
             var cells = Range(81).OrderBy(_ => rng.Next()).Take(44 - k);
             foreach (int q in cells)
             {
                 int[] a = new int[16];
-                for (int j = 3; j < 11; j++) a[j] = M(rng.Next(-1, 2));
+                for (int j = 3; j < 11; j++)
+                    a[j] = M(rng.Next(-1, 2));
                 a[3] = 1;
                 truePairs.Add(new(a, E(3 + q / 9), E(3 + q % 9)));
             }
@@ -73,18 +79,20 @@ partial class Search
             Require(span.Length == 48);
             var ids = Circuits(c).Single(v => v.SequenceEqual(Range(k)));
             var (_, y) = End(x, t, ids, 2);
-            if (y == null) throw new InvalidDataException("control missed");
+            if (y == null)
+                throw new InvalidDataException("control missed");
             positives++;
             if (p == 101)
             {
                 // Recover A over thirds and verify the integral identity 3T,
                 // independently of the modular linear solver.
                 int Center(int a) => a > 50 ? a - 101 : a;
-                for (int i = 0; i < 16; i++) for (int j = 0; j < 256; j++)
-                {
-                    int value = y.Sum(v => Center(M(3 * v.A[i])) * Center(v.B[j / 16]) * Center(v.C[j % 16]));
-                    Require(value == 3 * Center(t[i][j]));
-                }
+                for (int i = 0; i < 16; i++)
+                    for (int j = 0; j < 256; j++)
+                    {
+                        int value = y.Sum(v => Center(M(3 * v.A[i])) * Center(v.B[j / 16]) * Center(v.C[j % 16]));
+                        Require(value == 3 * Center(t[i][j]));
+                    }
                 thirds++;
                 var f = new Search(3);
                 int[] Convert3(int[] v) => v.Select(a => f.M(Center(a))).ToArray();
@@ -93,7 +101,8 @@ partial class Search
                 blocked++;
             }
             // Couple an isolated additional coordinate to the unsupported slice.
-            t[0][254] = 1; t[k - 1][254] = k == 2 ? p - 1 : 1;
+            t[0][254] = 1;
+            t[k - 1][254] = k == 2 ? p - 1 : 1;
             var (neg, nc) = Project(x, t);
             Require(neg.Length == 48 && Circuits(nc).Any(a => a.SequenceEqual(ids)));
             Require(!End(x, t, ids, 2).result.Hit);
@@ -113,7 +122,8 @@ partial class Search
         {
             int[][] points = [E(2 * a), E(2 * a + 1), E(2 * a)];
             points[2][2 * a + 1] = 1;
-            for (int j = 0; j < 3; j++) x[a * 3 + j] = new(Draw(), points[j], points[j]);
+            for (int j = 0; j < 3; j++)
+                x[a * 3 + j] = new(Draw(), points[j], points[j]);
         }
         var start = x;
         var delta = new Term(E(15), E(15), E(15));

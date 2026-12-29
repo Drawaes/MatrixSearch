@@ -29,7 +29,8 @@ static class Starts
                         }
                 offset += 48;
             }
-        if (!Verify.Exact(x, false, 1) || Verify.Error(x) != 0) throw new Exception("Strassen square");
+        if (!Verify.Exact(x, false, 1) || Verify.Error(x) != 0)
+            throw new Exception("Strassen square");
         return x;
     }
 }

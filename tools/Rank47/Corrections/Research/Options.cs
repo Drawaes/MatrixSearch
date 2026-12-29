@@ -1,5 +1,5 @@
-global using MatrixMath;
 global using System.Text.Json;
+global using MatrixMath;
 global using static MatrixResearch.Require;
 
 namespace MatrixResearch;
@@ -8,7 +8,8 @@ internal static class Require
 {
     internal static void Check(bool value, string message)
     {
-        if (!value) throw new InvalidDataException(message);
+        if (!value)
+            throw new InvalidDataException(message);
     }
 }
 
@@ -22,7 +23,8 @@ public sealed class Options(string[] args)
     public string[] Values(string name, params string[] fallback)
     {
         int start = remaining.IndexOf("--" + name);
-        if (start < 0) return fallback;
+        if (start < 0)
+            return fallback;
         string[] values = remaining.Skip(start + 1).TakeWhile(s => !s.StartsWith("--")).ToArray();
         Check(values.Length > 0, $"Expected value for --{name}");
         remaining.RemoveRange(start, 1 + values.Length);
@@ -42,7 +44,8 @@ public sealed class Options(string[] args)
     /// <summary>Writes compact JSON when an output path is supplied.</summary>
     public static void Write(string? path, object data)
     {
-        if (path is null) return;
+        if (path is null)
+            return;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllText(path, JsonSerializer.Serialize(data) + "\n");
     }

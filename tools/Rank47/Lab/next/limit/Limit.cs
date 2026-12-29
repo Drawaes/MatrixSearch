@@ -1,6 +1,6 @@
 using System.Text.Json;
-using static System.Math;
 using static System.Console;
+using static System.Math;
 
 partial class Joint
 {

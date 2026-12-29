@@ -19,16 +19,19 @@ public sealed class PrimeSearch : FieldSearch
         var equations = changes.Where(x => x.Rem.Count > 0).ToList();
         constraints = equations.SelectMany(x => x.Rem.Keys).Distinct().Order().ToArray();
         var span = new Elimination();
-        foreach (var item in equations) span.Insert(item.Rem);
+        foreach (var item in equations)
+            span.Insert(item.Rem);
         Check(constraints.Length == 36 && span.Rank == 24 && equations.Count == 110, "Order-two equations");
         Check(Anchor(model.Rows).Obstructions == 0, "Cubic control");
         int[] school = new int[64 * 48];
         for (int i = 0; i < 64; i++)
-            for (int a = 0; a < 3; a++) school[48 * i + 16 * a + ((Tensor.Target[i] >> (8 - 4 * a)) & 15)] = 1;
+            for (int a = 0; a < 3; a++)
+                school[48 * i + 16 * a + ((Tensor.Target[i] >> (8 - 4 * a)) & 15)] = 1;
         foreach (int a in Axes)
         {
             var x = school.ToArray();
-            for (int i = 0; i < 64; i++) Array.Clear(x, 48 * i + 16 * a, 16);
+            for (int i = 0; i < 64; i++)
+                Array.Clear(x, 48 * i + 16 * a, 16);
             Check(SolveMode(x, a) && school.SequenceEqual(x), "Planted full-mode recovery");
         }
     }
@@ -36,10 +39,12 @@ public sealed class PrimeSearch : FieldSearch
     private Dictionary<char, int[]> Sample(int mask, bool sparse, int expectedRank)
     {
         int[] z = new int[114];
-        foreach (var (a, b) in Border.Common) z[a] = z[b] = sparse ? 0 : rng.Next(p);
+        foreach (var (a, b) in Border.Common)
+            z[a] = z[b] = sparse ? 0 : rng.Next(p);
         for (int bit = 0; bit < 6; bit++)
         {
-            if ((mask & (1 << bit)) == 0) continue;
+            if ((mask & (1 << bit)) == 0)
+                continue;
             var (a, b) = Border.Pairs[bit];
             int pair = sparse ? (rng.Next(2) == 0 ? 1 : p) : rng.Next(1, p * p);
             z[a] = (z[a] + pair / p) % p;
@@ -48,7 +53,8 @@ public sealed class PrimeSearch : FieldSearch
         var rows = Zeros(constraints.Length, 99);
         foreach (var (a, b, rem, _) in changes)
         {
-            if (rem.Count == 0) continue;
+            if (rem.Count == 0)
+                continue;
             int u = Border.Omit.Contains(a) ? a : b;
             int j = Array.IndexOf(Border.Keep, u == a ? b : a);
             Check(u >= 0 && j >= 0, "Invalid bilinear support");
@@ -62,17 +68,20 @@ public sealed class PrimeSearch : FieldSearch
         Check(cols.Length == expectedRank, "Stratum rank");
         if (!sparse)
         {
-            foreach (int j in Enumerable.Range(0, 99).Except(cols)) z[Border.Keep[j]] = rng.Next(p);
+            foreach (int j in Enumerable.Range(0, 99).Except(cols))
+                z[Border.Keep[j]] = rng.Next(p);
             for (int i = 0; i < cols.Length; i++)
                 z[Border.Keep[cols[i]]] = field.Reduce(-rows[i].Select((v, j) => v * z[Border.Keep[j]]).Sum());
         }
         var trial = model.Rows.ToDictionary(e => e.Key, e => e.Value.Select(field.Reduce).ToArray());
         for (int i = 0; i < 114; i++)
-            foreach (var (h, c) in extra[i]) trial['Y'][h] = (trial['Y'][h] + z[i] * c.Mod(field)) % p;
+            foreach (var (h, c) in extra[i])
+                trial['Y'][h] = (trial['Y'][h] + z[i] * c.Mod(field)) % p;
         foreach (var (a, b, _, delta) in changes)
         {
             int factor = (a < 0 ? 1 : z[a]) * z[b] % p;
-            if (factor == 0) continue;
+            if (factor == 0)
+                continue;
             foreach (var (h, c) in delta)
             {
                 ref int v = ref trial[h < Border.XSize ? 'W' : 'D'][h % Border.XSize];
@@ -89,15 +98,18 @@ public sealed class PrimeSearch : FieldSearch
         var top = new int[2256];
         var frame = new int[768];
         foreach (var (h, c) in weights)
-            if (h < 2256) top[h] = c.Mod(field);
-            else frame[h - 2256] = c.Mod(field);
+            if (h < 2256)
+                top[h] = c.Mod(field);
+            else
+                frame[h - 2256] = c.Mod(field);
         Dictionary<char, int[]> source = new(raw) { ['Z'] = top[..1584], ['E'] = top[1584..2016], ['U'] = top[2016..] };
         Dictionary<char, int[]> result = [];
         foreach (string group in groups)
             for (int d = 0; d < group.Length; d++)
             {
                 var leg = result[group[d]] = source[group[d]].Select(field.Reduce).ToArray();
-                if (d == 0) continue;
+                if (d == 0)
+                    continue;
                 var prev = source[group[d - 1]];
                 for (int h = 0; h < leg.Length; h++)
                     for (int j = 0; j < 16; j++)
@@ -106,7 +118,8 @@ public sealed class PrimeSearch : FieldSearch
         for (int d = 0; d <= 3; d++)
         {
             var error = Border.Residual(result, d);
-            if (d == 3) error.Accumulate(rem, -1);
+            if (d == 3)
+                error.Accumulate(rem, -1);
             Check(error.Values.All(c => c.Mod(field) == 0), "Low order or cubic replay");
         }
         return (result, rem.Values.Count(v => v.Mod(field) != 0));
@@ -123,10 +136,12 @@ public sealed class PrimeSearch : FieldSearch
             for (int i = 0; i < top.Length; i++)
             {
                 int v = 0;
-                for (int d = 0; d < group.Length - 1; d++) v += field.Power(t, d) * data[group[d]][i];
+                for (int d = 0; d < group.Length - 1; d++)
+                    v += field.Power(t, d) * data[group[d]][i];
                 int scale = i % 48 < 16 ? field.Power(t, a - 2) : 1;
                 int power = field.Power(t, group.Length - 1);
-                if (desired != null) top[i] = field.Reduce((desired[offset + i] * field.Inverse(scale) - v) * field.Inverse(power));
+                if (desired != null)
+                    top[i] = field.Reduce((desired[offset + i] * field.Inverse(scale) - v) * field.Inverse(power));
                 x[offset + i] = field.Reduce((v + top[i] * power) * scale);
             }
             offset += top.Length;
@@ -145,7 +160,8 @@ public sealed class PrimeSearch : FieldSearch
         bool sparse = options.Flag("sparse");
         string? save = options.Text("save");
         options.Finish();
-        foreach (int p in primes) new PrimeSearch(p, gpu, seed).Search(masks, trials, sweeps, sparse, seed, save);
+        foreach (int p in primes)
+            new PrimeSearch(p, gpu, seed).Search(masks, trials, sweeps, sparse, seed, save);
     }
 
     private void Search(int[] masks, int trials, int sweeps, bool sparse, int seed, string? save)
@@ -168,8 +184,10 @@ public sealed class PrimeSearch : FieldSearch
                 for (int t = 1; t < p; t++)
                 {
                     var x = Evaluate(data, t);
-                    if (Errors(x) == 0) Pad(x, 0);
-                    if (!Full(x) || !Restore(x)) { rejected++; continue; }
+                    if (Errors(x) == 0)
+                        Pad(x, 0);
+                    if (!Full(x) || !Restore(x))
+                    { rejected++; continue; }
                     starts++;
                     int score = Errors(x);
                     for (int step = 0; step < sweeps && score != 0; step++)
@@ -178,16 +196,23 @@ public sealed class PrimeSearch : FieldSearch
                             var y = x.ToArray();
                             if (modes)
                             {
-                                foreach (int axis in Order(3)) if (SolveMode(y, axis)) { solved++; break; }
+                                foreach (int axis in Order(3))
+                                    if (SolveMode(y, axis))
+                                    { solved++; break; }
                             }
-                            else Sweep(y);
-                            if (!Restore(y)) continue;
+                            else
+                                Sweep(y);
+                            if (!Restore(y))
+                                continue;
                             int after = Errors(y);
-                            if (after <= score) (x, score) = (y, after);
-                            if (score == 0) break;
+                            if (after <= score)
+                                (x, score) = (y, after);
+                            if (score == 0)
+                                break;
                         }
                     scores.Add(score);
-                    if (score >= best) continue;
+                    if (score >= best)
+                        continue;
                     best = score;
                     winner = x;
                     origin = (mask, trial, t);
@@ -208,7 +233,8 @@ public sealed class PrimeSearch : FieldSearch
             }
         }
         Record(winner ?? throw new InvalidDataException("No full starts"), best, save);
-        if (save != null) Options.Write(Path.Combine(save, $"families-p{p}.json"), results);
+        if (save != null)
+            Options.Write(Path.Combine(save, $"families-p{p}.json"), results);
         Console.WriteLine($"p={p} masks={masks.Length} starts={starts} rejected={rejected} consistent={solved} best={best} mask={origin.Mask} trial={origin.Trial} t={origin.T}");
     }
 }

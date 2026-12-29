@@ -30,8 +30,11 @@ internal static partial class Program
         public Basis(double[] j)
         {
             int n = j.Length / L;
-            s = new double[n]; u = new double[L * n]; vt = new double[n * n];
-            if (Svd(102, (byte)'S', L, n, j, L, s, u, L, vt, n) != 0) throw new Exception("SVD failed");
+            s = new double[n];
+            u = new double[L * n];
+            vt = new double[n * n];
+            if (Svd(102, (byte)'S', L, n, j, L, s, u, L, vt, n) != 0)
+                throw new Exception("SVD failed");
 
         }
         public double[][] Fit(double[] y, double cut)
@@ -43,9 +46,11 @@ internal static partial class Program
             for (int i = 0; i < n && s[i] > cut; i++)
             {
                 double f = 0;
-                for (int k = 0; k < L; k++) f += u[i * L + k] * y[k];
+                for (int k = 0; k < L; k++)
+                    f += u[i * L + k] * y[k];
                 f /= s[i];
-                for (int k = 0; k < n; k++) result[k] += f * vt[k * n + i];
+                for (int k = 0; k < n; k++)
+                    result[k] += f * vt[k * n + i];
             }
             return result.Chunk(16).ToArray();
         }
@@ -60,7 +65,8 @@ internal static partial class Program
         foreach (double cut in new[] { 0.002, 1e-7, 1e-7 })
         {
             var basis = new Basis(Jacobian(x));
-            for (int i = 0; i < 2; i++) x = Plus(x, basis.Fit(Sum(x), cut), -1);
+            for (int i = 0; i < 2; i++)
+                x = Plus(x, basis.Fit(Sum(x), cut), -1);
             Console.WriteLine($"cut {cut:G4} pole {Norm(Sum(x)):G8}");
         }
         m = m with { X = x, V = Plus(m.X, x, -1).Select(y => Scale(y, m.N)).ToArray() };
@@ -76,10 +82,12 @@ internal static partial class Program
         {
             var step = fit.Fit(Gap(m), cut);
             var delta = m.D.ToArray();
-            for (int i = 0; i < active.Length; i++) delta[active[i]] = Add(delta[active[i]], step[x.Length + i], -1);
+            for (int i = 0; i < active.Length; i++)
+                delta[active[i]] = Add(delta[active[i]], step[x.Length + i], -1);
             var model = m with { V = Plus(m.V, step, -1), D = delta };
             Console.WriteLine($"cut {cut:G4} adjustment {Norm(step.SelectMany(t => t).ToArray()):G7} remainder {Norm(J(Z(model), delta)):G9} gap {Norm(Gap(model)):G9}");
-            if (cut == 1e-3) Export(model);
+            if (cut == 1e-3)
+                Export(model);
         }
     }
 }

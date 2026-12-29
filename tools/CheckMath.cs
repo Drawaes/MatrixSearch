@@ -6,7 +6,8 @@ using MatrixMath;
 if (args is not ([] or ["--gpu"])) throw new ArgumentException("Expected --gpu or no arguments");
 static void Check(bool ok, string message)
 {
-    if (!ok) throw new InvalidDataException(message);
+    if (!ok)
+        throw new InvalidDataException(message);
 }
 
 Rational half = new(-6, -12);
@@ -34,14 +35,14 @@ Check(rem.Count == 1 && rem[4] == 1 && weights[0] == -half && weights[1] == 2, "
 
 int[] schoolbook = new int[64 * 48];
 for (int i = 0; i < 4; i++)
-for (int j = 0; j < 4; j++)
-for (int k = 0; k < 4; k++)
-{
-    int t = 48 * (16 * i + 4 * j + k);
-    schoolbook[t + 4 * i + j] = 1;
-    schoolbook[t + 16 + 4 * j + k] = 1;
-    schoolbook[t + 32 + 4 * k + i] = 1;
-}
+    for (int j = 0; j < 4; j++)
+        for (int k = 0; k < 4; k++)
+        {
+            int t = 48 * (16 * i + 4 * j + k);
+            schoolbook[t + 4 * i + j] = 1;
+            schoolbook[t + 16 + 4 * j + k] = 1;
+            schoolbook[t + 32 + 4 * k + i] = 1;
+        }
 Check(Tensor.Residual(Array.ConvertAll(schoolbook, v => (double)v)).All(v => v == 0), "Real residual");
 Random rng = new(47);
 foreach (int p in new[] { 2, 3, 5, 7, 11, 13, 101, 127 })

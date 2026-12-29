@@ -16,12 +16,14 @@ internal sealed class Lm(int rank)
         for (int k = 0; k < x.Length; k += 48)
         {
             double w = Weight(x, k);
-            if (!(w > 0)) throw new ArithmeticException("Degenerate term");
+            if (!(w > 0))
+                throw new ArithmeticException("Degenerate term");
             for (int a = k; a < k + 48; a += 16)
             {
                 double length = Math.Sqrt(Dot(x, a, x, a));
                 scale[a / 16] = length / w;
-                for (int i = a; i < a + 16; i++) unit[i] = x[i] / length;
+                for (int i = a; i < a + 16; i++)
+                    unit[i] = x[i] / length;
             }
         }
         for (int i = 0; i < rank; i++)
@@ -64,7 +66,8 @@ internal sealed class Lm(int rank)
     private static double Inner(double[] a, double[] b)
     {
         double s = 0;
-        for (int i = 0; i < a.Length; i += 16) s += Dot(a, i, b, i);
+        for (int i = 0; i < a.Length; i += 16)
+            s += Dot(a, i, b, i);
         return s;
     }
 
@@ -82,7 +85,8 @@ internal sealed class Lm(int rank)
                 r[i] -= alpha * (y[i] + damping * p[i]);
             }
             double next = Inner(r, r);
-            for (int i = 0; i < g.Length; i++) p[i] = r[i] + next / rr * p[i];
+            for (int i = 0; i < g.Length; i++)
+                p[i] = r[i] + next / rr * p[i];
             rr = next;
         }
         return h;
@@ -91,7 +95,8 @@ internal sealed class Lm(int rank)
     internal double[] Move(double[] x, double[] step, double fraction)
     {
         var next = new double[x.Length];
-        for (int i = 0; i < x.Length; i++) next[i] = x[i] + fraction * scale[i / 16] * step[i];
+        for (int i = 0; i < x.Length; i++)
+            next[i] = x[i] + fraction * scale[i / 16] * step[i];
         return next;
     }
 
@@ -100,7 +105,8 @@ internal sealed class Lm(int rank)
     {
         Prepare(x);
         var residual = Map(x);
-        for (int i = 0; i < residual.Length; i++) residual[i] = goal[i] - residual[i];
+        for (int i = 0; i < residual.Length; i++)
+            residual[i] = goal[i] - residual[i];
         var g = Adjoint(residual);
         var h = Solve(increment == null ? g : Adjoint(increment), cg);
         double loss = Inner(residual, residual);
@@ -110,13 +116,15 @@ internal sealed class Lm(int rank)
         for (double f = 1; f >= .03125; f *= .5)
         {
             double expected = f * (slope - f * curvature);
-            if (expected <= 0) continue;
+            if (expected <= 0)
+                continue;
             var candidate = Move(x, h, f);
             double err = Distance(Map(candidate), goal);
             double gain = (loss - err * err) / expected;
             if (gain > .01)
             {
-                if (increment != null) Predicted++;
+                if (increment != null)
+                    Predicted++;
                 Accepted++;
                 damping = Math.Clamp(damping * (f < 1 || gain < .25 ? 2 : gain > .75 ? .5 : 1), 1e-8, 1);
                 return candidate;

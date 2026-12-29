@@ -17,11 +17,13 @@ foreach (int width in new[] { 12, 24 })
             for (int node = 1; node <= width; node++)
                 if (node != selected)
                     poly *= new Laurent((0, new Rational(center - node, selected - node)), (1, new Rational(1, selected - node)));
-            if (poly[0] != (center == selected ? 1 : 0)) throw new InvalidDataException("Separator");
+            if (poly[0] != (center == selected ? 1 : 0))
+                throw new InvalidDataException("Separator");
             support.UnionWith(poly.Support);
             sum += poly;
         }
-        if (!sum.Support.SequenceEqual([0]) || sum[0] != 1) throw new InvalidDataException("Partition of unity");
+        if (!sum.Support.SequenceEqual([0]) || sum[0] != 1)
+            throw new InvalidDataException("Partition of unity");
     }
 }
 const int first = 138, second = 66;
@@ -31,21 +33,26 @@ int[] seen = new int[160 * (first + 2 * second) + 1];
 for (int u = 1; u <= 160; u++)
     for (int v = 1; v <= 160; v++)
     {
-        if (BigInteger.GreatestCommonDivisor(u, v) != 1) continue;
-        if (v <= first && u <= second) { collisions++; continue; }
+        if (BigInteger.GreatestCommonDivisor(u, v) != 1)
+            continue;
+        if (v <= first && u <= second)
+        { collisions++; continue; }
         int count = 0, min = 0, max = 0, stamp = 161 * u + v;
         for (int a = 0; a <= first; a++)
             for (int b = a == 0 ? 0 : -second; b <= second; b++)
             {
                 int exponent = u * a + v * b;
-                if (exponent == 0 && (a != 0 || b != 0)) throw new InvalidDataException("Collision");
-                if (seen[exponent + 160 * second] == stamp) continue;
+                if (exponent == 0 && (a != 0 || b != 0))
+                    throw new InvalidDataException("Collision");
+                if (seen[exponent + 160 * second] == stamp)
+                    continue;
                 seen[exponent + 160 * second] = stamp;
                 count++;
                 min = Math.Min(min, exponent);
                 max = Math.Max(max, exponent);
             }
-        if (count < best.Count) best = (count, u, v, min, max);
+        if (count < best.Count)
+            best = (count, u, v, min, max);
     }
 for (int degree = 1; degree <= 24; degree++)
     for (int k = 0; k <= degree; k++)
@@ -56,7 +63,8 @@ for (int degree = 1; degree <= 24; degree++)
             weight = -weight * (degree + 2 - j) / j;
             total += weight * BigInteger.Pow(j, k);
         }
-        if (total != (k == 0 ? 1 : 0)) throw new InvalidDataException("Finite differences");
+        if (total != (k == 0 ? 1 : 0))
+            throw new InvalidDataException("Finite differences");
     }
 var result = new
 {

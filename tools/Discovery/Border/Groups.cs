@@ -21,7 +21,8 @@ static partial class Audit
                 {
                     int[] ids = unused.Where(j => Abs(Cos(x.F, i, x.F, j, (leg + 1) % 3) *
                         Cos(x.F, i, x.F, j, (leg + 2) % 3)) >= threshold).ToArray();
-                    if (ids.Length < 3) continue;
+                    if (ids.Length < 3)
+                        continue;
                     double w = ids.Sum(j => x.Norms[j]);
                     if (w > score)
                     {
@@ -30,13 +31,15 @@ static partial class Audit
                         free = leg;
                     }
                 }
-            if (best.Length == 0) break;
+            if (best.Length == 0)
+                break;
             groups.Add($"{free}({string.Join(' ', best)})");
             unused.ExceptWith(best);
             var gauged = x.F.ToArray();
             for (int leg = 0; leg < 3; leg++)
             {
-                if (leg == free) continue;
+                if (leg == free)
+                    continue;
                 var center = new double[16];
                 foreach (int j in best)
                 {
@@ -49,7 +52,8 @@ static partial class Audit
                         center[k] += gauged[b + k] / best.Length;
                     }
                 }
-                foreach (int j in best) center.CopyTo(start, 48 * j + 16 * leg);
+                foreach (int j in best)
+                    center.CopyTo(start, 48 * j + 16 * leg);
             }
             for (int k = 0; k < 16; k++)
             {
@@ -67,8 +71,10 @@ static partial class Audit
                 Check(sum == 0, "group pole");
             }
             foreach (int j in best)
-                for (int k = 48 * j; k < 48 * j + 48; k++) slope[k] = gauged[k] - start[k];
-            if (single) break;
+                for (int k = 48 * j; k < 48 * j + 48; k++)
+                    slope[k] = gauged[k] - start[k];
+            if (single)
+                break;
         }
         foreach (int i in unused)
         {

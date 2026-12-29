@@ -1,5 +1,5 @@
-using System.Runtime.Intrinsics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 
 internal readonly record struct Step(double Omega, double Prox = 0, double Ridge = 0)
 {
@@ -43,19 +43,23 @@ internal sealed class Solver(double[][] initial)
                 for (int k = 0; k < 4; k++)
                 {
                     double v = step.Prox * a[p + h * 4 + k];
-                    for (int j = 0; j < 4; j++) v += b[p + k * 4 + j] * c[p + j * 4 + h];
+                    for (int j = 0; j < 4; j++)
+                        v += b[p + k * 4 + j] * c[p + j * 4 + h];
                     rhs[p + h * 4 + k] = v;
                 }
 
             for (int j = 0; j <= i; j++)
             {
                 double g = Dot(b, p, j * 16) * Dot(c, p, j * 16);
-                if (i == j) g += step.Prox + step.Ridge + 1e-9;
-                for (int k = 0; k < j; k++) g -= lower[row + k] * lower[j * rank + k];
+                if (i == j)
+                    g += step.Prox + step.Ridge + 1e-9;
+                for (int k = 0; k < j; k++)
+                    g -= lower[row + k] * lower[j * rank + k];
                 if (i == j)
                 {
                     lower[row + i] = 1 / Math.Sqrt(g);
-                    for (int d = p; d < p + 16; d++) rhs[d] *= lower[row + i];
+                    for (int d = p; d < p + 16; d++)
+                        rhs[d] *= lower[row + i];
                 }
                 else
                 {
@@ -66,7 +70,8 @@ internal sealed class Solver(double[][] initial)
         }
         for (int i = rank - 1; i >= 0; i--)
         {
-            for (int j = i + 1; j < rank; j++) Subtract(i * 16, j * 16, lower[j * rank + i]);
+            for (int j = i + 1; j < rank; j++)
+                Subtract(i * 16, j * 16, lower[j * rank + i]);
             for (int d = i * 16; d < i * 16 + 16; d++)
             {
                 rhs[d] *= lower[i * rank + i];
@@ -86,19 +91,22 @@ internal sealed class Solver(double[][] initial)
                 lengths[m] = Math.Sqrt(Dot(X[m], i, i));
                 product *= lengths[m];
             }
-            if (product < 1e-30) continue;
+            if (product < 1e-30)
+                continue;
             double common = Math.Cbrt(product);
             for (int m = 0; m < 3; m++)
             {
                 double scale = common / lengths[m];
-                for (int j = i; j < i + 16; j++) X[m][j] *= scale;
+                for (int j = i; j < i + 16; j++)
+                    X[m][j] *= scale;
             }
         }
     }
 
     internal void Sweep(Step step)
     {
-        for (int m = 0; m < 3; m++) Update(X[m], X[(m + 1) % 3], X[(m + 2) % 3], step);
+        for (int m = 0; m < 3; m++)
+            Update(X[m], X[(m + 1) % 3], X[(m + 2) % 3], step);
         Balance();
     }
 
@@ -113,7 +121,8 @@ internal sealed class Solver(double[][] initial)
             for (int j = 0; j < 16; j++)
             {
                 target.Clear();
-                if (i % 4 == j / 4) target[j % 4 * 4 + i / 4] = 1;
+                if (i % 4 == j / 4)
+                    target[j % 4 * 4 + i / 4] = 1;
                 var lo = Vector512.LoadUnsafe(ref target[0]);
                 var hi = Vector512.LoadUnsafe(ref target[8]);
                 for (int p = 0; p < a.Length; p += 16)
@@ -124,7 +133,8 @@ internal sealed class Solver(double[][] initial)
                 }
                 loss += Vector512.Sum(lo * lo + hi * hi);
             }
-        if (!double.IsFinite(loss + norm)) throw new ArithmeticException("Non-finite factors");
+        if (!double.IsFinite(loss + norm))
+            throw new ArithmeticException("Non-finite factors");
         return new(Math.Sqrt(loss) / 8, norm / 8);
     }
 }

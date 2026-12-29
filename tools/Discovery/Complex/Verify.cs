@@ -12,8 +12,10 @@ static class Verify
                 for (int k = 0; k < 16; k++)
                 {
                     Z s = 0;
-                    for (int a = x.Length - 48; a >= 0; a -= 48) s += x[a + i] * (x[a + 16 + j] * x[a + 32 + k]);
-                    if (i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4) s -= Z.One;
+                    for (int a = x.Length - 48; a >= 0; a -= 48)
+                        s += x[a + i] * (x[a + 16 + j] * x[a + 32 + k]);
+                    if (i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4)
+                        s -= Z.One;
                     total += Sq(s);
                 }
         double error = Math.Sqrt(total) / 8;
@@ -54,7 +56,8 @@ static class Verify
                 for (int a = 0; a < x.Length; a += 48)
                 {
                     var ab = q[a + i].Times(q[a + 16 + j], omega);
-                    if (ab == default) continue;
+                    if (ab == default)
+                        continue;
                     for (int k = 0; k < 16; k++)
                     {
                         Pair term = ab.Times(q[a + 32 + k], omega);
@@ -63,7 +66,8 @@ static class Verify
                     }
                 }
                 for (int k = 0; k < 16; k++)
-                    if (!im[k].IsZero || re[k] != ((i % 4 == j / 4 && k == 4 * (j % 4) + i / 4) ? one : 0)) return false;
+                    if (!im[k].IsZero || re[k] != ((i % 4 == j / 4 && k == 4 * (j % 4) + i / 4) ? one : 0))
+                        return false;
             }
         return true;
     }
@@ -84,17 +88,22 @@ static class Verify
 
     public static void Tests(Z[] known)
     {
-        if (!Exact(known, false, 4)) throw new Exception("Source");
+        if (!Exact(known, false, 4))
+            throw new Exception("Source");
         foreach (bool omega in new[] { false, true })
         {
             var x = Control(known, omega);
-            if (!Exact(x, omega, 12) || Exact(x, !omega, 12) || Error(x) > 1e-12) throw new Exception("Field");
+            if (!Exact(x, omega, 12) || Exact(x, !omega, 12) || Error(x) > 1e-12)
+                throw new Exception("Field");
             int a = Array.FindIndex(x, z => z.Imaginary != 0);
             x[a] += Root(omega) / 12;
-            if (Exact(x, omega, 12) || Error(x) < 1e-6) throw new Exception("Corruption");
+            if (Exact(x, omega, 12) || Error(x) < 1e-6)
+                throw new Exception("Corruption");
             x = Control(known, omega);
-            for (int i = 32; i < x.Length; i += 48) Array.Clear(x, i, 16);
-            if (!new Projection(48, 0).Solve(x) || Error(x) > 1e-12 || !Exact(x, omega, 12)) throw new Exception("QR");
+            for (int i = 32; i < x.Length; i += 48)
+                Array.Clear(x, i, 16);
+            if (!new Projection(48, 0).Solve(x) || Error(x) > 1e-12 || !Exact(x, omega, 12))
+                throw new Exception("QR");
             Console.WriteLine($"omega={omega} exact and negative checks passed, rank 48 missing C QR error {Error(x):G6}");
         }
         var rng = new Random(45);
@@ -106,7 +115,8 @@ static class Verify
         var j = new Z[4096];
         Adjoint(f, y, g, true);
         Jacobian(f, d, j);
-        if (Z.Abs(Inner(j, 0, y, 0, 4096) - Inner(d, 0, g, 0, g.Length)) > 1e-10) throw new Exception("Adjoint");
+        if (Z.Abs(Inner(j, 0, y, 0, 4096) - Inner(d, 0, g, 0, g.Length)) > 1e-10)
+            throw new Exception("Adjoint");
         foreach (double? ridge in new double?[] { null, 0, 0.01 })
         {
             Projection? qr = ridge is double r ? new(47, r) : null;
@@ -114,7 +124,8 @@ static class Verify
             {
                 Z[] x = f.ToArray();
                 Axpy(x, d, delta);
-                if (qr != null) return qr.Evaluate(x, g);
+                if (qr != null)
+                    return qr.Evaluate(x, g);
                 double cost = Residual(x, y);
                 Adjoint(x, y, g, true);
                 return cost;
@@ -123,7 +134,8 @@ static class Verify
             Cost(0);
             double discrepancy = Math.Abs(diff - Dot(g, d)) / Math.Max(1, Math.Abs(diff));
             Console.WriteLine($"Gradient ridge={ridge?.ToString() ?? "full"} discrepancy {discrepancy:G6}");
-            if (!(discrepancy < 1e-7)) throw new Exception("Gradient");
+            if (!(discrepancy < 1e-7))
+                throw new Exception("Gradient");
         }
     }
 }

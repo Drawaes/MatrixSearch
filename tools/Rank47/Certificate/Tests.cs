@@ -8,7 +8,8 @@ internal static class Tests
     {
         static void Check(bool ok)
         {
-            if (!ok) throw new InvalidOperationException("Self-test failed");
+            if (!ok)
+                throw new InvalidOperationException("Self-test failed");
         }
         Check(Program.Decode(double.Epsilon) == (1L, -1074));
         Check(Program.Decode(-0.0) == (0L, 0));
@@ -44,7 +45,8 @@ internal static class Tests
         foreach (string invalid in new[] { "[", "null", "{}", "{\"X\":[]," + json[1..], "{\"X\":[]}",
             json.Replace("0.5", "1e999"), json.Replace("0.5", "null"), json.Replace("0.5", "0,0") })
         {
-            try { Program.Read(Encoding.UTF8.GetBytes(invalid)); }
+            try
+            { Program.Read(Encoding.UTF8.GetBytes(invalid)); }
             catch (Exception e) when (e is JsonException or InvalidDataException) { continue; }
             throw new InvalidOperationException("Accepted malformed input");
         }

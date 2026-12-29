@@ -24,7 +24,8 @@ static class Summary
         foreach (string dir in Directory.EnumerateDirectories(path).Order())
         {
             string file = Path.Combine(dir, "runs.csv");
-            if (!File.Exists(file)) continue;
+            if (!File.Exists(file))
+                continue;
             var runs = File.ReadLines(file).Skip(1).Select(Run.Read).OrderBy(r => r.Start)
                 .ThenByDescending(r => r.Rank).ThenBy(r => r.Method).ThenBy(r => r.Seed).ToArray();
             foreach (var group in runs.GroupBy(r => (r.Start, r.Rank, r.Method)))

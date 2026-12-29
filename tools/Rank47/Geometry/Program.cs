@@ -4,8 +4,10 @@ using V = double[];
 
 int[] axes = [0, 1, 2, 3];
 int[] target = new int[4096];
-foreach (int i in axes) foreach (int j in axes) foreach (int k in axes)
-    target[256 * (4 * i + j) + 16 * (4 * j + k) + 4 * k + i] = 1;
+foreach (int i in axes)
+    foreach (int j in axes)
+        foreach (int k in axes)
+            target[256 * (4 * i + j) + 16 * (4 * j + k) + 4 * k + i] = 1;
 
 
 if (args.FirstOrDefault() == "--verify")
@@ -35,7 +37,8 @@ V[] Pivots(V[] rows)
     while (true)
     {
         var v = rows.MaxBy(Norm)!;
-        if (Norm(v) < 1e-8) return basis.ToArray();
+        if (Norm(v) < 1e-8)
+            return basis.ToArray();
         basis.Add(v);
         var u = Unit(v);
         rows = rows.Select(r => Add(r, u, -Dot(u, r))).ToArray();
@@ -46,8 +49,10 @@ int Id(List<V> list, V a)
 {
     a = Unit(a);
     int n = list.FindIndex(v => Norm(Add(a, v, -Dot(v, a))) < 1e-7);
-    if (n >= 0) return n;
-    list.Add(a); return list.Count - 1;
+    if (n >= 0)
+        return n;
+    list.Add(a);
+    return list.Count - 1;
 }
 foreach (var (key, legs) in new[] { ("X", x), ("S", s), ("M", m) })
 {
@@ -58,8 +63,10 @@ foreach (var (key, legs) in new[] { ("X", x), ("S", s), ("M", m) })
         {
             var a = Unit(t[k]);
             var p = Pivots(Rows(a));
-            if (p.Length is not (1 or 2)) throw new Exception("Unexpected leg rank");
-            if (p.Length == 2) continue;
+            if (p.Length is not (1 or 2))
+                throw new Exception("Unexpected leg rank");
+            if (p.Length == 2)
+                continue;
             count++;
             Id(left[k], Cols(a).MaxBy(Norm)!);
             Id(right[(k + 1) % 3], p[0]);
@@ -76,7 +83,9 @@ V[] Inverse(V[] cols)
         int p = axes.Skip(i).MaxBy(j => Abs(a[j][i]));
         (a[i], a[p]) = (a[p], a[i]);
         a[i] = Scale(a[i], 1 / a[i][i]);
-        foreach (int j in axes) if (i != j) a[j] = Add(a[j], a[i], -a[j][i]);
+        foreach (int j in axes)
+            if (i != j)
+                a[j] = Add(a[j], a[i], -a[j][i]);
     }
     return Cols(a.SelectMany(v => v[4..]).ToArray());
 }
@@ -103,8 +112,10 @@ foreach (var legs in new[] { x, s, m })
         for (int j = 0; j < 16; j++)
         {
             double ratio = Abs(f[j]) / peak;
-            if (ratio < .2) dropped = Max(dropped, ratio);
-            else kept = Min(kept, ratio);
+            if (ratio < .2)
+                dropped = Max(dropped, ratio);
+            else
+                kept = Min(kept, ratio);
             legs[i][j] = ratio < .2 ? 0 : Sign(f[j]);
         }
     }
@@ -121,8 +132,10 @@ int[] NegativeSum(int[][] a)
 {
     var t = new int[4096];
     for (int i = 0; i < a.Length; i += 3)
-        foreach (int p in NZ(a[i])) foreach (int q in NZ(a[i + 1])) foreach (int r in NZ(a[i + 2]))
-            t[p * 256 + q * 16 + r] -= a[i][p] * a[i + 1][q] * a[i + 2][r];
+        foreach (int p in NZ(a[i]))
+            foreach (int q in NZ(a[i + 1]))
+                foreach (int r in NZ(a[i + 2]))
+                    t[p * 256 + q * 16 + r] -= a[i][p] * a[i + 1][q] * a[i + 2][r];
     return t;
 }
 
@@ -135,13 +148,16 @@ int[][] Solve(int[][] legs, int[] rhs, int[] allowed)
     foreach (int h in allowed.SelectMany(i => Enumerable.Range(16 * i, 16)).Append(-1))
     {
         Dictionary<int, int> col = [];
-        if (h < 0) col = NZ(rhs).ToDictionary(j => j, j => rhs[j]);
+        if (h < 0)
+            col = NZ(rhs).ToDictionary(j => j, j => rhs[j]);
         else
         {
             int i = h / 16, k = i % 3, b = (k + 1) % 3, c = (k + 2) % 3;
-            var u = legs[i - k + b]; var v = legs[i - k + c];
-            foreach (int p in NZ(u)) foreach (int q in NZ(v))
-                col[((h % 16) << (8 - 4 * k)) + (p << (8 - 4 * b)) + (q << (8 - 4 * c))] = u[p] * v[q];
+            var u = legs[i - k + b];
+            var v = legs[i - k + c];
+            foreach (int p in NZ(u))
+                foreach (int q in NZ(v))
+                    col[((h % 16) << (8 - 4 * k)) + (p << (8 - 4 * b)) + (q << (8 - 4 * c))] = u[p] * v[q];
             col[4096 + h] = 1;
         }
         while (col.Count > 0 && col.Keys.Min() < 4096)
@@ -149,18 +165,26 @@ int[][] Solve(int[][] legs, int[] rhs, int[] allowed)
             int p = col.Keys.Min();
             if (!piv.TryGetValue(p, out var a))
             {
-                if (h < 0) throw new Exception($"Inconsistent row {p}");
-                piv[p] = col; break;
+                if (h < 0)
+                    throw new Exception($"Inconsistent row {p}");
+                piv[p] = col;
+                break;
             }
-            if (col[p] % a[p] != 0) throw new Exception("Nonintegral elimination");
+            if (col[p] % a[p] != 0)
+                throw new Exception("Nonintegral elimination");
             int f = col[p] / a[p];
             foreach (var (j, d) in a)
             {
                 int z = checked(col.GetValueOrDefault(j) - d * f);
-                if (z == 0) col.Remove(j); else col[j] = z;
+                if (z == 0)
+                    col.Remove(j);
+                else
+                    col[j] = z;
             }
         }
-        if (h < 0) foreach (var (j, d) in col) answer[(j - 4096) / 16][j % 16] = -d;
+        if (h < 0)
+            foreach (var (j, d) in col)
+                answer[(j - 4096) / 16][j % 16] = -d;
     }
     Console.WriteLine($"rank {piv.Count}, nonzeros {answer.Sum(v => NZ(v).Count())}, max {answer.Max(v => v.Max(Abs))}");
     return answer;
@@ -189,16 +213,23 @@ void Verify(int[][] x0, int[][] y, int[][] w, int[][] m0, int[][] d, int[][] s0)
                     for (int c = 0; c < series.Length; c++)
                     {
                         int degree = offset + a + b + c;
-                        if (degree > 2) continue;
-                        var u = series[a][t]; var v = series[b][t + 1]; var z = series[c][t + 2];
+                        if (degree > 2)
+                            continue;
+                        var u = series[a][t];
+                        var v = series[b][t + 1];
+                        var z = series[c][t + 2];
                         checked
                         {
-                            for (int i = 0; i < 16; i++) for (int j = 0; j < 16; j++) for (int k = 0; k < 16; k++)
-                                coeff[degree][256 * i + 16 * j + k] += u[i] * v[j] * z[k];
+                            for (int i = 0; i < 16; i++)
+                                for (int j = 0; j < 16; j++)
+                                    for (int k = 0; k < 16; k++)
+                                        coeff[degree][256 * i + 16 * j + k] += u[i] * v[j] * z[k];
                         }
                     }
     }
-    Expand(0, x0, y, w); Expand(1, m0, d); Expand(2, s0);
+    Expand(0, x0, y, w);
+    Expand(1, m0, d);
+    Expand(2, s0);
     if (NZ(coeff[0]).Any() || NZ(coeff[1]).Any() || !target.SequenceEqual(coeff[2]))
         throw new Exception("Certificate failed");
     Console.WriteLine("47 products verified. Both poles vanish and all 4096 constant entries match.");

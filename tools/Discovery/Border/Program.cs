@@ -41,7 +41,8 @@ static partial class Audit
     }
     static void Check(bool ok, string message)
     {
-        if (!ok) throw new InvalidDataException(message);
+        if (!ok)
+            throw new InvalidDataException(message);
     }
     static RecordSet Read(string path, int rank)
     {
@@ -98,13 +99,15 @@ static partial class Audit
             for (int d = 77; d <= 116; d++)
             {
                 string path = $"results/upgrade-{d}/restore/records/r{r}.json";
-                if (d != 78) archive.Add(new($"u{d}", Read(path, r).Top[0]));
+                if (d != 78)
+                    archive.Add(new($"u{d}", Read(path, r).Top[0]));
             }
             var caps = new[] { 64, 128, 256, 512, 768, 1024, 1536, 2048, 3072 }
                 .Select(l => new Frame($"cap{l}", elites.Where(x => x.Ratio <= l).MinBy(x => x.C.Loss)!.C)).ToArray();
             var frames = archive.Concat(caps).Append(new("bounded", end.Bounded[0])).Append(final).ToArray();
 
-            foreach (var x in frames) Record(x, final);
+            foreach (var x in frames)
+                Record(x, final);
             var bounded = frames[^2];
             Run(archive.Append(final).ToArray(),
                 caps.Where(x => x.C.Trace.Root.Id == bounded.C.Trace.Root.Id).Append(bounded).ToArray());

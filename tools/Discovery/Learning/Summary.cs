@@ -5,7 +5,8 @@ internal static class Summary
 {
     static void Require(bool ok)
     {
-        if (!ok) throw new InvalidDataException("Experiment consistency check failed");
+        if (!ok)
+            throw new InvalidDataException("Experiment consistency check failed");
     }
 
     internal static void Write(string folder, string mode, bool penalty, Row[] rows, string[] trials)
@@ -35,7 +36,8 @@ internal static class Summary
                     state.Value.GetProperty("Visits").EnumerateArray().Sum(n => n.GetInt32()));
                 Require(transitions == Experiment.Budget * Experiment.Train * Experiment.Phases);
             }
-            else Require(history.MinBy(h => h.GetProperty("Score").GetDouble()).GetProperty("Plan").GetString()
+            else
+                Require(history.MinBy(h => h.GetProperty("Score").GetDouble()).GetProperty("Plan").GetString()
                 == data.GetProperty("selected").GetString());
         }
         Require(rows.Length == trials.Length * Experiment.Test);

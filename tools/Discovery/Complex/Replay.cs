@@ -20,7 +20,8 @@ static class Replay
                 for (int j = t + 16; j < t + 32; j++)
                 {
                     BigInteger h = a[i] * a[j], l = b[i] * b[j], m = (a[i] + b[i]) * (a[j] + b[j]) - h - l;
-                    if (h == 0 && l == 0 && m == 0) continue;
+                    if (h == 0 && l == 0 && m == 0)
+                        continue;
                     for (int k = t + 32; k < t + 48; k++)
                     {
                         int index = 256 * (i - t) + 16 * (j - t - 16) + k - t - 32;
@@ -34,7 +35,8 @@ static class Replay
         {
             var re = p[i, 0] - p[i, 2] + (omega ? p[i, 3] : 0);
             var im = p[i, 1] - (omega ? p[i, 2] : p[i, 3]);
-            if (im != 0 || re != (Target[i] == Z.One ? BigInteger.Pow(d, 3) : 0)) return false;
+            if (im != 0 || re != (Target[i] == Z.One ? BigInteger.Pow(d, 3) : 0))
+                return false;
         }
         return true;
     }
@@ -44,7 +46,8 @@ static class Replay
         string[] parts = hit.Split('/');
         bool omega = parts[0] == "omega";
         int d = int.Parse(parts[1]);
-        if (!Identity(x, omega, d) && !Identity(scaled, omega, d)) throw new Exception("Exact replay failed");
+        if (!Identity(x, omega, d) && !Identity(scaled, omega, d))
+            throw new Exception("Exact replay failed");
     }
 
     public static Z[] Rescale(Z[] x, Z[] original)
@@ -78,9 +81,11 @@ static class Replay
                 throw new Exception(file);
             count++;
             var hits = root.GetProperty("hits").Deserialize<string[]>()!;
-            if (hits.Length == 0) continue;
+            if (hits.Length == 0)
+                continue;
             var scaled = Rescale(x, Read("inputReal", "inputImag"));
-            foreach (string hit in hits) Check(x, scaled, hit);
+            foreach (string hit in hits)
+                Check(x, scaled, hit);
             total += hits.Length;
         }
         Console.WriteLine($"{path} checked {count} files and {total} exact field/denominator claims including duplicate snapshots");

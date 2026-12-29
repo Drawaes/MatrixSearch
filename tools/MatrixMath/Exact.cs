@@ -16,9 +16,12 @@ public readonly record struct Rational
     /// <summary>Reduces n/d, rejecting a zero denominator.</summary>
     public Rational(BigInteger n, BigInteger d)
     {
-        if (d.IsZero) throw new DivideByZeroException();
-        if (n.IsZero) return;
-        if (d.Sign < 0) { n = -n; d = -d; }
+        if (d.IsZero)
+            throw new DivideByZeroException();
+        if (n.IsZero)
+            return;
+        if (d.Sign < 0)
+        { n = -n; d = -d; }
         var gcd = d.IsOne ? BigInteger.One : BigInteger.GreatestCommonDivisor(n, d);
         Numerator = n / gcd;
         denominatorMinusOne = d / gcd - 1;
@@ -65,16 +68,21 @@ public sealed class Sparse : Dictionary<int, Rational>
     /// <summary>Adds a coefficient at one index.</summary>
     public void Increment(int key, Rational amount)
     {
-        if (amount.IsZero) return;
+        if (amount.IsZero)
+            return;
         var next = this.GetValueOrDefault(key) + amount;
-        if (next.IsZero) Remove(key);
-        else this[key] = next;
+        if (next.IsZero)
+            Remove(key);
+        else
+            this[key] = next;
     }
     /// <summary>Adds a multiple of another vector in place.</summary>
     public void Accumulate(Sparse other, Rational factor)
     {
-        if (factor.IsZero) return;
-        foreach (var (i, x) in other) Increment(i, factor * x);
+        if (factor.IsZero)
+            return;
+        foreach (var (i, x) in other)
+            Increment(i, factor * x);
     }
     /// <summary>Returns a scaled copy.</summary>
     public Sparse Scaled(Rational scale)
@@ -100,12 +108,14 @@ public sealed class Elimination
     public (Sparse Residual, Sparse Weights) Reduce(Sparse column, int index = -1)
     {
         Sparse work = new(column), rest = [], weights = [];
-        if (index >= 0) weights[index] = 1;
+        if (index >= 0)
+            weights[index] = 1;
         while (work.Count > 0)
         {
             int h = work.Keys.Min();
             var c = work[h];
-            if (c.IsZero) { work.Remove(h); continue; }
+            if (c.IsZero)
+            { work.Remove(h); continue; }
             if (!pivots.TryGetValue(h, out var pair))
             {
                 rest[h] = c;
@@ -122,7 +132,8 @@ public sealed class Elimination
     public Sparse? Insert(Sparse column, int index = -1)
     {
         var (r, w) = Reduce(column, index);
-        if (r.Count == 0) return w;
+        if (r.Count == 0)
+            return w;
         int k = r.Keys.Min();
         var scale = 1 / r[k];
         pivots.Add(k, (r.Scaled(scale), w.Scaled(scale)));
@@ -142,14 +153,16 @@ public sealed class Laurent
     /// <summary>Combines repeated degrees and discards zeros.</summary>
     public Laurent(params (int Degree, Rational Value)[] values)
     {
-        foreach (var (degree, value) in values) terms.Increment(degree, value);
+        foreach (var (degree, value) in values)
+            terms.Increment(degree, value);
     }
     /// <summary>Convolves the coefficients with checked exponent arithmetic.</summary>
     public static Laurent operator *(Laurent a, Laurent b)
     {
         Laurent result = new();
         foreach (var (i, x) in a.terms)
-            foreach (var (j, y) in b.terms) result.terms.Increment(checked(i + j), x * y);
+            foreach (var (j, y) in b.terms)
+                result.terms.Increment(checked(i + j), x * y);
         return result;
     }
     /// <summary>Adds like powers.</summary>

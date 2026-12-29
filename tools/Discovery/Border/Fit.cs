@@ -6,9 +6,11 @@ record Arc(int Pole, double[][] Coeff)
     {
         var f = new double[Coeff[0].Length];
         foreach (var row in Coeff.Reverse())
-            for (int i = 0; i < f.Length; i++) f[i] = f[i] * t + row[i];
+            for (int i = 0; i < f.Length; i++)
+                f[i] = f[i] * t + row[i];
         for (int i = 0; i < f.Length; i += 48)
-            for (int j = i; j < i + 16; j++) f[j] /= Pow(t, Pole);
+            for (int j = i; j < i + 16; j++)
+                f[j] /= Pow(t, Pole);
         return f;
     }
 }
@@ -18,7 +20,8 @@ static partial class Audit
     static double Dot(double[] x, double[] y)
     {
         double v = 0;
-        for (int i = 0; i < x.Length; i++) v += x[i] * y[i];
+        for (int i = 0; i < x.Length; i++)
+            v += x[i] * y[i];
         return v;
     }
 
@@ -29,30 +32,38 @@ static partial class Audit
         int width = y[0].Length;
         double[][] fit = Indices(degree + 1).Select(_ => new double[width]).ToArray();
         List<(double[] Q, double[] Polynomial)> basis = [];
-        if (anchored) fit[0] = y[^1].ToArray();
+        if (anchored)
+            fit[0] = y[^1].ToArray();
         for (int d = anchored ? 1 : 0; d <= degree; d++)
         {
             var poly = new double[degree + 1];
             poly[d] = 1;
-            if (anchored) poly[0] = -Pow(t[^1], d);
+            if (anchored)
+                poly[0] = -Pow(t[^1], d);
             double[] col = t.Select(x => Pow(x, d) + (d == 0 ? 0 : poly[0])).ToArray();
             for (int pass = 0; pass < 2; pass++)
                 foreach (var (q, p) in basis)
                 {
                     double w = Dot(col, q);
-                    for (int i = 0; i < t.Length; i++) col[i] -= w * q[i];
-                    for (int j = 0; j <= d; j++) poly[j] -= w * p[j];
+                    for (int i = 0; i < t.Length; i++)
+                        col[i] -= w * q[i];
+                    for (int j = 0; j <= d; j++)
+                        poly[j] -= w * p[j];
                 }
             double n = Norm(col);
             Check(n > 1e-12, "singular design");
-            for (int i = 0; i < t.Length; i++) col[i] /= n;
-            for (int j = 0; j <= d; j++) poly[j] /= n;
+            for (int i = 0; i < t.Length; i++)
+                col[i] /= n;
+            for (int j = 0; j <= d; j++)
+                poly[j] /= n;
             basis.Add((col, poly));
             for (int h = 0; h < width; h++)
             {
                 double value = 0;
-                for (int i = 0; i < t.Length; i++) value += col[i] * (y[i][h] - (anchored ? y[^1][h] : 0));
-                for (int j = 0; j <= d; j++) fit[j][h] += value * poly[j];
+                for (int i = 0; i < t.Length; i++)
+                    value += col[i] * (y[i][h] - (anchored ? y[^1][h] : 0));
+                for (int j = 0; j <= d; j++)
+                    fit[j][h] += value * poly[j];
             }
         }
         return fit;
@@ -84,9 +95,11 @@ static partial class Audit
             }
         for (int i = 0; i < data.Length; i++)
             for (int j = 0; j < width; j++)
-                if (j % 48 < 16) y[i][j] *= Pow(t[i], orders?[j / 48] ?? pole);
+                if (j % 48 < 16)
+                    y[i][j] *= Pow(t[i], orders?[j / 48] ?? pole);
         var fit = Regress(t, y, degree, anchor);
-        if (orders == null) return new(pole, fit);
+        if (orders == null)
+            return new(pole, fit);
         // Embed mixed pole orders in a common denominator by shifting A.
         var shifted = Indices(degree + pole + 1).Select(_ => new double[width]).ToArray();
         for (int d = 0; d <= degree; d++)
@@ -111,18 +124,22 @@ static partial class Audit
                     for (int b = 0; b < f.Length; b++)
                     {
                         int c = d - a - b;
-                        if (c < 0 || c >= f.Length) continue;
+                        if (c < 0 || c >= f.Length)
+                            continue;
                         for (int i = 0; i < 16; i++)
                             for (int j = 0; j < 16; j++)
                             {
                                 double w = f[a][s + i] * f[b][s + 16 + j];
-                                if (w == 0) continue;
+                                if (w == 0)
+                                    continue;
                                 int index = 256 * i + 16 * j;
-                                for (int k = 0; k < 16; k++) temp[index + k] += w * f[c][s + 32 + k];
+                                for (int k = 0; k < 16; k++)
+                                    temp[index + k] += w * f[c][s + 32 + k];
                             }
                     }
                 mass[d] += Norm(temp);
-                for (int k = 0; k < 4096; k++) t[d][k] += temp[k];
+                for (int k = 0; k < 4096; k++)
+                    t[d][k] += temp[k];
             }
         return (t, mass);
     }

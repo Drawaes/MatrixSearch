@@ -19,14 +19,16 @@ internal static class Tensor
     internal static double Norm(double[] x)
     {
         double s = 0;
-        for (int i = 0; i < x.Length; i += 16) s += Dot(x, i, x, i);
+        for (int i = 0; i < x.Length; i += 16)
+            s += Dot(x, i, x, i);
         return Math.Sqrt(s);
     }
 
     internal static double Distance(double[] a, double[] b)
     {
         double s = 0;
-        for (int i = 0; i < a.Length; i++) s += (a[i] - b[i]) * (a[i] - b[i]);
+        for (int i = 0; i < a.Length; i++)
+            s += (a[i] - b[i]) * (a[i] - b[i]);
         return Math.Sqrt(s);
     }
 
@@ -64,7 +66,8 @@ internal static class Tensor
         for (int i = 0; i < 16; i++)
         {
             double y = 0;
-            for (int j = 0; j < 16; j++) y += x[b + j] * Dot(t, 256 * i + 16 * j, x, c);
+            for (int j = 0; j < 16; j++)
+                y += x[b + j] * Dot(t, 256 * i + 16 * j, x, c);
             dest[d + i] = y;
         }
     }

@@ -14,5 +14,6 @@ foreach (bool original in new[] { false, true })
     var fit = new Fit(original, independent, first, expanded);
     fit.CheckDerivative();
     foreach (int q in qs)
-        foreach (int sign in new[] { 1, -1 }) fit.Solve(original ? "original" : "reduced", q, sign, iterations, rng);
+        foreach (int sign in new[] { 1, -1 })
+            fit.Solve(original ? "original" : "reduced", q, sign, iterations, rng);
 }

@@ -12,7 +12,8 @@ partial class Joint
         LabBlas.Load(args[0]);
         string folder = args[3];
         bool solve = args[2] == "solve";
-        if (solve) Directory.CreateDirectory(folder);
+        if (solve)
+            Directory.CreateDirectory(folder);
         int[] norms = args.Length == 4 ? [6400, 8000, 10000, 12500] : args.Skip(4).Select(int.Parse).ToArray();
         using var output = solve ? new StreamWriter(Path.Combine(folder, "results.csv")) : null;
         TextWriter csv = output ?? Console.Out;
@@ -26,23 +27,27 @@ partial class Joint
             var x = solve ? equal : ReadPoint(file);
             for (int it = 0; ; it++)
             {
-                if (it > 7) throw new InvalidOperationException($"N={n} did not converge");
+                if (it > 7)
+                    throw new InvalidOperationException($"N={n} did not converge");
                 var (next, report) = Iterate(x, solve && it == 0, n, equal, lower);
                 if (report != null)
                 {
-                    if (solve) File.WriteAllText(file, JsonSerializer.Serialize(new
-                    {
-                        corrected = next,
-                        cap = Mass(next) / 8,
-                        gap = report.Gap,
-                        error = Norm(Residual(next)) / 8,
-                        energy = report.Energy
-                    }));
+                    if (solve)
+                        File.WriteAllText(file, JsonSerializer.Serialize(new
+                        {
+                            corrected = next,
+                            cap = Mass(next) / 8,
+                            gap = report.Gap,
+                            error = Norm(Residual(next)) / 8,
+                            energy = report.Energy
+                        }));
                     csv.WriteLine(report.Row);
-                    if (solve) Console.WriteLine(report.Row);
+                    if (solve)
+                        Console.WriteLine(report.Row);
                     break;
                 }
-                if (!solve) throw new InvalidDataException($"Stationarity check failed for {file}");
+                if (!solve)
+                    throw new InvalidDataException($"Stationarity check failed for {file}");
                 x = next;
             }
         }
@@ -52,7 +57,8 @@ partial class Joint
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(file));
         var x = doc.RootElement.GetProperty("corrected").Deserialize<double[]>()!;
-        if (x.Length != N || !x.All(double.IsFinite)) throw new InvalidDataException(file);
+        if (x.Length != N || !x.All(double.IsFinite))
+            throw new InvalidDataException(file);
         return x;
     }
 
@@ -91,10 +97,12 @@ partial class Joint
     {
         var r = Residual(x);
         double rho = Norm(r), mass = Mass(x);
-        if (Math.Abs(mass / 8 - n) > 1e-6) throw new InvalidDataException("Mass mismatch");
+        if (Math.Abs(mass / 8 - n) > 1e-6)
+            throw new InvalidDataException("Mass mismatch");
         var s = new Solver(x, true);
         int q = s.s.Count(z => z > Cut);
-        if (q != 2162) throw new InvalidDataException($"rank {q}");
+        if (q != 2162)
+            throw new InvalidDataException($"rank {q}");
         var w = s.Project(new double[L], Root)[..q];
         double ww = Dot(w, w);
         double[] Coord(double[] f, double m = 0)
@@ -147,13 +155,15 @@ partial class Joint
         if (energy >= 1e-16)
         {
             // Signed Newton correction in the orthogonal complement of mass and rotations.
-            if (energy >= .005) throw new InvalidOperationException("Seed outside local refinement range");
+            if (energy >= .005)
+                throw new InvalidOperationException("Seed outside local refinement range");
             var z = new double[q];
             for (int i = 0; i < ev.Length; i++)
             {
                 var mode = vec(i);
                 double c = Dot(a, mode) / H(i);
-                for (int j = 0; j < q; j++) z[j] += mode[j] * c;
+                for (int j = 0; j < q; j++)
+                    z[j] += mode[j] * c;
             }
             return (At(PathAlong(s.Solve(z, Cut), 4), 1), null);
         }

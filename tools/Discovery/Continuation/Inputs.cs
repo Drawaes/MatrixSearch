@@ -27,7 +27,8 @@ internal static class Inputs
     // avoids dependence on the floating tensor contractions.
     internal static Int128[] Expand(long[] factors)
     {
-        if (factors.Length % 48 != 0) throw new InvalidDataException();
+        if (factors.Length % 48 != 0)
+            throw new InvalidDataException();
         Int128[] t = new Int128[4096];
         checked
         {
@@ -55,7 +56,8 @@ internal static class Inputs
     {
         long d = 1L << bits;
         long[] f = Quantize(x, d);
-        if (!x.SequenceEqual(f.Select(v => (double)v / d))) throw new InvalidDataException("Off grid");
+        if (!x.SequenceEqual(f.Select(v => (double)v / d)))
+            throw new InvalidDataException("Off grid");
         var exact = Expand(f);
         return Array.ConvertAll(exact, a => Math.ScaleB((double)a, -3 * bits));
     }
@@ -70,9 +72,11 @@ internal static class Inputs
                 return double.Parse(a[0]) / (a.Length == 1 ? 1 : double.Parse(a[1]));
             }))).ToArray();
         var q = Quantize(x, 4);
-        if (x.Length != 48 * 48 || !Verify(q, 4, Product())) throw new InvalidDataException("Control");
+        if (x.Length != 48 * 48 || !Verify(q, 4, Product()))
+            throw new InvalidDataException("Control");
         q[0]++;
-        if (Verify(q, 4, Product())) throw new InvalidDataException("Mutation accepted");
+        if (Verify(q, 4, Product()))
+            throw new InvalidDataException("Mutation accepted");
         return x;
     }
 
@@ -123,7 +127,8 @@ internal static class Inputs
                         int k = leg == 2 ? j * 4 + i : i * 4 + j;
                         x[t * 48 + leg * 16 + k] = m[t / 7][leg * 4 + i / 2 * 2 + j / 2] * m[t % 7][leg * 4 + i % 2 * 2 + j % 2];
                     }
-        if (!Verify(Quantize(x, 1), 1, Product())) throw new InvalidDataException("Strassen");
+        if (!Verify(Quantize(x, 1), 1, Product()))
+            throw new InvalidDataException("Strassen");
         return x;
     }
 
@@ -157,7 +162,8 @@ internal static class Inputs
         {
             var plant = x[..(r * 48)];
             long[] goal = Array.ConvertAll(Expand(Quantize(plant, 4)), v => checked((long)v));
-            if (r == 48 && !goal.SequenceEqual(Product())) throw new InvalidDataException();
+            if (r == 48 && !goal.SequenceEqual(Product()))
+                throw new InvalidDataException();
             for (int seed = 1; seed <= 3; seed++)
             {
                 Random rng = new(1200 + seed);
@@ -165,7 +171,9 @@ internal static class Inputs
                 for (int i = 0; i < 12; i++)
                 {
                     int j;
-                    do j = rng.Next(noisy.Length); while (noisy[j] != 0);
+                    do
+                        j = rng.Next(noisy.Length);
+                    while (noisy[j] != 0);
                     noisy[j] = rng.Next(2) == 0 ? -.25 : .25;
                 }
                 yield return new("plant", seed, noisy, goal);
@@ -181,7 +189,8 @@ internal static class Inputs
                 yield return new("deleted", seed, x.Where((_, i) => !remove.Contains(i / 48)).ToArray(), Product());
             }
 
-        foreach (var c in Checkpoint(false)) yield return c;
+        foreach (var c in Checkpoint(false))
+            yield return c;
     }
 
     internal static IEnumerable<Trial> Checkpoint(bool tiers)

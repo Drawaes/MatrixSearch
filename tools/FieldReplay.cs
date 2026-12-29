@@ -23,7 +23,8 @@ string[] files = Directory.Exists(directory) ? Directory.EnumerateFiles(director
 Console.Error.WriteLine($"{Path.GetFullPath(directory)}: {files.Length} batches, {Path.GetFullPath(library)}");
 foreach (string path in files)
 {
-    if (only != null && Path.GetFileName(path) != only) continue;
+    if (only != null && Path.GetFileName(path) != only)
+        continue;
     using var reader = new BinaryReader(File.OpenRead(path));
     int systems = reader.ReadInt32(), offsets = reader.ReadInt32(), terms = reader.ReadInt32();
     int scores = reader.ReadInt32(), delta = reader.ReadInt32(), rhs = reader.ReadInt32();
@@ -53,14 +54,18 @@ foreach (string path in files)
         fixed (int* pScores = allScores)
         fixed (byte* pDelta = allDelta)
         {
-            for (int i = 0; i < allScores.Length; i++) scoreSum += pScores[i];
-            for (int i = 0; i < allDelta.Length; i++) deltaSum += pDelta[i];
+            for (int i = 0; i < allScores.Length; i++)
+                scoreSum += pScores[i];
+            for (int i = 0; i < allDelta.Length; i++)
+                deltaSum += pDelta[i];
         }
         // FNV-1a over every output byte, so identical sums cannot hide a differing entry.
         scoreHash = 14695981039346656037;
-        foreach (int value in allScores) { scoreHash ^= (ulong)value; scoreHash *= 1099511628211; }
+        foreach (int value in allScores)
+        { scoreHash ^= (ulong)value; scoreHash *= 1099511628211; }
         deltaHash = 14695981039346656037;
-        foreach (byte value in allDelta) { deltaHash ^= value; deltaHash *= 1099511628211; }
+        foreach (byte value in allDelta)
+        { deltaHash ^= value; deltaHash *= 1099511628211; }
     }
     Array.Sort(times);
     // --dump <prefix> also writes the raw outputs for a block-by-block comparison.
@@ -68,16 +73,29 @@ foreach (string path in files)
     {
         using var output = new BinaryWriter(new FileStream($"{dump}-{Path.GetFileNameWithoutExtension(path)}.bin", FileMode.Create));
         output.Write(allScores.Length);
-        foreach (int value in allScores) output.Write(value);
+        foreach (int value in allScores)
+            output.Write(value);
         output.Write(allDelta.Length);
         output.Write(allDelta);
     }
     results.Add(new
     {
-        file = Path.GetFileName(path), systems, terms, trials = trials[0], ranks = cols.Distinct().ToArray(), sides = sides[0], primes = primes.Distinct().ToArray(),
+        file = Path.GetFileName(path),
+        systems,
+        terms,
+        trials = trials[0],
+        ranks = cols.Distinct().ToArray(),
+        sides = sides[0],
+        primes = primes.Distinct().ToArray(),
         blocks = Enumerable.Range(0, systems).Sum(s => trials[s] * sides[s]),
-        minMs = times[0], medianMs = times[iterations / 2], meanMs = times.Average(), maxMs = times[^1], scoreSum, deltaSum,
-        scoreHash = scoreHash.ToString("x16"), deltaHash = deltaHash.ToString("x16")
+        minMs = times[0],
+        medianMs = times[iterations / 2],
+        meanMs = times.Average(),
+        maxMs = times[^1],
+        scoreSum,
+        deltaSum,
+        scoreHash = scoreHash.ToString("x16"),
+        deltaHash = deltaHash.ToString("x16")
     });
 }
 Console.WriteLine(JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));

@@ -6,7 +6,8 @@ internal static class Replay
 {
     static void CheckSkew(int[] f)
     {
-        if (f.Length != 49 * 48 || f.Any(x => Math.Abs(x) > 1)) throw new Exception("Shape");
+        if (f.Length != 49 * 48 || f.Any(x => Math.Abs(x) > 1))
+            throw new Exception("Shape");
         long[] sum = new long[4096];
         List<int[]> products = [], images = [];
         for (int n = 0; n < 49; n++)
@@ -69,10 +70,14 @@ internal static class Replay
                     int k = 0;
                     for (int a = 0; a < 16; a++)
                         for (int b = 16; b < 32; b++)
-                            for (int c = 32; c < 48; c++) p[k++] = (long)v[a] * v[b] * v[c];
-                    if (p.All(x => x == 0)) throw new Exception("Zero product");
-                    if (images.Any(q => p.SequenceEqual(q))) return;
-                    if (orbit.Count >= expected) throw new Exception("Witness orbit too large");
+                            for (int c = 32; c < 48; c++)
+                                p[k++] = (long)v[a] * v[b] * v[c];
+                    if (p.All(x => x == 0))
+                        throw new Exception("Zero product");
+                    if (images.Any(q => p.SequenceEqual(q)))
+                        return;
+                    if (orbit.Count >= expected)
+                        throw new Exception("Witness orbit too large");
                     orbit.Add(v);
                     images.Add(p);
                 }
@@ -81,14 +86,17 @@ internal static class Replay
                     foreach (var gen in gens)
                     {
                         int[] v = new int[48];
-                        foreach (var e in gen) v[e[0]] += orbit[i][e[1]] * e[2];
+                        foreach (var e in gen)
+                            v[e[0]] += orbit[i][e[1]] * e[2];
                         Insert(v);
                     }
-                if (orbit.Count != expected) throw new Exception("Witness orbit too small");
+                if (orbit.Count != expected)
+                    throw new Exception("Witness orbit too small");
                 observed.Add(expected);
                 tested++;
             }
-            if (!observed.SetEquals(sizes)) throw new Exception("Missing size");
+            if (!observed.SetEquals(sizes))
+                throw new Exception("Missing size");
             foreach (int rank in new[] { 46, 47 })
             {
                 var patterns = root.GetProperty("Layouts").GetProperty(rank.ToString()).Deserialize<int[][]>()!;
@@ -113,7 +121,8 @@ internal static class Replay
             foreach (string path in Directory.EnumerateFiles(dir, glob))
             {
                 var r = JsonSerializer.Deserialize<Result>(File.ReadAllText(path))!;
-                if (r.Factors.Length != 48 * r.Rank) throw new Exception(path);
+                if (r.Factors.Length != 48 * r.Rank)
+                    throw new Exception(path);
                 double total = 0;
                 for (int k = 0; k < 4096; k++)
                 {
@@ -124,11 +133,13 @@ internal static class Replay
                     total += diff * diff;
                 }
                 var err = Math.Sqrt(total / 64);
-                if (!(Math.Abs(err - r.Relative) < 1e-9)) throw new Exception(path);
+                if (!(Math.Abs(err - r.Relative) < 1e-9))
+                    throw new Exception(path);
                 min = Math.Min(err, min);
                 count++;
             }
-        if (count == 0) throw new Exception("No numerical checkpoints");
+        if (count == 0)
+            throw new Exception("No numerical checkpoints");
         Console.WriteLine($"Checked {count} numerical checkpoints, minimum relative error {min:G12}.");
     }
 }

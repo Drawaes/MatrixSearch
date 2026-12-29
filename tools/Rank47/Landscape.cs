@@ -7,19 +7,22 @@ static JsonElement Load(string path) => JsonSerializer.Deserialize<JsonElement>(
 static double Norm(ReadOnlySpan<double> v)
 {
     double s = 0;
-    foreach (var x in v) s += x * x;
+    foreach (var x in v)
+        s += x * x;
     return Math.Sqrt(s);
 }
 static double Weight(double[] x) => Norm(x.AsSpan(0, 16)) * Norm(x.AsSpan(16, 16)) * Norm(x.AsSpan(32, 16));
 static double[] Balance(double[] x, double weight = 1)
 {
     double w = Math.Cbrt(Weight(x) * weight);
-    if (!(w > 0)) throw new InvalidDataException("Empty factor");
+    if (!(w > 0))
+        throw new InvalidDataException("Empty factor");
     for (int i = 0; i < 48; i += 16)
     {
         var leg = x.AsSpan(i, 16);
         double scale = w / Norm(leg);
-        for (int j = 0; j < 16; j++) leg[j] *= scale;
+        for (int j = 0; j < 16; j++)
+            leg[j] *= scale;
     }
     return x;
 }
@@ -41,7 +44,8 @@ foreach (var (keys, scale) in new[] { ("XYW", 1 / (t * t)), ("MD", 1 / t), ("S",
     {
         double[] term = new double[48];
         for (int j = 0; j < 48; j++)
-            foreach (var rows in groups.Reverse()) term[j] = t * term[j] + rows[i + j / 16][j % 16];
+            foreach (var rows in groups.Reverse())
+                term[j] = t * term[j] + rows[i + j / 16][j % 16];
         b.Add(Balance(term, scale));
     }
 }
@@ -59,7 +63,8 @@ foreach (var (i, j, k) in triples)
 {
     int low = Math.Min(i, Math.Min(j, k)), high = Math.Max(i, Math.Max(j, k));
     var row = coeff[Array.IndexOf(basis, (low, i + j + k - low - high, high))];
-    foreach (int h in Tensor.Target) row[h]--;
+    foreach (int h in Tensor.Target)
+        row[h]--;
     for (int r = 0; r < 47 * 48; r += 48)
         Tensor.Add(row, anchors[i].AsSpan(r), anchors[j].AsSpan(r + 16), anchors[k].AsSpan(r + 32));
 }
@@ -84,12 +89,17 @@ string page = File.ReadAllText(path);
 int index = page.IndexOf(marker, StringComparison.Ordinal);
 if (index < 0) throw new InvalidDataException("Missing Gram matrix");
 int start = index + marker.Length, end = page.IndexOf(';', start);
-if (args is ["--write"]) File.WriteAllText(path, page[..start] + JsonSerializer.Serialize(gram) + page[end..]);
+if (args is ["--write"])
+    File.WriteAllText(path, page[..start] + JsonSerializer.Serialize(gram) + page[end..]);
 else
 {
-    if (args.Length != 0) throw new ArgumentException("Expected --write or no arguments");
+    if (args.Length != 0)
+        throw new ArgumentException("Expected --write or no arguments");
     var stored = JsonSerializer.Deserialize<double[][]>(page[start..end])!;
-    if (stored.Length != 10 || stored.Any(row => row.Length != 10)) throw new InvalidDataException("Invalid matrix size");
-    for (int i = 0; i < 10; i++) for (int j = 0; j < 10; j++) Check(gram[i][j], stored[i][j]);
+    if (stored.Length != 10 || stored.Any(row => row.Length != 10))
+        throw new InvalidDataException("Invalid matrix size");
+    for (int i = 0; i < 10; i++)
+    for (int j = 0; j < 10; j++)
+        Check(gram[i][j], stored[i][j]);
 }
 Console.WriteLine($"Omitted term {drop + 1}. Relative errors {Math.Sqrt(gram[0][0]):G9}, {Math.Sqrt(gram[6][6]):G9}, {Math.Sqrt(gram[9][9]):G9}");

@@ -12,7 +12,8 @@ internal static class Relations
         long[] values = x.Select(a => (long)Math.Round(m * Math.Abs(a)))
             .Where(z => z > 1 && z < m - 1).Distinct().Take(4).ToArray();
         int n = values.Length + 1;
-        if (n == 1) return 1;
+        if (n == 1)
+            return 1;
         BigInteger[][] b = Enumerable.Range(0, n).Select(_ => new BigInteger[n]).ToArray();
         b[0][0] = 1;
         for (int i = 1; i < n; i++)
@@ -26,14 +27,18 @@ internal static class Relations
         void Gram(int low)
         {
             for (int i = low; i < n; i++)
-            for (int j = 0; j <= i; j++)
-            {
-                BigInteger u = 0;
-                for (int h = 0; h < n; h++) u += b[i][h] * b[j][h];
-                for (int h = 0; h < j; h++) u = (d[h + 1] * u - l[i, h] * l[j, h]) / d[h];
-                if (i == j) d[i + 1] = u;
-                else l[i, j] = u;
-            }
+                for (int j = 0; j <= i; j++)
+                {
+                    BigInteger u = 0;
+                    for (int h = 0; h < n; h++)
+                        u += b[i][h] * b[j][h];
+                    for (int h = 0; h < j; h++)
+                        u = (d[h + 1] * u - l[i, h] * l[j, h]) / d[h];
+                    if (i == j)
+                        d[i + 1] = u;
+                    else
+                        l[i, j] = u;
+                }
         }
         Gram(0);
         int k = 1;
@@ -43,10 +48,13 @@ internal static class Relations
             {
                 var den = d[j + 1];
                 var t = l[k, j];
-                if (2 * BigInteger.Abs(t) <= den) continue;
+                if (2 * BigInteger.Abs(t) <= den)
+                    continue;
                 BigInteger q = (t + t.Sign * (den / 2)) / den;
-                for (int h = 0; h < n; h++) b[k][h] -= q * b[j][h];
-                for (int h = 0; h < j; h++) l[k, h] -= q * l[j, h];
+                for (int h = 0; h < n; h++)
+                    b[k][h] -= q * b[j][h];
+                for (int h = 0; h < j; h++)
+                    l[k, h] -= q * l[j, h];
                 l[k, j] -= q * den;
             }
             if (4 * (d[k - 1] * d[k + 1] + l[k, k - 1] * l[k, k - 1]) >= 3 * d[k] * d[k])
@@ -70,9 +78,11 @@ internal static class Relations
         {
             long digit = (long)tail;
             long q = b + digit * d;
-            if (q > limit) break;
+            if (q > limit)
+                break;
             long p = a + digit * c;
-            if (Math.Abs(x - (double)p / q) <= epsilon) return (Math.Sign(value) * p, (int)q);
+            if (Math.Abs(x - (double)p / q) <= epsilon)
+                return (Math.Sign(value) * p, (int)q);
             (a, b, c, d) = (c, d, p, q);
             tail = 1 / (tail - digit);
         }
@@ -84,15 +94,18 @@ internal static class Relations
         int q = lattice ? Lattice(x, epsilon) : 0;
         bool Fits(int h) => h > 0 && x.All(v => Math.Abs(v - Math.Round(h * v) / h) <= epsilon);
         usedLll = q > 1 && Fits(q);
-        if (usedLll || q == 1 && Fits(1)) return q;
+        if (usedLll || q == 1 && Fits(1))
+            return q;
         // Coordinates omitted from the small lattice may require extra factors.
         int h = 1;
         foreach (double v in x)
         {
             int den = Fraction(v, epsilon, 65536).Q;
-            if (den == 0) return 0;
+            if (den == 0)
+                return 0;
             long lcm = (long)h / (long)BigInteger.GreatestCommonDivisor(h, den) * den;
-            if (lcm > 65536) return 0;
+            if (lcm > 65536)
+                return 0;
             h = (int)lcm;
         }
         return Fits(h) ? h : 0;
@@ -112,27 +125,33 @@ internal static class Relations
             long divisor = 1;
             for (int i = 0; i < 48; i += 16)
             {
-                if (failed == i / 16) continue;
+                if (failed == i / 16)
+                    continue;
                 double[] leg = t[i..(i + 16)];
                 double peak = leg.Max(Math.Abs);
-                if (!(peak > 0 && double.IsFinite(peak))) return null;
+                if (!(peak > 0 && double.IsFinite(peak)))
+                    return null;
                 double[] ratios = leg.Select(a => a / peak).ToArray();
                 int q = Height(ratios, epsilon, out bool used, lattice);
                 if (q == 0)
                 {
-                    if (failed >= 0) return null;
+                    if (failed >= 0)
+                        return null;
                     failed = i / 16;
                     continue;
                 }
-                if (used) lll++;
+                if (used)
+                    lll++;
                 legs++;
                 weight *= peak;
                 divisor *= q;
-                for (int j = 0; j < 16; j++) coeff[i + j] = (int)Math.Round(q * ratios[j]);
+                for (int j = 0; j < 16; j++)
+                    coeff[i + j] = (int)Math.Round(q * ratios[j]);
             }
             integers.Add(coeff);
             var (p, den) = Fraction(weight, epsilon * Math.Max(weight, 1), 1000000);
-            if (p != 0) terms.Add(new Product(coeff, p, (BigInteger)den * divisor));
+            if (p != 0)
+                terms.Add(new Product(coeff, p, (BigInteger)den * divisor));
         }
         if (failed < 0 && terms.Count == integers.Count)
         {
@@ -146,8 +165,9 @@ internal static class Relations
         var data = integers.ToArray();
         for (int i = 0; i < 3; i++)
         {
-            if (failed >= 0 && i != failed) continue;
-            if (Completion.Solve(data, i) is {} hit)
+            if (failed >= 0 && i != failed)
+                continue;
+            if (Completion.Solve(data, i) is { } hit)
             {
                 method = $"solve{i}";
                 return hit;
