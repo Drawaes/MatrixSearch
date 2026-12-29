@@ -35,6 +35,17 @@ jobs:
         run: ./bin/LiveSat/LiveSat --worker < /dev/null
       - name: Build checks, tests and benchmarks
         run: dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+      - name: Check the published application
+        shell: bash
+        run: |
+          dotnet publish MatrixSearch.csproj -c Release --no-build -o tmp/publish
+          for file in bin/tables/*; do
+            cmp "$file" "tmp/publish/tables/${file##*/}"
+          done
+          cmp LICENSE-MIT tmp/publish/LICENSE-MIT
+          cmp LICENSE-APACHE tmp/publish/LICENSE-APACHE
+          mkdir -p tmp/empty
+          (cd tmp/empty && dotnet ../publish/MatrixSearch.dll --help)
       - name: Build the research tools
         shell: bash
         run: |
