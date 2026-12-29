@@ -131,6 +131,9 @@ if (args is ["diversity", string file])
 }
 if (args is ["timeout"])
 {
+    // Simulate a trace session that only resumes the parent. Each replacement
+    // worker must still reach its pipe and send the expected malformed reply.
+    Environment.SetEnvironmentVariable("DOTNET_DiagnosticPorts", $"matrix-test-{Environment.ProcessId}.socket,suspend,connect");
     var timer = Stopwatch.StartNew();
     var pending = Task.Run(() => client.Repair(Ternary(), 3, 0, 100));
     Require(SpinWait.SpinUntil(() => client.WorkerId > 0, 1000), "Missing timeout worker");

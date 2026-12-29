@@ -242,13 +242,19 @@ internal sealed class LiveSatClient(string? workerPath = null) : IDisposable
             if (job.IsInvalid || !SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<ExtendedLimits>()))
                 throw new Win32Exception();
         }
-        child = Process.Start(new ProcessStartInfo(exe, "--worker")
+        var start = new ProcessStartInfo(exe, "--worker")
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true
-        }) ?? throw new IOException("LiveSat did not start");
+        };
+        // dotnet-trace launch mode resumes the parent only. An inherited
+        // suspend request would exhaust the worker deadline before Main.
+        if (start.Environment.TryGetValue("DOTNET_DiagnosticPorts", out string? ports) && ports != null)
+            start.Environment["DOTNET_DiagnosticPorts"] = ports.Replace(",suspend", ",nosuspend", StringComparison.OrdinalIgnoreCase);
+        start.Environment.Remove("DOTNET_DefaultDiagnosticPortSuspend");
+        child = Process.Start(start) ?? throw new IOException("LiveSat did not start");
         if (job != null && !AssignProcessToJobObject(job, child.SafeHandle))
             throw new Win32Exception();
     }
