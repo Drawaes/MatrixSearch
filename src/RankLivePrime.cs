@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -678,6 +679,7 @@ internal static unsafe partial class RankGpu
 
         private static bool TryInsertRow16(ReadOnlySpan<int> vec, int[] basis, int[] pivots, ref int count, int p, bool commit)
         {
+            if (!vec.ContainsAnyExcept(0)) return false;
             Span<int> w = stackalloc int[16];
             vec.CopyTo(w);
             for (int r = 0; r < count; r++)
@@ -840,7 +842,7 @@ internal static unsafe partial class RankGpu
             int n = x.Length / Width;
             var sub216 = precomputedSub216 ?? Evaluate216(x, p, basisInv48, res);
             sub216Out = sub216;
-            if (res.All(v => v == 0)) return 0;
+            if (!res.AsSpan().ContainsAnyExcept(0)) return 0;
             int cfMin = precomputedCfMin ?? CrossFlatteningRanks(x, p, res).Min();
             int bound = Math.Max(1, (64 - cfMin + 3) / 4);
             if (sub216.DeficientBlocks > 0)
@@ -850,21 +852,100 @@ internal static unsafe partial class RankGpu
             var (ancCoreMask, ancMinDrops) = DetectPartialAncestorConstraint(x, p, basisInv48);
             if (ancMinDrops > 0)
                 bound = Math.Max(bound, ancMinDrops);
+            // The matrices never escape this call. Keep the smaller retained bases
+            // separate so parallel and nested searches can safely reuse the scratch storage.
+            var modes = new ModeFlat[3];
+            bool allFullPaired;
+            int[] scratch = ArrayPool<int>.Shared.Rent(256 * (2 * n + 16));
+            try
+            {
+                allFullPaired = AnalyzeReplacementModes(x, p, res, modes, scratch, ref bound,
+                    quotOut, rkQOut, needDropOut, residualRowTouch);
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(scratch);
+            }
+
+            if (bound > maxUsefulBound) return bound;
+
+            if (allFullPaired)
+            {
+                Array.Sort(modes, (u, v) => v.BasisCount.CompareTo(u.BasisCount));
+                LiveDefect.Entry? entry = cachedEntry;
+                int? errCount = null;
+                bool canScreen = screenMaxSets > 0 && HasProducts(x);
+                var defMasks = sub216.DeficientActiveMasks;
+                var coLoopCovers = sub216.CoLoopCovers;
+                while (bound < n)
+                {
+                    if (bound > maxUsefulBound) break;
+                    TryThreeModeFlats(modes, n, bound, p, maxStates: 4096, out var flats, out bool exact);
+                    if (!exact) break;
+                    if (flats.Count > 0)
+                    {
+                        if (coLoopCovers is { Length: > 0 })
+                            flats.RemoveAll(f => Violates216CoLoopCover(coLoopCovers, f));
+                        else if (defMasks.Length > 0)
+                            flats.RemoveAll(f => Violates216BlockCover(defMasks, f));
+                        if (ancMinDrops > 0)
+                            flats.RemoveAll(f => BitOperations.PopCount(f & ancCoreMask) < ancMinDrops);
+                    }
+                    if (flats.Count > 0)
+                    {
+                        guideFlats = flats;
+                        if (canScreen && bound < 26 && TryEnumerateFlatSubsets(flats, bound, screenMaxSets, out var subsets))
+                        {
+                            errCount ??= res.Count(v => v != 0);
+                            entry ??= LiveDefect.Inspect(LiveDefect.Pack(x), errCount, [], p);
+                            var viable = new List<ulong>(subsets.Count);
+                            foreach (ulong sub in subsets)
+                            {
+                                if (ancMinDrops > 0 && BitOperations.PopCount(sub & ancCoreMask) < ancMinDrops)
+                                    continue;
+                                if (coLoopCovers is { Length: > 0 } && Violates216CoLoopCover(coLoopCovers, sub))
+                                    continue;
+                                if (defMasks.Length > 0 && Violates216BlockCover(defMasks, sub))
+                                    continue;
+                                if (!LiveDefect.Screen(entry, p, sub, out _))
+                                    viable.Add(sub);
+                            }
+                            if (viable.Count == 0)
+                            {
+                                bound++;
+                                continue;
+                            }
+                            survivingFlats = viable;
+                            guideFlats = viable;
+                            break;
+                        }
+                        survivingFlats = flats;
+                        break;
+                    }
+                    bound++;
+                }
+            }
+            return bound;
+        }
+
+        private static bool AnalyzeReplacementModes(int[] x, int p, int[] res, ModeFlat[] modes,
+            Span<int> scratch, ref int bound, int[][]? quotOut, int[]? rkQOut, int[]? needDropOut, int[]? residualRowTouch)
+        {
+            int n = x.Length / Width;
             int inv4 = Reciprocal(4 % p, p);
             int stride = n + 16;
-            int[] aug = new int[256 * stride];
-            int[] quot = new int[256 * n];
+            Span<int> aug = scratch[..(256 * stride)];
+            Span<int> quot = scratch.Slice(256 * stride, 256 * n);
             Span<int> supp = stackalloc int[4];
             Span<int> qPivCol = stackalloc int[n];
             Span<int> pivToProd = stackalloc int[n];
-            var modes = new ModeFlat[3];
             bool allFullPaired = n <= 62;
 
             for (int a = 0; a < 3; a++)
             {
                 int b = (a + 1) % 3, c = (a + 2) % 3;
-                Array.Clear(aug);
-                Array.Clear(quot);
+                aug.Clear();
+                quot.Clear();
                 for (int t = 0; t < n; t++)
                     for (int j = 0; j < 16; j++)
                     {
@@ -934,7 +1015,7 @@ internal static unsafe partial class RankGpu
                     int[] hPivots = new int[16];
                     int hCount = 0;
                     for (int row = n; row < 256 && hCount < 16; row++)
-                        TryInsertRow16(aug.AsSpan(row * stride + n, 16), hBasis, hPivots, ref hCount, p, commit: true);
+                        TryInsertRow16(aug.Slice(row * stride + n, 16), hBasis, hPivots, ref hCount, p, commit: true);
                     qa = hCount;
                     if (allFullPaired)
                     {
@@ -994,7 +1075,7 @@ internal static unsafe partial class RankGpu
                 {
                     if (rkQOut == null) Array.Clear(quotOut[a]);
                     else rkQOut[a] = rkQ;
-                    Array.Copy(quot, quotOut[a], rkQ * n);
+                    quot[..(rkQ * n)].CopyTo(quotOut[a]);
                 }
                 if (needDropOut != null) needDropOut[a] = Math.Max(0, rkQ - Math.Max(0, rkM - 16));
                 int miss = Math.Max(0, 16 - (rkM - rkQ));
@@ -1024,65 +1105,7 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            if (bound > maxUsefulBound) return bound;
-
-            if (allFullPaired)
-            {
-                Array.Sort(modes, (u, v) => v.BasisCount.CompareTo(u.BasisCount));
-                LiveDefect.Entry? entry = cachedEntry;
-                int? errCount = null;
-                bool canScreen = screenMaxSets > 0 && HasProducts(x);
-                var defMasks = sub216.DeficientActiveMasks;
-                var coLoopCovers = sub216.CoLoopCovers;
-                while (bound < n)
-                {
-                    if (bound > maxUsefulBound) break;
-                    TryThreeModeFlats(modes, n, bound, p, maxStates: 4096, out var flats, out bool exact);
-                    if (!exact) break;
-                    if (flats.Count > 0)
-                    {
-                        if (coLoopCovers is { Length: > 0 })
-                            flats.RemoveAll(f => Violates216CoLoopCover(coLoopCovers, f));
-                        else if (defMasks.Length > 0)
-                            flats.RemoveAll(f => Violates216BlockCover(defMasks, f));
-                        if (ancMinDrops > 0)
-                            flats.RemoveAll(f => BitOperations.PopCount(f & ancCoreMask) < ancMinDrops);
-                    }
-                    if (flats.Count > 0)
-                    {
-                        guideFlats = flats;
-                        if (canScreen && bound < 26 && TryEnumerateFlatSubsets(flats, bound, screenMaxSets, out var subsets))
-                        {
-                            errCount ??= res.Count(v => v != 0);
-                            entry ??= LiveDefect.Inspect(LiveDefect.Pack(x), errCount, [], p);
-                            var viable = new List<ulong>(subsets.Count);
-                            foreach (ulong sub in subsets)
-                            {
-                                if (ancMinDrops > 0 && BitOperations.PopCount(sub & ancCoreMask) < ancMinDrops)
-                                    continue;
-                                if (coLoopCovers is { Length: > 0 } && Violates216CoLoopCover(coLoopCovers, sub))
-                                    continue;
-                                if (defMasks.Length > 0 && Violates216BlockCover(defMasks, sub))
-                                    continue;
-                                if (!LiveDefect.Screen(entry, p, sub, out _))
-                                    viable.Add(sub);
-                            }
-                            if (viable.Count == 0)
-                            {
-                                bound++;
-                                continue;
-                            }
-                            survivingFlats = viable;
-                            guideFlats = viable;
-                            break;
-                        }
-                        survivingFlats = flats;
-                        break;
-                    }
-                    bound++;
-                }
-            }
-            return bound;
+            return allFullPaired;
         }
 
         internal static int MinReplacementBound(int[] x, int p, int[]? residual = null, int? precomputedCfMin = null,
@@ -1977,10 +2000,9 @@ internal static unsafe partial class RankGpu
         internal static int LegColumnPivots(ReadOnlySpan<int> x, int axis, int p, Span<bool> hasCol)
         {
             int n = x.Length / Width;
-            int[] a = new int[n * 16];
+            Span<int> a = n <= 64 ? stackalloc int[n * 16] : new int[n * 16];
             for (int t = 0; t < n; t++)
-                for (int c = 0; c < 16; c++)
-                    a[16 * t + c] = x[Width * t + 16 * axis + c];
+                x.Slice(Width * t + 16 * axis, 16).CopyTo(a[(16 * t)..]);
             int rk = 0;
             for (int c = 0; c < 16 && rk < n; c++)
             {
@@ -1990,12 +2012,14 @@ internal static unsafe partial class RankGpu
                 if (piv != rk)
                     for (int j = c; j < 16; j++) (a[16 * rk + j], a[16 * piv + j]) = (a[16 * piv + j], a[16 * rk + j]);
                 int inv = Reciprocal(a[16 * rk + c], p);
-                for (int j = c; j < 16; j++) a[16 * rk + j] = a[16 * rk + j] * inv % p;
-                for (int i = 0; i < n; i++)
+                // We only need pivot positions. Earlier pivot rows cannot affect future pivots.
+                if (inv != 1)
+                    for (int j = c + 1; j < 16; j++) a[16 * rk + j] = a[16 * rk + j] * inv % p;
+                for (int i = rk + 1; i < n; i++)
                 {
-                    if (i == rk || a[16 * i + c] == 0) continue;
                     int f = a[16 * i + c];
-                    for (int j = c; j < 16; j++) a[16 * i + j] = Mod(a[16 * i + j] - f * a[16 * rk + j], p);
+                    if (f == 0) continue;
+                    for (int j = c + 1; j < 16; j++) a[16 * i + j] = Mod(a[16 * i + j] - f * a[16 * rk + j], p);
                 }
                 hasCol[c] = true;
                 rk++;
@@ -2203,7 +2227,7 @@ internal static unsafe partial class RankGpu
         {
             if (FullFeasible(x, p))
             {
-                int err = knownErrors >= 0 ? knownErrors : FieldResidual(x, p).Count(v => v != 0);
+                int err = knownErrors >= 0 ? knownErrors : CountFieldErrors(x, p);
                 return (x, err, 0, true);
             }
             int n = x.Length / Width;
@@ -2361,7 +2385,7 @@ internal static unsafe partial class RankGpu
                                 for (int i = 0; i < 16; i++)
                                     y[Width * s + 16 * a + i] = (y[Width * s + 16 * a + i] + rref[idx * stride + activeCount + i]) % p;
                             }
-                            if (FieldResidual(y, p).All(v => v == 0)) return (y, 0, totalAbsorbed, false);
+                            if (CountFieldErrors(y, p) == 0) return (y, 0, totalAbsorbed, false);
                         }
                     }
 
@@ -2733,7 +2757,7 @@ internal static unsafe partial class RankGpu
                         if (!y.AsSpan(Width * t + 16 * a, 16).ContainsAnyExcept(0))
                             y[Width * t + 16 * a + (t % 16)] = 1;
             }
-            return (y, FieldResidual(y, p).Count(v => v != 0), totalAbsorbed, false);
+            return (y, CountFieldErrors(y, p), totalAbsorbed, false);
         }
 
         // Compress an orbit residual using a linked row and inverse
@@ -2897,7 +2921,7 @@ internal static unsafe partial class RankGpu
         {
             int rank = x.Length / Width;
             if (rank is < 40 or > 47 || rank * Width != x.Length || !HasProducts(x) ||
-                x.Any(v => v < 0 || v >= p) || FieldResidual(x, p).Count(v => v != 0) != errors)
+                x.Any(v => v < 0 || v >= p) || CountFieldErrors(x, p) != errors)
                 throw new InvalidDataException($"Invalid prime start {name} mod {p}");
             var lane = PrimeLanes.Find(l => l.P == p && l.Rank == rank && l.Origin == name);
             if (lane == null)
@@ -3023,7 +3047,7 @@ internal static unsafe partial class RankGpu
                         throw new InvalidDataException("Incompatible prime controls");
                     if (!Skip47) AddPrime(p, name, x, row.GetProperty("errors").GetInt32());
                     var y = x[..(46 * Width)];
-                    AddPrime(p, name, y, FieldResidual(y, p).Count(v => v != 0));
+                    AddPrime(p, name, y, CountFieldErrors(y, p));
                 }
         }
 
@@ -3104,19 +3128,39 @@ internal static unsafe partial class RankGpu
             if (k < terms.Length) Array.Resize(ref terms, k);
             var rhs = new byte[4096];
             var origFibreScore = new int[16];
-            var residual = FieldResidual(x, p);
-            for (int i = 0; i < 16; i++)
+            if (p > 15)
             {
-                int sc = 0;
-                int dstBase = i << 8;
-                for (int h = 0; h < 256; h++)
-                {
-                    byte rv = (byte)residual[Index47(axis, i, h)];
-                    rhs[dstBase + h] = rv;
-                    if (rv != 0) sc++;
-                }
-                origFibreScore[i] = sc;
+                // Packed entries reserve four bits for each coefficient and inverse.
+                // Compute the RHS independently when a larger field is inspected.
+                Span<int> residual = stackalloc int[4096];
+                FieldResidual(x, p, residual);
+                for (int i = 0; i < 16; i++)
+                    for (int h = 0; h < 256; h++)
+                        rhs[256 * i + h] = (byte)residual[Index47(axis, i, h)];
             }
+            else
+            {
+                // The trace target is invariant under cyclic shifts. Use the already packed
+                // pairs to accumulate each sparse product directly in the selected layout.
+                foreach (int index in TargetMonomialIds) rhs[index] = 1;
+                for (int t = 0; t < rank; t++)
+                {
+                    int start = t * Width + axis * 16;
+                    for (int i = 0; i < 16; i++)
+                    {
+                        int value = x[start + i];
+                        if (value == 0) continue;
+                        for (int j = offsets[t]; j < offsets[t + 1]; j++)
+                        {
+                            int pair = terms[j];
+                            int index = (i << 8) | (pair >> 8);
+                            rhs[index] = (byte)Mod(rhs[index] - value * ((pair >> 4) & 15), p);
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < 16; i++)
+                origFibreScore[i] = 256 - rhs.AsSpan(i << 8, 256).Count((byte)0);
             return new(p, rank, axis, trials, keep, (uint)seed, x, offsets, terms, rhs, origFibreScore,
                 inputKnownFeasible, cleanGuard, evalBasis);
         }
@@ -3142,7 +3186,7 @@ internal static unsafe partial class RankGpu
                         yExact[j] = (x[j] + topDelta[off + t]) % p;
                     }
                 }
-                if (FieldResidual(yExact, p).Any(v => v != 0))
+                if (CountFieldErrors(yExact, p) != 0)
                     throw new InvalidDataException("Field mode exact replay");
                 return (yExact, 0, 0, false);
             }
@@ -3487,11 +3531,11 @@ internal static unsafe partial class RankGpu
 
             if (!absorb)
             {
-                int err = chosenScoreSum >= 0 ? chosenScoreSum : FieldResidual(y, p).Count(v => v != 0);
+                int err = chosenScoreSum >= 0 ? chosenScoreSum : CountFieldErrors(y, p);
                 return (y, err, 0, false);
             }
             if (!anyChangedCol && prep.InputKnownFeasible)
-                return (x, chosenScoreSum >= 0 ? chosenScoreSum : FieldResidual(x, p).Count(v => v != 0), 0, true);
+                return (x, chosenScoreSum >= 0 ? chosenScoreSum : CountFieldErrors(x, p), 0, true);
             return AbsorbAndRefillCore(y, p, chosenScoreSum);
         }
 

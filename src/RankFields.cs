@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+
 internal static unsafe partial class RankGpu
 {
     private static readonly int[] FieldPrimes = [2, 3, 5];
@@ -43,9 +46,52 @@ internal static unsafe partial class RankGpu
         return true;
     }
 
+    private static readonly int[] FieldTarget4 = Formulas.Target(4);
+
     internal static int[] FieldResidual(int[] factors, int modulus)
     {
-        int[] residual = Formulas.Target(4);
+        int[] residual = GC.AllocateUninitializedArray<int>(4096);
+        FieldResidual(factors, modulus, residual);
+        return residual;
+    }
+
+    // Supply a separate output buffer when the residual need not outlive this calculation.
+    internal static void FieldResidual(ReadOnlySpan<int> factors, int modulus, Span<int> residual)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(residual.Length, 4096);
+        FieldTarget4.CopyTo(residual);
+        // With at most 64 canonical products this accumulates at most 64 * 255^3 in
+        // each signed lane. Delay reduction until every product has been subtracted.
+        if (modulus is >= 2 and <= 256 && factors.Length <= 64 * Width &&
+            !factors.ContainsAnyExceptInRange(0, modulus - 1))
+        {
+            Span<Vector512<int>> rows = MemoryMarshal.Cast<int, Vector512<int>>(residual);
+            for (int t = 0; t < factors.Length; t += Width)
+            {
+                var term = factors.Slice(t, Width);
+                var c = Vector512.Create(term[32..]);
+                for (int i = 0; i < 16; i++)
+                {
+                    int a = term[i];
+                    if (a == 0) continue;
+                    for (int j = 0; j < 16; j++)
+                    {
+                        int b = term[16 + j];
+                        if (b != 0) rows[16 * i + j] -= c * (a * b);
+                    }
+                }
+            }
+            foreach (ref int value in residual)
+            {
+                if (value >= 0) continue;
+                int remainder = value % modulus;
+                value = remainder < 0 ? remainder + modulus : remainder;
+            }
+            return;
+        }
+
+        // Signed coefficients and larger moduli require a reduction before
+        // multiplying by the third factor, even with a 64-bit intermediate.
         for (int t = 0; t < factors.Length; t += Width)
         for (int i = 0; i < 16; i++)
         for (int j = 0; j < 16; j++)
@@ -58,13 +104,20 @@ internal static unsafe partial class RankGpu
                 residual[index] = Mod(residual[index] - ab * factors[t + 32 + k], modulus);
             }
         }
-        return residual;
+    }
+
+    internal static int CountFieldErrors(ReadOnlySpan<int> factors, int modulus)
+    {
+        Span<int> residual = stackalloc int[4096];
+        FieldResidual(factors, modulus, residual);
+        return residual.Length - residual.Count(0);
     }
 
     // Every affected equation votes for the unique increment that makes it zero.
     private static int FieldSweep(int[] values, int p, Random random, int[]? terms = null)
     {
-        int[] residual = FieldResidual(values, p);
+        Span<int> residual = stackalloc int[4096];
+        FieldResidual(values, p, residual);
         int[] order = terms == null ? Enumerable.Range(0, values.Length / 16).ToArray() :
             terms.SelectMany(term => Enumerable.Range(3 * term, 3)).ToArray();
         random.Shuffle(order);
@@ -110,7 +163,7 @@ internal static unsafe partial class RankGpu
                 }
             }
         }
-        return residual.Count(x => x != 0);
+        return residual.Length - residual.Count(0);
     }
 
     private static int[]? FieldSeed(double[] source, int p)
@@ -136,7 +189,8 @@ internal static unsafe partial class RankGpu
         Span<int> original = stackalloc int[Width];
         values.AsSpan(offset, Width).CopyTo(original);
         Array.Clear(values, offset, Width);
-        int[] residual = FieldResidual(values, p);
+        Span<int> residual = stackalloc int[4096];
+        FieldResidual(values, p, residual);
         int pivot = -1, count = 0;
         for (int i = 0; i < residual.Length; i++)
             if (residual[i] != 0 && random.Next(++count) == 0) pivot = i;
@@ -149,7 +203,8 @@ internal static unsafe partial class RankGpu
                 values[offset + 16 + i] = residual[(pivot & 3855) | i << 4] * inv % p;
                 values[offset + 32 + i] = residual[(pivot & 4080) | i] * inv % p;
             }
-            int next = FieldResidual(values, p).Count(x => x != 0);
+            FieldResidual(values, p, residual);
+            int next = residual.Length - residual.Count(0);
             if (next < errors) return next;
         }
         original.CopyTo(values.AsSpan(offset));
@@ -218,7 +273,7 @@ internal static unsafe partial class RankGpu
             if (repaired == null) return null;
             current = repaired;
         }
-        if (!HasProducts(current) || FieldResidual(current, p).Any(x => x != 0)) return null;
+        if (!HasProducts(current) || CountFieldErrors(current, p) != 0) return null;
         state.Matches++;
         int[]? solution = LiftField(current, p, out int power, state.Repair);
         state.HighestPower = Math.Max(state.HighestPower, power);
