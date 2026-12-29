@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -51,7 +52,7 @@ internal sealed class LiveSatClient : IDisposable
         bool invalid = loop == null
             ? original.Length % 48 != 0 || rank is < 40 or > 47 || (p == 2 && rank != 47)
             : p is not (7 or 11 or 13) || original.Length % 8 != 0 || original.Length is < 8 or > 512 || loop.Length != 128 + 4096 * 16;
-        if (invalid || original.Any(v => (uint)v >= p))
+        if (invalid || original.AsSpan().ContainsAnyExceptInRange(0, p - 1))
             throw new ArgumentException("Expected canonical residues for a supported rank", nameof(original));
 
         lock (gate)
@@ -84,25 +85,22 @@ internal sealed class LiveSatClient : IDisposable
                 throw new IOException("LiveSat pipe exchange failed", e.GetBaseException());
             }
             var (result, extra) = reply.Result;
-            bool unchanged = result.AsSpan().SequenceEqual(original);
-            int modulus = p == 2 ? 4 : p;
-            int origErrors = loop == null && p != 2 ? Errors(original, p) : 0;
-            int blockExploreCap = 64 + 10 * Math.Max(0, 47 - rank);
-            int maxAllowedErrors = p == 2
-                ? 0
-                : useBlockExplore
-                    ? Math.Max(origErrors, blockExploreCap)
-                    : origErrors;
-            if (!unchanged && (result.Any(v => (uint)v >= modulus) ||
-                (useBlockExplore && result.Chunk(16).Any(leg => leg.All(v => v == 0))) ||
-                (loop == null && Errors(result, modulus) > maxAllowedErrors)))
-                throw new IOException("LiveSat returned an invalid repair");
+            if (!ReferenceEquals(result, original))
+            {
+                int modulus = p == 2 ? 4 : p;
+                int maxErrors = loop == null && p != 2 ? Errors(original, p) : 0;
+                if (useBlockExplore) maxErrors = Math.Max(maxErrors, 64 + 10 * (47 - rank));
+                if (result.AsSpan().ContainsAnyExceptInRange(0, modulus - 1) ||
+                    (useBlockExplore && HasEmptyLeg(result)) ||
+                    (loop == null && Errors(result, modulus) > maxErrors))
+                    throw new IOException("LiveSat returned an invalid repair");
+            }
             foreach (var y in extra)
-                if (y.Any(v => v > 1) || y.AsSpan().SequenceEqual(original) ||
-                    y.Chunk(16).Any(leg => !leg.Contains(1)) || Errors(y, 2) != 0)
+                if (y.AsSpan().ContainsAnyExceptInRange(0, 1) || y.AsSpan().SequenceEqual(original) ||
+                    HasEmptyLeg(y) || Errors(y, 2) != 0)
                     throw new IOException("LiveSat returned an invalid binary variant");
             lock (gate) variants = extra;
-            return unchanged ? original : result;
+            return result;
         }
         catch (Exception e)
         {
@@ -117,35 +115,68 @@ internal sealed class LiveSatClient : IDisposable
         }
     }
 
-    private static (int[], int[][]) Exchange(Stream input, Stream output, int[] original, int p, int seed, int milliseconds, byte[]? loop, bool blockExplore = false)
+    private static bool HasEmptyLeg(int[] values)
     {
-        using var writer = new BinaryWriter(input, System.Text.Encoding.UTF8, leaveOpen: true);
+        for (int i = 0; i < values.Length; i += 16)
+            if (!values.AsSpan(i, 16).ContainsAnyExcept(0)) return true;
+        return false;
+    }
+
+    // Ordinary requests fit in a single pipe write. Send the larger loop matrix
+    // directly and reuse the small frame buffer to receive all reply vectors.
+    internal static (int[] Values, int[][] Variants) Exchange(Stream input, Stream output, int[] original, int p,
+        int seed, int milliseconds, byte[]? loop, bool blockExplore = false)
+    {
         int rank = original.Length / 48;
-        int wire = blockExplore
-            ? -(20000 + 100 * rank + p)
-            : p == 2 ? -2 : rank == 47 && p <= 7 ? p : rank == 46 && p <= 7 ? -p : -(100 * rank + p);
-        writer.Write(loop == null ? wire : -(10000 + p));
-        writer.Write(seed);
-        writer.Write(milliseconds);
+        int wire = (rank, p) switch
+        {
+            _ when loop != null => -(10000 + p),
+            _ when blockExplore => -(20000 + 100 * rank + p),
+            (_, 2) => -2,
+            (47, <= 7) => p,
+            (46, <= 7) => -p,
+            _ => -(100 * rank + p)
+        };
+        Span<byte> frame = stackalloc byte[12 + Length];
+        BinaryPrimitives.WriteInt32LittleEndian(frame, wire);
+        BinaryPrimitives.WriteInt32LittleEndian(frame[4..], seed);
+        BinaryPrimitives.WriteInt32LittleEndian(frame[8..], milliseconds);
         if (loop != null)
         {
-            writer.Write(original.Length / 8);
-            writer.Write(loop);
+            BinaryPrimitives.WriteInt32LittleEndian(frame[12..], original.Length / 8);
+            input.Write(frame[..16]);
+            input.Write(loop);
         }
-        writer.Write(Array.ConvertAll(original, v => (byte)v));
-        writer.Flush();
-        byte[] values = new byte[original.Length];
-        int[] ReadVector()
+        var values = frame.Slice(12, original.Length);
+        for (int i = 0; i < original.Length; i++) values[i] = (byte)original[i];
+        input.Write(loop == null ? frame[..(12 + values.Length)] : values);
+        input.Flush();
+
+        output.ReadExactly(values);
+        int[] result = original;
+        for (int i = 0; i < values.Length; i++)
         {
-            output.ReadExactly(values);
-            return Array.ConvertAll(values, v => (int)v);
+            if (values[i] == original[i]) continue;
+            result = Expand(values);
+            break;
         }
-        var result = ReadVector();
         int count = p == 2 ? output.ReadByte() : 0;
         if ((uint)count > 4) throw new IOException("Invalid LiveSat variant count");
+        if (count == 0) return (result, []);
         int[][] extra = new int[count][];
-        for (int i = 0; i < count; i++) extra[i] = ReadVector();
+        for (int i = 0; i < count; i++)
+        {
+            output.ReadExactly(values);
+            extra[i] = Expand(values);
+        }
         return (result, extra);
+
+        static int[] Expand(ReadOnlySpan<byte> bytes)
+        {
+            var vector = new int[bytes.Length];
+            for (int i = 0; i < bytes.Length; i++) vector[i] = bytes[i];
+            return vector;
+        }
     }
 
     private static int Errors(int[] x, int modulus)
@@ -201,6 +232,9 @@ internal sealed class LiveSatClient : IDisposable
         if (child is null) return;
         try
         {
+            // On Linux the idle worker is blocked waiting for its next frame.
+            // Give it EOF before waiting, otherwise every shutdown needs a kill.
+            if (!busy && !OperatingSystem.IsWindows()) child.StandardInput.BaseStream.Dispose();
             if (!child.WaitForExit(250))
             {
                 child.Kill();

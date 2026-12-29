@@ -13,6 +13,7 @@ internal static partial class LiveRepair
         using var input = new BinaryReader(Console.OpenStandardInput());
         using var output = Console.OpenStandardOutput();
         var binary = new BinaryRepair();
+        Span<byte> frame = stackalloc byte[47 * 48];
         try
         {
             while (true)
@@ -34,20 +35,23 @@ internal static partial class LiveRepair
                 else { rank = 47; p = wire; }
                 if (rank is < 40 or > 47 || (p == 2 && (rank != 47 || blockExplore)) || p is not (2 or 3 or 5 or 7 or 11 or 13) || budget <= 0)
                     throw new InvalidDataException("Invalid LiveSat request");
-                byte[] bytes = new byte[rank * 48];
+                var bytes = frame[..(rank * 48)];
                 input.BaseStream.ReadExactly(bytes);
-                if (bytes.Any(v => v >= p))
-                    throw new InvalidDataException("Invalid LiveSat request");
-                var original = Array.ConvertAll(bytes, v => (int)v);
+                var original = new int[bytes.Length];
+                for (int i = 0; i < bytes.Length; i++)
+                {
+                    if (bytes[i] >= p) throw new InvalidDataException("Invalid LiveSat request");
+                    original[i] = bytes[i];
+                }
                 List<int[]> variants = [];
                 var x = p == 2
                     ? binary.Search(original, Target, Residual(original, 2), new Random(seed), Stopwatch.StartNew(), budget, variants)
                     : SearchOdd(original, p, seed, budget, blockExplore);
-                output.Write(Array.ConvertAll(x, v => checked((byte)v)));
+                WriteVector(output, x, bytes);
                 if (extended)
                 {
                     output.WriteByte(checked((byte)variants.Count));
-                    foreach (var y in variants) output.Write(Array.ConvertAll(y, v => checked((byte)v)));
+                    foreach (var y in variants) WriteVector(output, y, bytes);
                 }
                 output.Flush();
             }
@@ -63,16 +67,49 @@ internal static partial class LiveRepair
     private static readonly int[] Target = Enumerable.Range(0, 4096).Select(u =>
         (u >> 8 & 3) == (u >> 6 & 3) && (u >> 4 & 3) == (u >> 2 & 3) && (u >> 10) == (u & 3) ? 1 : 0).ToArray();
 
+    private static void WriteVector(Stream output, int[] values, Span<byte> frame)
+    {
+        if (values.Length != frame.Length) throw new InvalidDataException("Invalid LiveSat response length");
+        for (int i = 0; i < values.Length; i++) frame[i] = checked((byte)values[i]);
+        output.Write(frame);
+    }
+
     private static int[] Residual(int[] x, int p)
     {
-        int[] d = (int[])Target.Clone();
+        var d = new int[Target.Length];
+        FillResidual(x, p, d);
+        return d;
+    }
+
+    // Accumulate the nonzero A/B pairs of each product, then reduce each cell
+    // once. Even 47 products of three F13 residues sum to at most 47 * 12^3.
+    private static int FillResidual(int[] x, int p, int[] d)
+    {
+        Target.CopyTo(d, 0);
+        for (int t = 0; t < x.Length; t += 48)
+        {
+            var third = x.AsSpan(t + 32, 16);
+            for (int a = 0; a < 16; a++)
+            {
+                int left = x[t + a];
+                if (left == 0) continue;
+                for (int b = 0; b < 16; b++)
+                {
+                    int pair = left * x[t + 16 + b];
+                    if (pair == 0) continue;
+                    var row = d.AsSpan(256 * a + 16 * b, 16);
+                    for (int c = 0; c < 16; c++) row[c] -= pair * third[c];
+                }
+            }
+        }
+        int count = 0;
         for (int u = 0; u < d.Length; u++)
         {
-            for (int t = 0; t < x.Length; t += 48)
-                d[u] -= x[t + (u >> 8)] * x[t + 16 + (u >> 4 & 15)] * x[t + 32 + (u & 15)];
-            d[u] = (d[u] % p + p) % p;
+            int value = d[u] % p;
+            d[u] = value < 0 ? value + p : value;
+            if (value != 0) count++;
         }
-        return d;
+        return count;
     }
 
     private static int[] SearchOdd(int[] original, int p, int seed, int budget, bool blockExplore = false)
@@ -80,8 +117,8 @@ internal static partial class LiveRepair
         var watch = Stopwatch.StartNew();
         var rng = new Random(seed);
         int[] current = original;
-        int[] residual = Residual(current, p);
-        int score = residual.Count(d => d != 0);
+        var residual = new int[Target.Length];
+        int score = FillResidual(current, p, residual);
         // Limit each client's share with four concurrent field clients.
         int capacity = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
         if (blockExplore && score > 0 && p >= 3 && watch.ElapsedMilliseconds + 50 < budget)
@@ -104,9 +141,11 @@ internal static partial class LiveRepair
         if (score == 1 && budget > 15) return Plateau(current, residual, p, rng, watch, budget);
         if (!blockExplore && score > 1 && budget >= 250)
         {
-            (current, score) = Basis.Change(current, score, rng, p, y => Residual(y, p).Count(d => d != 0));
-            residual = Residual(current, p);
-            if (Audit.Check("live", current, p) != score) throw new InvalidDataException("Invalid basis change");
+            // Basis.Change scores serially. Restore the chosen candidate's residual
+            // before the slice workers start reading it.
+            (current, score) = Basis.Change(current, score, rng, p, y => FillResidual(y, p, residual));
+            if (FillResidual(current, p, residual) != score || Audit.Check("live", current, p) != score)
+                throw new InvalidDataException("Invalid basis change");
         }
         if (score > 1 && watch.ElapsedMilliseconds + 20 < budget / 2)
         {
