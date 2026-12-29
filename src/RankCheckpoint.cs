@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 
 internal static partial class RankGpu
@@ -33,7 +34,7 @@ internal static partial class RankGpu
     internal sealed class CheckpointWriter(string path, int initialRound) : IDisposable
     {
         private Task _pending = Task.CompletedTask;
-        private MemoryStream? _liveSnapshot;
+        private SnapshotBuffer? _liveSnapshot;
         private int _queued = initialRound;
         private int _saved = initialRound;
         private double _lastTime;
@@ -80,13 +81,11 @@ internal static partial class RankGpu
                 // Serialize mutable state once on the dispatch thread. The writer owns
                 // these bytes until _pending completes, including retries and rotation.
                 live.CollectPrimeWorkers(finish: true);
-                var buffer = _liveSnapshot ??= new MemoryStream();
-                buffer.SetLength(0);
-                JsonSerializer.Serialize(buffer, state);
-                var bytes = buffer.GetBuffer().AsMemory(0, checked((int)buffer.Length));
+                var buffer = _liveSnapshot ??= new SnapshotBuffer();
+                buffer.Capture(state);
                 return Task.Run(() =>
                 {
-                    Program.SaveCheckpoint(path, bytes, backup);
+                    Program.SaveCheckpoint(path, buffer.WriteTo, backup);
                     Volatile.Write(ref _saved, round);
                 });
             }
@@ -120,7 +119,48 @@ internal static partial class RankGpu
             }
             finally
             {
-                _liveSnapshot?.Dispose();
+                _liveSnapshot = null;
+            }
+        }
+
+        // A live checkpoint can exceed 40 MiB. Write JSON into reusable chunks
+        // so growth never requires a second copy of the existing snapshot.
+        private sealed class SnapshotBuffer : IBufferWriter<byte>
+        {
+            private const int ChunkSize = 256 * 1024;
+            private readonly List<byte[]> _chunks = [];
+            private readonly List<ReadOnlyMemory<byte>> _written = [];
+
+            internal void Capture(Checkpoint state)
+            {
+                _written.Clear();
+                // JsonSerializer owns the token sequence, as in its Stream overload.
+                using var json = new Utf8JsonWriter(this, new JsonWriterOptions { SkipValidation = true });
+                JsonSerializer.Serialize(json, state);
+            }
+
+            internal void WriteTo(Stream stream)
+            {
+                foreach (var chunk in _written)
+                    stream.Write(chunk.Span);
+            }
+
+            public Memory<byte> GetMemory(int sizeHint = 0)
+            {
+                int index = _written.Count;
+                if (index == _chunks.Count)
+                    _chunks.Add(GC.AllocateUninitializedArray<byte>(Math.Max(ChunkSize, sizeHint)));
+                else if (_chunks[index].Length < sizeHint)
+                    _chunks[index] = GC.AllocateUninitializedArray<byte>(sizeHint);
+                return _chunks[index];
+            }
+
+            public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+            public void Advance(int count)
+            {
+                if (count != 0)
+                    _written.Add(_chunks[_written.Count].AsMemory(0, count));
             }
         }
     }

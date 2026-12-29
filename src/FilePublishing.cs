@@ -17,8 +17,8 @@ internal static partial class Program
     internal static void SaveCheckpoint(string path, RankGpu.Checkpoint checkpoint, string? backup = null) =>
         Publish(path, output => JsonSerializer.Serialize(output, checkpoint), backup, optionalUpdate: false);
 
-    internal static void SaveCheckpoint(string path, ReadOnlyMemory<byte> snapshot, string? backup) =>
-        Publish(path, output => output.Write(snapshot.Span), backup, optionalUpdate: false);
+    internal static void SaveCheckpoint(string path, Action<Stream> writeSnapshot, string? backup) =>
+        Publish(path, writeSnapshot, backup, optionalUpdate: false);
 
     // A monitoring reader on Windows can temporarily prevent replacement.
     // Only an intermediate report can be skipped. The initial and terminal

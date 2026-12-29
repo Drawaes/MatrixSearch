@@ -49,6 +49,33 @@ public sealed class CheckpointTests
         }
     }
 
+    /// <summary>Oversized JSON tokens and shorter rewrites must round-trip without stale bytes.</summary>
+    [Fact]
+    public void LiveSnapshotsMatchTheSerializerAsTheyGrowAndShrink()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(folder.FullName, "checkpoint.json");
+            using var live = new RankGpu.LiveState();
+            using var writer = new RankGpu.CheckpointWriter(path, 0);
+            int round = 0;
+            foreach (int length in new[] { 10, 65536, 190001, 5 })
+            {
+                // Use escaped characters so the encoded token can span several chunks.
+                var options = new RankGpu.Options(7, 16, 32, [46], new string('\u03b1', length), Portfolio: true);
+                var state = new RankGpu.Checkpoint(options, ++round, [[]], round, Live: live);
+                writer.Save(state, final: true);
+                Assert.Equal(round, writer.Saved);
+                Assert.True(File.ReadAllBytes(path).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(state)));
+            }
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Strict checkpoint serialization fails before rotating either valid copy.</summary>
     [Fact]
     public void NonfiniteLiveMetricsCannotReplaceAValidCheckpoint()
