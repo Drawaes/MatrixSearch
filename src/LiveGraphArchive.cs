@@ -1,5 +1,5 @@
-using Microsoft.Data.Sqlite;
 using System.Runtime.InteropServices;
+using Microsoft.Data.Sqlite;
 
 internal static partial class RankGpu
 {

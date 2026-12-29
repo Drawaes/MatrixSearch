@@ -1,7 +1,7 @@
-using Google.OrTools.Sat;
-using Microsoft.Z3;
 using System.Diagnostics;
 using System.Globalization;
+using Google.OrTools.Sat;
+using Microsoft.Z3;
 
 record Answer(string Status, int[]? Values, double Build, double Solve, long Sweeps = 0, int Attempts = 0, int Solved = 0);
 

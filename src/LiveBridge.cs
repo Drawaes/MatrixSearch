@@ -1,7 +1,7 @@
-using Microsoft.Data.Sqlite;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 
 internal static partial class RankGpu
 {
