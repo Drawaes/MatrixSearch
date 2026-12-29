@@ -1,3 +1,5 @@
+using System.Numerics;
+
 internal static unsafe partial class RankGpu
 {
     sealed partial class LiveState
@@ -32,82 +34,65 @@ internal static unsafe partial class RankGpu
                 return new(0, 0, 0, 0, 0, [], []);
 
             int invisible = 0, cold = 0, targetInv = 0, bitCount = 0;
-            var coldCells = new List<int>(8);
-            var invCells = new List<int>(32);
+            List<int> coldCells = [];
+            Span<int> invCells = stackalloc int[128];
+            Span<ulong> support = stackalloc ulong[Width];
+            x = ReducedCoordinates(x, p);
+            FillCoordinateSupport(x, support);
             var sets = new UInt128[3 * n];
-            int[] legNnz = new int[3 * n];
-            for (int t = 0; t < n; t++)
-                for (int a = 0; a < 3; a++)
-                {
-                    int off = Width * t + 16 * a, cnt = 0;
-                    for (int c = 0; c < 16; c++)
-                        if (Mod(x[off + c], p) != 0) cnt++;
-                    legNnz[3 * t + a] = cnt;
-                }
-            int[] slotSpillCost = new int[3 * n];
-            for (int t = 0; t < n; t++)
-                for (int a = 0; a < 3; a++)
-                    slotSpillCost[3 * t + a] = legNnz[3 * t + a] * (1 + legNnz[3 * t + ((a + 1) % 3)] + legNnz[3 * t + ((a + 2) % 3)]);
 
             for (int u = 0; u < 4096; u++)
             {
-                if (Mod(residual[u], p) == 0) continue;
+                if (residual[u] == 0 || residual[u] % p == 0) continue;
                 int u0 = u >> 8, u1 = (u >> 4) & 15, u2 = u & 15;
-                int bestLegs = 0;
-                for (int t = 0; t < n; t++)
-                {
-                    int baseT = Width * t;
-                    int c = (Mod(x[baseT + u0], p) != 0 ? 1 : 0) +
-                        (Mod(x[baseT + 16 + u1], p) != 0 ? 1 : 0) +
-                        (Mod(x[baseT + 32 + u2], p) != 0 ? 1 : 0);
-                    if (c > bestLegs)
-                    {
-                        bestLegs = c;
-                        if (bestLegs >= 2) break;
-                    }
-                }
-                if (bestLegs >= 2) continue;
+                ulong a = support[u0], b = support[16 + u1], c = support[32 + u2];
 
+                // A coordinate is visible to the Jacobian if any one product
+                // has two nonzero legs there.
+                if (((a & b) | ((a | b) & c)) != 0) continue;
                 invisible++;
-                bool isTarget = (u0 & 3) == ((u1 >> 2) & 3) &&
-                    (u1 & 3) == ((u2 >> 2) & 3) &&
-                    (u2 & 3) == ((u0 >> 2) & 3);
-                if (isTarget) targetInv++;
+                if ((u0 & 3) == u1 >> 2 && (u1 & 3) == u2 >> 2 && (u2 & 3) == u0 >> 2)
+                    targetInv++;
 
-                if (bestLegs == 0)
+                if ((a | b | c) == 0)
                 {
                     cold++;
                     coldCells.Add(u);
                     continue;
                 }
 
-                if (bitCount < 128)
-                {
-                    invCells.Add(u);
-                    UInt128 bit = UInt128.One << bitCount++;
-                    for (int t = 0; t < n; t++)
-                    {
-                        int baseT = Width * t;
-                        if (Mod(x[baseT + u0], p) != 0) sets[3 * t] |= bit;
-                        if (Mod(x[baseT + 16 + u1], p) != 0) sets[3 * t + 1] |= bit;
-                        if (Mod(x[baseT + 32 + u2], p) != 0) sets[3 * t + 2] |= bit;
-                    }
-                }
+                if (bitCount == invCells.Length) continue;
+                invCells[bitCount] = u;
+                UInt128 bit = UInt128.One << bitCount++;
+                AddSlots(sets, a, 0, bit);
+                AddSlots(sets, b, 1, bit);
+                AddSlots(sets, c, 2, bit);
             }
 
-            int maxTouch = 0;
-            for (int s = 0; s < sets.Length; s++)
+            static void AddSlots(UInt128[] sets, ulong owners, int axis, UInt128 bit)
             {
-                int pop = (int)UInt128.PopCount(sets[s]);
-                if (pop > maxTouch) maxTouch = pop;
+                for (; owners != 0; owners &= owners - 1)
+                    sets[3 * BitOperations.TrailingZeroCount(owners) + axis] |= bit;
             }
 
             if (bitCount == 0)
-                return new(invisible, cold, targetInv, 0, maxTouch, [], [.. coldCells],
-                    IsExact: true, LowerBound: 0, UpperBound: 0, RelaxedLowerBound: 0,
-                    AllInvisibleMask: UInt128.Zero, SlotSupportMasks: sets, InvisibleCells: []);
+                return new(invisible, cold, targetInv, 0, 0, [], [.. coldCells],
+                    SlotSupportMasks: sets, InvisibleCells: []);
 
             UInt128 allBits = bitCount == 128 ? UInt128.MaxValue : (UInt128.One << bitCount) - 1;
+            int maxTouch = 0;
+            foreach (var set in sets) maxTouch = Math.Max(maxTouch, (int)UInt128.PopCount(set));
+
+            int[] slotSpillCost = new int[3 * n];
+            for (int t = 0; t < n; t++)
+            {
+                int a = 16 - x.Slice(Width * t, 16).Count(0);
+                int b = 16 - x.Slice(Width * t + 16, 16).Count(0);
+                int c = 16 - x.Slice(Width * t + 32, 16).Count(0);
+                slotSpillCost[3 * t] = a * (1 + b + c);
+                slotSpillCost[3 * t + 1] = b * (1 + c + a);
+                slotSpillCost[3 * t + 2] = c * (1 + a + b);
+            }
 
             // Step 1: Prune dominated axes ONLY within the SAME product t (same ownership bit 1UL << t),
             // keeping all distinct product owners so cross-product ownership constraints are never relaxed.
@@ -409,10 +394,17 @@ internal static unsafe partial class RankGpu
             for (int i = 0; i < bestPick.Length; i++)
                 selected[i] = (bestPick[i] / 3, bestPick[i] % 3);
 
+            // A feasible selection on a prefix certifies only a lower bound on the full problem.
+            // n + 1 denotes that no feasible upper bound is available for the n owners.
+            if (invisible - cold > bitCount)
+            {
+                isExact = false;
+                upperBound = n + 1;
+            }
             return new(invisible, cold, targetInv, lowerBound, maxTouch, selected, [.. coldCells],
                 IsExact: isExact, LowerBound: lowerBound, UpperBound: upperBound,
                 RelaxedLowerBound: Math.Min(relaxedLb, lowerBound),
-                AllInvisibleMask: allBits, SlotSupportMasks: sets, InvisibleCells: [.. invCells]);
+                AllInvisibleMask: allBits, SlotSupportMasks: sets, InvisibleCells: invCells[..bitCount].ToArray());
         }
     }
 }

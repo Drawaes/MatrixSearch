@@ -48,8 +48,9 @@ internal static unsafe partial class RankGpu
         private static void FillSubmatrixActivity(ReadOnlySpan<int> x, Span<ulong> activity, int p) =>
             FillSubmatrixActivity(ReducedCoordinates(x, p), activity, stackalloc ulong[Width]);
 
-        private static void FillSubmatrixActivity(ReadOnlySpan<int> x, Span<ulong> activity, Span<ulong> support)
+        private static void FillCoordinateSupport(ReadOnlySpan<int> x, Span<ulong> support)
         {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(x.Length / Width, 64);
             support.Clear();
             for (int t = 0; t < x.Length / Width; t++)
             {
@@ -60,6 +61,11 @@ internal static unsafe partial class RankGpu
                     if (value != 0) support[c] |= bit;
                 }
             }
+        }
+
+        private static void FillSubmatrixActivity(ReadOnlySpan<int> x, Span<ulong> activity, Span<ulong> support)
+        {
+            FillCoordinateSupport(x, support);
             for (int m = 0; m < SubmatrixMasks36.Length; m++)
             {
                 ulong u = 0, v = 0, w = 0;
@@ -76,11 +82,10 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static ReadOnlySpan<int> ReducedCoordinates(ReadOnlySpan<int> x, int p, scoped Span<ulong> support = default)
+        private static ReadOnlySpan<int> ReducedCoordinates(ReadOnlySpan<int> x, int p)
         {
             if (p < 2 || !x.ContainsAnyExceptInRange(0, p - 1)) return x;
-            // A noncanonical value may be zero modulo p. Skip support-only proofs in that case.
-            support.Clear();
+            // Build all activity masks from residues. Nonzero multiples of p are absent.
             int[] reduced = new int[x.Length];
             for (int i = 0; i < reduced.Length; i++) reduced[i] = Mod(x[i], p);
             return reduced;

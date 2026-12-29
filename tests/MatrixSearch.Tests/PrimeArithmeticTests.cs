@@ -86,9 +86,8 @@ public sealed class PrimeArithmeticTests
         Assert.Equal(summary.DeficientBlocks, deficient);
         Assert.Equal(summary.SpanDeficientBlocks, spanDeficient);
 
-        // Adding p to nonzero coordinates preserves support and field values,
-        // but bypasses shortcuts that assume canonical coordinates.
-        int[] shifted = Array.ConvertAll(factors, v => v == 0 ? 0 : v + p);
+        // Include noncanonical representatives of zero in the dual-frame check.
+        int[] shifted = Array.ConvertAll(factors, v => v - p);
         var reference = RankGpu.LiveState.Evaluate216(shifted, p, basis, residual);
         Assert.Equal(reference.CoLoopCovers, summary.CoLoopCovers);
         Assert.Equal(reference.DeficientBlockIds, summary.DeficientBlockIds);

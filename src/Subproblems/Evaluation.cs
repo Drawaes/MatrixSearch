@@ -38,8 +38,8 @@ internal static unsafe partial class RankGpu
             ulong fullMask = n >= 64 ? ulong.MaxValue : (1UL << n) - 1;
             Span<ulong> legSubActive = stackalloc ulong[3 * 36];
             Span<ulong> support = stackalloc ulong[Width];
+            x = ReducedCoordinates(x, p);
             FillSubmatrixActivity(x, legSubActive, support);
-            x = ReducedCoordinates(x, p, support);
 
             Span<int> inv = stackalloc int[Math.Max(2, p)];
             if (p >= 2)

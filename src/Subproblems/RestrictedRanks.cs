@@ -218,8 +218,8 @@ internal static unsafe partial class RankGpu
                 int n = cand.Length / Width;
                 Span<ulong> legSubActive = stackalloc ulong[3 * 36];
                 Span<ulong> support = stackalloc ulong[Width];
+                cand = ReducedCoordinates(cand, mod);
                 FillSubmatrixActivity(cand, legSubActive, support);
-                cand = ReducedCoordinates(cand, mod, support);
                 Span<int> inv = stackalloc int[Math.Max(2, mod)];
                 if (mod >= 2)
                     for (int v = 1; v < mod; v++) inv[v] = Reciprocal(v, mod);
