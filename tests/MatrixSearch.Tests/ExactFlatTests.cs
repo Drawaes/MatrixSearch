@@ -47,6 +47,99 @@ public sealed class ExactFlatTests
         Assert.Equal(RankGpu.LiveState.FlatVerdict.Dead, RankGpu.LiveState.DecideExactFlat(perturbed, 1, p, out _));
     }
 
+    /// <summary>
+    /// The remainder of the drop set has mode-0 legs in a plane. With seven directions a contraction
+    /// of full row rank exists and the set is rebuilt. With the eight directions of P^1(F_7) every
+    /// contraction vanishes on some leg, so nothing can be computed and nothing is proven: a set
+    /// that has a repair must not be declared dead.
+    /// </summary>
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public void DirectionsInAPlaneAreRebuiltOrLeftUndecided(int slopes, bool rebuilt)
+    {
+        const int p = 7;
+        var products = new List<int[]>
+        {
+            Diagonal(new[] { 1, 0 }, 0, p),
+            Diagonal(new[] { 0, 1 }, 1, p),
+        };
+        for (int slope = 1; slope <= slopes; slope++)
+            products.Add(Diagonal(new[] { 1, slope }, slope + 1, p));
+        // The kept products, the formula and the negated remainder, sum to T minus the dropped ones.
+        int[] candidate = [.. LoadExactRank48Mod(p), .. products.SelectMany(t => Negate(t, p)), .. products.SelectMany(t => t)];
+        ulong set = Enumerable.Range(48 + products.Count, products.Count).Aggregate(0UL, (s, t) => s | (1UL << t));
+
+        var verdict = RankGpu.LiveState.DecideExactFlat(candidate, set, p, out int[]? repair);
+
+        Assert.Equal(rebuilt ? RankGpu.LiveState.FlatVerdict.Live : RankGpu.LiveState.FlatVerdict.Undecided, verdict);
+        if (verdict == RankGpu.LiveState.FlatVerdict.Live)
+        {
+            Assert.NotNull(repair);
+            Assert.Equal(0, CountFieldErrors(repair!, p));
+        }
+    }
+
+    /// <summary>
+    /// A pencil with repeated eigenvalues: four products share one mode-0 direction and two another.
+    /// The solver must find both eigenvalues and factor each block.
+    /// </summary>
+    [Fact]
+    public void BlocksOfSeveralProductsAreFactored()
+    {
+        const int p = 7;
+        var products = new List<int[]>();
+        for (int r = 0; r < 6; r++)
+            products.Add(Diagonal(r < 4 ? new[] { 1, 0 } : new[] { 0, 1 }, r, p));
+        int[] candidate = [.. LoadExactRank48Mod(p), .. products.SelectMany(t => Negate(t, p)), .. products.SelectMany(t => t)];
+        ulong set = Enumerable.Range(48 + products.Count, products.Count).Aggregate(0UL, (s, t) => s | (1UL << t));
+
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Live, RankGpu.LiveState.DecideExactFlat(candidate, set, p, out int[]? repair));
+        Assert.NotNull(repair);
+        Assert.Equal(0, CountFieldErrors(repair!, p));
+    }
+
+    /// <summary>
+    /// The window check returns the verdict it settled even when the cache starts over on that very
+    /// entry. A dropped product of the exact formula is rebuilt; with a perturbed kept product the
+    /// same drop is dead.
+    /// </summary>
+    [Fact]
+    public void WindowVerdictSurvivesTheCacheStartingOver()
+    {
+        int[] formula = LoadExactRank48Mod(7);
+        int[] perturbed = (int[])formula.Clone();
+        perturbed[48] = (perturbed[48] + 1) % 7;
+        RankGpu.LiveState.FlatVerdictCapacity = 4;
+        try
+        {
+            for (int t = 0; t < 12; t++)
+            {
+                Assert.Equal(RankGpu.LiveState.FlatVerdict.Live, RankGpu.LiveState.CheckJointWindow(formula, 7, [48 * t]));
+                if (t == 1)
+                    continue;
+                Assert.Equal(RankGpu.LiveState.FlatVerdict.Dead, RankGpu.LiveState.CheckJointWindow(perturbed, 7, [48 * t]));
+            }
+        }
+        finally
+        {
+            RankGpu.LiveState.FlatVerdictCapacity = 1 << 18;
+        }
+    }
+
+    /// <summary>The product alpha (x) e_r (x) e_r with mode-0 leg alpha in the plane of coordinates 0 and 1.</summary>
+    private static int[] Diagonal(int[] alpha, int r, int p)
+    {
+        var product = new int[48];
+        for (int i = 0; i < alpha.Length; i++)
+            product[i] = Mod(alpha[i], p);
+        product[16 + r] = 1;
+        product[32 + r] = 1;
+        return product;
+    }
+
+    private static IEnumerable<int> Negate(int[] product, int p) => product.Select(v => Mod(-v, p));
+
     private static int[] LoadExactRank48Mod(int p)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes("fixtures/rank48.json"));

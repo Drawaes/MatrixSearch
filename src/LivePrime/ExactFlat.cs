@@ -9,33 +9,51 @@ internal static partial class RankGpu
         // Exact re-decomposition of a drop set. Dropping the k products of a set S leaves
         // G_S = residual + sum of the dropped products, and a repair that keeps the other products
         // exists iff rank(G_S) <= k. Let k* be the largest dimension of a mode span of G_S:
-        // rank(G_S) >= k*, and when two modes reach k* every k*-term decomposition has independent
-        // legs in both, so it is unique (Kruskal) and is computed here over F_p instead of searched.
-        // The tensor is read at the pivot coordinates of its three mode spans (its Tucker core) and
-        // a pencil recursion runs on the core: T(v) = sum_i v_i G[i, :, :]; with T(x) of full row
-        // rank, M = T(y) T(x)^+ equals B diag(nu / mu) B^-1, so the spectral projectors of M split
-        // the products into blocks, each either one mode-0 direction times a matrix of rank t or the
-        // same problem with fewer terms. A pencil that is not diagonalizable, or a reconstruction
-        // that is not exact, proves rank(G_S) > k*.
+        // rank(G_S) >= k*, and when two modes reach k* the mode-1 and mode-2 legs of every k*-term
+        // decomposition are bases, so its blocks along the directions of mode 0 are unique and are
+        // computed here over F_p instead of searched. The tensor is read at the pivot coordinates of
+        // its three mode spans (its Tucker core) and a pencil recursion runs on the core:
+        // T(v) = sum_i v_i G[i, :, :]; with T(x) of full row rank, M = T(y) T(x)^+ is diagonal in the
+        // basis of mode-1 legs, so the spectral projectors of M split the products into blocks, each
+        // either one mode-0 direction times a matrix of rank t or the same problem with fewer terms.
+        // Once T(x) has full row rank, a pencil that is not diagonalizable over F_p, or a block that
+        // is not reproduced, proves rank(G_S) > k*. Over a small field no such x may exist, and
+        // then nothing is proven: the verdict is undecided.
         //
         // The replacement bound code screens candidate drop sets on the scheduler's critical path,
-        // so verdicts are cached by candidate and set: known ones are applied at once, unknown ones
-        // are settled inline within a small time budget or queued for the worker, and the bound of a
-        // candidate tightens on a later call once all its subsets are settled. Joint windows go
-        // through the same cache when they are prepared.
+        // so verdicts are cached by candidate, set and prime: known ones are applied at once, unknown
+        // ones are settled inline within a small time budget or queued for the worker, and the bound
+        // of a candidate tightens on a later call once all its subsets are settled. Joint windows go
+        // through the same cache when they are prepared. The cache and the worker belong to the
+        // process; each search delivers a found repair once.
 
         internal enum FlatVerdict : byte { Queued, Undecided, Dead, Live }
 
-        private const int FlatVerdictCapacity = 1 << 18;
+        // What the pencil recursion established about a core with t terms.
+        private enum FlatOutcome : byte { Inconclusive, ExceedsRank, Solved }
+
+        // Verdicts kept before the cache starts over.
+        internal static int FlatVerdictCapacity { get; set; } = 1 << 18;
         private const int FlatQueueCapacity = 256;
         private const double FlatInlineBudgetMs = 2;
+        // A mode span has at most 16 dimensions, so a drop set of more products is never dead.
+        private const int FlatMaxProducts = 16;
         private static readonly ConcurrentDictionary<ulong, FlatVerdict> flatVerdicts = [];
         private static readonly Queue<(int[] Factors, ulong Set, int P, ulong Key)> flatPending = new();
         private static readonly object flatGate = new();
-        private static readonly ConcurrentQueue<(int P, int[] Factors)> flatHits = new();
         private static Task? flatWorker;
+        private static readonly object flatRepairsGate = new();
+        private static readonly List<(int P, int[] Factors)> flatRepairs = [];
+        private int flatDelivered;
         internal static long FlatExactQueued, FlatExactTried, FlatExactDead, FlatExactUndecided, FlatExactLive, FlatExactFailed, FlatExactPruned;
         internal static long FlatWindowTried, FlatWindowDead, FlatWindowUndecided, FlatWindowLive;
+
+        // A search delivers the repairs found from its creation on.
+        public LiveState()
+        {
+            lock (flatRepairsGate)
+                flatDelivered = flatRepairs.Count;
+        }
 
         // Exact check of a joint window, whose products are at `starts`: can they be replaced, all
         // legs free, by as many new products? A live verdict is an exact endpoint and is delivered
@@ -46,14 +64,19 @@ internal static partial class RankGpu
             ulong set = 0;
             foreach (int start in starts)
                 set |= 1UL << (start / Width);
-            ulong key = FlatKey(HashFactors64(x), set);
+            // Dead needs k* = k and a mode span has at most 16 dimensions, so more products are never
+            // dead; their repair would have at most 16 terms, a collapse of several ranks.
+            if (BitOperations.PopCount(set) > FlatMaxProducts)
+                return FlatVerdict.Undecided;
+            ulong key = FlatKey(HashFactors64(x), set, p);
             if (!flatVerdicts.TryGetValue(key, out FlatVerdict verdict))
             {
                 if (!flatVerdicts.TryAdd(key, FlatVerdict.Queued))
                     return FlatVerdict.Queued;
-                SettleExactFlat(x, set, p, key);
-                verdict = flatVerdicts[key];
+                verdict = SettleExactFlat(x, set, p, key);
             }
+            if (verdict == FlatVerdict.Queued)
+                return verdict;
             Interlocked.Increment(ref FlatWindowTried);
             if (verdict == FlatVerdict.Dead)
                 Interlocked.Increment(ref FlatWindowDead);
@@ -74,18 +97,20 @@ internal static partial class RankGpu
             ulong candidate = HashFactors64(x);
             for (int i = viable.Count - 1; i >= 0; i--)
             {
-                ulong key = FlatKey(candidate, viable[i]);
+                ulong set = viable[i];
+                if (BitOperations.PopCount(set) > FlatMaxProducts)
+                    continue;
+                ulong key = FlatKey(candidate, set, p);
                 if (!flatVerdicts.TryGetValue(key, out FlatVerdict verdict))
                 {
                     if (!flatVerdicts.TryAdd(key, FlatVerdict.Queued))
                         continue;
                     if (Stopwatch.GetElapsedTime(start).TotalMilliseconds > FlatInlineBudgetMs)
                     {
-                        QueueExactFlat(x, p, viable[i], key);
+                        QueueExactFlat(x, p, set, key);
                         continue;
                     }
-                    SettleExactFlat(x, viable[i], p, key);
-                    verdict = flatVerdicts[key];
+                    verdict = SettleExactFlat(x, set, p, key);
                 }
                 if (verdict != FlatVerdict.Dead)
                     continue;
@@ -95,9 +120,9 @@ internal static partial class RankGpu
             Phases.Named("flat.resolve", start);
         }
 
-        private static ulong FlatKey(ulong candidate, ulong set)
+        private static ulong FlatKey(ulong candidate, ulong set, int p)
         {
-            ulong key = unchecked(candidate ^ (set * 0x9E3779B97F4A7C15UL));
+            ulong key = unchecked(candidate ^ (set * 0x9E3779B97F4A7C15UL) ^ ((ulong)p * 0xBF58476D1CE4E5B9UL));
             return key == 0 ? 1 : key;
         }
 
@@ -135,8 +160,9 @@ internal static partial class RankGpu
             }
         }
 
-        // Decides one drop set, records the verdict, and hands a repair to the dispatch thread.
-        private static void SettleExactFlat(int[] x, ulong set, int p, ulong key)
+        // Decides one drop set, records the verdict, publishes a repair for the searches to deliver
+        // and returns the verdict. The cache may start over inside, so the verdict is not read back.
+        private static FlatVerdict SettleExactFlat(int[] x, ulong set, int p, ulong key)
         {
             FlatVerdict verdict;
             int[]? repair;
@@ -155,7 +181,8 @@ internal static partial class RankGpu
             if (verdict == FlatVerdict.Live)
             {
                 Interlocked.Increment(ref FlatExactLive);
-                flatHits.Enqueue((p, repair!));
+                lock (flatRepairsGate)
+                    flatRepairs.Add((p, repair!));
             }
             else if (verdict == FlatVerdict.Dead)
                 Interlocked.Increment(ref FlatExactDead);
@@ -164,13 +191,28 @@ internal static partial class RankGpu
             Interlocked.Increment(ref FlatExactTried);
             if (flatVerdicts.Count > FlatVerdictCapacity)
                 flatVerdicts.Clear();
+            return verdict;
         }
 
-        // Exact repairs found by the flat worker; the caller delivers them to Lift.
-        private void CollectExactFlats()
+        // Repairs found since this search last looked; the caller delivers them to Lift.
+        private void CollectExactFlats(bool finish)
         {
-            while (flatHits.TryDequeue(out var hit))
-                QueueWorkerHit(hit.Factors, hit.P);
+            // A drop set still on the thread pool is settled before anything freezes the state.
+            if (finish)
+            {
+                Task? worker;
+                lock (flatGate)
+                    worker = flatWorker;
+                worker?.GetAwaiter().GetResult();
+            }
+            (int P, int[] Factors)[] fresh;
+            lock (flatRepairsGate)
+            {
+                fresh = flatRepairs.GetRange(flatDelivered, flatRepairs.Count - flatDelivered).ToArray();
+                flatDelivered = flatRepairs.Count;
+            }
+            foreach (var (p, factors) in fresh)
+                QueueWorkerHit(factors, p);
         }
 
         // Verdict on dropping the products of `set` from `x`. A live verdict comes with the full
@@ -210,26 +252,48 @@ internal static partial class RankGpu
             int kStar = dims.Max();
             if (kStar > k)
                 return FlatVerdict.Dead;
-            int b = Array.IndexOf(dims, kStar);
-            int c = -1;
-            for (int a = 0; a < 3; a++)
-                if (a != b && dims[a] == kStar)
-                    c = a;
-            if (c < 0)
-                return FlatVerdict.Undecided;
-            int m0 = 3 - b - c;
-            int d0 = dims[m0];
-            var core = new int[d0 * kStar * kStar];
-            for (int i = 0; i < d0; i++)
-                for (int j = 0; j < kStar; j++)
-                    for (int l = 0; l < kStar; l++)
-                        core[(i * kStar + j) * kStar + l] = goal[(pivotColumns[m0][i] << (8 - 4 * m0)) +
-                            (pivotColumns[b][j] << (8 - 4 * b)) + (pivotColumns[c][l] << (8 - 4 * c))];
+            // Each mode whose other two spans have dimension k* is contracted in turn until one run is
+            // decisive. The draws of a run depend on the drop set alone, so a verdict replays.
+            var random = new Random(unchecked((int)FlatKey(HashFactors64(x), set, p)));
             var products = new List<int[]>();
-            bool solved = FlatSolve(core, d0, kStar, kStar, p, products);
+            FlatOutcome outcome = FlatOutcome.Inconclusive;
+            int m0 = 0, b = 0, c = 0, d0 = 0;
+            for (int mode = 0; mode < 3 && outcome == FlatOutcome.Inconclusive; mode++)
+            {
+                int first = -1, second = -1;
+                for (int a = 0; a < 3; a++)
+                {
+                    if (a == mode || dims[a] != kStar)
+                        continue;
+                    if (first < 0)
+                        first = a;
+                    else
+                        second = a;
+                }
+                if (second < 0)
+                    continue;
+                int width = dims[mode];
+                var core = new int[width * kStar * kStar];
+                for (int i = 0; i < width; i++)
+                    for (int j = 0; j < kStar; j++)
+                        for (int l = 0; l < kStar; l++)
+                            core[(i * kStar + j) * kStar + l] = goal[(pivotColumns[mode][i] << (8 - 4 * mode)) +
+                                (pivotColumns[first][j] << (8 - 4 * first)) + (pivotColumns[second][l] << (8 - 4 * second))];
+                products.Clear();
+                outcome = FlatSolve(core, width, kStar, kStar, null, p, random, products);
+                if (outcome != FlatOutcome.Inconclusive)
+                {
+                    m0 = mode;
+                    b = first;
+                    c = second;
+                    d0 = width;
+                }
+            }
+            if (outcome == FlatOutcome.Inconclusive)
+                return FlatVerdict.Undecided;
             // With k* < k the tensor may still have rank k* + 1 .. k with dependent legs.
             FlatVerdict unresolved = kStar < k ? FlatVerdict.Undecided : FlatVerdict.Dead;
-            if (!solved)
+            if (outcome == FlatOutcome.ExceedsRank)
                 return unresolved;
             // Lift the core coordinates with the mode bases; the verdict is read off the full candidate.
             var candidate = new int[(kept + products.Count) * Width];
@@ -258,12 +322,12 @@ internal static partial class RankGpu
             }
         }
 
-        // Y is d0 x t x d2 ([i, j, l]). A t-term decomposition of Y with independent mode-1 legs, if
-        // one exists, is appended as core products (alpha: d0 | beta: t | gamma: d2).
-        private static bool FlatSolve(int[] y, int d0, int t, int d2, int p, List<int[]> products)
+        // Y is d0 x t x d2 ([i, j, l]) with t independent mode-1 legs. A t-term decomposition of Y
+        // with independent mode-1 legs, if it exists, is appended as core products
+        // (alpha: d0 | beta: t | gamma: d2). ExceedsRank is returned only for a run that had a
+        // contraction T(x) of full row rank, where Theorem 1(4) turns a failure into a proof.
+        private static FlatOutcome FlatSolve(int[] y, int d0, int t, int d2, int[]? regularX, int p, Random random, List<int[]> products)
         {
-            if (t == 0)
-                return false;
             if (t == 1)
             {
                 for (int i = 0; i < d0; i++)
@@ -277,19 +341,52 @@ internal static partial class RankGpu
                             one[d0] = 1;
                             Array.Copy(y, i * d2, one, d0 + 1, d2);
                             products.Add(one);
-                            return true;
+                            return FlatOutcome.Solved;
                         }
-                return false;
+                return FlatOutcome.Inconclusive;
             }
             var right = new int[d2 * t];
-            bool regular = false;
-            for (int attempt = 0; attempt < 400 && !regular; attempt++)
-                regular = FlatRightInverse(FlatContract(y, d0, t, d2, FlatRandom(d0, p), new int[t * d2], p), t, d2, p, right);
-            if (!regular)
-                return false;
-            for (int attempt = 0; attempt < 24; attempt++)
+            var tx = new int[t * d2];
+            if (regularX == null)
             {
-                int[] ty = FlatContract(y, d0, t, d2, FlatRandom(d0, p), new int[t * d2], p);
+                // T(x) has full row rank off the union of the hyperplanes x . alpha_r = 0. Over a small
+                // field k* hyperplanes can cover the whole space, so finding none proves nothing.
+                bool regular = false;
+                for (int attempt = 0; attempt < 400 && !regular; attempt++)
+                {
+                    regularX = FlatRandom(d0, p, random);
+                    regular = FlatRightInverse(FlatContract(y, d0, t, d2, regularX, tx, p), t, d2, p, right);
+                }
+                if (!regular)
+                    return FlatOutcome.Inconclusive;
+            }
+            else if (!FlatRightInverse(FlatContract(y, d0, t, d2, regularX, tx, p), t, d2, p, right))
+                return FlatOutcome.Inconclusive;
+            // One mode-0 direction is the single block: a matrix of rank t, factored.
+            if (FlatRank(y, d0, t * d2, p) == 1)
+            {
+                var (alpha, h) = FlatRankOne(y, d0, t, d2, p);
+                var factors = FlatFactor(h, t, d2, p);
+                if (factors.Count != t)
+                    return FlatOutcome.Inconclusive;
+                foreach (var (xs, ys) in factors)
+                    products.Add([.. alpha, .. xs, .. ys]);
+                return FlatOutcome.Solved;
+            }
+            // y = e_i gives the product r the eigenvalue (x . alpha_r)^-1 alpha_r[i], so it separates two
+            // products unless their normalized mode-0 legs agree in coordinate i. Some coordinate does
+            // separate, because the legs span at least two directions.
+            var probe = new int[d0];
+            for (int draw = 0; draw < d0 + 8; draw++)
+            {
+                if (draw < d0)
+                {
+                    Array.Clear(probe);
+                    probe[draw] = 1;
+                }
+                else
+                    probe = FlatRandom(d0, p, random);
+                int[] ty = FlatContract(y, d0, t, d2, probe, new int[t * d2], p);
                 var m = new int[t * t];
                 for (int i = 0; i < t; i++)
                     for (int j = 0; j < t; j++)
@@ -300,32 +397,27 @@ internal static partial class RankGpu
                         m[i * t + j] = s % p;
                     }
                 if (!FlatEigenvalues(m, t, p, out int[] roots))
-                    return false;
+                    return FlatOutcome.ExceedsRank;
+                if (roots.Length < 2)
+                    continue;
                 var local = new List<int[]>();
                 int covered = 0;
-                bool retry = false;
                 foreach (int lambda in roots)
                 {
-                    int[] block = FlatProject(m, t, y, d0, d2, roots, lambda, p);
+                    int[] block = FlatApply(FlatProjector(m, t, roots, lambda, p), t, y, d0, d2, p);
                     int tl = FlatMode1Space(block, d0, t, d2, p, out int[] blockBasis, out int[] blockPivots);
-                    if (tl == 0)
-                        continue;
+                    // A diagonalizable pencil gives every eigenvalue between one and t - 1 products.
+                    if (tl == 0 || tl >= t)
+                        return FlatOutcome.Inconclusive;
                     covered += tl;
                     if (FlatRank(block, d0, t * d2, p) == 1)
                     {
                         var (alpha, h) = FlatRankOne(block, d0, t, d2, p);
-                        if (FlatRank(h, t, d2, p) != tl)
-                        {
-                            retry = true;
-                            break;
-                        }
-                        foreach (var (xs, ys) in FlatFactor(h, t, d2, p))
+                        var factors = FlatFactor(h, t, d2, p);
+                        if (factors.Count != tl)
+                            return FlatOutcome.Inconclusive;
+                        foreach (var (xs, ys) in factors)
                             local.Add([.. alpha, .. xs, .. ys]);
-                    }
-                    else if (tl == t)
-                    {
-                        retry = true;
-                        break;
                     }
                     else
                     {
@@ -336,38 +428,43 @@ internal static partial class RankGpu
                             for (int r = 0; r < tl; r++)
                                 Array.Copy(block, (i * t + blockPivots[r]) * d2, child, (i * tl + r) * d2, d2);
                         var sub = new List<int[]>();
-                        if (!FlatSolve(child, d0, tl, d2, p, sub))
-                            return false;
+                        switch (FlatSolve(child, d0, tl, d2, regularX, p, random, sub))
+                        {
+                            case FlatOutcome.ExceedsRank:
+                                return FlatOutcome.ExceedsRank;
+                            case FlatOutcome.Inconclusive:
+                                return FlatOutcome.Inconclusive;
+                        }
                         foreach (var product in sub)
                         {
                             var beta = new int[t];
                             for (int s = 0; s < tl; s++)
                             {
-                                int c = product[d0 + s];
-                                if (c == 0)
+                                int coefficient = product[d0 + s];
+                                if (coefficient == 0)
                                     continue;
                                 for (int j = 0; j < t; j++)
-                                    beta[j] = (beta[j] + c * blockBasis[s * t + j]) % p;
+                                    beta[j] = (beta[j] + coefficient * blockBasis[s * t + j]) % p;
                             }
                             local.Add([.. product.AsSpan(0, d0).ToArray(), .. beta, .. product.AsSpan(d0 + tl, d2).ToArray()]);
                         }
                     }
                 }
-                if (retry || covered != t)
-                    continue;
+                if (covered != t)
+                    return FlatOutcome.Inconclusive;
                 products.AddRange(local);
-                return true;
+                return FlatOutcome.Solved;
             }
-            return false;
+            return FlatOutcome.ExceedsRank;
         }
 
-        private static int[] FlatRandom(int n, int p)
+        private static int[] FlatRandom(int n, int p, Random random)
         {
             var v = new int[n];
             do
             {
                 for (int i = 0; i < n; i++)
-                    v[i] = Random.Shared.Next(p);
+                    v[i] = random.Next(p);
             }
             while (!v.AsSpan().ContainsAnyExcept(0));
             return v;
@@ -410,112 +507,81 @@ internal static partial class RankGpu
             return true;
         }
 
-        // The distinct roots in F_p of the minimal polynomials of (M, v) for random v; false as soon
-        // as one of them has a repeated root or a factor without roots, which a diagonalizable M
-        // never has.
+        // The eigenvalues in F_p of M, which is returned diagonalizable over F_p exactly when the
+        // nullities of M - lambda I add up to its size. Every eigenvalue is found, none is assumed.
         private static bool FlatEigenvalues(int[] m, int t, int p, out int[] roots)
         {
-            var found = new List<int>();
+            var found = new List<int>(t);
+            var shifted = new int[t * t];
             Span<int> pivots = stackalloc int[16];
-            for (int trial = 0; trial < 12; trial++)
+            int covered = 0;
+            for (int lambda = 0; lambda < p; lambda++)
             {
-                // Krylov matrix, row-major with the vectors v, M v, ..., M^t v as columns.
-                var krylov = new int[t * (t + 1)];
-                int[] v = FlatRandom(t, p);
                 for (int i = 0; i < t; i++)
-                    krylov[i * (t + 1)] = v[i];
-                for (int c = 1; c <= t; c++)
-                    for (int i = 0; i < t; i++)
-                    {
-                        int s = 0;
-                        for (int j = 0; j < t; j++)
-                            s += m[i * t + j] * krylov[j * (t + 1) + c - 1];
-                        krylov[i * (t + 1) + c] = s % p;
-                    }
-                int degree = FlatRref(krylov, t, t + 1, p, pivots);
-                // Column `degree` of the reduced matrix is the first dependency:
-                // M^degree v = sum_{r < degree} K[r, degree] M^r v.
-                var q = new int[degree + 1];
-                q[degree] = 1;
-                for (int r = 0; r < degree; r++)
-                    q[r] = Mod(-krylov[r * (t + 1) + degree], p);
-                int left = degree;
-                for (int lambda = 0; lambda < p && left > 0; lambda++)
                 {
-                    int multiplicity = 0;
-                    while (q.Length > 1 && FlatPolyEval(q, lambda, p) == 0)
-                    {
-                        q = FlatSynthetic(q, lambda, p);
-                        multiplicity++;
-                        left--;
-                    }
-                    if (multiplicity > 1)
-                    {
-                        roots = [];
-                        return false;
-                    }
-                    if (multiplicity == 1 && !found.Contains(lambda))
-                        found.Add(lambda);
+                    Array.Copy(m, i * t, shifted, i * t, t);
+                    shifted[i * t + i] = Mod(shifted[i * t + i] - lambda, p);
                 }
-                if (left > 0)
+                int nullity = t - FlatRref(shifted, t, t, p, pivots);
+                if (nullity == 0)
+                    continue;
+                found.Add(lambda);
+                covered += nullity;
+                if (covered == t)
                 {
-                    roots = [];
-                    return false;
+                    roots = [.. found];
+                    return true;
                 }
-                if (degree == t)
-                    break;
             }
-            roots = [.. found];
-            return true;
+            roots = [];
+            return false;
         }
 
-        private static int FlatPolyEval(int[] q, int x, int p)
+        // The spectral projector of lambda: the product over the other eigenvalues mu of M - mu I,
+        // divided by its scalar prod (lambda - mu) on the lambda eigenspace.
+        private static int[] FlatProjector(int[] m, int t, int[] roots, int lambda, int p)
         {
-            int y = 0;
-            for (int i = q.Length - 1; i >= 0; i--)
-                y = (y * x + q[i]) % p;
-            return y;
-        }
-
-        // Quotient of q by (x - root), which must divide q.
-        private static int[] FlatSynthetic(int[] q, int root, int p)
-        {
-            int degree = q.Length - 1;
-            var d = new int[degree];
-            d[degree - 1] = q[degree];
-            for (int i = degree - 1; i >= 1; i--)
-                d[i - 1] = Mod(q[i] + root * d[i], p);
-            return d;
-        }
-
-        // (the product over the other roots mu of M - mu I) applied to mode 1 of Y, divided by its
-        // scalar prod (lambda - mu) on the lambda eigenspace: the spectral block of lambda.
-        private static int[] FlatProject(int[] m, int t, int[] y, int d0, int d2, int[] roots, int lambda, int p)
-        {
-            var z = (int[])y.Clone();
+            var projector = new int[t * t];
+            for (int i = 0; i < t; i++)
+                projector[i * t + i] = 1;
             int scale = 1;
             foreach (int mu in roots)
             {
                 if (mu == lambda)
                     continue;
                 scale = scale * Mod(lambda - mu, p) % p;
-                var next = new int[z.Length];
-                for (int j2 = 0; j2 < t; j2++)
-                    for (int i = 0; i < d0; i++)
-                        for (int l = 0; l < d2; l++)
-                        {
-                            int s = 0;
-                            for (int j = 0; j < t; j++)
-                                s += m[j2 * t + j] * z[(i * t + j) * d2 + l];
-                            next[(i * t + j2) * d2 + l] = Mod(s - mu * z[(i * t + j2) * d2 + l], p);
-                        }
-                z = next;
+                var next = new int[t * t];
+                for (int i = 0; i < t; i++)
+                    for (int j = 0; j < t; j++)
+                    {
+                        int s = 0;
+                        for (int q = 0; q < t; q++)
+                            s += projector[i * t + q] * m[q * t + j];
+                        next[i * t + j] = Mod(s - mu * projector[i * t + j], p);
+                    }
+                projector = next;
             }
             int inv = Reciprocal(scale, p);
             if (inv != 1)
-                for (int h = 0; h < z.Length; h++)
-                    if (z[h] != 0)
-                        z[h] = z[h] * inv % p;
+                for (int h = 0; h < projector.Length; h++)
+                    if (projector[h] != 0)
+                        projector[h] = projector[h] * inv % p;
+            return projector;
+        }
+
+        // The projector applied to mode 1 of Y: the block of its eigenvalue.
+        private static int[] FlatApply(int[] projector, int t, int[] y, int d0, int d2, int p)
+        {
+            var z = new int[y.Length];
+            for (int i = 0; i < d0; i++)
+                for (int j2 = 0; j2 < t; j2++)
+                    for (int l = 0; l < d2; l++)
+                    {
+                        int s = 0;
+                        for (int j = 0; j < t; j++)
+                            s += projector[j2 * t + j] * y[(i * t + j) * d2 + l];
+                        z[(i * t + j2) * d2 + l] = s % p;
+                    }
             return z;
         }
 
@@ -585,11 +651,11 @@ internal static partial class RankGpu
             leg.Clear();
             for (int r = 0; r < count; r++)
             {
-                int c = product[offset + r];
-                if (c == 0)
+                int coefficient = product[offset + r];
+                if (coefficient == 0)
                     continue;
                 for (int i = 0; i < 16; i++)
-                    leg[i] = (leg[i] + c * basis[r * 16 + i]) % p;
+                    leg[i] = (leg[i] + coefficient * basis[r * 16 + i]) % p;
             }
         }
 
