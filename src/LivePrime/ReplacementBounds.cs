@@ -265,6 +265,8 @@ internal static partial class RankGpu
                                 if (!LiveDefect.Screen(entry, p, sub, out _))
                                     viable.Add(sub);
                             }
+                            // Drop sets the exact solver has settled leave here; the rest are queued for it.
+                            ResolveExactFlats(x, p, viable);
                             if (viable.Count == 0)
                             {
                                 bound++;

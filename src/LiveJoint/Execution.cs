@@ -43,8 +43,16 @@ internal static partial class RankGpu
                     totalMs += result.Ms;
                     if (LowerGpu is { } budget)
                         budget.JointMs[st.ParentRank - 40] += result.Ms;
+                    if (state.FlatDead)
+                    {
+                        JointDeadFlatSolves++;
+                        JointDeadFlatMs += result.Ms;
+                    }
                     if (result.Errors == 0)
                     {
+                        // Must stay zero: a closed window contradicts the solver's dead verdict.
+                        if (state.FlatDead)
+                            JointDeadFlatClosed++;
                         Phases.Add(Phases.Commit, passStart);
                         return (CompactJointHit(st, state, result.X), totalMs, st.P);
                     }

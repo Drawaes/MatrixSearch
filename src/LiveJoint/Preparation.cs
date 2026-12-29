@@ -42,6 +42,8 @@ internal static partial class RankGpu
             internal int[]? MultiBlockProtected;
 
             internal bool RecruitAccepted;
+            // The exact flat solver proved that no replacement of this window's products closes the parent.
+            internal bool FlatDead;
             internal bool RetainedGain;
             internal bool ErrorGain;
             internal bool ParentErrorDrop;
@@ -229,6 +231,8 @@ internal static partial class RankGpu
                 state.ExactDispatchedFirstPassViable = state.ExactMode && state.ExactViable &&
                     LiveState.CanCloseAll216InOnePass(x, p, starts, axes, null, out _);
             }
+            // Can the window's products be replaced, all legs free? A live verdict is an exact endpoint.
+            state.FlatDead = LiveState.CheckJointWindow(x, p, starts) == LiveState.FlatVerdict.Dead;
             var accept = primeLane != null ? BuildWindowGuard(x, p, primeLane) : null;
             window = new(job, x, starts, axes, null, accept, rng, perturbed);
             return true;

@@ -98,6 +98,12 @@ These are numerical fits from the final checkpoint. The pre-restart log recorded
 
 The screened run finished at round 39,966,705. [Subsequent work](../tools/Rank47/README.md#search-after-the-screened-run) examines the geometry of the rank-48 family, explores symmetric decompositions at lower ranks and tests coupled repairs.
 
+## Exact verdicts on drop sets and joint windows
+
+On 29 December 2026 the [exact re-decomposition of a drop set](theorems/exact-flat-redecomposition-by-kruskal-pencils.md) was applied to the drop sets that pass the replacement-bound screens of 72 retained rank-46 lanes (19–56 errors) of the `23680eaa` checkpoint and of four cold searches, and then run inside the joint window preparation. Of 37,148 sampled drop sets at the bound, 36,722 were proven dead in about one millisecond each and 426 were undecided; none was live. **No modular hit or rational formula was found.**
+
+In an eight-minute resume of that checkpoint with the window check, 4,891 joint windows were settled: 1,646 dead, 3,245 undecided, none live. The single-leg passes still produced 26 retained gains on the dead windows, so those windows keep running; 4,932 passes on proven-dead windows closed none. The bound path ran 2,240 times at 2.5 µs per call without a subset left to settle. Throughput was 35.8 rounds per second, against 32.4–33.5 for the earlier three-minute runs of the previous and the new build. The undecided share is the limit of the method: windows of more than 16 products, and windows whose legs are dependent in two modes, lie outside the regime. `live.scheduler` reports `FlatExact*`, `FlatWindow*` and `JointDeadFlat*`.
+
 ## Research controls
 
 The [live portfolio](rank-search.md#live-portfolio) keeps rank-47 and rank-46 populations. Its nine GPU engines include signed symmetry searches at ranks 46 and 44, independent field starts at ranks 44–47, exact walks from [rational rank-48 deformations](../tools/Rank47/README.md#higher-orders-and-exact-paths), joint defect repairs, numerical optimization and [scaled-target repair](../src/LiveScaled.cs). The worker distributes elapsed batch time using measured outcomes and adjusts targets every eight seconds of CUDA work. CPU tasks enumerate local graph paths, check dependencies, fit degree-one through degree-three polynomials, repair modular windows and try rational and quadratic reconstruction. Use `live.scheduler.adaptive` for current shares, `live.scheduler.leaders` for matched norm limits and `live.research` for separate reconstruction and polynomial results.

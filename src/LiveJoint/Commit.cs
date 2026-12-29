@@ -248,6 +248,8 @@ internal static partial class RankGpu
                         : lane.Leader
                 };
             }
+            if (state.FlatDead && (st.Winner != null || st.StructWinner != null))
+                JointDeadFlatGains++;
             if (st.Winner != null)
             {
                 JointGains++;
