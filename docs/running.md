@@ -260,13 +260,15 @@ dotnet build -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
 dotnet format style MatrixSearch.csproj --diagnostics IDE0005 --verify-no-changes --no-restore
 ```
 
-### Finite-field kernel replay
+### Kernel replay
 
-Set `MATRIX_FIELD_CAPTURE=<directory>` during a live search to record the first 32 `field_modes_batch` calls, then replay them against a built `matrix_field` library. The replay reports the CUDA event time of each batch and a hash of its outputs, so two builds of the library can be compared for identical results.
+Set `MATRIX_FIELD_CAPTURE=<directory>` during a live search to record the first 32 `field_modes_batch` calls, or `MATRIX_DEFECT_CAPTURE=<directory>` to record the first 32 `discover_defect3` calls, then replay them against a built `matrix_field` or `matrix_discovery` library. The replay reports the CUDA event time of each call and a hash of its outputs, so two builds of a library can be compared for identical results.
 
 ```sh
 MATRIX_FIELD_CAPTURE=results/field-capture dotnet bin/MatrixSearch.dll rank-gpu --resume --live --minutes 1 --output results/live-check
-dotnet run --file tools/FieldReplay.cs -- results/field-capture --library bin
+dotnet run --file tools/KernelReplay.cs -- field results/field-capture --library bin
+MATRIX_DEFECT_CAPTURE=results/defect-capture dotnet bin/MatrixSearch.dll rank-gpu --resume --live --minutes 1 --output results/live-check
+dotnet run --file tools/KernelReplay.cs -- defect results/defect-capture --library bin
 ```
 
 Pass `--only field-003` to time one batch and `--dump results/replay` to write its raw outputs.
