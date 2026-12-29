@@ -92,7 +92,7 @@ internal static class LiveQR
                 throw new ArithmeticException("QR residual disagrees with scalar replay.");
 
             // Nearly singular projections can lose precision. Retain the lowest
-            // regularized objective verified by independent scalar contraction.
+            // regularized objective verified by independent contraction.
             double cost = Objective(result, relative, ridge);
             if (cost <= bestCost)
             {
@@ -215,27 +215,42 @@ internal static class LiveQR
         return Replay(x);
     }
 
+    // Process pairs of k coordinates together, retaining the scalar addition
+    // order both within each coordinate and for the final sum of squares.
     private static double Replay(ReadOnlySpan<Complex> x)
     {
+        Span<Complex> row = stackalloc Complex[16];
+        var pairs = MemoryMarshal.Cast<Complex, Vector256<double>>(row);
         double total = 0;
         for (int i = 0; i < 16; i++)
             for (int j = 0; j < 16; j++)
-                for (int k = 0; k < 16; k++)
+            {
+                row.Clear();
+                for (int t = x.Length - 48; t >= 0; t -= 48)
                 {
-                    double real = 0, imaginary = 0;
-                    for (int a = x.Length - 48; a >= 0; a -= 48)
-                    {
-                        Complex term = x[a + i] * (x[a + 16 + j] * x[a + 32 + k]);
-                        real += term.Real;
-                        imaginary += term.Imaginary;
-                    }
-                    if (i % 4 == j / 4 && j % 4 == k / 4 && k % 4 == i / 4)
-                        real -= 1;
-                    total += real * real + imaginary * imaginary;
+                    var a = new ComplexScale(x[t + i]);
+                    var b = new ComplexScale(x[t + 16 + j]);
+                    var c = MemoryMarshal.Cast<Complex, Vector256<double>>(x.Slice(t + 32, 16));
+                    for (int k = 0; k < pairs.Length; k++)
+                        pairs[k] += a.Multiply(b.Multiply(c[k]));
                 }
+                if (i % 4 == j / 4)
+                    row[4 * (j % 4) + i / 4] -= Complex.One;
+                foreach (var z in row)
+                    total += Sq(z);
+            }
         if (!double.IsFinite(total))
             throw new ArithmeticException("Non-finite tensor residual.");
         return Math.Sqrt(total) / 8;
+    }
+
+    private readonly struct ComplexScale(Complex z)
+    {
+        private readonly Vector256<double> real = Vector256.Create(z.Real);
+        private readonly Vector256<double> imag = Vector256.Create(-z.Imaginary, z.Imaginary, -z.Imaginary, z.Imaginary);
+
+        internal Vector256<double> Multiply(Vector256<double> pair) =>
+            real * pair + imag * Vector256.Shuffle(pair, Swap);
     }
 
     // All arrays use even offsets and lengths in complex units.
@@ -245,22 +260,35 @@ internal static class LiveQR
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref double First(Complex[] a) => ref Unsafe.As<Complex, double>(ref MemoryMarshal.GetArrayDataReference(a));
 
+    private struct ComplexDot
+    {
+        private Vector256<double> re, im;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void Add(Vector256<double> x, Vector256<double> y)
+        {
+            re += x * y;
+            im += x * Vector256.Shuffle(y, Swap);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal readonly Complex Sum() => new(Vector256.Sum(re), (im[0] - im[1]) + (im[2] - im[3]));
+    }
+
     // x^H y
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Complex Inner(Complex[] x, int a, Complex[] y, int b, int n)
     {
-        var re = Vector256<double>.Zero;
-        var im = re;
+        ComplexDot sum = default;
         ref double u = ref Unsafe.Add(ref First(x), 2 * a);
         ref double v = ref Unsafe.Add(ref First(y), 2 * b);
         for (nuint i = 0; i < (nuint)(2 * n); i += 4)
         {
             var l = Vector256.LoadUnsafe(ref u, i);
             var r = Vector256.LoadUnsafe(ref v, i);
-            re += l * r;
-            im += l * Vector256.Shuffle(r, Swap);
+            sum.Add(l, r);
         }
-        return new(Vector256.Sum(re), (im[0] - im[1]) + (im[2] - im[3]));
+        return sum.Sum();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -294,6 +322,13 @@ internal static class LiveQR
     }
 
     private static double Dot(Complex[] x, Complex[] y) => Inner(x, 0, y, 0, x.Length).Real;
+
+    // Keep the multiply inside the contraction loops, with the same operands
+    // and rounding order as Complex.operator *.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Complex Product(Complex x, Complex y) =>
+        new(x.Real * y.Real - x.Imaginary * y.Imaginary, x.Real * y.Imaginary + x.Imaginary * y.Real);
+
     private static double Sq(Complex z) => z.Real * z.Real + z.Imaginary * z.Imaginary;
     private static double Norm(Complex[] x, int a) => Math.Sqrt(Inner(x, a, x, a, 16).Real);
     private static void Axpy(Complex[] y, Complex[] x, double s) => Add(y, 0, x, 0, x.Length, s);
@@ -312,13 +347,13 @@ internal static class LiveQR
     // Term-major A_ij, B_jk, C_ki. No conjugation in the trilinear product.
     private static double Residual(Complex[] x, Complex[] e)
     {
-        Array.Clear(e);
+        Array.Clear(e, 0, Target.Length);
         for (int a = 0; a < x.Length; a += 48)
             for (int i = 0; i < 16; i++)
                 for (int j = 0; j < 16; j++)
-                    Add(e, 256 * i + 16 * j, x, a + 32, 16, x[a + i] * x[a + 16 + j]);
-        Axpy(e, Target, -1);
-        return Dot(e, e) / 2;
+                    Add(e, 256 * i + 16 * j, x, a + 32, 16, Product(x[a + i], x[a + 16 + j]));
+        Add(e, 0, Target, 0, Target.Length, -1);
+        return Inner(e, 0, e, 0, Target.Length).Real / 2;
     }
 
     private static void Adjoint(Complex[] x, Complex[] e, Complex[] g)
@@ -330,8 +365,8 @@ internal static class LiveQR
                 {
                     int u = a + i, v = a + 16 + j, k = 256 * i + 16 * j;
                     Complex contraction = Inner(x, a + 32, e, k, 16);
-                    g[u] += Complex.Conjugate(x[v]) * contraction;
-                    g[v] += Complex.Conjugate(x[u]) * contraction;
+                    g[u] += Product(Complex.Conjugate(x[v]), contraction);
+                    g[v] += Product(Complex.Conjugate(x[u]), contraction);
                 }
     }
 
@@ -340,8 +375,6 @@ internal static class LiveQR
         private static int Rows(int rank, double ridge) => ridge == 0 ? 256 : 256 + rank + (rank & 1);
         private readonly int rows = Rows(rank, ridge);
         public readonly Complex[] Factors = new Complex[48 * rank];
-        private readonly double[] scale = new double[48 * rank];
-        private readonly Complex[] e = new Complex[4096];
 
         // Apply reflectors to the 16 right-hand sides alongside the design columns.
         // Zeroing the leading part of each reflector keeps the SIMD range even.
@@ -352,7 +385,7 @@ internal static class LiveQR
             {
                 for (int i = 0; i < 16; i++)
                     for (int j = 0; j < 16; j++)
-                        h[t * rows + 16 * i + j] = x[48 * t + i] * x[48 * t + 16 + j];
+                        h[t * rows + 16 * i + j] = Product(x[48 * t + i], x[48 * t + 16 + j]);
                 if (ridge != 0)
                     h[t * rows + 256 + t] = Math.Sqrt(ridge);
             }
@@ -375,12 +408,7 @@ internal static class LiveQR
                 Complex diag = mag == 0 ? -norm : pivot * (-norm / mag);
                 h[p] = pivot - diag;
                 double beta = -1 / (norm * (norm + mag));
-                for (int j = t + 1; j < rank + 16; j++)
-                {
-                    int b = j * rows + start;
-                    Complex s = beta * Inner(h, a + start, h, b, rows - start);
-                    Add(h, b, h, a + start, rows - start, s);
-                }
+                ApplyReflector(h, t, start, beta);
                 if (start != t)
                     h[p - 1] = saved;
                 h[p] = diag;
@@ -390,10 +418,40 @@ internal static class LiveQR
                 {
                     Complex s = h[(rank + k) * rows + t];
                     for (int j = t + 1; j < rank; j++)
-                        s -= h[j * rows + t] * x[48 * j + 32 + k];
+                        s -= Product(h[j * rows + t], x[48 * j + 32 + k]);
                     x[48 * t + 32 + k] = s / h[t * rows + t];
                 }
             return true;
+        }
+
+        // Each following column is independent. Project two at a time to
+        // reuse the reflector and give each inner product its own accumulator.
+        private void ApplyReflector(Complex[] h, int t, int start, double beta)
+        {
+            int a = t * rows + start;
+            int col = t + 1;
+            int n = rows - start;
+            var reflector = MemoryMarshal.Cast<Complex, Vector256<double>>(h.AsSpan(a, n));
+            for (; col + 1 < rank + 16; col += 2)
+            {
+                int b = col * rows + start;
+                var first = MemoryMarshal.Cast<Complex, Vector256<double>>(h.AsSpan(b, n));
+                var second = MemoryMarshal.Cast<Complex, Vector256<double>>(h.AsSpan(b + rows, n));
+                ComplexDot left = default, right = default;
+                for (int i = 0; i < reflector.Length; i++)
+                {
+                    var v = reflector[i];
+                    left.Add(v, first[i]);
+                    right.Add(v, second[i]);
+                }
+                Add(h, b, h, a, n, beta * left.Sum());
+                Add(h, b + rows, h, a, n, beta * right.Sum());
+            }
+            if (col < rank + 16)
+            {
+                int b = col * rows + start;
+                Add(h, b, h, a, n, beta * Inner(h, a, h, b, n));
+            }
         }
 
         public double Relative { get; private set; }
@@ -402,37 +460,40 @@ internal static class LiveQR
         public double Evaluate(Complex[] x, Complex[] g)
         {
             var f = Factors;
+            Span<double> scale = stackalloc double[3 * rank];
             for (int a = 0; a < x.Length; a += 48)
                 for (int b = a; b < a + 32; b += 16)
                 {
-                    scale[b] = 1 / Norm(x, b);
-                    if (!(scale[b] > 0) || !double.IsFinite(scale[b]))
+                    double inverse = 1 / Norm(x, b);
+                    if (!(inverse > 0) || !double.IsFinite(inverse))
                         return double.PositiveInfinity;
+                    scale[b / 16] = inverse;
                     for (int i = b; i < b + 16; i++)
-                        f[i] = x[i] * scale[b];
+                        f[i] = x[i] * inverse;
                 }
-            // The dense reflector workspace is used only during this solve.
-            // A pooled buffer avoids a large heap allocation per short session.
+            // After back substitution the reflector matrix can hold the residual.
+            // Its 16 right-hand sides alone occupy at least 4,096 entries.
+            double loss;
             Complex[] matrix = ArrayPool<Complex>.Shared.Rent(rows * (rank + 16));
             try
             {
                 if (!Solve(f, matrix))
                     return double.PositiveInfinity;
+                loss = Residual(f, matrix);
+                Relative = Math.Sqrt(2 * loss) / 8;
+                Adjoint(f, matrix, g);
             }
             finally
             {
                 ArrayPool<Complex>.Shared.Return(matrix);
             }
-            double loss = Residual(f, e);
-            Relative = Math.Sqrt(2 * loss) / 8;
-            Adjoint(f, e, g);
             for (int a = 0; a < x.Length; a += 48)
             {
                 for (int b = a; b < a + 32; b += 16)
                 {
                     double radial = Inner(f, b, g, b, 16).Real;
                     for (int i = b; i < b + 16; i++)
-                        g[i] = (g[i] - radial * f[i]) * scale[b];
+                        g[i] = (g[i] - radial * f[i]) * scale[b / 16];
                 }
                 loss += 0.5 * ridge * Inner(f, a + 32, f, a + 32, 16).Real;
             }
