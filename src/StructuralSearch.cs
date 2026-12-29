@@ -223,7 +223,7 @@ internal static class StructuralSearch
                 grammar = "two verified rank-seven choices independently substituted into each outer rank-seven or classical rank-eight product; rank-seven subcube embedded into classical side three; saved reference formulas",
                 classification = "complete bounded seed grammar; heuristic flip exploration; finite rational tensor identities, no asymptotic claim",
                 createdUtc = DateTimeOffset.UtcNow, requestedMinutes = minutes, requestedBatchLimit = batchLimit,
-                sourceSha256 = Directory.EnumerateFiles("src", "*.cs").Concat(Directory.EnumerateFiles("native", "*.cu")).Append("structural_verify.py").Append("replay.py").ToDictionary(path => path, path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))) });
+                sourceSha256 = Directory.EnumerateFiles("src", "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Concat(Directory.EnumerateFiles("native", "*.cu")).Append("structural_verify.py").Append("replay.py").ToDictionary(path => path, path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))) });
         }
         Scheme[] rawBest = state.RawBest, scheduleBest = state.ScheduleBest, localBest = state.LocalBest;
         int[] scheduleCosts = scheduleBest.Select(ScheduleCost).ToArray();
@@ -242,7 +242,7 @@ internal static class StructuralSearch
         double hostAnalysisSeconds = 0;
         int discardedPrefetches = 0;
         Program.Save(Path.Combine(directory, $"invocation-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss-fffffff}.json"), new { count, steps, workers, pipeline, minutes, batchLimit, resumedAtBatch = batches,
-            sourceSha256 = Directory.EnumerateFiles("src", "*.cs").Append("native/flips.cu").ToDictionary(path => path, path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))) });
+            sourceSha256 = Directory.EnumerateFiles("src", "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Append("native/flips.cu").ToDictionary(path => path, path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))) });
         Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancelled = true; };
         long startedBatches = batches;
         Save("running");
@@ -323,11 +323,11 @@ internal static class StructuralSearch
         }
         if (pending != null) { pending.GetAwaiter().GetResult(); discardedPrefetches++; }
         Save(batchLimit == 0 ? "prepared" : "verifying");
-        ProcessStartInfo info = new(Program.Python) { UseShellExecute = false };
-        foreach (string argument in new[] { "-I", "-B", "structural_verify.py", directory }) info.ArgumentList.Add(argument);
-        using Process verificationProcess = Process.Start(info)!;
-        verificationProcess.WaitForExit();
-        if (verificationProcess.ExitCode != 0) { Save("verification-failed"); throw new InvalidOperationException("Independent structural verification failed"); }
+        if (!IndependentVerifier.VerifyStructural(directory))
+        {
+            Save("verification-failed");
+            throw new InvalidOperationException("Independent structural verification failed");
+        }
         Save(batchLimit == 0 ? "prepared" : cancelled || File.Exists(Path.Combine(directory, "stop")) ? "stopped" : "completed", false);
 
         void Save(string phase, bool writeCheckpoint = true)
