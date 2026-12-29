@@ -37,7 +37,14 @@ public sealed class CommandLineTests
             var error = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
             Assert.Equal(exitCode, process.ExitCode);
-            Assert.Contains(message, exitCode == 0 ? await output : await error);
+            string text = exitCode == 0 ? await output : await error;
+            Assert.Contains(message, text);
+            if (command == "rank-gpu-blind")
+            {
+                Assert.Contains("--resume", text);
+                foreach (string flag in new[] { "--live", "--skip-47", "--core", "--inject", "--explore", "--source", "--rank" })
+                    Assert.DoesNotContain(flag, text);
+            }
             if (exitCode == 0)
                 Assert.Empty(directory.EnumerateFileSystemInfos());
         }

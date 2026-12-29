@@ -31,11 +31,30 @@ internal static partial class Program
     private const string RankHelp = """
         Usage
           dotnet bin/MatrixSearch.dll rank-gpu [options]
-          dotnet bin/MatrixSearch.dll rank-gpu-blind [options]
 
-        Start a portfolio search
+        Start a search
+          --rank <ranks>          Choose a portfolio, a list (46,45) or a range (40-46).
+          --explore <on|off>      Enable or disable exploratory search.
           --live                  Run the live search engines.
           --skip-47               Focus a live run on ranks 40 through 46.
+          --core                  Run the core portfolio search.
+          --source <path|none>    Set or omit the source formula.
+          --parents <path>        Import parent formulas.
+          --warm-start <path>     Import starting candidates.
+
+        On resume, --inject <path> imports additional candidates.
+        """;
+
+    private const string BlindHelp = """
+        Usage
+          dotnet bin/MatrixSearch.dll rank-gpu-blind [options]
+
+        The blind benchmark searches rank 48 from random starts without a source formula.
+        """;
+
+    private const string RunOptions = """
+
+        Run limits and output
           --output <directory>    Use an empty directory for a new run.
           --minutes <number>      Set the time budget in minutes (default 15).
           --days <number>         Set the time budget in days.
@@ -44,11 +63,8 @@ internal static partial class Program
 
         Resume a search
           --resume                Read settings and state from the output directory.
-          --inject <path>         Supply additional candidates on resume.
 
-        A new search also accepts --seed, --walks, --sweeps, --penalty,
-        --rank, --explore, --source, --parents and --warm-start.
-        The blind benchmark fixes rank 48 and excludes source formulas.
+        A new search also accepts --seed, --walks, --sweeps and --penalty.
         See docs/rank-search.md for the full search configuration.
         """;
 
@@ -62,7 +78,8 @@ internal static partial class Program
         }
         if (args is ["rank-gpu" or "rank-gpu-blind", "--help" or "-h"])
         {
-            Console.WriteLine(RankHelp);
+            Console.WriteLine(args[0] == "rank-gpu-blind" ? BlindHelp : RankHelp);
+            Console.WriteLine(RunOptions);
             return 0;
         }
 
