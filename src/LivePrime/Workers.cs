@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     sealed partial class LiveState
     {

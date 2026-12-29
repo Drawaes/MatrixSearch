@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private sealed record Tangent(int Rank, int Gauge, int Free, int[][] Directions, int[] Orders, int[][] Seeds,
         int MixedTrials, int MixedContinued, int MixedPoints,int[][] Rational,CurveStats Stats);

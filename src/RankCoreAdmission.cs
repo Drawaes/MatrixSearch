@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Exact primitive tensor up to sign, common scale and axis permutation.
     // This bounded cache only diversifies numerical starts. Never use its

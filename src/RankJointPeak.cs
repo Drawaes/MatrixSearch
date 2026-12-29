@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Smooth the maximum of the 4096 products per term by a power mean.
     // Their Gibbs weights factor by leg. The 18-dimensional covariance then

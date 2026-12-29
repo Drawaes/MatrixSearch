@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankLineCover
+internal static partial class RankLineCover
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_slice_lines")]
-    private static partial int Kernel(byte* data,int* output,int count,int p);
+    private static unsafe partial int Kernel(byte* data,int* output,int count,int p);
 
     internal sealed record Case(int P,int Axis,int[] Indices,int[] Tensor,int Limit,byte[] Packed);
     internal sealed record Result(int Count,int Rank,bool Excluded,int[]? Terms);
@@ -53,7 +53,7 @@ internal static unsafe partial class RankLineCover
     }
     // A d-dimensional subspace of Fp^r admits a systematic generator.
     // Each generator uses one pivot and at most r-d nonpivot products.
-    internal static Result[] Analyze(Case[] cases,bool validate=false)
+    internal static unsafe Result[] Analyze(Case[] cases,bool validate=false)
     {
         int n=cases.Length;
         if(n==0)return [];

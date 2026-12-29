@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private sealed record PivotRow(int[] Indices, int[] Values, int Right);
 

@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private const int SparseMode = 10, CyclicMode = 11, JacobianMode = 12;
     private const int DenseMode = 14, DyadicMode = 15;

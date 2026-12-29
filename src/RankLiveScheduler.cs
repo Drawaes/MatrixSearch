@@ -1,14 +1,14 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_discovery", EntryPoint = "polish_matched")]
-    internal static partial int PolishMatched(double* data, double* stats, int rank, int count, int steps,
+    internal static unsafe partial int PolishMatched(double* data, double* stats, int rank, int count, int steps,
         int history, out float ms, double fraction);
 
     [LibraryImport("matrix_discovery", EntryPoint = "polish_constrained")]
-    internal static partial int PolishConstrained(double* data, double* stats, int rank, int count, int steps,
+    internal static unsafe partial int PolishConstrained(double* data, double* stats, int rank, int count, int steps,
         int history, out float ms, double* limits);
 
     internal static readonly string[] OrbitLayouts = ["SkewS3","Split","Cycle","Skew","SplitS3",
@@ -623,7 +623,7 @@ internal static unsafe partial class RankGpu
             return ms;
         }
 
-        internal double Polish(int slot, int round, int seed, Candidate[] parents, List<Candidate> fresh)
+        internal unsafe double Polish(int slot, int round, int seed, Candidate[] parents, List<Candidate> fresh)
         {
             const int count = 256;
             int rank = 47 - slot, n = rank * Width;

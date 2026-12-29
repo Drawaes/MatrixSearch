@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     sealed partial class LiveState
     {
@@ -12,7 +12,7 @@ internal static unsafe partial class RankGpu
             return CommitAndExecutePrimeBatch(prepared, beforeLaunch);
         }
 
-        private (int[]? Hit, double Ms, double Reward) CommitAndExecutePrimeBatch(PreparedPrimeBatch batch, Action? beforeLaunch)
+        private unsafe (int[]? Hit, double Ms, double Reward) CommitAndExecutePrimeBatch(PreparedPrimeBatch batch, Action? beforeLaunch)
         {
             var plan = batch.Plan;
             var slots = plan.Slots;

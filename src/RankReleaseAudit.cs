@@ -3,7 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Exhaustive exclusions for sizes 1..7 from results/rank47-audit-82735/audit.json.
     private static readonly HashSet<string> SevenExcluded =

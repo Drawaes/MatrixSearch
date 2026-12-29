@@ -222,7 +222,7 @@ internal sealed class SpanRecovery(FiniteBorder field, Random rng)
         return [A, B, C];
     }
 }
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static partial class Borders
     {

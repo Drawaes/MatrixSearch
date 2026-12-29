@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Pivot rows select actual integer coordinates. A nonzero minor over the
     // field is a witness in characteristic zero, even if other minors vanish.

@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private const int ParentLimit = 8;
     private const int CompressionMode = 7;

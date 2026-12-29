@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed partial class LiveState
     {
@@ -66,7 +66,7 @@ internal static unsafe partial class RankGpu
                 }
             }
 
-            internal double Step(int stage)
+            internal unsafe double Step(int stage)
             {
                 fixed(double* x=Data,s=Stats,c=Limits){
                     int rc=PolishConstrained(x,s,rank,LowCount,LowSteps,1,out float elapsed,c);

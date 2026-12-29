@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Encoded prime, axis, then twelve (b,c) pairs. Every six-subset
     // was excluded in results/analytic/leaders/summary.json. Recheck

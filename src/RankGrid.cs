@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static readonly int[] Grids = [1, 2, 4, 8, 3, 6, 12, 16];
     internal sealed record GridLeader(int Denominator, int Errors, long Squared, int Round, int[] Values, int RequiredMisses = -1);

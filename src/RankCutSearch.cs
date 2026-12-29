@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record CutStats(int P,long Probes=0,long New=0,long Dependent=0,long Done=0,
         long Nodes=0,long Survivors=0,long Excluded=0,long Open=0,long Directions=0,long Overflow=0,

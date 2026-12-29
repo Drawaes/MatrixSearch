@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record ReleaseDecision(ulong FreeMask,int Orbits,int FreeOrbits,int AddedOrbits,
         double BlockedNorm,double? CapturedShare,string? Label=null);

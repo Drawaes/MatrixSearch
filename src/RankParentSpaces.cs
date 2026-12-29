@@ -3,7 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record ParentCell(int Chart, int Kind, long Batches = 0, long Draws = 0, long Archived = 0, long Repeats = 0, long Scanned = 0,
         long Eligible = 0, long Masks = 0, long Hyperplanes = 0, long Surviving = 0, long Unresolved = 0, long Modular = 0, long Lifts = 0,

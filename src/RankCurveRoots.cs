@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Coefficients in ascending order. The empty polynomial represents zero.
     private static class CurvePolynomial

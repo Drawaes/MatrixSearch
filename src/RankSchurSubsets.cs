@@ -322,7 +322,7 @@ internal sealed class FiniteBorder(int p)
         return [];
     }
 }
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record BorderStats(int P, int Source, int Policy, long Visits = 0, long Profiles = 0, long Regular = 0, long Completed = 0,
       long Restored = 0, long Changed = 0, long Shorter = 0, long Hits = 0, long Lifts = 0, double Ms = 0, long Repeat = 0, long Repeat48 = 0, long Unseen48 = 0, long Profile48 = 0, long FourRelations = 0, long Projections = 0, long Excess = 0, long Narrow = 0, long SplitFailures = 0,

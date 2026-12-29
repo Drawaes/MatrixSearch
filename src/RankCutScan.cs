@@ -1,4 +1,4 @@
-internal static unsafe partial class RankLineCover
+internal static partial class RankLineCover
 {
     // Search subsets in increasing bitmask order so a checkpoint only
     // needs the last completed mask. A missing bound leaves a case open.

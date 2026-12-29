@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static partial class Wide
     {

@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record BalanceSeed(string Kind,long Starts=0,long Fresh=0,double? Best=null,int Wrong=4097);
     internal sealed record VarStudy(long Pairs=0,long Wins=0,long Losses=0,long Taken=0,double Ms=0,
@@ -18,7 +18,7 @@ internal static unsafe partial class RankGpu
         return y;
     }
 
-    private static double[] SmoothStep(double[] x,int cap,double mu,ref double gpu)
+    private static unsafe double[] SmoothStep(double[] x,int cap,double mu,ref double gpu)
     {
         double[] r=new double[4096];
         double best=Loss(x,r)+mu*Inner(x,x);

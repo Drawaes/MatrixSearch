@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record RepairPoint(int D, int[] Values, GridCost Cost, ulong Pattern, int Round)
     {

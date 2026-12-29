@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Scalar exhaustive minimization from the full residual. Ties keep the
     // first increment, including zero, just as in the CUDA search.

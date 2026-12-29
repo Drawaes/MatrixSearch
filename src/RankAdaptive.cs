@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private const int ExchangeMode = 13, SavedLimit = 2048;
 

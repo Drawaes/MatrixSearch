@@ -1,40 +1,73 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct DyadicOperation
+internal struct DyadicOperation
 {
+    [InlineArray(48)]
+    internal struct Coordinates
+    {
+        private int _first;
+    }
+
     internal int Kind, First, Second, Leg, Other, Reserved;
     internal long Numerator, Denominator;
-    internal fixed int Auxiliary[48];
+    internal Coordinates Auxiliary;
 }
 
 internal record DyadicGpuBatch(DyadicTerm[][] Selected, int[] Walks, long[] Steps, long[] Accepted, int PeakSlots, float Milliseconds,
     double MeanSlots, double MeanRank, long AtBestRank, long AtCapacity, int GuidedPeakSlots, long ExploratoryWalks, long RankReductions, long Restarts, long SkippedCandidates);
 internal record DyadicGpuWitness(int Grid, uint Seed, int Walk, long Steps, DyadicBounds Bounds, DyadicTerm[] Initial, DyadicTerm[] Candidate, int Policy = 0);
 
-internal static unsafe partial class DyadicGpu
+internal static partial class DyadicGpu
 {
     private static readonly object Sync = new();
     internal static readonly string[] Kinds = ["split", "merge", "scale", "flip", "drop-zero", "insert-zero"];
 
     [LibraryImport("matrix_dyadic", EntryPoint = "dyadic_replay")]
-    private static partial int NativeReplay(int* initial, int initialTerms, int capacity, int magnitude, int denominator, DyadicOperation* operations, int count, int* expectedBefore, int* expectedAfter, int* finalTerms, out int finalCount, int* statuses, out int peakSlots);
+    private static unsafe partial int NativeReplay(int* initial, int initialTerms, int capacity, int magnitude, int denominator, DyadicOperation* operations, int count, int* expectedBefore, int* expectedAfter, int* finalTerms, out int finalCount, int* statuses, out int peakSlots);
     [LibraryImport("matrix_dyadic", EntryPoint = "dyadic_trace")]
-    private static partial int NativeTrace(int* initial, int initialTerms, int capacity, int magnitude, int denominator, int steps, uint seed, uint walkOffset, int policy, DyadicOperation* operations, int* statuses, int* finalTerms, out int finalCount);
+    private static unsafe partial int NativeTrace(int* initial, int initialTerms, int capacity, int magnitude, int denominator, int steps, uint seed, uint walkOffset, int policy, DyadicOperation* operations, int* statuses, int* finalTerms, out int finalCount);
     [LibraryImport("matrix_dyadic", EntryPoint = "dyadic_batch_v3")]
-    private static partial int NativeBatch(int* initial, int initialTerms, int walks, int capacity, int magnitude, int denominator, int steps, uint seed, uint walkOffset, int policy, int reset, int audit, uint sample, int* selected, int* metadata, long* summary, out float milliseconds);
+    private static unsafe partial int NativeBatch(int* initial, int initialTerms, int walks, int capacity, int magnitude, int denominator, int steps, uint seed, uint walkOffset, int policy, int reset, int audit, uint sample, int* selected, int* metadata, long* summary, out float milliseconds);
 
-    internal static int[] Pack(IEnumerable<DyadicTerm> terms) => terms.SelectMany(term => term.U.Concat(term.V).Concat(term.W)).ToArray();
-    internal static DyadicTerm[] Unpack(int[] values, int count, int offset = 0) => Enumerable.Range(0, count).Select(index => new DyadicTerm(
-        values.AsSpan(offset + index * 48, 16).ToArray(), values.AsSpan(offset + index * 48 + 16, 16).ToArray(), values.AsSpan(offset + index * 48 + 32, 16).ToArray())).ToArray();
+    internal static int[] Pack(ReadOnlySpan<DyadicTerm> terms)
+    {
+        var packed = GC.AllocateUninitializedArray<int>(checked(terms.Length * 48));
+        for (int i = 0; i < terms.Length; i++)
+            PackTerm(terms[i], packed.AsSpan(48 * i, 48));
+        return packed;
+    }
+
+    private static void PackTerm(DyadicTerm term, Span<int> target)
+    {
+        if (term.U.Length != 16 || term.V.Length != 16 || term.W.Length != 16)
+            throw new ArgumentException("Each GPU term requires three 4-by-4 factors.", nameof(term));
+        term.U.CopyTo(target);
+        term.V.CopyTo(target[16..]);
+        term.W.CopyTo(target[32..]);
+    }
+
+    internal static DyadicTerm[] Unpack(ReadOnlySpan<int> values, int count, int offset = 0)
+    {
+        var packed = values.Slice(offset, checked(count * 48));
+        var terms = new DyadicTerm[count];
+        for (int i = 0; i < terms.Length; i++)
+        {
+            var row = packed.Slice(i * 48, 48);
+            terms[i] = new(row[..16].ToArray(), row[16..32].ToArray(), row[32..].ToArray());
+        }
+        return terms;
+    }
+
     internal static bool Equal(IEnumerable<DyadicTerm> first, IEnumerable<DyadicTerm> second) => first.Select(term => term.Key).Order(StringComparer.Ordinal).SequenceEqual(second.Select(term => term.Key).Order(StringComparer.Ordinal));
     private static long Score(IEnumerable<DyadicTerm> terms) => terms.Where(term => !term.IsZero).Sum(term => 1000000L + term.U.Count(value => value != 0) + term.V.Count(value => value != 0) + term.W.Count(value => value != 0));
     private static void CheckStatus(int status) { if (status != 0) throw new InvalidOperationException($"CUDA dyadic error {status}"); }
 
-    internal static (DyadicTerm[] Terms, int[] Statuses, int Peak) Replay(DyadicTerm[] initial, DyadicBounds bounds, DyadicOperation[] operations, int[]? before = null, int[]? after = null)
+    internal static unsafe (DyadicTerm[] Terms, int[] Statuses, int Peak) Replay(DyadicTerm[] initial, DyadicBounds bounds, DyadicOperation[] operations, int[]? before = null, int[]? after = null)
     {
         int[] packed = Pack(initial), final = new int[bounds.MaximumTerms * 48], statuses = new int[operations.Length];
         int count, peak;
@@ -45,7 +78,7 @@ internal static unsafe partial class DyadicGpu
         return (Unpack(final, count), statuses, peak);
     }
 
-    private static (DyadicTerm[] Terms, DyadicOperation[] Operations, int[] Statuses) Trace(DyadicTerm[] initial, DyadicBounds bounds, int steps, uint seed, uint walk, int policy = 0)
+    private static unsafe (DyadicTerm[] Terms, DyadicOperation[] Operations, int[] Statuses) Trace(DyadicTerm[] initial, DyadicBounds bounds, int steps, uint seed, uint walk, int policy = 0)
     {
         int[] packed = Pack(initial), final = new int[bounds.MaximumTerms * 48], statuses = new int[steps];
         DyadicOperation[] operations = new DyadicOperation[steps];
@@ -57,7 +90,7 @@ internal static unsafe partial class DyadicGpu
         return (Unpack(final, count), operations, statuses);
     }
 
-    internal static DyadicGpuBatch Batch(DyadicTerm[] initial, DyadicBounds bounds, int walks, int steps, uint seed, bool reset, bool audit, uint walkOffset = 0, int policy = 0, uint? auditSample = null)
+    internal static unsafe DyadicGpuBatch Batch(DyadicTerm[] initial, DyadicBounds bounds, int walks, int steps, uint seed, bool reset, bool audit, uint walkOffset = 0, int policy = 0, uint? auditSample = null)
     {
         int[] packed = Pack(initial), selected = new int[5 * bounds.MaximumTerms * 48], metadata = new int[20];
         long[] summary = new long[16];
@@ -78,18 +111,14 @@ internal static unsafe partial class DyadicGpu
         DyadicOperation operation = new() { Kind = Array.IndexOf(Kinds, move.Kind), Leg = move.Leg, Other = move.OtherLeg, Numerator = move.Numerator, Denominator = move.Denominator, First = -1, Second = -1 };
         if (move.Before.Length > 0) operation.First = state.Find(move.Before[0]);
         if (move.Before.Length > 1) operation.Second = state.Find(move.Before[1], operation.First);
-        if (move.Kind == "split") for (int index = 0; index < 16; index++) operation.Auxiliary[index] = move.After[0].Factor(move.Leg)[index];
-        if (move.Kind == "insert-zero")
-        {
-            int[] values = Pack(move.After);
-            for (int index = 0; index < 48; index++) operation.Auxiliary[index] = values[index];
-        }
+        if (move.Kind == "split") move.After[0].Factor(move.Leg).CopyTo(operation.Auxiliary[..16]);
+        if (move.Kind == "insert-zero") PackTerm(move.After[0], operation.Auxiliary);
         return operation;
     }
 
     internal static void Test()
     {
-        if (sizeof(DyadicOperation) != 232) throw new InvalidOperationException("CUDA operation ABI mismatch");
+        if (Unsafe.SizeOf<DyadicOperation>() != 232) throw new InvalidOperationException("CUDA operation ABI mismatch");
         DyadicReachability.Test();
         string directory = "results/dyadic-gpu-test";
         Directory.CreateDirectory(directory);
@@ -368,7 +397,7 @@ internal static unsafe partial class DyadicGpu
     }
 }
 
-internal sealed unsafe class IndexedDyadicState
+internal sealed class IndexedDyadicState
 {
     private readonly List<DyadicTerm> terms;
     private readonly Dictionary<string, SortedSet<int>> positions = [];
@@ -407,17 +436,16 @@ internal sealed unsafe class IndexedDyadicState
         if (operation.Kind != 5 && (operation.First < 0 || operation.First >= terms.Count)) return false;
         if ((operation.Kind == 1 || operation.Kind == 3) && (operation.Second < 0 || operation.Second >= terms.Count || operation.Second == operation.First)) return false;
         if ((operation.Kind == 2 || operation.Kind == 3) && (operation.Numerator > int.MaxValue || operation.Numerator < -int.MaxValue || operation.Denominator > int.MaxValue || operation.Denominator < -int.MaxValue || operation.Denominator == 0)) return false;
-        int[] auxiliary = new int[48]; for (int index = 0; index < 48; index++) auxiliary[index] = operation.Auxiliary[index];
         try
         {
             move = operation.Kind switch
             {
-                0 => DyadicRules.Split(terms[operation.First], operation.Leg, auxiliary.Take(16).ToArray()),
+                0 => DyadicRules.Split(terms[operation.First], operation.Leg, operation.Auxiliary[..16].ToArray()),
                 1 => DyadicRules.Merge(terms[operation.First], terms[operation.Second], operation.Leg),
                 2 => DyadicRules.Scale(terms[operation.First], operation.Leg, operation.Other, operation.Numerator, operation.Denominator),
                 3 => DyadicRules.Flip(terms[operation.First], terms[operation.Second], operation.Leg, operation.Numerator, operation.Denominator),
                 4 => new("drop-zero", operation.Leg, 0, 0, 1, [terms[operation.First]], []),
-                5 => new("insert-zero", operation.Leg, 0, 0, 1, [], DyadicGpu.Unpack(auxiliary, 1)),
+                5 => new("insert-zero", operation.Leg, 0, 0, 1, [], DyadicGpu.Unpack(operation.Auxiliary, 1)),
                 _ => throw new InvalidOperationException("Unsupported rule")
             };
             state.Apply(move);

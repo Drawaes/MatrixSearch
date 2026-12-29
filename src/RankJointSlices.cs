@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static int[] ApplySlice(int[] m,int[] v,int p)
     {

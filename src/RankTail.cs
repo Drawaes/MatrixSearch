@@ -1,11 +1,11 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_tail3")]
-    private static partial int TailKernel(float* starts,byte* target,int n,uint* result);
+    private static unsafe partial int TailKernel(float* starts,byte* target,int n,uint* result);
 
-    private static uint[] TailRanks(float[] starts,int[] target)
+    private static unsafe uint[] TailRanks(float[] starts,int[] target)
     {
         int n=starts.Length/360;
         if(n*360!=starts.Length||target.Length!=512)throw new ArgumentException("Tail shape");

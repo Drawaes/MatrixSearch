@@ -1,16 +1,16 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_support47")]
-    private static partial int SupportKernel(byte* terms,int* directions,int* result);
+    private static unsafe partial int SupportKernel(byte* terms,int* directions,int* result);
 
     private static readonly int[] Projective8=Enumerable.Range(1,6560).Where(n=>{
         while(n%3==0)n/=3;return n%3==1;
     }).ToArray();
 
     internal sealed record DirectionAudit(int Violations,int Gap,int Axis,int Id,int RankOne,int RankTwo,int RankThree,int RankFour);
-    private static DirectionAudit AuditSupports(int[] terms)
+    private static unsafe DirectionAudit AuditSupports(int[] terms)
     {
         if(terms.Length!=2256||terms.Any(v=>v<0||v>2)||Projective8.Length!=3280)
             throw new InvalidDataException("Invalid ternary audit source");

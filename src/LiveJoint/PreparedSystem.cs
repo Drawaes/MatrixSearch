@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Each signed batch owns one workspace per system until GPU packing and replay finish.
     // Standalone preparations keep independent, exact-sized arrays.

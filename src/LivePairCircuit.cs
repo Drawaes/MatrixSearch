@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // The factors of a product occupy three little-endian blocks of 16 bits.
     // Moves always address a sorted multiset. A circuit is a simultaneous

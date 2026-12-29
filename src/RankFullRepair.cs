@@ -1,10 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_free47")]
-    private static partial int FreeKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
+    private static unsafe partial int FreeKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
         uint seed,byte* locks,byte* weights);
 
     internal sealed record FullCell(int Prime,string Method,long Visits=0,long Pairs=0,long Wins=0,long Losses=0,
@@ -56,7 +56,7 @@ internal static unsafe partial class RankGpu
         public FullEntry[] Pool {get;init;}=[];
         public int ExtensionVersion {get;init;}
     }
-    private static int[] FullScores(byte[] target,byte[] starts,int p,int sweeps,uint seed,byte[] locks,byte[] weights)
+    private static unsafe int[] FullScores(byte[] target,byte[] starts,int p,int sweeps,uint seed,byte[] locks,byte[] weights)
     {
         int n=starts.Length/2256;
         if(n<2||n%2!=0||starts.Length!=n*2256||target.Length!=4096||locks.Length!=2256||weights.Length!=4096)

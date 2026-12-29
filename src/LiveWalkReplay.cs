@@ -1,11 +1,11 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed partial class LiveWalk
     {
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_capture")]
-        internal static partial int DiscoverCapture(int p, int rank, int limit, int steps, int mode, int count,
+        internal static unsafe partial int DiscoverCapture(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent, uint* metrics, int band, int logical, int* events, sbyte* early, uint* trace);
 
@@ -135,7 +135,7 @@ internal static unsafe partial class RankGpu
         // Single-walk replay has private device buffers. It returns one word
         // per attempted move, including zero for no change. Circuit words
         // contain the cyclic start and grouping bit for the ten-column scan.
-        public static uint[] Replay(GpuTransition item)
+        public static unsafe uint[] Replay(GpuTransition item)
         {
             if ((item.OddFlags & ~56) != 0 || item.OddFlags != 0 && (item.Version != 2 || item.P != 7) ||
                 item.Version is not (1 or 2) || item.Count is < 1 or > 65536 || (uint)item.Lane >= item.Count ||

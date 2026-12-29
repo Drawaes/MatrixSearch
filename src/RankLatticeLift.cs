@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal static BigInteger Canon(BigInteger v,BigInteger m)=>(v%m+m)%m;
     private static BigInteger UnitInverse(BigInteger x,BigInteger m,int p)=>

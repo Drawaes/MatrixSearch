@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Coordinates are cyclic: a term is coefficient vector times a matrix b*cᵀ.
     private sealed record AnchorCase(int Prime,int Axis,int[] Pairs,string Id);

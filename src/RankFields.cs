@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static readonly int[] FieldPrimes = [2, 3, 5];
 

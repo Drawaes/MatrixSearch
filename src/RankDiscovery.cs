@@ -2,13 +2,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_discovery",EntryPoint="discover")]
-    internal static partial int Discover(int p,int rank,int limit,int steps,int pairs,int count,int seeds,
+    internal static unsafe partial int Discover(int p,int rank,int limit,int steps,int pairs,int count,int seeds,
         uint random,sbyte* x,sbyte* y,int* stats,out float ms);
 
-    internal static void Discovery(string[] args)
+    internal static unsafe void Discovery(string[] args)
     {
         string Option(string flag,string fallback) => Array.IndexOf(args,flag) is int i && i>=0 ? args[i+1] : fallback;
         int count=int.Parse(Option("--walks","4096")),steps=int.Parse(Option("--steps","96"));

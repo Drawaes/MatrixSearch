@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record PencilQueue(int Chart=0,int Match=0,long Basis=0,int[]? Digits=null,
         long Completed=0,long Eliminated=0,long Screened=0,long Branches=0,long Cuts=0,long Survivors=0);

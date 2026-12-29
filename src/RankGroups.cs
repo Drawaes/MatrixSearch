@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record GroupLane(int Size, long Cursor = 0, long Screened = 0, long Rejected = 0,
         long SliceRejected = 0, long Fitted = 0, long Wins = 0, long Visits = 0, int Dry = 0,

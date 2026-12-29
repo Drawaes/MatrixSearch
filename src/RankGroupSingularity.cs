@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Recover three integer directions of a rank-one residual. The common
     // rational scale does not affect column independence.

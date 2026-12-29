@@ -3,10 +3,10 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_discovery",EntryPoint="polish_projected_matched")]
-    internal static partial int ProjectedMatched(double* data,double* stats,int rank,int count,int steps,
+    internal static unsafe partial int ProjectedMatched(double* data,double* stats,int rank,int count,int steps,
         int history,out float ms,int dim,int* offsets,int* index,double* weights,double fraction);
 
     internal sealed partial record LiveTemplate(int Rank,int Dim,double[] Seed,int[] Offsets,int[] Index,double[] Weights)
@@ -71,7 +71,7 @@ internal static unsafe partial class RankGpu
             }
             return Optimize(parent,data,steps);
         }
-        private (double[] Best,double Ms) Optimize(double[] parent,Span<double> data,int steps){
+        private unsafe (double[] Best,double Ms) Optimize(double[] parent,Span<double> data,int steps){
             int n=Rank*48,count=data.Length/n;
             var stats=new double[count*5];
             Span<double> previous=stackalloc double[count];

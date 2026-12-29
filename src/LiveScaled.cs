@@ -1,16 +1,16 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_scaled",EntryPoint="scaled_repair")]
-    internal static partial int ScaledRepair(sbyte* data,int* result,int rank,int count,int q,int sweeps,int seed,out float ms);
+    internal static unsafe partial int ScaledRepair(sbyte* data,int* result,int rank,int count,int q,int sweeps,int seed,out float ms);
 
     [LibraryImport("matrix_scaled",EntryPoint="scaled_population")]
-    internal static partial int ScaledPopulation(sbyte* data,int* plan,int* result,int rank,int count,
+    internal static unsafe partial int ScaledPopulation(sbyte* data,int* plan,int* result,int rank,int count,
         int templates,int cuts,int q,int sweeps,int seed,out float ms);
 
     [LibraryImport("matrix_scaled",EntryPoint="scaled_population_coupled")]
-    internal static partial int ScaledPopulationCoupled(sbyte* data,int* plan,int* result,int rank,int count,
+    internal static unsafe partial int ScaledPopulationCoupled(sbyte* data,int* plan,int* result,int rank,int count,
         int templates,int cuts,int q,int sweeps,int seed,out float ms,int coupled);
 
     // Work with integral factors of q*T. Never pass a zero-target identity
@@ -217,7 +217,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        public (double Ms,int[]? Proof,double Reward) Step(int slot,long visit,int seed,int count=1024)
+        public unsafe (double Ms,int[]? Proof,double Reward) Step(int slot,long visit,int seed,int count=1024)
         {
             if((uint)slot>1 || visit<0 || seed<0 || count is <1 or >4096)
                 throw new ArgumentOutOfRangeException();

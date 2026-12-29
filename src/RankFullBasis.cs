@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Store normalized pivots by first occupied coordinate. Attached columns
     // record row operations but never form pivots.

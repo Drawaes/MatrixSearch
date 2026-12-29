@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal static void SingularAudit(string[] args)=>Pencils.SingularAudit(args.Length>0?int.Parse(args[0]):2048);
     private static partial class Pencils

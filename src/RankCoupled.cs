@@ -1,11 +1,11 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core", EntryPoint = "coupled_fit")]
-    private static partial int CoupledFit(uint* samples, uint* goal, int* costs, int count, int rank, int passes, int force, int tie);
+    private static unsafe partial int CoupledFit(uint* samples, uint* goal, int* costs, int count, int rank, int passes, int force, int tie);
     [LibraryImport("matrix_core", EntryPoint = "coupled_stats")]
-    private static partial int CoupledStats(uint* samples, uint* goal, int* grades, int count, int rank);
+    private static unsafe partial int CoupledStats(uint* samples, uint* goal, int* grades, int count, int rank);
 
     private sealed record PairChart(uint[] Products, int[][][] Basis, uint[] Packed, int[] Target, int[] Outside, int[][] Triples, uint[] Masks);
     internal sealed record PairTrial(int Chart, int Policy, long Visits = 0, long Tested = 0, long Full = 0, long Broad = 0,
@@ -298,7 +298,7 @@ internal static unsafe partial class RankGpu
             return result;
         }
 
-        private static (int[] costs, int[] ranks) Evaluate(PairChart c, uint[] x, int n, int rank, int force, int tie)
+        private static unsafe (int[] costs, int[] ranks) Evaluate(PairChart c, uint[] x, int n, int rank, int force, int tie)
         {
             if (n < 1 || x.Length != 3 * n * rank || c.Packed.Length != 840) throw new InvalidDataException("Paired input size");
             int[] costs = new int[3 * n], ranks = new int[4 * n];

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static void TestRepair(double[] source)
     {

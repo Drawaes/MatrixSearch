@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // One representative per free orbit. Fixed singletons never participate
     // in pair flips. Only publish new arrays so in-flight snapshots are stable.

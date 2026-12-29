@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private sealed record SliceChart(int[] Direction,double[] Left,double[] Right,float[] Target);
 

@@ -3,10 +3,10 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core",EntryPoint="core_deficient_v2")]
-    private static partial int DeficientKernel(float* starts,float* target,float* scores,int count,
+    private static unsafe partial int DeficientKernel(float* starts,float* target,float* scores,int count,
         int sweeps,sbyte* locks,float* parent,uint seed,int guided,int visible);
 
     internal sealed record DeficientSeed(int Profile,int Loss,float[] Values);
@@ -198,7 +198,7 @@ internal static unsafe partial class RankGpu
             return target;
         }
 
-        static float[] RunMasked(float[] target,sbyte[] locks,float[]? parent,float[] scores,uint seed,int sweeps,int? guided=null,int visible=0)
+        static unsafe float[] RunMasked(float[] target,sbyte[] locks,float[]? parent,float[] scores,uint seed,int sweeps,int? guided=null,int visible=0)
         {
             if(target.Length!=512 || locks.Length!=360 || parent!=null && parent.Length!=360)
                 throw new ArgumentException("Bad deficient chart buffers");

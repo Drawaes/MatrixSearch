@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Project the unit residual onto a 2 x 2 x 2 tensor. Compute the two
     // leading eigenvectors of each unfolding Gram matrix by Jacobi rotations.

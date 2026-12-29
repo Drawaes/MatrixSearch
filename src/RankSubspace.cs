@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed partial class Progress
     {
@@ -106,7 +106,7 @@ internal static unsafe partial class RankGpu
         return starts;
     }
 
-    private static float RunLocal(float[] starts, float[] target, float[] losses, int k, int x, int y, int z, int sweeps)
+    private static unsafe float RunLocal(float[] starts, float[] target, float[] losses, int k, int x, int y, int z, int sweeps)
     {
         float ms;
         fixed (float* a = starts, b = target, c = losses)

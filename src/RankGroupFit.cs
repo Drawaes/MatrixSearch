@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_rank", EntryPoint = "rank_group_fit")]
-    private static partial int FitGroupKernel(float* starts, float* target, float* losses, int k, int x, int y, int z,
+    private static unsafe partial int FitGroupKernel(float* starts, float* target, float* losses, int k, int x, int y, int z,
         int count, int sweeps, float* ms);
 
     private sealed record LocalFit(int[]? Exact, int[]? Grid, double Loss, int Volume, float Milliseconds, double[]? Seed = null);

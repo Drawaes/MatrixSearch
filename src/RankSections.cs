@@ -1,10 +1,10 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core", EntryPoint = "section_scan")]
-    private static partial int SectionScan(uint* projection, uint* codes, int count, int batches, uint* dst, int stride);
+    private static unsafe partial int SectionScan(uint* projection, uint* codes, int count, int batches, uint* dst, int stride);
     internal sealed record SectionStats(int Chart, int Kind, long Batches = 0, long Spaces = 0, long Lines = 0, long Novel = 0,
         long Covered = 0, long Modular = 0, long Lifted = 0, int Best = 17, int Surplus = -32, double Ms = 0, double KernelMs = 0);
     internal sealed record SectionCase(int Chart, int S, int Mask, uint[][] Pairs);
@@ -145,7 +145,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static List<(uint b, uint c, uint lo, uint hi)>[] Batch(uint[][][] sets, uint[] atlas, Random rng, out double gpu)
+        private static unsafe List<(uint b, uint c, uint lo, uint hi)>[] Batch(uint[][][] sets, uint[] atlas, Random rng, out double gpu)
         {
             var piv = sets.Select(a => Basis(a)).ToArray();
             var q = piv.SelectMany(x => Project(x, rng)).ToArray();

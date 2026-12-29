@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // The seed in sixteenths predates basis minimisation. The array of
     // permutations is in results/neon-review-20261215/partitions.json order.

@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // (product(C+tD)-product(C-tD))/(2t) has constant term
     // with one derivative per summand, plus t² D0 D1 D2.

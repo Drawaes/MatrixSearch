@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static readonly int[] NormLimits = [64, 128, 256, 512, 768, 1024, 1536, 2048, 3072];
 

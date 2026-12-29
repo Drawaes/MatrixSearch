@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Reserve a floor for each route. Only discrete progress competes
     // for the remaining 20 points. Charge wall time including preparation.

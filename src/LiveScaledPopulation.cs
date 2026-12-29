@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed partial class LiveScaled
     {

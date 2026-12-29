@@ -2,14 +2,14 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_circuits", EntryPoint = "circuit_search")]
-    private static partial int CircuitSearch(ulong* terms, int axis, ulong* masks, int count,
+    private static unsafe partial int CircuitSearch(ulong* terms, int axis, ulong* masks, int count,
         uint* flags, out float ms);
 
     [LibraryImport("matrix_circuits", EntryPoint = "circuit_enumerate")]
-    private static partial int CircuitEnumerate(ulong* roots, int count, int bits, int capacity,
+    private static unsafe partial int CircuitEnumerate(ulong* roots, int count, int bits, int capacity,
         uint* counts, ulong* masks, out float ms);
 
     internal static class LiveCircuitDevice
@@ -35,7 +35,7 @@ internal static unsafe partial class RankGpu
         // Split large calls into independent launches. The native counts are
         // authoritative only when they fit. Recompute an entire failed axis
         // so a partial device result can never reach the exact-root ledger.
-        internal static (ulong[][] Masks, float Ms) EnumerateBatch(ulong[][] roots, int bits, int tile, int capacity)
+        internal static unsafe (ulong[][] Masks, float Ms) EnumerateBatch(ulong[][] roots, int bits, int tile, int capacity)
         {
             ArgumentNullException.ThrowIfNull(roots);
             if (bits is not (6 or 8) || tile is < 1 or > 64 || capacity is < 1 or > 256)
@@ -95,7 +95,7 @@ internal static unsafe partial class RankGpu
 
         // A bit identifies a position in the input multiset. The caller
         // decides which supports have valid pivots for a particular move.
-        public static (ulong[] Masks, float Ms) Search(ulong[] terms, int axis, ulong[] masks)
+        public static unsafe (ulong[] Masks, float Ms) Search(ulong[] terms, int axis, ulong[] masks)
         {
             ArgumentNullException.ThrowIfNull(terms);
             ArgumentNullException.ThrowIfNull(masks);

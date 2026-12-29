@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 // The caller owns the CUDA context. The GPU accumulates the total deficit
 // and all single-entry changes over the full ternary projective space.
-internal static unsafe partial class RankSupport47
+internal static partial class RankSupport47
 {
     internal sealed class ExchangePass(bool greedy)
     {
@@ -12,16 +12,16 @@ internal static unsafe partial class RankSupport47
     private const int Stride=1506;
     private static readonly object Gate=new();
     [LibraryImport("matrix_support",EntryPoint="rank_support_gradient")]
-    private static partial int Gradient(ulong* words,int count,int* result);
+    private static unsafe partial int Gradient(ulong* words,int count,int* result);
     [LibraryImport("matrix_support",EntryPoint="rank_support_scan")]
-    private static partial int Scan(ulong* words,int count,int* result,int axis,int step);
+    private static unsafe partial int Scan(ulong* words,int count,int* result,int axis,int step);
 
     [LibraryImport("matrix_support",EntryPoint="rank_support_shear")]
-    private static partial int Shear(ulong* words,int count,int* result,int axis);
+    private static unsafe partial int Shear(ulong* words,int count,int* result,int axis);
 
     internal static int[] Inspect(int[][] states,int axis) => Query(states,axis,false);
 
-    private static int[] Query(int[][] states,int axis,bool cache,int step=0,bool shear=false)
+    private static unsafe int[] Query(int[][] states,int axis,bool cache,int step=0,bool shear=false)
     {
         if(cache&&(states.Length>16||states.Any(s=>s.Length!=2256)))throw new ArgumentException("Expected up to 16 ternary rank-47 states");
         int source=(axis+step)%3;

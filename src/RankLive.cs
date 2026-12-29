@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Mutable solver state is copied only when the checkpoint writer accepts a snapshot.
     // Tasks and QR workspaces belong to the running process, never to its snapshot.

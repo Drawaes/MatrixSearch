@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Columns are the paired factors of 48 products over F2. A projection
     // with rank > 1 rules out the entire matrix being rank one. CUDA tests

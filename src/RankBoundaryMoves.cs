@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Representatives modulo the span of the 16 mobile legs on each axis.
     private static int[][] QuotientLegs(int[] source,int[] fixedTerms,int p)

@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // In characteristic zero a 240-minor invertible modulo Prime supplies
     // good pivots. Under a 12-term hypothesis each projected rank is <=240.

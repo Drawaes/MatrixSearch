@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Exact modular ranks are unchanged by invertible transformations over the
     // field. The three contracted matrices transform by left/right basis changes.

@@ -2,12 +2,12 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_discovery",EntryPoint="polish")]
-    private static partial int PolishDiscovery(double* x,double* results,int rank,int count,int steps,int memory,out float ms);
+    private static unsafe partial int PolishDiscovery(double* x,double* results,int rank,int count,int steps,int memory,out float ms);
 
-    internal static void DiscoveryPolish(string[] args)
+    internal static unsafe void DiscoveryPolish(string[] args)
     {
         string dir=args.Length>1?args[1]:"results/discovery-audit/Gpu/polish";
         int count=args.Length>2?int.Parse(args[2]):128,steps=args.Length>3?int.Parse(args[3]):80;

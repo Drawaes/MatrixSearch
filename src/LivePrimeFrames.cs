@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Matrices on consecutive legs share a space. Conjugate by compatible
     // frames so all changes cancel when evaluating the trace tensor.

@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record Refinement
     {
@@ -258,10 +258,10 @@ internal static unsafe partial class RankGpu
     }
 
     [LibraryImport("matrix_rank", EntryPoint = "rank_jacobian")]
-    private static partial int SolveJacobian(double* unit, double* image, double* rules, double* steps,
+    private static unsafe partial int SolveJacobian(double* unit, double* image, double* rules, double* steps,
         int rank, int count, int iterations, float* milliseconds);
 
-    private static double SolveJobs(Job[] jobs, int iterations)
+    private static unsafe double SolveJobs(Job[] jobs, int iterations)
     {
         int n = jobs[0].Unit.Length;
         double[] units = new double[jobs.Length * n], images = new double[jobs.Length * 4096];

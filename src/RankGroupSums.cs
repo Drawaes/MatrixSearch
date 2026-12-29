@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record SumSearch(int Cursor=0,long Proposals=0,long NoPair=0,long RankRejected=0,
         long Stored=0,long Families=0,long FamilyRejected=0,long Repeated=0,long Screened=0,long CodeRejected=0,

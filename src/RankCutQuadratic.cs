@@ -1,4 +1,4 @@
-internal static unsafe partial class RankLineCover
+internal static partial class RankLineCover
 {
     // If the slice dimension d equals the product budget, an exact
     // solution gives a basis of d simple slices. Their coordinate squares

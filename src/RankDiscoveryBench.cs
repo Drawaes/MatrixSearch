@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static int[] FlipPair(int[] f, int a, int b, int shared, int sign)
     {

@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Two signed products at finite t. At t=0 their poles cancel and three
     // first derivatives remain. Only finite rank-r evaluations can enter verification.

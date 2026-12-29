@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // A vertex represents a class of exact binary sums. Next and edges
     // record observations. Only replayed moves enter the witness index.

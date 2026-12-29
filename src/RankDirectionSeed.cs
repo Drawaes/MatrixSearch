@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using Move = RankCrossChange.Move;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private readonly record struct IndependentPair(Move First, Move Second, int Delta);
     private readonly record struct Step(Move Move, int[] Directions, int[] Changes, int Delta);

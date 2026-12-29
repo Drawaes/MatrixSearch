@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_rank", EntryPoint = "rank_exterior")]
-    private static partial int ExteriorKernel(int* slices, int* slots, int rank, int k, int count, int* result, float* ms);
+    private static unsafe partial int ExteriorKernel(int* slices, int* slots, int rank, int k, int count, int* result, float* ms);
 
     // Contract the residual and each term separately. The GPU can then assemble
     // each candidate's three skew matrices without rebuilding the tensor.
@@ -62,7 +62,7 @@ internal static unsafe partial class RankGpu
     }
 
     // Codes 1..3 identify ordinary unfolding witnesses, 4..6 exterior witnesses.
-    private static double ScreenExterior(int[] f, int[] residual, int[] groups, int k, int[] rejected)
+    private static unsafe double ScreenExterior(int[] f, int[] residual, int[] groups, int k, int[] rejected)
     {
         int count = rejected.Count(x => x == 0);
         if (count == 0) return 0;

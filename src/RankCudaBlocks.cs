@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_rank", EntryPoint = "rank_blocks")]
-    private static partial int BlockKernel(int* f, int* r, int k, int d, int jump, int a, int b, int* halves, int* ids, int count, long* scores, float* ms);
+    private static unsafe partial int BlockKernel(int* f, int* r, int k, int d, int jump, int a, int b, int* halves, int* ids, int count, long* scores, float* ms);
 
     internal sealed record BlockStats(long Calls = 0, long Tested = 0, long Wins = 0, double Ms = 0);
     internal sealed partial class Progress
@@ -39,7 +39,7 @@ internal static unsafe partial class RankGpu
         return ids.ToArray();
     }
 
-    private static int[]? BlockSearch(int[] input, int original, int round, Progress h, Random rng, int k, bool check = false)
+    private static unsafe int[]? BlockSearch(int[] input, int original, int round, Progress h, Random rng, int k, bool check = false)
     {
         var available = Enumerable.Range(0, Grids.Length).Where(i => Grids[i] % original == 0).ToArray();
         int slot = h.ModularBlocks % 3 == 0 ? available[rng.Next(available.Length)] :

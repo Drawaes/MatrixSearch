@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_rank", EntryPoint = "rank_groups")]
-    private static partial int FilterKernel(int* planes, int* slots, int rank, int k, int count, int* rejected, float* ms);
+    private static unsafe partial int FilterKernel(int* planes, int* slots, int rank, int k, int count, int* rejected, float* ms);
 
     private static long ChooseCount(int n, int k)
     {
@@ -95,7 +95,7 @@ internal static unsafe partial class RankGpu
         return planes;
     }
 
-    private static int[] ScreenGroups(int[] planes, int[] groups, int rank, int k, out float ms)
+    private static unsafe int[] ScreenGroups(int[] planes, int[] groups, int rank, int k, out float ms)
     {
         int[] rejected = new int[groups.Length / k];
         if (planes.Length != (rank + 1) * 768 || groups.Length % k != 0) throw new ArgumentException();

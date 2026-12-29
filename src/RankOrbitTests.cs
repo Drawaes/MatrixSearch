@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Quantise the two known legs in projective coordinates and solve for
     // the third. Never use the reference coefficient values during recovery.

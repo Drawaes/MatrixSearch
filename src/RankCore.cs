@@ -1,13 +1,13 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core", EntryPoint="core_fit_seeded")]
-    private static partial int CoreFit(float* starts,float* target,float* scores,int prime,int count,int sweeps,
+    private static unsafe partial int CoreFit(float* starts,float* target,float* scores,int prime,int count,int sweeps,
         float* ms,float* parents,uint seed,int rotation,int warm,int guided);
 
-    private static double CoreKernel(float[] starts,float[] target,float[] scores,int prime,int sweeps,
+    private static unsafe double CoreKernel(float[] starts,float[] target,float[] scores,int prime,int sweeps,
         uint seed=0,float[]? parents=null,int rotation=0,bool warm=false,bool guided=false,bool guard=false)
     {
         if(target.Length!=512 || starts.Length!=scores.Length*24*(prime==0?7:15) ||

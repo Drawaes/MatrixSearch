@@ -4,7 +4,7 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // A novelty key for the three binary spaces span{X_t tensor Y_t}.
     // All measurements are dimensions of linear images of a space. Changing

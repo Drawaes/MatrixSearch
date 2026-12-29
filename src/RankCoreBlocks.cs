@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record BlockParent(int P,int[] Values,int Errors,int ResidualRank,int Defects,
         int Independent,int Novel,int LiftErrors,ulong Key);

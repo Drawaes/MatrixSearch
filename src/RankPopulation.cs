@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private const int PopulationLimit = 32;
     private const int BoundaryPolicy = 1024;

@@ -3,14 +3,14 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal const int Width = 48;
     internal const string DefaultSource = "fixtures/rank48.json";
     private static readonly string[] Modes = ["deletion", "random", "paired", "reduction", "rebuild", "orbit4", "expand", "compression", "augment", "shear", "sparse", "cyclic", "jacobian", "exchange", "dense", "dyadic", "blocks", "merged", "orbit-fit"];
 
     [LibraryImport("matrix_rank", EntryPoint = "rank_refine")]
-    private static partial int Fit(double* factors, int* masks, int* policies, int rank, int count, int sweeps, int cycles, double penalty,
+    private static unsafe partial int Fit(double* factors, int* masks, int* policies, int rank, int count, int sweeps, int cycles, double penalty,
         double* losses, int* steps, float* milliseconds, double* endpoint, double* endpointLoss);
 
     internal sealed record Candidate(int Rank, int Round, int Lane, int Mask, int Sweep, string Mode, double Loss, double[] Factors, int Policy = 0,
@@ -50,7 +50,7 @@ internal static unsafe partial class RankGpu
     }
 
 
-    private static double Solve(Batch batch, int rank, int sweeps, double penalty = 0, Batch? endpoint = null, int cycles = 1)
+    private static unsafe double Solve(Batch batch, int rank, int sweeps, double penalty = 0, Batch? endpoint = null, int cycles = 1)
     {
         if (endpoint != null)
         {

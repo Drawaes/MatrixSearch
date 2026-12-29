@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class LiveGpuComplex
+internal static partial class LiveGpuComplex
 {
     [LibraryImport("matrix_complex", EntryPoint = "complex_varpro")]
-    private static partial int VarPro(double* re, double* im, int rank, int count,
+    private static unsafe partial int VarPro(double* re, double* im, int rank, int count,
         int steps, double ridge, out float milliseconds);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -13,7 +13,7 @@ internal static unsafe partial class LiveGpuComplex
     }
 
     [LibraryImport("matrix_complex", EntryPoint = "complex_varpro_stats")]
-    private static partial int VarProStats(double* re, double* im, int rank, int count,
+    private static unsafe partial int VarProStats(double* re, double* im, int rank, int count,
         int steps, double ridge, out float milliseconds, Metrics* metrics, double* ridges);
 
     // Term-major triples A_ij, B_jk, C_ki, with rank*48 entries per lane in
@@ -46,7 +46,7 @@ internal static unsafe partial class LiveGpuComplex
             this.ridges = ridges;
         }
 
-        internal double Run(int steps, Metrics[]? metrics = null)
+        internal unsafe double Run(int steps, Metrics[]? metrics = null)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(steps);
             if (ridges != null) metrics ??= new Metrics[Count];

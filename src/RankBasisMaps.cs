@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // A projective frame in dimension four consists of a basis and a fifth
     // line with four nonzero coordinates in that basis. It determines a map

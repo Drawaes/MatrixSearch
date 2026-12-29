@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record MotionStats(int P,long Attempts=0,long Directions=0,long Poles=0,long Evaluated=0,
         long Linear=0,long Rational=0,long Changed=0,long Different=0,long Admitted=0,long Feeds=0,

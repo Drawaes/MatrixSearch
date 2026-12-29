@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Target missing monomials by filling their absent factors in a single product.
     // Compare with random edits at the same cost on the same CUDA schedule.

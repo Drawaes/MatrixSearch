@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record NineRun(ExactRun State,long Nonminimal=0,long BasicPass=0,long Batches=0,long Skipped=0,int[]? Revisit=null);
     private static partial class Pencils

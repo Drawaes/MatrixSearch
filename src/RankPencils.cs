@@ -1,10 +1,10 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core",EntryPoint="core_pencil")]
-    private static partial int PencilKernel(int* input,int* directions,uint* output,int count);
+    private static unsafe partial int PencilKernel(int* input,int* directions,uint* output,int count);
 
     private static partial class Pencils
     {
@@ -336,7 +336,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        static uint[] Lines(int[] packed)
+        static unsafe uint[] Lines(int[] packed)
         {
             int count=packed.Length/64;
             uint[] result=new uint[count*104];

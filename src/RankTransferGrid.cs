@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record TransferArm(long Visits = 0, long Records = 0, long Structural = 0,
         long Followups = 0, long LaterStructural = 0, RepairPoint? Winner = null, int Remaining = 0);

@@ -1,10 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_pair_repair")]
-    private static partial int PairKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,uint seed);
+    private static unsafe partial int PairKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,uint seed);
 
     internal sealed record PairedField(int Prime,bool Mixed,long Visits=0,long Poles=0,long Pruned=0,long Repeats=0,
         long Batches=0,long Matched=0,long Wins=0,long Losses=0,long BothStalled=0,
@@ -75,7 +75,7 @@ internal static unsafe partial class RankGpu
         return Array.ConvertAll(Enumerable.Range(0,4096).ToArray(),i=>(byte)Mod(target[i]-e[i],p));
     }
 
-    private static int[] RunPairs(byte[] target,byte[] starts,int p,int sweeps,uint seed)
+    private static unsafe int[] RunPairs(byte[] target,byte[] starts,int p,int sweeps,uint seed)
     {
         int n=starts.Length/720;
         if(n==0||n%2!=0||starts.Length!=n*720||target.Length!=4096)throw new ArgumentException("Repair shape");

@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Starting at parameter 1, add (s^-1 - 1)*minus/4 and
     // (s - 1)*plus/4. This leaves all first legs fixed.

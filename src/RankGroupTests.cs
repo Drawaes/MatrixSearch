@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Independent CPU elimination of the projected matrices for CUDA cross-checks.
     private static int CpuGroupFilter(int[] planes, int rank, ReadOnlySpan<int> slots)

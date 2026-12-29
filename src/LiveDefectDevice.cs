@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed partial class LiveDefect
     {
         [LibraryImport("matrix_discovery", EntryPoint = "discover_defect3")]
-        internal static partial int DiscoverDefect3(int p, int rank, int count, byte* input,
+        internal static unsafe partial int DiscoverDefect3(int p, int rank, int count, byte* input,
             int* output, out float kernelMs, out float uploadMs);
 
         [LibraryImport("matrix_discovery", EntryPoint = "defect_host_alloc")]
@@ -45,7 +45,7 @@ internal static unsafe partial class RankGpu
                 Seen = new(Comparer);
             }
 
-            internal Span<byte> Input => pages == null ? managed :
+            internal unsafe Span<byte> Input => pages == null ? managed :
                 new Span<byte>((void*)pages.DangerousGetHandle(), capacity);
 
             internal void EnsureCapacity(int count)
@@ -83,7 +83,7 @@ internal static unsafe partial class RankGpu
         internal long uploadBytes, pinnedBatches, pageableBatches;
         private double uploadMs, scoreWallMs, kernelMs;
 
-        internal float ScoreDevice(Population s, int count)
+        internal unsafe float ScoreDevice(Population s, int count)
         {
             long start = Stopwatch.GetTimestamp();
             int bytes = count * s.Rank * Width;

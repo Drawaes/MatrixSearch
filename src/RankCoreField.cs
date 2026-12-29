@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // An exact contraction needs at least as many nonzero summands as its
     // matrix rank. This condition applies only over the current field.

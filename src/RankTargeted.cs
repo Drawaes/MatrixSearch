@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Zero-based local masks refer to this ordered block. The tensor of the
     // other 34 terms includes the simple residual of the 47-term grid point.

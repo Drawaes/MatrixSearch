@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static int[] BenchTensor(int[] f,int p)
     {

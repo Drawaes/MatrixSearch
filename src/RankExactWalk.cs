@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record ExactNode(int[] Values, ulong Key);
     internal sealed partial class Progress

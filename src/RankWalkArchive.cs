@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record Branch(int[] Values, ulong Key, int Distance, int Round);
     internal sealed partial class Progress

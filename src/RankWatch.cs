@@ -1,12 +1,12 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_watch47")]
-    private static partial int WatchKernel(byte* parent,int* unit,byte* target,byte* starts,int count,
+    private static unsafe partial int WatchKernel(byte* parent,int* unit,byte* target,byte* starts,int count,
         int* selected,int* scores,uint seed,int strength,int steps);
 
-    private static int[] WatchedScores(int[] parent,byte[] target,byte[] starts,uint seed,int strength,
+    private static unsafe int[] WatchedScores(int[] parent,byte[] target,byte[] starts,uint seed,int strength,
         int[] bad,out int[] penalties,bool validate=false)
     {
         int n=starts.Length/2256;

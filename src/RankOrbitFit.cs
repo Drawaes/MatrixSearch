@@ -1,13 +1,13 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_rank",EntryPoint="rank_orbit")]
-    private static partial int FitOrbit(double* factors,int* masks,int* policies,int rank,int count,
+    private static unsafe partial int FitOrbit(double* factors,int* masks,int* policies,int rank,int count,
         int sweeps,int cycles,double penalty,double* losses,int* steps,float* milliseconds,
         double* endpoint,double* endpointLoss,int* action);
 
-    private static double SolveOrbitBatch(Batch batch,int rank,int sweeps,int[] map,Batch? final=null)
+    private static unsafe double SolveOrbitBatch(Batch batch,int rank,int sweeps,int[] map,Batch? final=null)
     {
         if(map.Length!=rank*Width || batch.Factors.Length!=batch.Masks.Length*map.Length)
             throw new InvalidOperationException("Inconsistent projected batch");

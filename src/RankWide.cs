@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core",EntryPoint="core_wide")]
-    private static partial int WideKernel(int* input,uint* directions,uint* output,int count);
+    private static unsafe partial int WideKernel(int* input,uint* directions,uint* output,int count);
 
     internal sealed record WideStats(long Directions=0,long Repeats=0,long Hits=0,long Lifts=0,
         int Best=0,int BestOutside=0,ulong[]? Recent=null,WideParent[]? Pool=null,
@@ -86,7 +86,7 @@ internal static unsafe partial class RankGpu
             return [..genes.Take(rng.Next(8,30)),..all];
         }
 
-        static List<int[]> Scan(PairSpan space,uint[] dirs)
+        static unsafe List<int[]> Scan(PairSpan space,uint[] dirs)
         {
             int[] packed=new int[49+256*48];
             packed[0]=space.Keys.Count;

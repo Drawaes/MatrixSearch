@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static string Previous(string path)=>Path.ChangeExtension(path,"previous.json");
 

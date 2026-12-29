@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Compare unrestricted refinement on identical triples. The rotating
     // sample is selected before observing loss. Keep targeted draws separate.

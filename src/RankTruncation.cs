@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Look for a single simple matrix extending one pair span to
     // contain the target. A negative answer is inconclusive.

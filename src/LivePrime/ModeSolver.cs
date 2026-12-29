@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     sealed partial class LiveState
     {
@@ -500,7 +500,7 @@ internal static unsafe partial class RankGpu
         // zero-error hits to collapse rank directly; otherwise select a
         // 16-dimensional column transversal on axis, absorb paired column
         // dependencies, and maintain matrix-rank sums >= 64.
-        internal static (int[] X, int Errors, float Ms, int Absorbed) ModeStep(int[] x, int p, int axis, int seed, int trials, bool absorb)
+        internal static unsafe (int[] X, int Errors, float Ms, int Absorbed) ModeStep(int[] x, int p, int axis, int seed, int trials, bool absorb)
         {
             var prep = PrepareModeSystem(x, p, axis, seed, trials);
             int keep = prep.Keep;

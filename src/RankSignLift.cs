@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // On binary support, a nonzero factor coefficient becomes (-1)^s.
     // Each tensor cell needs exactly (active products - target)/2 negatives.

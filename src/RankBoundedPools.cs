@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record BoundPool(int Tier, Candidate[] Members, long Starts = 0, long Wins = 0,
         string? ProtectedRoot=null,int Remaining=0,long Refinements=0,long Returns=0,long Admissions=0);

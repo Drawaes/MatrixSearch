@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private sealed record CircuitPool(ulong[][] Axes, int Cover);
     private static readonly ConditionalWeakTable<RepairPoint, CircuitPool> Circuits = new();

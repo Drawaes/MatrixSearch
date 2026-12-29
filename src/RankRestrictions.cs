@@ -1,10 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Buffers.Binary;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core",EntryPoint="core_contracts")]
-    private static partial int ContractKernel(ushort* input,int terms,int directions,int limit,int* scores);
+    private static unsafe partial int ContractKernel(ushort* input,int terms,int directions,int limit,int* scores);
 
     internal sealed record FitRoute(long Tested=0,long Viable=0,long FitLanes=0,long Gains=0,long Skips=0,double Ms=0);
     internal sealed record ExactRun(string Digest,int Cursor=0,long Passes=0,long Directions=0,long Combinations=0,
@@ -152,7 +152,7 @@ internal static unsafe partial class RankGpu
             return data;
         }
 
-        static int[] Screen(ushort[] data,int[] f,int k,int m,int? cap=null)
+        static unsafe int[] Screen(ushort[] data,int[] f,int k,int m,int? cap=null)
         {
             int n=contractions[k-2].Length;
             if(data.Length!=8*(m+n) || m is <6 or >9 || 8+k-m is <1 or >4)

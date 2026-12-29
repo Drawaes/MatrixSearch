@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Degree-m residual from the already known terms, excluding J times
     // the unknown next coefficient. Reuse the same factored Jacobian.

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // The cursor names the next unprocessed auxiliary subspace and direct sum.
     // A surviving family retains its own mixed-radix basis cursor.

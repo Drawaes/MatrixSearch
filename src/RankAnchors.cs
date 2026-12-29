@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record Position(ulong Id, long[] Next);
     internal sealed partial class Progress

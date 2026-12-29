@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal static string ResearchPath(string directory, int rank) =>
         Path.Combine(directory, "certificates", "rational", rank.ToString(), $"improvement-{rank}.json");

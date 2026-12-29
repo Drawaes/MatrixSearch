@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private const int ShearMode = 9;
     private readonly record struct Shear(int First, int Second, int A, int B, int C, double Projection, double Step);

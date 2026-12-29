@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record LocalMember(Candidate Seed, ulong Key, int Route, int[] Slots, int Age = 0);
     internal sealed partial class Progress

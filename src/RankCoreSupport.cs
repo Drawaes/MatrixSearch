@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // The code-to-row map, packed ranks, oriented codes, and orthogonality masks
     // share their layout with native/core_debt.cuh. Use only in fixed coordinates.
@@ -19,7 +19,7 @@ internal static unsafe partial class RankGpu
     }
 
     [LibraryImport("matrix_core",EntryPoint="core_refine_support")]
-    private static partial int SupportKernel(float* input,float* target,float* cost,int* stats,int* table,
+    private static unsafe partial int SupportKernel(float* input,float* target,float* cost,int* stats,int* table,
         int size,int count,int passes,int frozen,int weight,float* milliseconds);
 
     internal sealed record SupportStudy(long Pairs=0,long Joint=0,long BaseJoint=0,long Taken=0,long ControlTaken=0,
@@ -30,7 +30,7 @@ internal static unsafe partial class RankGpu
             Clear>Pairs||BaseClear>Pairs||MinDebt<0||MinBaseDebt<0||Ms<0||!double.IsFinite(Ms);
     }
 
-    private static double SupportStep(float[] values,float[] target,float[] cost,int[] report,int freeze,int weight)
+    private static unsafe double SupportStep(float[] values,float[] target,float[] cost,int[] report,int freeze,int weight)
     {
         var map=MemoryMarshal.Cast<byte,int>(SupportTable.Value);
         if(values.Length!=360*cost.Length||target.Length!=512||report.Length!=2*cost.Length)throw new ArgumentException();

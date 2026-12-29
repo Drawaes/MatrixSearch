@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record SeedRoute(string Name,long Starts=0,long Promising=0,double? Best=null,
         double? BestBounded=null,long Overtakes=0,Candidate? Leader=null,double EstimatedMs=0,

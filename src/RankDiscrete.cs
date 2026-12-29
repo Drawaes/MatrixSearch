@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Vary a different leg of each of three distinct products. Contributions add exactly
     // modulo p, even at intersections of their affected slices. Score the whole move at once.

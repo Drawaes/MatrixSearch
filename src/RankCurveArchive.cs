@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record CurveEntry(ulong Key,byte[] Data,long[] Next);
     internal sealed partial class Progress

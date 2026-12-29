@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Fit only the missing products and any explicitly released originals.
     // Neither ALS nor the Jacobian nor integer polishing may move the complement.

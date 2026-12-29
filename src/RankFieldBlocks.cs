@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // For one leg, the 16 slices are disjoint. Enumerate all p^k changes to a
     // coordinate in k products, caching the induced change on the other two legs.

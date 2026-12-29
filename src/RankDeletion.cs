@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // For tr(UVW), apply an elementary basis change to adjacent legs.
     // Move powers of two between factors without rounding their product.

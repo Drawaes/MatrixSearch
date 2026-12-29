@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private sealed record ErrorShape(double[] Direction, double[] Products, double Single, double Share);
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Candidate, ErrorShape> Shapes = new();

@@ -1,17 +1,17 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_corner47")]
-    private static partial int CornerKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
+    private static unsafe partial int CornerKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
         uint seed,byte* locks,byte* weights,int bonus);
 
     [LibraryImport("matrix_repair",EntryPoint="rank_matched47")]
-    private static partial int MatchedCornerKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
+    private static unsafe partial int MatchedCornerKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
         uint seed,byte* locks,byte* weights,int bonus);
 
     [LibraryImport("matrix_repair",EntryPoint="rank_modes47")]
-    private static partial int ModeKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
+    private static unsafe partial int ModeKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
         uint seed,byte* locks,byte* weights,int bonus,int matched,int* modes);
 
     internal sealed record CornerStats(int Prime,int LastBonus,long Pairs=0,long Wins=0,long Losses=0,
@@ -62,7 +62,7 @@ internal static unsafe partial class RankGpu
         =>RankedCorners(target,starts,p,sweeps,seed,locks,weights,bonus,failures,matched,null);
 
     private static int ModeSum(int m)=>(m&31)+(m>>5&31)+(m>>10);
-    private static int[] RankedCorners(byte[] target,byte[] starts,int p,int sweeps,uint seed,
+    private static unsafe int[] RankedCorners(byte[] target,byte[] starts,int p,int sweeps,uint seed,
         byte[] locks,byte[] weights,int bonus,int[] failures,bool matched,int[]? modes)
     {
         int n=starts.Length/2256;

@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal static readonly int[] Shares = [40, 25, 15, 10, 10, 0];
     private static readonly string[] Tracks = ["47", "46", "43-45", "40-42", "structural", "compression"];

@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record ProjectionParent(FullEntry Entry,int Deficit,int Modes);
 

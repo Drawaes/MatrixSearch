@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // For each product orbit, average the inverse images of every member
     // over its full coset, then expand the mean using one representative.

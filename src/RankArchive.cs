@@ -1,6 +1,6 @@
 using Microsoft.Data.Sqlite;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record ArchiveMark(string Id, long Rows);
     internal sealed partial class Progress

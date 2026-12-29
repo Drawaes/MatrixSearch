@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_core",EntryPoint="core_space_lines")]
-    private static partial int SpaceKernel(int* input,int* output,int prime,int count,int capacity);
+    private static unsafe partial int SpaceKernel(int* input,int* output,int prime,int count,int capacity);
 
     // Rows are maintained in reduced echelon form, with optional coordinates
     // after column 63 recording the row combinations for exact reconstruction.
@@ -237,7 +237,7 @@ internal static unsafe partial class RankGpu
         return ExtendSpace(problem,budget,pairs,rng);
     }
 
-    private static SpaceFit[] InspectSpaces(SpaceProblem problem,SpaceBatch[] batch,int budget)
+    private static unsafe SpaceFit[] InspectSpaces(SpaceProblem problem,SpaceBatch[] batch,int budget)
     {
         const int cap=1024,stride=2*cap+1;
         int p=problem.P;

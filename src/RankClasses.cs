@@ -1,6 +1,6 @@
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // The verified union of prefixes and its complement are recorded in
     // results/rank47-equivalence-93012. IDs include the denominator.

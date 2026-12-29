@@ -54,7 +54,7 @@ internal static class RankCrossChange
     }
 }
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static int[] CrossPair(ReadOnlySpan<byte> data,int j,int a,int p)
     {

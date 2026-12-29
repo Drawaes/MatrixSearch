@@ -1,10 +1,10 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_shifts")]
-    private static partial int ShiftKernel(byte* matrices,int* codes,int n,int prime,byte* ranks);
+    private static unsafe partial int ShiftKernel(byte* matrices,int* codes,int n,int prime,byte* ranks);
 
     internal sealed record PivotStats(int P,long Visits=0,long Skipped=0,long From48=0,long FromWalk=0,long FromFree=0,
         long Starts=0,long Dirty=0,long Matrices=0,long Shifts=0,long Decreased=0,long Neutral=0,long Absorbed=0,
@@ -80,7 +80,7 @@ internal static unsafe partial class RankGpu
         return list.ToArray();
     }
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int,int),int[]> ShiftTables=new();
-    private static byte[] ShiftRanks(byte[] matrices,int[] codes,int p)
+    private static unsafe byte[] ShiftRanks(byte[] matrices,int[] codes,int p)
     {
         var ranks=new byte[codes.Length];
         if(matrices.Length!=48*256)throw new ArgumentException("Donor matrix dimensions");

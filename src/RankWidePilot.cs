@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record WidePilot(ulong[]? Keys=null,long Visits=0,long Checks=0,long Bounded=0,
         long Kernel=0,long ProjectedPairs=0,long Multi=0,long Matched=0,long Better=0,long Worse=0,

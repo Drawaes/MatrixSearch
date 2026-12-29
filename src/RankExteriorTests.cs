@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // A separate CPU assembly from the full tensor checks indexing and signs.
     private static int CpuExterior(int[] tensor, int k)

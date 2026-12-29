@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private sealed class JointHostBuffers
     {
@@ -30,7 +30,7 @@ internal static unsafe partial class RankGpu
     [ThreadStatic]
     private static JointHostBuffers? tlsJointBuffers;
 
-    internal static (int[] X, int Errors, float Ms)[] JointBatchStep(JointPrepared[] systems, Action? beforeLaunch = null)
+    internal static unsafe (int[] X, int Errors, float Ms)[] JointBatchStep(JointPrepared[] systems, Action? beforeLaunch = null)
     {
         var results = new (int[] X, int Errors, float Ms)[systems.Length];
         Span<int> active = systems.Length <= 64 ? stackalloc int[systems.Length] : new int[systems.Length];

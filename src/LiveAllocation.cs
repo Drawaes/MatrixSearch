@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // One allocation window spans eight seconds of recorded CUDA work.
     // Deficits integrate the share in effect at dispatch, so changing a target

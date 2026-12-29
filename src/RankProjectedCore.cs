@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static readonly Lazy<byte[]> CoreDirections=new(()=>
     {

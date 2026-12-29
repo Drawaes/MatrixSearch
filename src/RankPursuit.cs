@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static readonly ConditionalWeakTable<RepairPoint, int[]> Pursuits = new();
 

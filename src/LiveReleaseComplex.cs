@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Numerics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed partial record LiveTemplate
     {

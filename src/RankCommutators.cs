@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_repair",EntryPoint="rank_comm3")]
-    private static partial int CommKernel(int* rows,int* dirs,byte* result,int m,int n);
+    private static unsafe partial int CommKernel(int* rows,int* dirs,byte* result,int m,int n);
 
     private static partial class Pencils
     {
@@ -49,7 +49,7 @@ internal static unsafe partial class RankGpu
             return rows;
         }
 
-        static byte[] PolarCheck(int[] data,int[] dirs)
+        static unsafe byte[] PolarCheck(int[] data,int[] dirs)
         {
             int n=dirs.Length,m=data.Length/168;
             if(data.Length!=m*168)throw new ArgumentException("Bad commutator shape");

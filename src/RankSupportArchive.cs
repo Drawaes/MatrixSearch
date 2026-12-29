@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record SupportStats(long Batches=0,long Draws=0,long Clean=0,long Reused=0,long Improved=0,
         long Added=0,long Duplicates=0,long Hits=0,long Lifts=0,int Best=4097,long BestAt=0,double Ms=0,

@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed partial class LiveWalk
     {
@@ -180,20 +180,20 @@ internal static unsafe partial class RankGpu
         }
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk")]
-        internal static partial int DiscoverWalk(int p, int rank, int limit, int steps, int mode, int count,
+        internal static unsafe partial int DiscoverWalk(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known);
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_binary")]
-        internal static partial int DiscoverBinary(int rank, int limit, int steps, int mode, int count,
+        internal static unsafe partial int DiscoverBinary(int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known, int rows);
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_plan")]
-        internal static partial int DiscoverPlan(int p, int rank, int limit, int steps, int mode, int count,
+        internal static unsafe partial int DiscoverPlan(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent);
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_circuits")]
-        internal static partial int DiscoverCircuits(int p, int rank, int limit, int steps, int mode, int count,
+        internal static unsafe partial int DiscoverCircuits(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent, uint* metrics);
 
@@ -323,7 +323,7 @@ internal static unsafe partial class RankGpu
             return p == 0 ? Array.ConvertAll(hit.Factors, x => x * (Scale / hit.Denominator)) : hit.Factors;
         }
 
-        internal void Batch(int seed, int count, bool affine=false)
+        internal unsafe void Batch(int seed, int count, bool affine=false)
         {
             int signedRoute=(AffineBatches%3) switch { 0=>6, 1=>4, _=>1 };
             var (route, visit, diverse, diverted) = affine

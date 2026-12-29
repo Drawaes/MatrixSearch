@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record Origin(string Id, string Operation, int Rank, int Round, int Lane, int Policy, string? Donor = null);
     internal sealed record Ancestry(Origin Root, Origin[] Recent, int Depth, int Arm, int ArmRank, int ArmRound,int Engines=0);

@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     [LibraryImport("matrix_rank", EntryPoint = "rank_repair")]
-    private static partial int ScoreRepairs(int* factors, int rank, int* residual, int* moves, int count, long* costs, float* ms);
+    private static unsafe partial int ScoreRepairs(int* factors, int rank, int* residual, int* moves, int count, long* costs, float* ms);
 
     private const int MoveSize = 2+2*Width, MoveCapacity = 2048;
     private sealed class RepairMoves(int[] f, int d, int[] residual)
@@ -32,7 +32,7 @@ internal static unsafe partial class RankGpu
         public int ThreeLeg { get; private set; }
         public int Coordinated { get; private set; }
 
-        public double Evaluate()
+        public unsafe double Evaluate()
         {
             float ms;
             fixed (int* x = f, r = residual, m = moves)

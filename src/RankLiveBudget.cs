@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // The device reports one elapsed time for a mixed batch. Attribute its cost
     // evenly to the systems actually solved, including each rotated Joint pass.

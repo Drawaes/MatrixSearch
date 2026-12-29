@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Signed one-based indices in row-major order. W uses the trace convention.
     private static readonly (int[] U,int[] V,int[] W)[] TwoByTwo =

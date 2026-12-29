@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record CommStats(long Trials=0,long Invertible=0,long Predicted=0,long Accepted=0,double Saved=0,double Ms=0,long Aligned=0,long AlignedAccepted=0);
 

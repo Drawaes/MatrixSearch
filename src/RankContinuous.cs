@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal sealed record ContinuousArm(string Name,long Visits=0,long Pairs=0,long Better=0,long Worse=0,
         long ReleasedBetter=0,long ReleasedWorse=0,long Reconstructions=0,double? Symmetric=null,

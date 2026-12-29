@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     // Count pairs of independent output coordinates on which at most seven
     // of the 16 terms remain visible. This is a sampling preference only.

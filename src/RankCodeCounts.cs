@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     internal static void ReplayRestrictions(string path)=>Pencils.Replay(path);
 

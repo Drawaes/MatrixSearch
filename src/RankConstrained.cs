@@ -1,4 +1,4 @@
-internal static unsafe partial class RankGpu
+internal static partial class RankGpu
 {
     private static class Constrained
     {
@@ -56,7 +56,7 @@ internal static unsafe partial class RankGpu
             return f;
         }
 
-        public static double[] Tangent(double[] f,int cap,ref double gpu,int iter){
+        public static unsafe double[] Tangent(double[] f,int cap,ref double gpu,int iter){
             var u=new double[f.Length];var scale=new double[f.Length/16];if(!NormalizeLegs(f,u,scale))return f;
             double[] e=new double[4096];double start=Loss(f,e),best=start;
             bool tight=NormRatio(f)>cap*.9999;

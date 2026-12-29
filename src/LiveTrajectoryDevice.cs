@@ -1,14 +1,14 @@
 using System.Runtime.InteropServices;
 
-internal static unsafe partial class LiveTrajectoryDevice
+internal static partial class LiveTrajectoryDevice
 {
     [LibraryImport("matrix_trajectory", EntryPoint = "trajectory_refine")]
-    private static partial int RefineNative(int rank, int steps, int lanes, double* factors,
+    private static unsafe partial int RefineNative(int rank, int steps, int lanes, double* factors,
         double* targetNorms, ulong* masks, out float milliseconds);
 
     // Each step solves one projected, damped Gauss-Newton system per lane.
     // A positive norm is an equality constraint, including the frozen terms.
-    internal static double Refine(int rank, int steps, double[] factors, double[] targetNorms, ulong[] masks)
+    internal static unsafe double Refine(int rank, int steps, double[] factors, double[] targetNorms, ulong[] masks)
     {
         ArgumentNullException.ThrowIfNull(factors);
         ArgumentNullException.ThrowIfNull(targetNorms);
