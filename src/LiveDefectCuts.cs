@@ -25,7 +25,7 @@ internal static partial class RankGpu
 
         // A column is indispensable iff it occurs in no kernel vector.
         // Track the original columns participating in each pivot expansion.
-        private static UInt128 Indispensable(byte[] f, UInt128 terms, int axis, int p)
+        private static UInt128 Indispensable(ReadOnlySpan<byte> f, UInt128 terms, int axis, int p)
         {
             Span<int> basis = stackalloc int[256], v = stackalloc int[16];
             Span<UInt128> paths = stackalloc UInt128[16];
@@ -58,6 +58,10 @@ internal static partial class RankGpu
             return terms & ~dependent;
         }
 
+        // The rank tests consume this exact-length tensor synchronously.
+        // Only the resulting mask enters the per-parent cache.
+        [ThreadStatic] private static int[]? cutGoal;
+
         private static bool Impossible(Entry parent, int p, ulong mask)
         {
             int limit = BitOperations.PopCount(mask);
@@ -66,22 +70,25 @@ internal static partial class RankGpu
             // term contributes exactly one to tensor rank. Project one leg
             // to kill a decomposition term outside the remaining span and
             // the second leg to kill the peeled product, fixing the rest.
-            byte[] f = parent.Factors;
+            scoped ReadOnlySpan<byte> f = parent.Factors;
             int n = f.Length / Width;
-            bool expand = n + parent.Errors <= 128;
+            int expandedCount = n + parent.Errors;
+            bool expand = (uint)expandedCount <= 128;
             UInt128 mask128 = mask;
             if (expand)
             {
-                f = new byte[(n + parent.Errors) * Width];
-                parent.Factors.CopyTo(f, 0);
+                Span<byte> expanded = stackalloc byte[expandedCount * Width];
+                f.CopyTo(expanded);
+                expanded[f.Length..].Clear();
                 foreach (int h in parent.Support)
                 {
                     mask128 |= UInt128.One << n;
-                    f[n * Width + (h >> 16)] = (byte)(h & 255);
-                    f[n * Width + 16 + ((h >> 12) & 15)] = 1;
-                    f[n * Width + 32 + ((h >> 8) & 15)] = 1;
+                    expanded[n * Width + (h >> 16)] = (byte)(h & 255);
+                    expanded[n * Width + 16 + ((h >> 12) & 15)] = 1;
+                    expanded[n * Width + 32 + ((h >> 8) & 15)] = 1;
                     n++;
                 }
+                f = expanded;
                 while (mask128 != 0)
                 {
                     UInt128 a = Indispensable(f, mask128, 0, p), b = Indispensable(f, mask128, 1, p);
@@ -94,7 +101,8 @@ internal static partial class RankGpu
             }
             // At rank >= 26 neither projected matrix can exceed its bound.
             if (limit >= 26) return false;
-            var goal = new int[4096];
+            int[] goal = cutGoal ??= new int[4096];
+            Array.Clear(goal);
             if (!expand) foreach (int h in parent.Support) goal[h >> 8] = h & 255;
             for (; mask128 != 0; mask128 &= mask128 - 1)
             {
@@ -104,12 +112,15 @@ internal static partial class RankGpu
                         for (int k = 0; k < 16; k++)
                             goal[256 * i + 16 * j + k] += f[t + i] * f[t + 16 + j] * f[t + 32 + k];
             }
-            for (int i = 0; i < goal.Length; i++) goal[i] %= p;
-            if (limit == 0) return goal.Any(v => v != 0);
+            for (int i = 0; i < goal.Length; i++)
+                if (goal[i] >= p) goal[i] %= p;
+            if (limit == 0) return goal.AsSpan().ContainsAnyExcept(0);
             if (limit < 16)
             {
                 Span<int> ranks = stackalloc int[3];
-                FlatteningRanks(Sparse(goal), p, ranks);
+                Span<int> support = stackalloc int[goal.Length - goal.AsSpan().Count(0)];
+                WriteSupport(goal, support);
+                FlatteningRanks(support, p, ranks);
                 if (ranks[0] > limit || ranks[1] > limit || ranks[2] > limit) return true;
             }
             return limit < 24 && RankLineCover.Koszul(goal, p, limit, 3) ||

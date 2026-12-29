@@ -235,40 +235,60 @@ internal static partial class RankGpu
         }
 
         internal static byte[] Pack(int[] x) => Array.ConvertAll(x, v => checked((byte)v));
-        internal static int[] Expand(byte[] x) => Array.ConvertAll(x, v => (int)v);
-
-        internal static int[] Sparse(int[] residual)
+        internal static int[] Expand(byte[] x)
         {
-            var support = new int[residual.Count(v => v != 0)];
-            int j = 0;
-            for (int i = 0; i < residual.Length; i++)
-                if (residual[i] != 0) support[j++] = (i << 8) | residual[i];
+            int[] expanded = GC.AllocateUninitializedArray<int>(x.Length);
+            ExpandInto(x, expanded);
+            return expanded;
+        }
+
+        private static void ExpandInto(ReadOnlySpan<byte> packed, Span<int> expanded)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(expanded.Length, packed.Length);
+            for (int i = 0; i < packed.Length; i++) expanded[i] = packed[i];
+        }
+
+        internal static int[] Sparse(int[] residual) => Sparse(residual.AsSpan());
+
+        private static int[] Sparse(ReadOnlySpan<int> residual)
+        {
+            var support = new int[residual.Length - residual.Count(0)];
+            WriteSupport(residual, support);
             return support;
         }
 
-        // At most 47 products of residues <= 100. Reduce once after accumulation.
+        private static void WriteSupport(ReadOnlySpan<int> residual, Span<int> support)
+        {
+            int j = 0;
+            for (int i = 0; i < residual.Length; i++)
+            {
+                if (residual[i] == 0)
+                {
+                    int skip = residual[i..].IndexOfAnyExcept(0);
+                    if (skip < 0) break;
+                    i += skip;
+                }
+                support[j++] = (i << 8) | residual[i];
+            }
+        }
+
+        // Only the compact support survives admission. Release the contraction
+        // workspace before computing the three flattening ranks.
+        private static int[] InspectSupport(byte[] f, int p)
+        {
+            for (int a = 0; a < f.Length; a += 16)
+                if (!f.AsSpan(a, 16).ContainsAnyExcept((byte)0))
+                    throw new InvalidDataException("Zero product on admission");
+            Span<int> expanded = f.Length <= 64 * Width ? stackalloc int[f.Length] : new int[f.Length];
+            Span<int> residual = stackalloc int[4096];
+            ExpandInto(f, expanded);
+            FieldResidual(expanded, p, residual);
+            return Sparse(residual);
+        }
+
         internal static Entry Inspect(byte[] f, int? errors, int[] defects, int p)
         {
-            int[] residual = Formulas.Target(4);
-            for (int t = 0; t < f.Length; t += Width)
-            {
-                for (int a = t; a < t + Width; a += 16)
-                    if (!f.AsSpan(a, 16).ContainsAnyExcept((byte)0))
-                        throw new InvalidDataException("Zero product on admission");
-                for (int i = 0; i < 16; i++)
-                {
-                    if (f[t + i] == 0) continue;
-                    for (int j = 0; j < 16; j++)
-                    {
-                        int ab = f[t + i] * f[t + 16 + j];
-                        if (ab == 0) continue;
-                        for (int k = 0; k < 16; k++)
-                            residual[256 * i + 16 * j + k] -= ab * f[t + 32 + k];
-                    }
-                }
-            }
-            for (int i = 0; i < residual.Length; i++) residual[i] = Mod(residual[i], p);
-            int[] support = Sparse(residual);
+            int[] support = InspectSupport(f, p);
             if (errors.HasValue && support.Length != errors) throw new InvalidDataException("Discovery Hamming mismatch");
 
             int[] ranks = new int[3];
@@ -590,6 +610,10 @@ internal static partial class RankGpu
             return parents[rng.Next(4) == 0 ? 0 : rng.Next(parents.Length)];
         }
 
+        // Axis recodes the expanded factors in place. Each worker copies the
+        // result into its proposal slot before reusing this scratch array.
+        [ThreadStatic] private static int[]? projectionScratch;
+
         internal static void Evolve(Population s, Entry[] parents, List<Entry> rewrites, Span<byte> f, int lane, Random rng, ref int island)
         {
             var parent = Parent(s, parents, rng);
@@ -620,7 +644,10 @@ internal static partial class RankGpu
                 int axis = lane % 3;
                 if (lane < 3 && s.Archive.Length != 0)
                     parent = s.Projection.Concat(s.Archive).MinBy(e => e.Defects[axis])!;
-                int[] x = Expand(parent.Factors);
+                int[]? x = projectionScratch;
+                if (x == null || x.Length != parent.Factors.Length)
+                    x = projectionScratch = new int[parent.Factors.Length];
+                ExpandInto(parent.Factors, x);
                 int d = RankSpanProjection.Axis(x, p, axis, rng);
                 if (parent.Defects.Length != 0)
                 {
