@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
 {
     private static readonly Lazy<byte[]> CoreDirections=new(()=>
     {
-        using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankCoreDirections.bin")!;
+        using var stream=SolverTables.Embedded("RankCoreDirections.bin");
         var bits=new byte[3*206*4];
         stream.ReadExactly(bits);
         if(stream.ReadByte()!=-1||Convert.ToHexString(SHA256.HashData(bits))!="C95B0EC023B6677D3855D2EFED5F0320A725A61DAF6009875E2383E4A9E0A927")

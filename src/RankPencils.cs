@@ -200,7 +200,7 @@ internal static unsafe partial class RankGpu
 
         static Lazy<Chart>[] ReadCharts()
         {
-            using var file=typeof(RankGpu).Assembly.GetManifestResourceStream("RankPencils.csv")!;
+            using var file=SolverTables.Embedded("RankPencils.csv");
             using var reader=new StreamReader(file);
             var lines=reader.ReadToEnd().Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
             if(lines.Length!=1357 || lines.Distinct().Count()!=lines.Length)throw new InvalidDataException("Bad pencil census");

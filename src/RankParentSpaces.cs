@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -40,7 +41,9 @@ internal static unsafe partial class RankGpu
                 int[][] Read(int m) => Enumerable.Range(0, file.ReadInt32()).Select(_ => Enumerable.Range(0, m).Select(_ => (int)file.ReadUInt16()).ToArray()).ToArray();
                 int[][] Wide(int[][] list) => list.Where(g => g.SelectMany(j => new[] { j / 24, j % 24 }).Distinct().Count() == g.Length * 2).ToArray();
                 five = Read(5); six = Read(6); wideFive = Wide(five); wideSix = Wide(six);
-                index = Enumerable.Range(0, file.ReadInt32()).Select(_ => file.ReadUInt64()).ToArray();
+                index = new ulong[file.ReadInt32()];
+                file.BaseStream.ReadExactly(MemoryMarshal.AsBytes(index.AsSpan()));
+                if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(index, index);
                 if (five.Length != 544 || six.Length != 1936 || wideFive.Length != 16 || wideSix.Length != 16 ||
                     index.Length != new[] { 161782, 162090, 161532, 161313 }[c]) throw new InvalidDataException("Parent catalog");
             }
@@ -145,11 +148,8 @@ internal static unsafe partial class RankGpu
 
         private static readonly Lazy<Catalog[]> Library = new(() =>
         {
-            using var file = typeof(RankGpu).Assembly.GetManifestResourceStream("RankParents.bin")!;
-            if (Convert.ToHexString(SHA256.HashData(file)) != "C6C401D774F8001E99D057DD671E420D1439B883965E30D752FE74C6D973298E")
-                throw new InvalidDataException("Parent catalog hash");
-            file.Position = 0;
-            using var reader = new BinaryReader(file);
+            var bytes = SolverTables.ReadBytes("RankParents.bin", "C6C401D774F8001E99D057DD671E420D1439B883965E30D752FE74C6D973298E");
+            using var reader = new BinaryReader(new MemoryStream(bytes, writable: false));
             return Enumerable.Range(0, 4).Select(c => new Catalog(c, reader)).ToArray();
         });
         private sealed class SeenParents

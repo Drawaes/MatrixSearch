@@ -15,7 +15,7 @@ internal static unsafe partial class RankGpu
             var v=RepairSource.Value.Values;
             var core=CoreFixture.Value.Control;
             int[] slot=[3,16,34,41,12,32,42,44,35,36,39,45,14,17,38,40];
-            using var reader=new StreamReader(typeof(RankGpu).Assembly.GetManifestResourceStream("RankCoreMaps.csv")!);
+            using var reader=new StreamReader(SolverTables.Embedded("RankCoreMaps.csv"));
             int coreMaps=0;
             var permutations=new List<int[]>();
             foreach(var line in reader.ReadToEnd().Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries)){

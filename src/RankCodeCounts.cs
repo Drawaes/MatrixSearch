@@ -18,7 +18,7 @@ internal static unsafe partial class RankGpu
         }
         static readonly Lazy<Dictionary<(int,int),int[][]>> codeCounts=new(()=>
         {
-            using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankCore.json")!;
+            using var stream=SolverTables.Embedded("RankCore.json");
             CheckFixedCore(stream);
             return InputFile("RankCodes.csv",CodeHash).Split('\n').Select(row=>row.Split(',').Select(int.Parse).ToArray())
                 .GroupBy(a=>(a[0],a[1])).ToDictionary(g=>g.Key,g=>g.Select(t=>t[2..]).ToArray());

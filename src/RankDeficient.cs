@@ -23,7 +23,7 @@ internal static unsafe partial class RankGpu
 
         static string InputFile(string name,string expected)
         {
-            using var reader=new StreamReader(typeof(RankGpu).Assembly.GetManifestResourceStream(name)!);
+            using var reader=new StreamReader(SolverTables.Embedded(name));
             var text=reader.ReadToEnd().Replace("\r","").TrimEnd();
             if(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))!=expected)
                 throw new InvalidDataException($"Pencil audit inputs changed: {name}");

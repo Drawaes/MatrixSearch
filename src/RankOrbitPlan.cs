@@ -76,7 +76,7 @@ internal static unsafe partial class RankGpu
 
     private static OrbitPlan[] BuildOrbitPlans()
     {
-        using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankOrbitSeeds.json")!;
+        using var stream=SolverTables.Embedded("RankOrbitSeeds.json");
         var lib=JsonSerializer.Deserialize<OrbitLibrary>(stream)!;
         var original=Array.ConvertAll(lib.Sixteenths,v=>v/16.0);
         if(lib.Maps.Length!=19 || original.Length!=48*Width || Loss(original)!=0)

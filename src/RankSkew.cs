@@ -11,7 +11,7 @@ internal static unsafe partial class RankGpu
 
     private static CoreChart[] BuildSkewCharts()
     {
-        using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankSkewFamily.json")!;
+        using var stream=SolverTables.Embedded("RankSkewFamily.json");
         var recipe=JsonSerializer.Deserialize<SkewRecipe>(stream)!;
         if(recipe.Denominator!=1024||recipe.Products.Length!=48||
            recipe.Products.Any(t=>t.Coefficients.Length!=Width||t.Powers.Length!=Width||

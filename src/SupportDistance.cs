@@ -52,7 +52,7 @@ internal static class SupportDistance
     private static readonly Lazy<int[]> Seed=new(LoadSeed);
     private static int[] LoadSeed()
     {
-        using var input=typeof(SupportDistance).Assembly.GetManifestResourceStream("RankOrbitSeeds.json")!;
+        using var input=SolverTables.Embedded("RankOrbitSeeds.json");
         using var json=System.Text.Json.JsonDocument.Parse(input);
         var f=json.RootElement.GetProperty("Sixteenths").EnumerateArray().Select(z=>(z.GetInt32()%3+3)%3).ToArray();
         if(f.Length!=2304||RankGauge47.Error(f,3).Any(z=>z!=0))throw new InvalidDataException("Invalid reference");

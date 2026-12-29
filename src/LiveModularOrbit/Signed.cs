@@ -82,7 +82,7 @@ internal static unsafe partial class RankGpu
 
         private static readonly Lazy<OrbitLibrary> Library = new(() =>
         {
-            using var stream = typeof(RankGpu).Assembly.GetManifestResourceStream("RankOrbitSeeds.json")!;
+            using var stream = SolverTables.Embedded("RankOrbitSeeds.json");
             return JsonSerializer.Deserialize<OrbitLibrary>(stream)!;
         });
 

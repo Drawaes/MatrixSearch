@@ -1,6 +1,4 @@
 using System.Buffers.Binary;
-using System.IO.Compression;
-using System.Security.Cryptography;
 
 internal static unsafe partial class RankGpu
 {
@@ -10,19 +8,16 @@ internal static unsafe partial class RankGpu
         internal const int NineCount=1114992;
         const string NineHash="7EC5601FE0D6552066EBC6F73868DD90ECCA435E0E49B63FFD9E100989122327";
         const int NineStride=42;
-        static readonly Lazy<byte[]> nines=new(()=>
+        static readonly Lazy<byte[]> nines = new(() => SolverTables.ReadBrotli("RankNine.br", NineHash, stream =>
         {
-            using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankNine.br")!;
-            if(Convert.ToHexString(SHA256.HashData(stream))!=NineHash)throw new InvalidDataException("Changed nine-product seeds");
-            stream.Position=0;
-            using var zip=new BrotliStream(stream,System.IO.Compression.CompressionMode.Decompress);
-            using var reader=new BinaryReader(zip);
-            if(reader.ReadInt32()!=NineCount)throw new InvalidDataException("Nine-product count");
-            byte[] packed=new byte[NineCount*NineStride];
-            zip.ReadExactly(packed);
-            if(zip.ReadByte()!=-1)throw new InvalidDataException("Unexpected seed data");
+            Span<byte> count = stackalloc byte[4];
+            stream.ReadExactly(count);
+            if (BinaryPrimitives.ReadInt32LittleEndian(count) != NineCount)
+                throw new InvalidDataException("Nine-product count");
+            byte[] packed = GC.AllocateUninitializedArray<byte>(NineCount * NineStride);
+            stream.ReadExactly(packed);
             return packed;
-        });
+        }));
         static readonly Lazy<Dictionary<int,Restriction>> nineCharts=new(()=>ListFor(3).Cases.ToDictionary(t=>t.Index));
 
         static (Restriction Item,int[] Factors,bool Extra) NineAt(int cursor)

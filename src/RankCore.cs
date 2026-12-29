@@ -36,7 +36,7 @@ internal static unsafe partial class RankGpu
         internal readonly int[] Ranks;
         internal CoreData()
         {
-            using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankCore.json")!;
+            using var stream=SolverTables.Embedded("RankCore.json");
             Pencils.CheckFixedCore(stream);
             stream.Position=0;
             var model=JsonSerializer.Deserialize<CoreProblem>(stream,new JsonSerializerOptions{PropertyNameCaseInsensitive=true})!;

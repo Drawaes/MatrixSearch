@@ -15,7 +15,8 @@ internal static unsafe partial class RankGpu
         Directory.CreateDirectory(dir);
         using var log=new StreamWriter(Path.Combine(dir,"run.jsonl")){AutoFlush=true};
         var rng=new Random(5150);
-        using var doc=JsonDocument.Parse(File.ReadAllText("src/RankOrbitSeeds.json"));
+        using var stream=SolverTables.Embedded("RankOrbitSeeds.json");
+        using var doc=JsonDocument.Parse(stream);
         var seed=doc.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!.Select(v=>v/16d).ToArray();
         if(Loss(seed)>1e-20)throw new InvalidDataException();
         foreach(int r in new[]{48,47,46}){

@@ -89,7 +89,8 @@ internal static unsafe partial class RankGpu
             }
             return x.ToArray();
         }
-        using var doc=JsonDocument.Parse(File.ReadAllText("src/RankOrbitSeeds.json"));
+        using var stream=SolverTables.Embedded("RankOrbitSeeds.json");
+        using var doc=JsonDocument.Parse(stream);
         int[] dyadic=doc.RootElement.GetProperty("Sixteenths").Deserialize<int[]>()!;
         Verify(binary,2);Verify(dyadic,0,16);Verify(Product(49),0);
         if(RankBinary.Liftable(binary,4,out _,out _)||!RankBinary.Liftable(Product(49).Select(t=>t&1).ToArray(),4,out _,out _))

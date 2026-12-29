@@ -3,29 +3,21 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
-  <ItemGroup><Compile Include="src/**/*.cs" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankCutStarts.txt" LogicalName="RankCutStarts.txt" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankOrbitSeeds.json" LogicalName="RankOrbitSeeds.json" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankRepairCore.json" LogicalName="RankRepairCore.json" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankCore.json" LogicalName="RankCore.json" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankCoreDirections.bin" LogicalName="RankCoreDirections.bin" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankCoreMaps.csv" LogicalName="RankCoreMaps.csv" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankDeficient.csv" LogicalName="RankDeficient.csv" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankBorders.bin" LogicalName="RankBorders.bin" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankTriples.csv" LogicalName="RankTriples.csv" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankPencils.csv" LogicalName="RankPencils.csv" /></ItemGroup>
   <ItemGroup>
+    <Compile Include="src/**/*.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="src/RankCodes.csv" LogicalName="RankCodes.csv" />
-    <EmbeddedResource Include="src/RankNine.br" LogicalName="RankNine.br" />
-    <EmbeddedResource Include="src/RankChartPoints.br" LogicalName="RankChartPoints.br" />
+    <EmbeddedResource Include="src/RankCutStarts.txt;src/RankOrbitSeeds.json;src/RankRepairCore.json;src/RankCore.json;
+                               src/RankCoreDirections.bin;src/RankCoreMaps.csv;src/RankDeficient.csv;src/RankTriples.csv;
+                               src/RankPencils.csv;src/RankCodes.csv;src/RankSkewFamily.json"
+                      LogicalName="%(Filename)%(Extension)" />
+    <!-- Keep the large read-only tables out of the compiler and single-file bundles. -->
+    <Content Include="src/RankNine.br;src/RankSix.br;src/RankChartPoints.br;src/RankAffine.json;
+                      src/RankBorders.bin;src/RankCoreSupport.bin;src/RankParents.bin"
+             Link="tables/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankCoreSupport.bin" LogicalName="RankCoreSupport.bin" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankSix.br" LogicalName="RankSix.br" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankParents.bin" LogicalName="RankParents.bin" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="src/RankSkewFamily.json" LogicalName="RankSkewFamily.json" /></ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ChecksBeam" />
     <InternalsVisibleTo Include="ChecksConstrained" />

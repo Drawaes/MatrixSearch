@@ -9,7 +9,8 @@ internal static unsafe partial class RankGpu
         private sealed record AffineData(int[][][] Base, int[][][][][] Charts, RationalPath[] Curves,
             MovingChart[]? MovingCharts = null, RationalPath[]? MovingCurves = null);
         private static readonly Lazy<AffineData> Affine = new(() =>
-            JsonSerializer.Deserialize<AffineData>(File.ReadAllBytes("src/RankAffine.json"))!);
+            JsonSerializer.Deserialize<AffineData>(SolverTables.ReadBytes("RankAffine.json",
+                "9499645F791D6016804DA776D52671FD18A6C4B38F39F6AB171942D735975194"))!);
         public long AffineBatches { get; set; }
         public long AffineSamples { get; set; }
         public long AffineDrops { get; set; }

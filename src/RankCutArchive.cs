@@ -13,11 +13,16 @@ internal static unsafe partial class RankGpu
         public FullEntry[] Bank {get;init;}=[];
     }
 
+    private static IEnumerable<string> CutRows()
+    {
+        using var reader=new StreamReader(SolverTables.Embedded("RankCutStarts.txt"));
+        while(reader.ReadLine() is {} line)yield return line;
+    }
+
     internal static FullEntry[] CutSeeds()
     {
-        using var reader=new StreamReader(typeof(RankGpu).Assembly.GetManifestResourceStream("RankCutStarts.txt")!);
         var list=new List<FullEntry>();
-        while(reader.ReadLine() is {} line){
+        foreach(string line in CutRows()){
             int[] x=line.Select(c=>c-'0').ToArray();
             if(x.Length!=2256||x.Any(c=>(uint)c>=3)||!HasProducts(x))throw new InvalidDataException("Cut seed");
             var e=FieldResidual(x,3);

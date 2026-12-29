@@ -1,25 +1,21 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 
 internal static unsafe partial class RankGpu
 {
     // The code-to-row map, packed ranks, oriented codes, and orthogonality masks
     // share their layout with native/core_debt.cuh. Use only in fixed coordinates.
-    private static readonly Lazy<int[]> SupportTable=new(ReadSupportTable);
-    private static int[] ReadSupportTable()
+    private static readonly Lazy<byte[]> SupportTable=new(ReadSupportTable);
+    private static byte[] ReadSupportTable()
     {
-        using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankCoreSupport.bin")!;
-        int[] table=new int[19684+2*3*4*52+1689*106];
-        var bytes=MemoryMarshal.AsBytes(table.AsSpan());
-        stream.ReadExactly(bytes);
-        if(stream.ReadByte()!=-1||Convert.ToHexString(SHA256.HashData(bytes))!="5E658F0D841E7EFDFB612EE8CF95FEAFBC363A167C9F2FE9D4EBCD634FC90307")
-            throw new InvalidDataException("Core support catalogue");
+        byte[] bytes=SolverTables.ReadBytes("RankCoreSupport.bin","5E658F0D841E7EFDFB612EE8CF95FEAFBC363A167C9F2FE9D4EBCD634FC90307");
+        var table=MemoryMarshal.Cast<byte,int>(bytes);
+        if(table.Length!=19684+2*3*4*52+1689*106)throw new InvalidDataException("Core support catalogue");
         for(int axis=0;axis<3;axis++)for(int i=0;i<6561;i++){
             bool rejected=i==0||(CoreDirections.Value[axis*824+i/8]&(1<<(i%8)))!=0;
             if(rejected!=(table[axis*6561+i]<0))throw new InvalidDataException("Core direction mismatch");
         }
-        return table;
+        return bytes;
     }
 
     [LibraryImport("matrix_core",EntryPoint="core_refine_support")]
@@ -36,7 +32,7 @@ internal static unsafe partial class RankGpu
 
     private static double SupportStep(float[] values,float[] target,float[] cost,int[] report,int freeze,int weight)
     {
-        var map=SupportTable.Value;
+        var map=MemoryMarshal.Cast<byte,int>(SupportTable.Value);
         if(values.Length!=360*cost.Length||target.Length!=512||report.Length!=2*cost.Length)throw new ArgumentException();
         float time=0;
         fixed(float* x=values,y=target,z=cost)

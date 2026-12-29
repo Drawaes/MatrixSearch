@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
@@ -10,20 +11,23 @@ internal static unsafe partial class RankGpu
         int Best=257,long Restored48=0,long Saved=0,long Hits=0,long Lifts=0,int Depth=0,double Ms=0,long ShareTests=0,long Joined=0,long ProductsSaved=0,long Shared48=0,long Unshared48=0,
         long JointTrials=0,long Invertible=0,long Diagonalized=0,long Same48=0,long Changed48=0,long Other48=0,long Duplicate48=0,long RandomDrop=0,long RandomSaved=0,long RandomHits=0,
         long SixStarts=0,long SixSaved=0,long SixShorter=0,long SplitStarts=0,long SplitSaved=0,long SplitShorter=0);
-    private static readonly Lazy<int[][]> SixProducts=new(()=>{
-        using var file=typeof(RankGpu).Assembly.GetManifestResourceStream("RankSix.br")!;
-        using var reader=new BinaryReader(new System.IO.Compression.BrotliStream(file,System.IO.Compression.CompressionMode.Decompress));
-        var values=new int[768][];
-        for(int j=0;j<values.Length;j++){
-            int[] row=values[j]=new int[49*Width];
-            for(int i=0;i<row.Length;i++)row[i]=reader.ReadInt16();
-            if(!ValidNode(row))throw new InvalidDataException("Invalid six-term expansion");
-        }
-        if(reader.BaseStream.ReadByte()!=-1)throw new InvalidDataException("Trailing six-term coefficients");
-        return values;
-    });
+    private static readonly Lazy<int[][]> SixProducts = new(() => SolverTables.ReadBrotli(
+        "RankSix.br", "327E1E509848D209200F484758B95268E136196AF2496BE0707AF2441CD43BF0", stream =>
+        {
+            var values = new int[768][];
+            Span<byte> packed = stackalloc byte[49 * Width * sizeof(short)];
+            for (int j = 0; j < values.Length; j++)
+            {
+                stream.ReadExactly(packed);
+                int[] row = values[j] = new int[49 * Width];
+                for (int i = 0; i < row.Length; i++)
+                    row[i] = BinaryPrimitives.ReadInt16LittleEndian(packed[(2 * i)..]);
+                if (!ValidNode(row)) throw new InvalidDataException("Invalid six-term expansion");
+            }
+            return values;
+        }));
     internal static readonly Lazy<int[]> ExpansionControl=new(()=>{
-        using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankOrbitSeeds.json")!;
+        using var stream=SolverTables.Embedded("RankOrbitSeeds.json");
         return System.Text.Json.JsonSerializer.Deserialize<OrbitLibrary>(stream)!.Sixteenths;
     });
     private static int[] ExpansionSeed(int p,long ordinal,bool six){

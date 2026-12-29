@@ -280,7 +280,7 @@ internal static unsafe partial class RankGpu
             if(SupportDue(i,37,14)!=(i%128==0)||SupportDue(i,38,14)!=(i%256==128))
                 throw new InvalidDataException("Support cadence");
         }
-        using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankOrbitSeeds.json")!;
+        using var stream=SolverTables.Embedded("RankOrbitSeeds.json");
         var f=System.Text.Json.JsonSerializer.Deserialize<OrbitLibrary>(stream)!.Sixteenths.Select(z=>Mod(z,3)).ToArray();
         if(f.Length!=2304||RankGauge47.Error(f,3).Any(z=>z!=0))throw new InvalidDataException("Rank 48 control");
         SupportExchange.Validate(f);

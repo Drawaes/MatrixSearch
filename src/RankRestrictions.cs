@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 
 internal static unsafe partial class RankGpu
 {
@@ -35,9 +34,7 @@ internal static unsafe partial class RankGpu
                 var s=schedule.Value;
                 if(s.Digest!="7395B9FECA40654031BDC5F70326B09A859AE9937101D4ACF5012BD2684078D1")
                     throw new InvalidDataException("Wrong two-slice schedule");
-                using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankBorders.bin")!;
-                if(Convert.ToHexString(SHA256.HashData(stream))!=BorderHash)throw new InvalidDataException("Bad pencil witnesses");
-                stream.Position=0;
+                using var stream=new MemoryStream(SolverTables.ReadBytes("RankBorders.bin",BorderHash),writable:false);
                 using var read=new BinaryReader(stream);
                 while(stream.Position<stream.Length)
                 {

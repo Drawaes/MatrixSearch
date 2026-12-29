@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+
 internal static unsafe partial class RankGpu
 {
     // Starting at parameter 1, add (s^-1 - 1)*minus/4 and
@@ -38,21 +41,23 @@ internal static unsafe partial class RankGpu
     }
     // Independently checked rational specializations of fixed-leg curves.
     // Each coefficient is a signed integer in units of 1/Scale.
-    private static readonly Lazy<int[][]> ChartBank=new(()=>{
-        using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankChartPoints.br")
-            ??throw new InvalidDataException("Missing chart grid");
-        using var reader=new BinaryReader(new System.IO.Compression.BrotliStream(stream,System.IO.Compression.CompressionMode.Decompress));
-        int count=reader.ReadInt32();
-        if(count!=864)throw new InvalidDataException("Chart grid length");
-        int[][] points=new int[count][];
-        for(int j=0;j<count;j++){
-            var point=points[j]=new int[2304];
-            for(int k=0;k<point.Length;k++)point[k]=reader.ReadInt32();
-            if(!ValidArchivedCurve(point))throw new InvalidDataException("Invalid chart point");
-        }
-        if(reader.BaseStream.ReadByte()!=-1)throw new InvalidDataException("Trailing chart coefficients");
-        return points;
-    });
+    private static readonly Lazy<int[][]> ChartBank = new(() => SolverTables.ReadBrotli(
+        "RankChartPoints.br", "00AF539A8C7C92995914616DAE52F0BA802DF61B6D7CC9DA6E474C54284509A7", stream =>
+        {
+            Span<byte> header = stackalloc byte[4];
+            stream.ReadExactly(header);
+            int count = BinaryPrimitives.ReadInt32LittleEndian(header);
+            if (count != 864) throw new InvalidDataException("Chart grid length");
+            int[][] points = new int[count][];
+            for (int j = 0; j < count; j++)
+            {
+                int[] point = points[j] = new int[2304];
+                stream.ReadExactly(MemoryMarshal.AsBytes(point.AsSpan()));
+                if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(point, point);
+                if (!ValidArchivedCurve(point)) throw new InvalidDataException("Invalid chart point");
+            }
+            return points;
+        }));
 
     private static void TestLaurent()
     {

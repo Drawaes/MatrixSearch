@@ -237,7 +237,7 @@ internal static unsafe partial class RankGpu
                                 Defect.Seed(parents[i], p);
                             }
                         }
-                    foreach (var row in File.ReadLines("src/RankCutStarts.txt").Take(4))
+                    foreach (var row in CutRows().Take(4))
                     {
                         int[] f = row.Take(rank * 48).Select(c => c == '2' ? p - 1 : c - '0').ToArray();
                         Defect.Seed(f, p);

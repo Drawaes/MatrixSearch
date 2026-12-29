@@ -8,7 +8,7 @@ internal static unsafe partial class RankGpu
     private static readonly int[] OpenMasks=[16383,24575,28671,40959,45055,53247,62463,63455,63485,64479,64509,64959,65015,65022,65151,65263,65275,65391,65403,65463,65470,65501,65515,65526];
     private static readonly Lazy<RepairPoint> RepairSource=new(()=>
     {
-        using var file=typeof(RankGpu).Assembly.GetManifestResourceStream("RankRepairCore.json")!;
+        using var file=SolverTables.Embedded("RankRepairCore.json");
         using var json=JsonDocument.Parse(file);
         var source=json.RootElement;
         var point=new RepairPoint(16,source.GetProperty("Values").Deserialize<int[]>()!,default,0,73518);
