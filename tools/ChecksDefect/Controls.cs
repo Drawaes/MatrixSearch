@@ -248,8 +248,8 @@ internal static unsafe partial class DefectChecks
         { LoopControls(); return; }
         if (args is ["--independent"])
         { IndependentControls(); return; }
-        if (args is ["--lower"])
-        { LowerControls(); return; }
+        if (args is ["--lower" or "--lower-cpu"])
+        { LowerControls(includeCuda: args[0] == "--lower"); return; }
         if (args is ["--prime"])
         { PrimeControls(); return; }
         FieldControls();
