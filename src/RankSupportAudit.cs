@@ -9,7 +9,7 @@ internal static unsafe partial class RankGpu
         while(n%3==0)n/=3;return n%3==1;
     }).ToArray();
 
-    private sealed record DirectionAudit(int Violations,int Gap,int Axis,int Id,int RankOne,int RankTwo,int RankThree,int RankFour);
+    internal sealed record DirectionAudit(int Violations,int Gap,int Axis,int Id,int RankOne,int RankTwo,int RankThree,int RankFour);
     private static DirectionAudit AuditSupports(int[] terms)
     {
         if(terms.Length!=2256||terms.Any(v=>v<0||v>2)||Projective8.Length!=3280)
@@ -131,7 +131,7 @@ internal static unsafe partial class RankGpu
         if(one.Gap>1)throw new Exception("Impossible deficit on rank-48 deletion");
         Console.WriteLine("Verified ternary contraction counts, activation and rank-48 deletion bound.");
     }
-    private sealed record RankWitness(int Axis,int Id);
+    internal sealed record RankWitness(int Axis,int Id);
     // A nonzero support does not ensure an independent contribution.
     // Re-evaluate both finalists on the same physical contractions.
     private static int RankPenalty(int[] terms,List<RankWitness> tests)
@@ -156,7 +156,7 @@ internal static unsafe partial class RankGpu
         return cost;
     }
 
-    private sealed record CompletionStats(long Tested=0,long Compact=0,long Complete=0,long NewPoints=0,
+    internal sealed record CompletionStats(long Tested=0,long Compact=0,long Complete=0,long NewPoints=0,
         long Returns48=0,long Reused=0,long Hits=0,long Lifts=0,int Minimum=100,int LargestDefect=0,long Deferred=0,long Distinct=0,long Repeated=0,long PriorCut=0,
         long Expanded=0,long ExpandedSolved=0,long FromErrorPool=0,long FromExposed=0);
     private static int[]? CompleteDefect(ref CorePlan plan,FullEntry parent,Random rng,ref CompletionStats stats,ref string[] identities)

@@ -5,7 +5,7 @@ using System.Text.Json;
 internal static unsafe partial class RankGpu
 {
     [LibraryImport("matrix_discovery",EntryPoint="discover")]
-    private static partial int Discover(int p,int rank,int limit,int steps,int pairs,int count,int seeds,
+    internal static partial int Discover(int p,int rank,int limit,int steps,int pairs,int count,int seeds,
         uint random,sbyte* x,sbyte* y,int* stats,out float ms);
 
     internal static void Discovery(string[] args)

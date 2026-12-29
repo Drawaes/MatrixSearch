@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public long SubspaceFits { get; set; }
         public long DeepFits { get; set; }

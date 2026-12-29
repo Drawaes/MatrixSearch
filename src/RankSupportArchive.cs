@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record SupportStats(long Batches=0,long Draws=0,long Clean=0,long Reused=0,long Improved=0,
+    internal sealed record SupportStats(long Batches=0,long Draws=0,long Clean=0,long Reused=0,long Improved=0,
         long Added=0,long Duplicates=0,long Hits=0,long Lifts=0,int Best=4097,long BestAt=0,double Ms=0,
         long RotatedBatches=0,long RotatedAdded=0,long GuidedBatches=0,long GuidedImprovements=0,long GuidedAdded=0,long OverflowSteps=0,double GuidedMs=0,
         long Shifted=0,long ProfileChanges=0,long ProfileWins=0,long NewProfiles=0,int Profiles=0,

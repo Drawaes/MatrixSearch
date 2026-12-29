@@ -5,11 +5,11 @@ internal static unsafe partial class RankGpu
 {
     private sealed record CircuitPool(ulong[][] Axes, int Cover);
     private static readonly ConditionalWeakTable<RepairPoint, CircuitPool> Circuits = new();
-    private sealed record Route(long Visits = 0, long Proposed = 0, long Screened = 0, long Fits = 0, long Gains = 0,
+    internal sealed record Route(long Visits = 0, long Proposed = 0, long Screened = 0, long Fits = 0, long Gains = 0,
         double Ms = 0, double? Best = null, long Competitive = 0, double Reward = 0, double RewardMs = 0, long Descendants = 0,
         long LocalGains = 0, long LocalRecords = 0, long Escapes = 0, long EscapeTrials = 0, double FollowupMs = 0,
         long Promising = 0);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public Route[] Routes { get; set; } = [new(), new(), new(), new()];
         public long CompatibilityWins { get; set; }

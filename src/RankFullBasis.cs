@@ -2,7 +2,7 @@ internal static unsafe partial class RankGpu
 {
     // Store normalized pivots by first occupied coordinate. Attached columns
     // record row operations but never form pivots.
-    private sealed class ModularRows(int width,int p)
+    internal sealed class ModularRows(int width,int p)
     {
         private readonly int[]?[] rows=new int[width][];
         internal int Count {get;private set;}
@@ -42,7 +42,7 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private static int Index47(int a,int i,int j)=>
+    internal static int Index47(int a,int i,int j)=>
         (i<<(8-4*a))+((j>>4)<<(8-4*((a+1)%3)))+((j&15)<<(8-4*((a+2)%3)));
 
     // This measures the tensor itself, not the (possibly larger) leg spans.

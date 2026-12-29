@@ -2,12 +2,12 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         private LiveModularOrbit? workspace;
         private Task<(int P,int[] X)>? modularJob;
         private readonly Task<(LiveBorder.Fit Fit,string? Certificate)>?[] borderJobs=new Task<(LiveBorder.Fit Fit,string? Certificate)>?[2];
-        private readonly Task<string?>?[] recoverJobs=new Task<string?>?[2];
+        internal readonly Task<string?>?[] recoverJobs=new Task<string?>?[2];
         public LiveBorder.Fit?[] Border {get;set;}=new LiveBorder.Fit?[6];
         public long[] BorderTrials {get;set;}=new long[6];
         public long[] ReconstructionTrials {get;set;}=new long[2];
@@ -16,7 +16,7 @@ internal static unsafe partial class RankGpu
 
         public long[] DegreeVisits {get;set;}=new long[2];
         public Dictionary<string,string> BorderProofs {get;set;}=[];
-        private object ResearchSummary()=>new{
+        internal object ResearchSummary()=>new{
             Analysis,Expansions,branches=BranchSummary(),trajectories=TrajectorySummary(),BinaryVariants,ReconstructionTrials,Certificates,BorderTrials,
             BorderProofs,border=Border.Select(f=>f==null?null:LiveBorder.Summary(f))
         };
@@ -176,7 +176,7 @@ internal static unsafe partial class RankGpu
             if(exact.ValueKind==JsonValueKind.Object)Publish(exact.GetRawText());
         }
 
-        private int[]? CollectResearch(int slot,bool finish)
+        internal int[]? CollectResearch(int slot,bool finish)
         {
             if(borderJobs[slot] is {} job && (finish || job.IsCompleted)){
                 borderJobs[slot]=null;

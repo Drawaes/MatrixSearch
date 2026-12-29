@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public sealed class ReductionStats
         {
@@ -104,9 +104,9 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private sealed record Relation(int Axis, byte[] Coefficients, int Weight, int Cell = -1, int Residue = 0);
-        private sealed record Shear(int Axis, int U, int V, ulong Fiber, byte[] Eta, int Alpha, int Score, int Weight);
-        private sealed class Analysis
+        internal sealed record Relation(int Axis, byte[] Coefficients, int Weight, int Cell = -1, int Residue = 0);
+        internal sealed record Shear(int Axis, int U, int V, ulong Fiber, byte[] Eta, int Alpha, int Score, int Weight);
+        internal sealed class Analysis
         {
             public List<Relation> Relations { get; } = [];
             public Relation? OneAway;
@@ -114,7 +114,7 @@ internal static unsafe partial class RankGpu
             public int Distance = 257;
         }
 
-        private sealed class DependencySearch(int p)
+        internal sealed class DependencySearch(int p)
         {
             private readonly Basis kr = new(256, p);
             private readonly Basis leg = new(16, p);

@@ -6,7 +6,7 @@ internal static unsafe partial class RankGpu
     [LibraryImport("matrix_repair",EntryPoint="rank_pair_repair")]
     private static partial int PairKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,uint seed);
 
-    private sealed record PairedField(int Prime,bool Mixed,long Visits=0,long Poles=0,long Pruned=0,long Repeats=0,
+    internal sealed record PairedField(int Prime,bool Mixed,long Visits=0,long Poles=0,long Pruned=0,long Repeats=0,
         long Batches=0,long Matched=0,long Wins=0,long Losses=0,long BothStalled=0,
         long SingleGains=0,long PairGains=0,long CpuChecks=0,long UnitDefects=0,
         long Hits=0,long Degenerate=0,long Lifts=0,int Depth=0,int SingleBest=4097,int PairBest=4097,
@@ -14,8 +14,8 @@ internal static unsafe partial class RankGpu
         long Rational=0,long ZeroTerms=0,double Ms=0,long GuidedRetries=0,long GuidedGains=0,long Forced=0,
         long Exchanges=0,long ExchangeGains=0,long ShiftTrials=0,long KernelShifts=0,long FlipTrials=0,long ModFlips=0,
         long ShiftGains=0,long FlipGains=0,int ShiftBest=4097,int FlipBest=4097,long Collapsed=0,long FullChecks=0,int FullBest=4097,long MobileRetries=0,long MobileGains=0);
-    private sealed record RepairParent(int P,int[] Fixed,int[] Terms,int Errors);
-    private sealed record RepairSearch
+    internal sealed record RepairParent(int P,int[] Fixed,int[] Terms,int Errors);
+    internal sealed record RepairSearch
     {
         public PairedField[] Fields {get;init;}=[new(3,false),new(5,false),new(3,true),new(5,true)];
         public RepairParent?[] Leaders {get;init;}=new RepairParent?[4];
@@ -25,7 +25,7 @@ internal static unsafe partial class RankGpu
 
     // Cancel the p-part of the denominator across all three legs of each
     // product. A pole makes this chart unusable over p, not over Q.
-    private static int[]? FieldPoint(int[] point,int divisor,int p,out int zero)
+    internal static int[]? FieldPoint(int[] point,int divisor,int p,out int zero)
     {
         zero=0;
         int order=0;

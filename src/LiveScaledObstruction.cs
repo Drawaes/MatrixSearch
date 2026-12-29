@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Rows is the support of a binary left-null vector w. Data contains
         // the specific factors at the failed digit, not a hash of the parent.

@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private static class ExactSupports
+    internal static class ExactSupports
     {
         internal static bool One(ulong[] words,int axis,ulong mask)
         {

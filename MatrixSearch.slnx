@@ -1,0 +1,18 @@
+<Solution>
+  <Project Path="MatrixSearch.csproj" />
+  <Folder Name="/Checks/">
+    <Project Path="tools/ChecksBeam/ChecksBeam.csproj" />
+    <Project Path="tools/ChecksConstrained/ChecksConstrained.csproj" />
+    <Project Path="tools/ChecksDefect/ChecksDefect.csproj" />
+    <Project Path="tools/ChecksDiversity/ChecksDiversity.csproj" />
+    <Project Path="tools/ChecksGpuComplex/ChecksGpuComplex.csproj" />
+    <Project Path="tools/ChecksOrbits/ChecksOrbits.csproj" />
+    <Project Path="tools/ChecksPipeline/ChecksPipeline.csproj" />
+    <Project Path="tools/ChecksQuotient/ChecksQuotient.csproj" />
+    <Project Path="tools/ChecksResidualDiversity/ChecksResidualDiversity.csproj" />
+    <Project Path="tools/ChecksScaled/ChecksScaled.csproj" />
+    <Project Path="tools/ChecksSharedResidual/ChecksSharedResidual.csproj" />
+    <Project Path="tools/ChecksWalk/ChecksWalk.csproj" />
+    <Project Path="tools/ChecksWide/ChecksWide.csproj" />
+  </Folder>
+</Solution>

@@ -5,15 +5,15 @@ using System.Runtime.Intrinsics;
 
 internal static unsafe partial class RankGpu
 {
-    private const int Width = 48;
-    private const string DefaultSource = "fixtures/rank48.json";
+    internal const int Width = 48;
+    internal const string DefaultSource = "fixtures/rank48.json";
     private static readonly string[] Modes = ["deletion", "random", "paired", "reduction", "rebuild", "orbit4", "expand", "compression", "augment", "shear", "sparse", "cyclic", "jacobian", "exchange", "dense", "dyadic", "blocks", "merged", "orbit-fit"];
 
     [LibraryImport("matrix_rank", EntryPoint = "rank_refine")]
     private static partial int Fit(double* factors, int* masks, int* policies, int rank, int count, int sweeps, int cycles, double penalty,
         double* losses, int* steps, float* milliseconds, double* endpoint, double* endpointLoss);
 
-    private sealed record Candidate(int Rank, int Round, int Lane, int Mask, int Sweep, string Mode, double Loss, double[] Factors, int Policy = 0,
+    internal sealed record Candidate(int Rank, int Round, int Lane, int Mask, int Sweep, string Mode, double Loss, double[] Factors, int Policy = 0,
         int? ParentRound = null, int? DeletedTerm = null, Ancestry? Trace = null);
     private sealed record Batch(double[] Factors, int[] Masks, int[] Families, double[] Losses, int[] Steps)
     {
@@ -33,12 +33,12 @@ internal static unsafe partial class RankGpu
         internal static Batch Create(int count, int rank) =>
             new(new double[count * rank * Width], new int[count], new int[count], new double[count], new int[count]);
     }
-    private sealed record Options(int Seed, int Walks, int Sweeps, int[] Ranks, string? Source, double Penalty = 0,
+    internal sealed record Options(int Seed, int Walks, int Sweeps, int[] Ranks, string? Source, double Penalty = 0,
         bool Portfolio = false, bool Blind = false, string[]? WarmStarts = null, bool Explore = false);
-    private sealed record Checkpoint(Options Options, int Rounds, Candidate?[][] Elites, double Seconds, Progress[]? History = null,
+    internal sealed record Checkpoint(Options Options, int Rounds, Candidate?[][] Elites, double Seconds, Progress[]? History = null,
         Budget? Schedule = null, ArchiveMark? Archive = null, int? Solved = null, LiveState? Live = null);
 
-    private static double[] Load(string path) =>
+    internal static double[] Load(string path) =>
         DyadicGpu.Pack(OrbitSearch.Read(path)).Select(value => value / (double)DyadicRules.Grid).ToArray();
 
     private static int Sign(int mask, int index)
@@ -78,9 +78,9 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private static readonly double[] NegativeTarget = Array.ConvertAll(Formulas.Target(4), x => (double)-x);
+    internal static readonly double[] NegativeTarget = Array.ConvertAll(Formulas.Target(4), x => (double)-x);
 
-    private static double Loss(ReadOnlySpan<double> values, Span<double> residual = default)
+    internal static double Loss(ReadOnlySpan<double> values, Span<double> residual = default)
     {
         double result = 0;
         // Accumulate each output coordinate in term order, and square in the original scalar order.
@@ -122,7 +122,7 @@ internal static unsafe partial class RankGpu
         return peak;
     }
 
-    private const int Scale = 720720;
+    internal const int Scale = 720720;
 
     private static int RoundFraction(double value)
     {
@@ -145,7 +145,7 @@ internal static unsafe partial class RankGpu
         return divisor == Scale ? (value / divisor).ToString() : $"{value / divisor}/{Scale / divisor}";
     }
 
-    private static bool Exact(int[] factors)
+    internal static bool Exact(int[] factors)
     {
         BigInteger scale = BigInteger.Pow(Scale, 3);
         int[] target = Formulas.Target(4);
@@ -159,7 +159,7 @@ internal static unsafe partial class RankGpu
         return true;
     }
 
-    private static int[]? Reconstruct(double[] factors)
+    internal static int[]? Reconstruct(double[] factors)
     {
         int[] rounded = new int[factors.Length];
         for (int normalize = 0; normalize <= 3; normalize++)
@@ -210,7 +210,7 @@ internal static unsafe partial class RankGpu
         DyadicGpuSearch.Verify(directory);
     }
 
-    private static void SaveLiveSolution(string directory, int round, int[] proof)
+    internal static void SaveLiveSolution(string directory, int round, int[] proof)
     {
         if (proof.Length == 0 || proof.Length % Width != 0 || !Exact(proof))
             throw new InvalidDataException("Invalid live promotion");

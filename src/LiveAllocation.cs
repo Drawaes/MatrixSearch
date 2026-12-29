@@ -3,7 +3,7 @@ internal static unsafe partial class RankGpu
     // One allocation window spans eight seconds of recorded CUDA work.
     // Deficits integrate the share in effect at dispatch, so changing a target
     // never requests a catch-up batch for hours of historical GPU time.
-    private sealed class LiveAllocation : System.Text.Json.Serialization.IJsonOnDeserialized
+    internal sealed class LiveAllocation : System.Text.Json.Serialization.IJsonOnDeserialized
     {
         private const int ScaledEngine = 6, BoostWindows = 6;
         private const double WindowDurationMs = 8000;

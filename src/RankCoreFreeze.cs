@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record FreezeStats(long Tested=0,long Pruned=0,long Repeats=0,long Admitted=0,long Covered=0,
+    internal sealed record FreezeStats(long Tested=0,long Pruned=0,long Repeats=0,long Admitted=0,long Covered=0,
         int MinVolume=4097,ulong Mask=0,string? Digest=null,int[]? Source=null,int Divisor=0,long SupportTrials=0,long SupportAdmitted=0,long SupportRepeats=0,long SupportPairs=0,
         int SupportMinimum=4097,double? SupportBest=null,double? ControlBest=null);
 

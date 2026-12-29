@@ -5,12 +5,12 @@ internal static unsafe partial class RankGpu
     [LibraryImport("matrix_core",EntryPoint="core_wide")]
     private static partial int WideKernel(int* input,uint* directions,uint* output,int count);
 
-    private sealed record WideStats(long Directions=0,long Repeats=0,long Hits=0,long Lifts=0,
+    internal sealed record WideStats(long Directions=0,long Repeats=0,long Hits=0,long Lifts=0,
         int Best=0,int BestOutside=0,ulong[]? Recent=null,WideParent[]? Pool=null,
         long Splits=0,long Controls=0,long Additional=0,int BestExtra=0,long Certified=0,long Exhausted=0,
         long SplitGains=0,long ControlGains=0,long Constructed=0,int BestCoverage=0,long Paired=0,long Matched=0,
         long SplitBetter=0,long ControlBetter=0,double SplitMs=0,double ControlMs=0);
-    private sealed record WideParent(int Axis,int Rank,int Outside,int[] Pairs,int Baseline=0,int Bound=0,int Extra=0,int[]? Known=null,int Coverage=-1);
+    internal sealed record WideParent(int Axis,int Rank,int Outside,int[] Pairs,int Baseline=0,int Bound=0,int Extra=0,int[]? Known=null,int Coverage=-1);
     private static partial class Wide
     {
         static uint Pack(ReadOnlySpan<int> x)

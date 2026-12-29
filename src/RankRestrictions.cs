@@ -7,8 +7,8 @@ internal static unsafe partial class RankGpu
     [LibraryImport("matrix_core",EntryPoint="core_contracts")]
     private static partial int ContractKernel(ushort* input,int terms,int directions,int limit,int* scores);
 
-    private sealed record FitRoute(long Tested=0,long Viable=0,long FitLanes=0,long Gains=0,long Skips=0,double Ms=0);
-    private sealed record ExactRun(string Digest,int Cursor=0,long Passes=0,long Directions=0,long Combinations=0,
+    internal sealed record FitRoute(long Tested=0,long Viable=0,long FitLanes=0,long Gains=0,long Skips=0,double Ms=0);
+    internal sealed record ExactRun(string Digest,int Cursor=0,long Passes=0,long Directions=0,long Combinations=0,
         long Hits=0,long Lifts=0,long Checked=0,int Errors=513,int OriginalErrors=513,long Kernel=0,
         long PairRejected=0,long PairUnknown=0,long Spanning=0,long Viable=0,long Repeats=0,
         int BestSpan=0,int BestLines=0,FitRoute[]? Methods=null,ulong[]? Recent=null,

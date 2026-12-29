@@ -204,9 +204,7 @@ Run the following checks from the repository root after building. The first uses
 ```powershell
 dotnet run --project tools/ChecksDefect -- --field
 dotnet build tools/ChecksWalk
-Copy-Item bin/matrix_discovery.dll tools/ChecksWalk/bin
 dotnet run --project tools/ChecksWalk -- --cadence
-Copy-Item bin/matrix_discovery.dll tmp/R9Defect/checks/bin
 dotnet run --project tools/ChecksDefect -- --resume-field results/live-20261226-field-2h/checkpoint.json
 ```
 
@@ -276,7 +274,6 @@ Run `dotnet run --file Build.cs` and the following commands from the repository 
 
 ```powershell
 dotnet build tools/ChecksDefect
-Copy-Item bin/matrix_discovery.dll,bin/matrix_field.dll tmp/R9Defect/checks/bin/
 dotnet run --no-build --project tools/ChecksDefect -- --field
 dotnet run --no-build --project tools/ChecksDefect -- --prime
 dotnet run --no-build --project tools/ChecksDefect -- --resume-field results/live-20261227-diverse-1h/checkpoint.json

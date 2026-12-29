@@ -9,7 +9,7 @@ internal static unsafe partial class RankGpu
     private static partial int ProjectedMatched(double* data,double* stats,int rank,int count,int steps,
         int history,out float ms,int dim,int* offsets,int* index,double* weights,double fraction);
 
-    private sealed partial record LiveTemplate(int Rank,int Dim,double[] Seed,int[] Offsets,int[] Index,double[] Weights)
+    internal sealed partial record LiveTemplate(int Rank,int Dim,double[] Seed,int[] Offsets,int[] Index,double[] Weights)
     {
         public static LiveTemplate Read(string label,int rank){
             using var input=File.OpenRead($"tools/Discovery/GpuCatalog/templates/{label}.br");

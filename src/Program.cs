@@ -19,7 +19,7 @@ internal record struct ScoreInput(double Alpha, double Beta, double SumLogM, dou
 [StructLayout(LayoutKind.Sequential)]
 internal record struct ScoreOutput(double K, double LogR, double LogM, double Phi);
 internal record Spec(string name, string target, int t, int[][] runs, int ramp_R, int N, long k);
-internal record Candidate(int D, int L, int R, int[] Sequence, int N, double Target, ScoreInput Input, ScoreOutput Output)
+internal record ScheduleCandidate(int D, int L, int R, int[] Sequence, int N, double Target, ScoreInput Input, ScoreOutput Output)
 {
     internal string StructureKey => $"{D}:{R}:" + string.Join(',', Sequence.SkipWhile(arity => arity == D));
     internal Spec Spec
@@ -35,7 +35,7 @@ internal record Candidate(int D, int L, int R, int[] Sequence, int N, double Tar
     }
 }
 internal record PathState(int R, int[] Sequence, long C, long B);
-internal record SearchState(int Version, ulong RandomState, long Iterations, double ElapsedSeconds, Candidate[] Best, int Accepted, double GpuMilliseconds = 0, double CertificationSeconds = 0, long GpuMeasuredSinceIteration = 0, Candidate[]? Frontier = null, long FrontierStartedAtIteration = 0);
+internal record SearchState(int Version, ulong RandomState, long Iterations, double ElapsedSeconds, ScheduleCandidate[] Best, int Accepted, double GpuMilliseconds = 0, double CertificationSeconds = 0, long GpuMeasuredSinceIteration = 0, ScheduleCandidate[]? Frontier = null, long FrontierStartedAtIteration = 0);
 
 internal static class Program
 {
@@ -253,10 +253,10 @@ internal static class Program
         ? (inputs.Select(input => Evaluate(input, target)).ToArray(), 0)
         : Gpu(inputs, target, true);
 
-    private static void Retain(List<Candidate> frontier, Candidate candidate)
+    private static void Retain(List<ScheduleCandidate> frontier, ScheduleCandidate candidate)
     {
         if (candidate.Output.K == 0) return;
-        bool Dominates(Candidate first, Candidate second) => first.Output.LogR <= second.Output.LogR && first.Output.LogM <= second.Output.LogM && first.Output.Phi <= second.Output.Phi;
+        bool Dominates(ScheduleCandidate first, ScheduleCandidate second) => first.Output.LogR <= second.Output.LogR && first.Output.LogM <= second.Output.LogM && first.Output.Phi <= second.Output.Phi;
         if (frontier.Any(other => Dominates(other, candidate))) return;
         frontier.RemoveAll(other => Dominates(candidate, other));
         frontier.Add(candidate);
@@ -279,7 +279,7 @@ internal static class Program
 
     private static string GroupKey(PathState path) => $"{path.R}:" + string.Join(',', path.Sequence.Order());
 
-    private static Candidate[] InitialGrid(out object coverage)
+    private static ScheduleCandidate[] InitialGrid(out object coverage)
     {
         Stopwatch watch = Stopwatch.StartNew();
         List<PathState> paths = Paths();
@@ -299,7 +299,7 @@ internal static class Program
             cache.Add((initialFirst, initialSecond), sides);
         }
         double recurrenceSeconds = watch.Elapsed.TotalSeconds;
-        Candidate[] candidates = new Candidate[groups.Length * 17];
+        ScheduleCandidate[] candidates = new ScheduleCandidate[groups.Length * 17];
         int candidateIndex = 0;
         int paretoPairs = 0;
         foreach (var group in groups)
@@ -326,7 +326,7 @@ internal static class Program
     {
         if (Side(3, 1, 1, [2]) != 3) throw new InvalidOperationException("Small chain side");
         if (!Mode(3, 3).SequenceEqual(new[] { 2, 1, 0 })) throw new InvalidOperationException("Small mode");
-        Candidate encoded = new(4, 1210, 7, [4, 3, 3], 28336, 2.26, default, new(1, 0, 0, 0));
+        ScheduleCandidate encoded = new(4, 1210, 7, [4, 3, 3], 28336, 2.26, default, new(1, 0, 0, 0));
         if (JsonSerializer.Serialize(encoded.Spec.runs) != "[[4,1211],[3,2]]" || encoded.StructureKey != "4:7:3,3") throw new InvalidOperationException("Run normalization failed");
         BigInteger side = Side(4, 1210, 7, [9, 3, 5]);
         ScoreInput input = Input(4, 1210, 7, [9, 3, 5], 28336, side);
@@ -350,7 +350,7 @@ internal static class Program
 
     private static void ScoreBench()
     {
-        Candidate[] grid = InitialGrid(out object coverage);
+        ScheduleCandidate[] grid = InitialGrid(out object coverage);
         ScoreInput[] inputs = grid.Select(candidate => candidate.Input).ToArray();
         ScoreOutput[] cpu = new ScoreOutput[inputs.Length];
         for (int warmup = 0; warmup < 12; warmup++) for (int index = 0; index < inputs.Length; index++) cpu[index] = Evaluate(inputs[index], 2.26);
@@ -426,11 +426,11 @@ internal static class Program
             else if (args[index] == "--checkpoint") checkpoint = args[++index];
         }
         Stopwatch watch = Stopwatch.StartNew();
-        Dictionary<double, List<Candidate>> best = new() { [2.26] = [], [2.255] = [], [2.2525] = [] };
+        Dictionary<double, List<ScheduleCandidate>> best = new() { [2.26] = [], [2.255] = [], [2.2525] = [] };
         double priorSeconds = 0, lastSave = 0;
         long iterations = 0;
         int accepted = 0;
-        Dictionary<double, List<Candidate>> frontiers = new() { [2.26] = [], [2.255] = [], [2.2525] = [] };
+        Dictionary<double, List<ScheduleCandidate>> frontiers = new() { [2.26] = [], [2.255] = [], [2.2525] = [] };
         long frontierStartedAtIteration = 0;
         double gpuMilliseconds = 0, certificationSeconds = 0;
         long gpuMeasuredSinceIteration = 0;
@@ -440,19 +440,19 @@ internal static class Program
             randomState = state.RandomState; iterations = state.Iterations; priorSeconds = state.ElapsedSeconds; accepted = state.Accepted;
             gpuMilliseconds = state.GpuMilliseconds; certificationSeconds = state.CertificationSeconds;
             gpuMeasuredSinceIteration = state.GpuMeasuredSinceIteration == 0 ? iterations : state.GpuMeasuredSinceIteration;
-            foreach (Candidate candidate in state.Best) best[candidate.Target].Add(candidate);
+            foreach (ScheduleCandidate candidate in state.Best) best[candidate.Target].Add(candidate);
             frontierStartedAtIteration = state.Frontier == null ? iterations : state.FrontierStartedAtIteration;
-            foreach (Candidate candidate in state.Frontier ?? state.Best) Retain(frontiers[candidate.Target], candidate);
+            foreach (ScheduleCandidate candidate in state.Frontier ?? state.Best) Retain(frontiers[candidate.Target], candidate);
             if (state.Frontier == null)
             {
-                Candidate[] grid = InitialGrid(out _);
-                foreach (Candidate candidate in grid) Retain(frontiers[candidate.Target], candidate with { Output = Evaluate(candidate.Input, candidate.Target) });
+                ScheduleCandidate[] grid = InitialGrid(out _);
+                foreach (ScheduleCandidate candidate in grid) Retain(frontiers[candidate.Target], candidate with { Output = Evaluate(candidate.Input, candidate.Target) });
             }
             Console.WriteLine($"Resumed {iterations} candidates, {priorSeconds:F2} prior seconds");
         }
         else
         {
-            Candidate[] grid = InitialGrid(out object coverage);
+            ScheduleCandidate[] grid = InitialGrid(out object coverage);
             Save("results/coverage.json", coverage);
             Console.WriteLine(JsonSerializer.Serialize(coverage));
             ScoreInput[] inputs = grid.Select(candidate => candidate.Input).ToArray();
@@ -488,14 +488,14 @@ internal static class Program
         while (!cancelled && watch.Elapsed.TotalMinutes < minutes && !File.Exists("results/stop-family"))
         {
             double target = new[] { 2.26, 2.255, 2.2525 }[Random(0, 3)];
-            Candidate[] batch = new Candidate[512];
+            ScheduleCandidate[] batch = new ScheduleCandidate[512];
             for (int index = 0; index < batch.Length; index++)
             {
                 int arity, length, ramp, width;
                 int[] sequence;
                 if (best[target].Count > 0 && Random(0, 10) < 8)
                 {
-                    Candidate parent = best[target][Random(0, Math.Min(64, best[target].Count))];
+                    ScheduleCandidate parent = best[target][Random(0, Math.Min(64, best[target].Count))];
                     arity = parent.D; length = parent.L; ramp = parent.R; width = parent.N; sequence = (int[])parent.Sequence.Clone();
                     switch (Random(0, 8))
                     {
@@ -526,13 +526,13 @@ internal static class Program
             gpuMilliseconds += gpuBatch.Milliseconds;
             double previousBest = best[target].Count == 0 ? double.PositiveInfinity : best[target][0].Output.LogR;
             for (int index = 0; index < batch.Length; index++)
-                if (outputs[index].K > 0) { Candidate candidate = batch[index] with { Output = outputs[index] }; best[target].Add(candidate); Retain(frontiers[target], candidate); }
+                if (outputs[index].K > 0) { ScheduleCandidate candidate = batch[index] with { Output = outputs[index] }; best[target].Add(candidate); Retain(frontiers[target], candidate); }
             best[target] = best[target].OrderBy(candidate => candidate.Output.LogR).DistinctBy(candidate => candidate.StructureKey).Take(96).ToList();
             iterations += batch.Length;
             if (best[target].Count > 0 && best[target][0].Output.LogR < previousBest)
             {
                 accepted++;
-                Candidate winner = best[target][0];
+                ScheduleCandidate winner = best[target][0];
                 File.AppendAllText("results/improvements.jsonl", JsonSerializer.Serialize(new { elapsed = priorSeconds + watch.Elapsed.TotalSeconds, iterations, candidate = winner }) + Environment.NewLine);
                 Console.WriteLine($"Improvement target={target} iteration={iterations} logR={winner.Output.LogR:R} D={winner.D} L={winner.L} R={winner.R} N={winner.N} k={winner.Output.K} seq={string.Join(',', winner.Sequence)}");
             }
@@ -542,7 +542,7 @@ internal static class Program
 
         void Checkpoint()
         {
-            Candidate[] winners = best.Values.SelectMany(candidates => candidates).ToArray();
+            ScheduleCandidate[] winners = best.Values.SelectMany(candidates => candidates).ToArray();
             lastSave = watch.Elapsed.TotalSeconds;
             Save(checkpoint, new SearchState(3, randomState, iterations, priorSeconds + lastSave, winners, accepted, gpuMilliseconds, certificationSeconds, gpuMeasuredSinceIteration, frontiers.Values.SelectMany(value => value).ToArray(), frontierStartedAtIteration));
             Spec[] specs = best.Values.Where(candidates => candidates.Count > 0).Select(candidates => candidates[0].Spec).ToArray();

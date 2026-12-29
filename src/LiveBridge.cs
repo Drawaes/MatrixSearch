@@ -5,7 +5,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
         public long Surveys {get;set;}
         public long ReverseSurveys {get;set;}
@@ -17,11 +17,11 @@ internal static unsafe partial class RankGpu
         public long Meetings {get;set;}
         public int PolicyVersion {get;set;}
 
-        private sealed record Candidate(LiveEquivalence Descriptor,byte[] Packed,long Key,byte[] Back);
-        private sealed record Prepared(long Origin,Neighborhood.Survey Visit,Candidate[] Index,long Watermark,
+        internal sealed record Candidate(LiveEquivalence Descriptor,byte[] Packed,long Key,byte[] Back);
+        internal sealed record Prepared(long Origin,Neighborhood.Survey Visit,Candidate[] Index,long Watermark,
             int Returns=0,int Virtual=0);
-        private sealed record SurveyBatch(Prepared[] Pages,double WorkerMs);
-        private enum Direction { Forward, Reverse, Alternative }
+        internal sealed record SurveyBatch(Prepared[] Pages,double WorkerMs);
+        internal enum Direction { Forward, Reverse, Alternative }
         public sealed class SurveyRate
         {
             public long Batches {get;set;}
@@ -37,17 +37,17 @@ internal static unsafe partial class RankGpu
         public long SourceReturns {get;set;}
         public long VirtualReverse {get;set;}
         public long DetourFlips {get;set;}
-        private Direction direction;
-        private Task<SurveyBatch>? job;
-        private SurveyBatch? readySurvey;
-        private int page,cursor,orientation,goalOrientation;
+        internal Direction direction;
+        internal Task<SurveyBatch>? job;
+        internal SurveyBatch? readySurvey;
+        internal int page,cursor,orientation,goalOrientation;
         private double batchGain,batchMs;
-        private long origin,target,scan,reversePass;
+        internal long origin,target,scan,reversePass;
         private long nextSurvey,nextReverse;
-        private long resolved;
-        private long legacyConnections,legacyPaths,witnessedPaths;
+        internal long resolved;
+        internal long legacyConnections,legacyPaths,witnessedPaths;
 
-        private long Scalar(string sql)
+        internal long Scalar(string sql)
         {
             using var cmd=Query(sql);
             return (long)cmd.ExecuteScalar()!;
@@ -160,7 +160,7 @@ internal static unsafe partial class RankGpu
 
         // The worker owns its WAL reader. No graph objects or writer
         // commands are shared. The live thread rechecks only later inserts.
-        private static Prepared PrepareSurvey(string file,long source,int[] start,int[]? opposite,int depth,int pass,int seed)
+        internal static Prepared PrepareSurvey(string file,long source,int[] start,int[]? opposite,int depth,int pass,int seed)
         {
             int[] oriented=Neighborhood.Orient(start,pass);
             ulong[]? goal=opposite==null?null:RankBinary.Pack(Neighborhood.Orient(opposite,GoalOrientation(seed,pass)));
@@ -212,7 +212,7 @@ internal static unsafe partial class RankGpu
             return new(source,visit with{Results=unique.ToArray()},candidates.ToArray(),watermark,Virtual:virtualCount);
         }
 
-        private static Prepared Forward(long key,int[] factors,int depth,int seed,LiveEquivalence? source,
+        internal static Prepared Forward(long key,int[] factors,int depth,int seed,LiveEquivalence? source,
             bool alternative=false,List<ulong[]>? predecessors=null)
         {
             var visit=Neighborhood.Search(factors,false,depth,null,seed,alternative?512:12000,alternative,predecessors);
@@ -306,7 +306,7 @@ internal static unsafe partial class RankGpu
             });
         }
 
-        private double Priority(Direction kind,bool backlog)
+        internal double Priority(Direction kind,bool backlog)
         {
             var stats=SurveyRates[(int)kind];
             long age=SurveyRates.Sum(s=>s.Batches)-stats.Last;
@@ -349,7 +349,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private bool ScheduleReverse(string file)
+        internal bool ScheduleReverse(string file)
         {
             // Sweep the endpoints once per depth. Change both the relative
             // basis and the partner before returning to the same source.
@@ -377,7 +377,7 @@ internal static unsafe partial class RankGpu
         // a -> via is always a split/flip sequence. via -> b is either a
         // forward descent, or the checked inverse of b's split/flip sequence.
         // At via the two concrete representatives can differ by equivalence.
-        private void JoinWitness(long key,bool reverse,int rank)
+        internal void JoinWitness(long key,bool reverse,int rank)
         {
             if(!reverse && rank!=47)return;
             using var join=Query(reverse?"""

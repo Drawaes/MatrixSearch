@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private static readonly int[] Shares = [40, 25, 15, 10, 10, 0];
+    internal static readonly int[] Shares = [40, 25, 15, 10, 10, 0];
     private static readonly string[] Tracks = ["47", "46", "43-45", "40-42", "structural", "compression"];
     // Preserve the archived 14-slot layout. Only the prefix gets new ordinary
     // portfolio work. Explicit rank lists remain available for experiments.
-    private const int OrdinaryFloor = 40, OrdinarySlots = 48 - OrdinaryFloor;
-    private static readonly int[] PortfolioRanks = Enumerable.Range(34, 14).Reverse().ToArray();
+    internal const int OrdinaryFloor = 40, OrdinarySlots = 48 - OrdinaryFloor;
+    internal static readonly int[] PortfolioRanks = Enumerable.Range(34, 14).Reverse().ToArray();
     private static readonly int[] CompressionRanks = [46, 45, 46, 44, 46, 43, 46, 42];
 
     private static object Summary(Progress state) => new
@@ -40,7 +40,7 @@ internal static unsafe partial class RankGpu
         })
     };
 
-    private sealed class Budget
+    internal sealed class Budget
     {
         public double[] Milliseconds { get; set; } = new double[Shares.Length];
         public long[] Batches { get; set; } = new long[Shares.Length];
@@ -234,7 +234,7 @@ internal static unsafe partial class RankGpu
         return time;
     }
 
-    private static ulong Fingerprint(ReadOnlySpan<double> factors)
+    internal static ulong Fingerprint(ReadOnlySpan<double> factors)
     {
         const ulong multiplier = 1099511628211;
         Span<ulong> hashes = stackalloc ulong[factors.Length / Width];

@@ -66,8 +66,8 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed record SpaceSeed(int P,int Axis,int[] Pairs,int Independent,int Novel,ulong Key,int[]? Partial=null);
-    private sealed record SpaceStats(long Directions=0,long Truncated=0,long Repeated=0,long Outside=0,
+    internal sealed record SpaceSeed(int P,int Axis,int[] Pairs,int Independent,int Novel,ulong Key,int[]? Partial=null);
+    internal sealed record SpaceStats(long Directions=0,long Truncated=0,long Repeated=0,long Outside=0,
         long Hits=0,long Lifts=0,long RankPruned=0,long Crosses=0,int Best=0,int BestNovel=0,
         SpaceSeed[]? Pool=null,ulong[]? Recent=null,long Expanded=0,long FromBlocks=0,
         long PairPruned=0,long Rebuilt=0,long Retired=0,long PairChecked=0);

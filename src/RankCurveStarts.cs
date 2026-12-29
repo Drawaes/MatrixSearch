@@ -1,10 +1,10 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record SeedRoute(string Name,long Starts=0,long Promising=0,double? Best=null,
+    internal sealed record SeedRoute(string Name,long Starts=0,long Promising=0,double? Best=null,
         double? BestBounded=null,long Overtakes=0,Candidate? Leader=null,double EstimatedMs=0,
         long Measured=0,long Traps=0,long Escapes=0,long EscapeWins=0,Candidate? Dispersed=null,
         long MeasuredOvertakes=0,long LastRecord=0);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public SeedRoute[] SeedRoutes {get;set;}=[new("curve-single"),new("curve-pair"),new("curve-triple"),
             new("curve-absorb"),new("release-revisit")];

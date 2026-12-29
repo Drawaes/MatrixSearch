@@ -26,7 +26,7 @@ internal static unsafe partial class RankGpu
     private static partial int SupportKernel(float* input,float* target,float* cost,int* stats,int* table,
         int size,int count,int passes,int frozen,int weight,float* milliseconds);
 
-    private sealed record SupportStudy(long Pairs=0,long Joint=0,long BaseJoint=0,long Taken=0,long ControlTaken=0,
+    internal sealed record SupportStudy(long Pairs=0,long Joint=0,long BaseJoint=0,long Taken=0,long ControlTaken=0,
         long InitialErrors=0,long Errors=0,long BaseErrors=0,long InitialDebt=0,long Debt=0,long BaseDebt=0,
         long Clear=0,long BaseClear=0,int MinDebt=99999,int MinBaseDebt=99999,double Ms=0)
     {

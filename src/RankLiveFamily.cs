@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public sealed class FamilyProgress
         {
@@ -31,7 +31,7 @@ internal static unsafe partial class RankGpu
         public Candidate?[] AnalysisStarts {get;set;}=new Candidate?[4];
         private readonly Task<Work>?[] analysisJobs=new Task<Work>?[2];
 
-        private void StartAnalysis(int slot,int seed,Candidate[] leaders)
+        internal void StartAnalysis(int slot,int seed,Candidate[] leaders)
         {
             var stats=Analysis[slot];
             if(analysisJobs[slot]!=null || Visits[slot]<stats.NextVisit || leaders.Length<3)return;
@@ -69,7 +69,7 @@ internal static unsafe partial class RankGpu
             });
         }
 
-        private void CollectAnalysis(int slot,int round,List<Candidate> candidates,bool finish)
+        internal void CollectAnalysis(int slot,int round,List<Candidate> candidates,bool finish)
         {
             var task=analysisJobs[slot];
             if(task==null || (!finish && !task.IsCompleted))return;
@@ -125,7 +125,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private Candidate[] PolishParents(int slot,Candidate[] ordinary)
+        internal Candidate[] PolishParents(int slot,Candidate[] ordinary)
         {
             var added=ExpansionStarts.Skip(2*slot).Take(2).Concat(AnalysisStarts.Skip(2*slot).Take(2))
                 .OfType<Candidate>().ToArray();

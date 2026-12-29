@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../MatrixSearch.csproj" />
+    <None Include="$(MSBuildThisFileDirectory)../bin/matrix_*.dll" Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)../bin/libmatrix_*.so" Condition="$([MSBuild]::IsOSPlatform('Linux'))"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

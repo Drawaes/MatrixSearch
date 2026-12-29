@@ -2,8 +2,8 @@ using Microsoft.Data.Sqlite;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record ArchiveMark(string Id, long Rows);
-    private sealed partial class Progress
+    internal sealed record ArchiveMark(string Id, long Rows);
+    internal sealed partial class Progress
     {
         internal StartIndex? Index;
         internal List<(string File, ArchiveMark Mark)> Imports = [];
@@ -12,7 +12,7 @@ internal static unsafe partial class RankGpu
 
     // Rows are append-only across rounds. A durable checkpoint owns exactly
     // the prefix through its last committed row, including after a worker crash.
-    private sealed class StartIndex : IDisposable
+    internal sealed class StartIndex : IDisposable
     {
         private readonly SqliteConnection db;
         private readonly SqliteCommand add;

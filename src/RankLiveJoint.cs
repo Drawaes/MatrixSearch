@@ -406,7 +406,7 @@ internal static unsafe partial class RankGpu
         int[] axes, int[][]? images, int seed, int trials, int[]?[][]? blocks = null, Func<int[], bool>? accept = null, int maxDistinct = 24) =>
         JointBatchStep([PrepareJoint(x, p, starts, axes, images, seed, trials, blocks, accept, maxDistinct)])[0];
 
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         public long JointTried { get; set; }
         public long JointEscapes { get; set; }

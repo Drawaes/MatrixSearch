@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // An old parity only counts against a new representative if it
         // still annihilates that representative's own Jacobian.

@@ -2,10 +2,10 @@ internal static unsafe partial class RankGpu
 {
     // Compare unrestricted refinement on identical triples. The rotating
     // sample is selected before observing loss. Keep targeted draws separate.
-    private sealed record ReleaseScore(long Trials=0,long ImmediateBetter=0,long ImmediateWorse=0,
+    internal sealed record ReleaseScore(long Trials=0,long ImmediateBetter=0,long ImmediateWorse=0,
         long SmoothBetter=0,long SmoothWorse=0,long ImmediateBeatsSmooth=0,long SmoothBeatsImmediate=0,
         double? Fixed=null,double? Smooth=null,double? Immediate=null);
-    private sealed record ReleaseFollowup(ReleaseScore Sample,ReleaseScore Selected,Candidate? Leader=null,
+    internal sealed record ReleaseFollowup(ReleaseScore Sample,ReleaseScore Selected,Candidate? Leader=null,
         long Records=0,long BoundedRecords=0,Candidate? Bounded=null,double Ms=0,
         Candidate? Immediate=null,ReleaseScore? BeforeSample=null,ReleaseScore? BeforeSelected=null);
 

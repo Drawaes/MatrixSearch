@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record CubicStats(long Probes=0,long Linear=0,long Homogeneous=0,long Directions=0,long Trials=0,
+    internal sealed record CubicStats(long Probes=0,long Linear=0,long Homogeneous=0,long Directions=0,long Trials=0,
         long Improved=0,long Hits=0,long Lifts=0,double Ms=0,int Best=4097);
     // J d = E, after removing two scale coordinates from each term.
     // Free-variable corrections give a parameterized affine space. Evaluate

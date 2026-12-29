@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         internal sealed record CoupledHit(int[] Z, int LoopErrors, int[] Expanded, int TensorErrors);
 
@@ -69,7 +69,7 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public Dictionary<string, int> LoopSatAttempts { get; set; } = [];
 

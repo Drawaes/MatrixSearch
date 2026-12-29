@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record EndpointStats(long Rational=0,long Grid=0,long Flips=0,long Profiles=0,long Repeated=0,
+    internal sealed record EndpointStats(long Rational=0,long Grid=0,long Flips=0,long Profiles=0,long Repeated=0,
         ulong[]? Seen=null,ulong[]? Sources=null,long UniqueSources=0,long Laurent=0,long Charts=0);
 
     private static ulong IndependentMask(Random rng)

@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public sealed class TrajectoryStats
         {
@@ -35,7 +35,7 @@ internal static unsafe partial class RankGpu
                 (.55+random.NextDouble())).Take(random.Next(8,33)).Aggregate(0UL,(mask,i)=>mask|(1UL<<i));
         }
 
-        private double TrajectoryBatch(int slot,int round,int seed,Candidate[] ordinary,List<Candidate> fresh)
+        internal double TrajectoryBatch(int slot,int round,int seed,Candidate[] ordinary,List<Candidate> fresh)
         {
             if(Batches[4+slot]%12!=0 || ordinary.Length==0)return 0;
             var p=Portfolios[slot];

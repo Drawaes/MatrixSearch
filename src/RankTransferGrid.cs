@@ -1,8 +1,8 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record TransferArm(long Visits = 0, long Records = 0, long Structural = 0,
+    internal sealed record TransferArm(long Visits = 0, long Records = 0, long Structural = 0,
         long Followups = 0, long LaterStructural = 0, RepairPoint? Winner = null, int Remaining = 0);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public RepairPoint[] Fewest { get; set; } = [];
         public RepairPoint[] LeastLoss { get; set; } = [];

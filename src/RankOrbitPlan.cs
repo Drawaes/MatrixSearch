@@ -4,8 +4,8 @@ internal static unsafe partial class RankGpu
 {
     // The seed in sixteenths predates basis minimisation. The array of
     // permutations is in results/neon-review-20261215/partitions.json order.
-    private sealed record OrbitMap(int[][] Parameters, int[][] Orbits);
-    private sealed record OrbitLibrary(int[] Sixteenths, OrbitMap[] Maps);
+    internal sealed record OrbitMap(int[][] Parameters, int[][] Orbits);
+    internal sealed record OrbitLibrary(int[] Sixteenths, OrbitMap[] Maps);
     private static readonly Lazy<OrbitPlan[]> OrbitPlans = new(BuildOrbitPlans);
 
     private sealed record OrbitPlan(int Id, int Order, int[] Action, double[] Seed, int Groups)

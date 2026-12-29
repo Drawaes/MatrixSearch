@@ -9,8 +9,8 @@ internal static unsafe partial class RankGpu
     private static partial int DeficientKernel(float* starts,float* target,float* scores,int count,
         int sweeps,sbyte* locks,float* parent,uint seed,int guided,int visible);
 
-    private sealed record DeficientSeed(int Profile,int Loss,float[] Values);
-    private sealed record DeficientStats(int Cursor=0,long Passes=0,int Errors=513,int OriginalErrors=513,
+    internal sealed record DeficientSeed(int Profile,int Loss,float[] Values);
+    internal sealed record DeficientStats(int Cursor=0,long Passes=0,int Errors=513,int OriginalErrors=513,
         long Hits=0,long Lifts=0,int Depth=0,long Warm=0,long TwoSliceFits=0,long Checked=0,
         long GuidedStarts=0,long Tilted=0,long Transferred=0,long Compared=0,long GuidedBetter=0,long FreshBetter=0,long[]? ByVisible=null,DeficientSeed?[]? Pool=null,string? Schedule=null);
 

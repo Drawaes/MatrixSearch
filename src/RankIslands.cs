@@ -4,7 +4,7 @@ internal static unsafe partial class RankGpu
     private const int DenseMode = 14, DyadicMode = 15;
     private const int CyclicPolicy = 512;
 
-    private sealed record Island
+    internal sealed record Island
     {
         public long Starts { get; set; }
         public long Crossovers { get; set; }

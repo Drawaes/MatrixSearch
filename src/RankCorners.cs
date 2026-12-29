@@ -14,7 +14,7 @@ internal static unsafe partial class RankGpu
     private static partial int ModeKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
         uint seed,byte* locks,byte* weights,int bonus,int matched,int* modes);
 
-    private sealed record CornerStats(int Prime,int LastBonus,long Pairs=0,long Wins=0,long Losses=0,
+    internal sealed record CornerStats(int Prime,int LastBonus,long Pairs=0,long Wins=0,long Losses=0,
         long JointGains=0,long TrialIntact=0,long ControlIntact=0,long TrialValid=0,long ControlValid=0,
         int TrialBest=4097,int ControlBest=4097,long Admitted=0,long FromIntact=0,long Hits=0,long Lifts=0,double Ms=0,
         long Exposed=0,long FromSupported=0,long SupportChecks=0,long SupportPass=0,

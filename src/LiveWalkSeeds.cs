@@ -3,9 +3,9 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
-        private static readonly Lazy<int[][]> Binary = new(() =>
+        internal static readonly Lazy<int[][]> Binary = new(() =>
         {
             var original = RankBinary.Read("upstream/schemes/schemes/known/alpha_tensor/factorizations_f2.npz", 4, 47);
             using var file = JsonDocument.Parse(File.ReadAllBytes("fixtures/binary47.json"));
@@ -19,7 +19,7 @@ internal static unsafe partial class RankGpu
             return family;
         });
 
-        private static readonly Lazy<HashSet<string>> Obstructed = new(() =>
+        internal static readonly Lazy<HashSet<string>> Obstructed = new(() =>
         {
             var keys = Binary.Value.Select(f => Key(Pack(f), 2)).ToHashSet();
             if (keys.Count != 48) throw new InvalidDataException("Repeated binary exchange");
@@ -38,7 +38,7 @@ internal static unsafe partial class RankGpu
             terms.CopyTo(row[1..]);
         }
 
-        private static readonly Lazy<ulong[]> DeviceKnown = new(() =>
+        internal static readonly Lazy<ulong[]> DeviceKnown = new(() =>
         {
             var rows = new ulong[48 * 48];
             for (int i = 0; i < 48; i++) PackRow(rows.AsSpan(i * 48, 48), RankBinary.Pack(Binary.Value[i]));
@@ -48,7 +48,7 @@ internal static unsafe partial class RankGpu
         // Hits survives checkpoints independently of the graph. Only exact
         // binary rank-47 keys belong in this filter, never a lower rank or
         // an equivalence signature. Rebuild after a new raw return.
-        private ulong[] Catalogue(int[]? representative)
+        internal ulong[] Catalogue(int[]? representative)
         {
             const string prefix = "2/1/";
             const int encodedLength = (47 * sizeof(ulong) + 2) / 3 * 4;
@@ -80,7 +80,7 @@ internal static unsafe partial class RankGpu
 
         // Each outer product computes a separate 2x2 multiplication. Its
         // inner formula can change independently of the other six.
-        private static int[] Square(Random random, bool uniform)
+        internal static int[] Square(Random random, bool uniform)
         {
             var library = Seven.Value;
             var f = new int[49 * Width];
@@ -109,7 +109,7 @@ internal static unsafe partial class RankGpu
         public long Square48Starts { get; set; }
 
         // Keep the two uninterrupted construction families separate.
-        private void KeepIndependentReturns(List<Parent> samples, SourceStats profile, Action<Parent> accepted, bool block)
+        internal void KeepIndependentReturns(List<Parent> samples, SourceStats profile, Action<Parent> accepted, bool block)
         {
             var bank = block ? Block48 : Square48;
             DependencySearch? check = null;
@@ -141,7 +141,7 @@ internal static unsafe partial class RankGpu
         // binary bank by exchanging two terms of a 47-product identity and
         // walking at constant rank. Keep only sums whose three pair matrices
         // each have full column rank, with no single-step linear collapse.
-        private static readonly Lazy<int[][]> Binary48 = new(() =>
+        internal static readonly Lazy<int[][]> Binary48 = new(() =>
         {
             var rng = new Random(73429);
             var builder = new LiveWalk();
@@ -178,7 +178,7 @@ internal static unsafe partial class RankGpu
             return bank.ToArray();
         });
 
-        private static int[] Sandwich(int[] f, int p, int side, int a, int dst, int src)
+        internal static int[] Sandwich(int[] f, int p, int side, int a, int dst, int src)
         {
             int size = side * side;
             int[] g = (int[])f.Clone();
@@ -196,7 +196,7 @@ internal static unsafe partial class RankGpu
         // Replace two products by (A+kD)BC + D(E-qB)F + DB(qF-kC).
         // Over F2 prefer A+D matching a third factor to provide a flip
         // outside the three products involved in the exchange.
-        private int[] Exchange(int[] f, int p, Random random)
+        internal int[] Exchange(int[] f, int p, Random random)
         {
             int n = f.Length / Width;
             ulong[]? words = p == 2 ? RankBinary.Pack(f) : null;
@@ -257,7 +257,7 @@ internal static unsafe partial class RankGpu
             return f;
         }
 
-        private void Bridge(int p, List<Parent> samples, Action<Parent>? accepted = null)
+        internal void Bridge(int p, List<Parent> samples, Action<Parent>? accepted = null)
         {
             // Sample after replay, so multi-step reductions can also feed
             // the defect solver. Reserve half the capacity for each field.
@@ -281,7 +281,7 @@ internal static unsafe partial class RankGpu
 
         // Capture transient states before the next split can discard them.
         // Only uninterrupted construction batches populate their banks.
-        private void Capture48(int p, int count, int[][] seeds, sbyte[] early, int[] events, Journal journal)
+        internal void Capture48(int p, int count, int[][] seeds, sbyte[] early, int[] events, Journal journal)
         {
             var candidates = new List<Parent>();
             var positions = new Dictionary<byte[], int>();

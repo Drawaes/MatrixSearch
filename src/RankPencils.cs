@@ -535,7 +535,7 @@ internal static unsafe partial class RankGpu
             Console.WriteLine($"CUDA reconstructed seven hidden products and recovered bases on {recovered} planted pencils.");
         }
     }
-    private sealed record PencilStats(int Cursor=0,long Visits=0,long Matches=0,long Failed=0,long Bases=0,
+    internal sealed record PencilStats(int Cursor=0,long Visits=0,long Matches=0,long Failed=0,long Bases=0,
         long Repeats=0,int Best=0,long Directions=0,long Hits=0,long Lifts=0,ulong[][]? Recent=null,
         long Partial=0,long Cached=0,long Pruned=0,long Full=0,long Rejected=0,long Controls=0,long Solved=0,PencilQueue? Queue=null);
     internal static void TestStructural()

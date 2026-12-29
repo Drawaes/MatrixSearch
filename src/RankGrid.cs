@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
     private static readonly int[] Grids = [1, 2, 4, 8, 3, 6, 12, 16];
-    private sealed record GridLeader(int Denominator, int Errors, long Squared, int Round, int[] Values, int RequiredMisses = -1);
+    internal sealed record GridLeader(int Denominator, int Errors, long Squared, int Round, int[] Values, int RequiredMisses = -1);
     private static readonly int[] RequiredCells = Formulas.Target(4);
     private const int TargetWeight = 8;
     private static int CellWeight(int n) => RequiredCells[n] == 1 ? TargetWeight : 1;
-    private readonly record struct GridCost(int RequiredMisses, int Extra, long Squared)
+    internal readonly record struct GridCost(int RequiredMisses, int Extra, long Squared)
     {
         public double Energy(int d) => TargetWeight*RequiredMisses + Extra + .25*Squared/Math.Pow(d,6);
     }
@@ -24,7 +24,7 @@ internal static unsafe partial class RankGpu
         }
         return new(missing,extra,squared);
     }
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         // Replace records and arrays on improvement so a pending checkpoint owns a stable view.
         public GridLeader?[] GridLeaders { get; set; } = new GridLeader?[Grids.Length];
@@ -81,7 +81,7 @@ internal static unsafe partial class RankGpu
     // Unit peaks on the first two legs keep products and residuals within Int32.
     private static int GridLimit(int site, int d) => site % Width < 32 ? d : 64*d;
 
-    private static int[] GridResidual(int[] f, int d)
+    internal static int[] GridResidual(int[] f, int d)
     {
         int[] r = Formulas.Target(4);
         for (int n = 0; n < r.Length; n++) r[n] *= d*d*d;
@@ -135,7 +135,7 @@ internal static unsafe partial class RankGpu
             h.PriorityPoint=new(Grids[slot],updated[slot]!.Values,score,ResidualPattern(residual),round);
     }
 
-    private static int SliceIndex(int leg, int coordinate, int b, int c) => leg switch
+    internal static int SliceIndex(int leg, int coordinate, int b, int c) => leg switch
     {
         0 => coordinate*256 + b*16 + c,
         1 => c*256 + coordinate*16 + b,

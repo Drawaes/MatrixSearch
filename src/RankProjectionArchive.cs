@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record ProjectionParent(FullEntry Entry,int Deficit,int Modes);
+    internal sealed record ProjectionParent(FullEntry Entry,int Deficit,int Modes);
 
     private static bool SaveProjection(List<ProjectionParent> bank,FullEntry candidate,int shape)
     {

@@ -1,13 +1,13 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
-        private sealed record Sketch(int Rank, int[][] Rows);
+        internal sealed record Sketch(int Rank, int[][] Rows);
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Entry, Lazy<Sketch>> Sketches = new();
-        private static Lazy<Sketch> Cached(Entry e) =>
+        internal static Lazy<Sketch> Cached(Entry e) =>
             Sketches.GetValue(e, parent => new(() => BuildSketch(parent, 7, 0)));
 
-        private static int[]? Witness(Entry e, int p, int rotation, out int rank)
+        internal static int[]? Witness(Entry e, int p, int rotation, out int rank)
         {
             var sketch = p == 7 && rotation == 0 ? Cached(e).Value : BuildSketch(e, p, rotation);
             rank = sketch.Rank;
@@ -99,7 +99,7 @@ internal static unsafe partial class RankGpu
             return new(rank, rows);
         }
 
-        private static int Pairing(ReadOnlySpan<int> support, int[] w, int p)
+        internal static int Pairing(ReadOnlySpan<int> support, int[] w, int p)
         {
             int total = 0;
             foreach (int h in support) total += (h & 255) * w[h >> 8];
@@ -171,7 +171,7 @@ internal static unsafe partial class RankGpu
             return true;
         }
 
-        private static Entry? Nonlinear(Population s, Entry parent, Random rng)
+        internal static Entry? Nonlinear(Population s, Entry parent, Random rng)
         {
             int p = s.P;
             if (p != 7) throw new ArgumentOutOfRangeException(nameof(s));

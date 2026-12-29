@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         // CPU search is independent of the CUDA dispatch. Keep one bounded
         // work item and publish only complete batches on the scheduler thread.

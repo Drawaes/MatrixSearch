@@ -33,5 +33,5 @@ internal static unsafe partial class RankGpu
             selected.Aggregate(0UL,(v,t)=>v|(1UL<<t)),16);
     }
     private static readonly Lazy<CoreChart[]> RepairCharts=new(()=>OpenMasks.Select(MakeRepair).ToArray());
-    private sealed record TargetFit(long Visits=0,double? Loss=null,float[]? Parent=null);
+    internal sealed record TargetFit(long Visits=0,double? Loss=null,float[]? Parent=null);
 }

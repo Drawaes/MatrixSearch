@@ -2,11 +2,11 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // Score all lanes, including exact hits, before this inexpensive second
         // pass over finalists. Equal formulas necessarily have equal residuals.
-        private static Entry[] Survivors(Population s, IEnumerable<Entry> finalists)
+        internal static Entry[] Survivors(Population s, IEnumerable<Entry> finalists)
         {
             var distinct = new List<Entry>();
             foreach (var e in finalists.OrderBy(e => e.Errors).ThenBy(e => e.Total))
@@ -89,7 +89,7 @@ internal static unsafe partial class RankGpu
             return mask;
         }
 
-        private static bool Neighbours(byte[] a, byte[] b) =>
+        internal static bool Neighbours(byte[] a, byte[] b) =>
             System.Numerics.BitOperations.PopCount(LostTerms(a, b)) <= 3;
 
         // A coarse exploration signal, never a certificate of inequivalence.

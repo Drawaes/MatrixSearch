@@ -3,19 +3,19 @@ using System.Runtime.InteropServices;
 internal static unsafe partial class RankGpu
 {
     [LibraryImport("matrix_scaled",EntryPoint="scaled_repair")]
-    private static partial int ScaledRepair(sbyte* data,int* result,int rank,int count,int q,int sweeps,int seed,out float ms);
+    internal static partial int ScaledRepair(sbyte* data,int* result,int rank,int count,int q,int sweeps,int seed,out float ms);
 
     [LibraryImport("matrix_scaled",EntryPoint="scaled_population")]
-    private static partial int ScaledPopulation(sbyte* data,int* plan,int* result,int rank,int count,
+    internal static partial int ScaledPopulation(sbyte* data,int* plan,int* result,int rank,int count,
         int templates,int cuts,int q,int sweeps,int seed,out float ms);
 
     [LibraryImport("matrix_scaled",EntryPoint="scaled_population_coupled")]
-    private static partial int ScaledPopulationCoupled(sbyte* data,int* plan,int* result,int rank,int count,
+    internal static partial int ScaledPopulationCoupled(sbyte* data,int* plan,int* result,int rank,int count,
         int templates,int cuts,int q,int sweeps,int seed,out float ms,int coupled);
 
     // Work with integral factors of q*T. Never pass a zero-target identity
     // to the ordinary binary quotient or unscaled Hensel lifter.
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         public sealed class Lane
         {

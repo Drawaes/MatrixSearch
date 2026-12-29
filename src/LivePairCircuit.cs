@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
     // The factors of a product occupy three little-endian blocks of 16 bits.
     // Moves always address a sorted multiset. A circuit is a simultaneous
     // exchange, not a sequence of fixed-rank pair flips.
-    private static class PairCircuit
+    internal static class PairCircuit
     {
         internal sealed record Move(string Kind,int Axis,int I,int J=-1,ulong Mask=0);
         internal sealed record Route(ulong[] Start,Move[] Steps,ulong[] End);

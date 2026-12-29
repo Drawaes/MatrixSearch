@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         // Keep the original mixed-cap controls separate from fits constructed
         // entirely from continuation samples. Only the latter seed pole solves.
@@ -112,7 +112,7 @@ internal static unsafe partial class RankGpu
 
         // The first unperturbed CUDA lane for each queued parent isolates
         // its contribution from ordinary random restarts and noisy copies.
-        private void MeasureBranchPolish(int slot,Candidate[] parents,double[] losses,double[] data,int stride)
+        internal void MeasureBranchPolish(int slot,Candidate[] parents,double[] losses,double[] data,int stride)
         {
             var stats=Branches[slot];
             for(int k=0;k<BranchNames.Length;k++){

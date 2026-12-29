@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         private readonly record struct Move(int Offset,ulong Terms,int Step,int Second=0,int Delta=0);
 

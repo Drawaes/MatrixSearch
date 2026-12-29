@@ -54,12 +54,12 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public LowerRankBudget LowerGpu { get; set; } = new();
     }
 
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         internal LowerRankBudget? LowerGpu { get; set; }
     }

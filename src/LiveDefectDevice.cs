@@ -3,10 +3,10 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         [LibraryImport("matrix_discovery", EntryPoint = "discover_defect3")]
-        private static partial int DiscoverDefect3(int p, int rank, int count, byte* input,
+        internal static partial int DiscoverDefect3(int p, int rank, int count, byte* input,
             int* output, out float kernelMs, out float uploadMs);
 
         [LibraryImport("matrix_discovery", EntryPoint = "defect_host_alloc")]
@@ -24,7 +24,7 @@ internal static unsafe partial class RankGpu
 
         // One buffer is being filled, one is being scored, and one can be
         // undergoing CPU selection. The scheduler transfers exclusive ownership.
-        private sealed class ProposalBuffer
+        internal sealed class ProposalBuffer
         {
             private byte[] managed = [];
             private HostPages? pages;
@@ -80,10 +80,10 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private long uploadBytes, pinnedBatches, pageableBatches;
+        internal long uploadBytes, pinnedBatches, pageableBatches;
         private double uploadMs, scoreWallMs, kernelMs;
 
-        private float ScoreDevice(Population s, int count)
+        internal float ScoreDevice(Population s, int count)
         {
             long start = Stopwatch.GetTimestamp();
             int bytes = count * s.Rank * Width;

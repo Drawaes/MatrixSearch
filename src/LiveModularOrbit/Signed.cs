@@ -2,7 +2,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         // Signed one-based coordinate permutations, as in RankOrbitPlan.
         private static int[] Action(int[][] g) => Enumerable.Range(0, 48).Select(j =>
@@ -45,7 +45,7 @@ internal static unsafe partial class RankGpu
             return new(reps, signs);
         }
 
-        private static Field SignedField(string name, int p, OrbitLibrary library)
+        internal static Field SignedField(string name, int p, OrbitLibrary library)
         {
             if (name is "SkewS3" or "Cycle") return new Field(name, p);
             List<int[]> group = [Enumerable.Range(1, 48).ToArray()];

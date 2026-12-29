@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public long FamilySelections { get; set; }
         public long FamilyTies { get; set; }

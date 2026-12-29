@@ -3,10 +3,10 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
         private long wideHigh,wideSize,spanKinds;
-        private bool wideReady;
+        internal bool wideReady;
         private long exactCount;
         public long WideRoots {get;set;}
         public long SpanStarts {get;set;}
@@ -27,7 +27,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private void InitializeWide()
+        internal void InitializeWide()
         {
             if(wideReady)return;
             using var create=Query("""
@@ -90,7 +90,7 @@ internal static unsafe partial class RankGpu
             wideHigh=Scalar("SELECT coalesce(max(id),0) FROM vertices");
         }
 
-        private sealed record ExactRoot(long Id,ulong[] Terms,ulong[]? Cached=null,ulong[]? Visited=null);
+        internal sealed record ExactRoot(long Id,ulong[] Terms,ulong[]? Cached=null,ulong[]? Visited=null);
 
         // Bound each migration page. Old exact roots recorded no pivot
         // masks, so their coordinated reduction coverage starts empty.
@@ -222,7 +222,7 @@ internal static unsafe partial class RankGpu
             return id;
         }
 
-        private bool TrackSpan(string profile,long id,ulong[]? candidate=null)
+        internal bool TrackSpan(string profile,long id,ulong[]? candidate=null)
         {
             using var seen=Query("UPDATE span_bank SET observations=observations+1 WHERE profile=$p0",profile);
             if(seen.ExecuteNonQuery()>0)return false;

@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Transfer common factors using integer division before reducing
         // modulo 2q. Never divide by a non-unit in the residue ring.

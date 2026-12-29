@@ -2,14 +2,14 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_capture")]
-        private static partial int DiscoverCapture(int p, int rank, int limit, int steps, int mode, int count,
+        internal static partial int DiscoverCapture(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent, uint* metrics, int band, int logical, int* events, sbyte* early, uint* trace);
 
-        private const int Wide128 = 8, Wide64 = 16, Wide256 = 24, SevenBasis = 32;
+        internal const int Wide128 = 8, Wide64 = 16, Wide256 = 24, SevenBasis = 32;
 
         public long BandBatches { get; set; }
         public long BandBlocked { get; set; }
@@ -34,7 +34,7 @@ internal static unsafe partial class RankGpu
         public Queue<GpuTransition> Transitions { get; set; } = [];
         public Queue<GpuTransition> Endpoints { get; set; } = [];
 
-        private sealed class Journal(LiveWalk owner, int seed, int route, int source, int count, int den,
+        internal sealed class Journal(LiveWalk owner, int seed, int route, int source, int count, int den,
             int limit, int descent, bool band, int[][] seeds, string? origin = null,
             SquareStart[]? starts = null, bool delayed = false, SourceStats? profile = null, BlockStart[]? blocks = null, int oddFlags = 0)
         {
@@ -107,7 +107,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static void CheckAncestry(GpuTransition item, ReadOnlySpan<sbyte> input)
+        internal static void CheckAncestry(GpuTransition item, ReadOnlySpan<sbyte> input)
         {
             if (item.Block is { } block)
             {

@@ -4,12 +4,12 @@ internal static unsafe partial class RankGpu
     // with one derivative per summand, plus t² D0 D1 D2.
     // Store rational C,D and the ordinary terms separately from finite identities.
     private const int SymbolicLimit = 1000000;
-    private readonly record struct LimitCost(int Missing, int Extra, double Squared)
+    internal readonly record struct LimitCost(int Missing, int Extra, double Squared)
     {
         internal double Energy(int d) => TargetWeight * Missing + Extra + .25 * Squared / Math.Pow(d, 6);
     }
-    private sealed record RationalLimit(int Round, int D, int[] Rest, int[] Center, int[] Direction, LimitCost Cost);
-    private sealed partial class Progress
+    internal sealed record RationalLimit(int Round, int D, int[] Rest, int[] Center, int[] Direction, LimitCost Cost);
+    internal sealed partial class Progress
     {
         public RationalLimit? Symbolic { get; set; }
         public long LimitAttempts { get; set; }

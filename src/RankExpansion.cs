@@ -1,7 +1,7 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record LocalMember(Candidate Seed, ulong Key, int Route, int[] Slots, int Age = 0);
-    private sealed partial class Progress
+    internal sealed record LocalMember(Candidate Seed, ulong Key, int Route, int[] Slots, int Age = 0);
+    internal sealed partial class Progress
     {
         public LocalMember[] LocalPool { get; set; } = [];
         public int ActiveRoute { get; set; }

@@ -26,4 +26,19 @@
   <ItemGroup><EmbeddedResource Include="src/RankSix.br" LogicalName="RankSix.br" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="src/RankParents.bin" LogicalName="RankParents.bin" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="src/RankSkewFamily.json" LogicalName="RankSkewFamily.json" /></ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ChecksBeam" />
+    <InternalsVisibleTo Include="ChecksConstrained" />
+    <InternalsVisibleTo Include="ChecksDefect" />
+    <InternalsVisibleTo Include="ChecksDiversity" />
+    <InternalsVisibleTo Include="ChecksGpuComplex" />
+    <InternalsVisibleTo Include="ChecksOrbits" />
+    <InternalsVisibleTo Include="ChecksPipeline" />
+    <InternalsVisibleTo Include="ChecksQuotient" />
+    <InternalsVisibleTo Include="ChecksResidualDiversity" />
+    <InternalsVisibleTo Include="ChecksScaled" />
+    <InternalsVisibleTo Include="ChecksSharedResidual" />
+    <InternalsVisibleTo Include="ChecksWalk" />
+    <InternalsVisibleTo Include="ChecksWide" />
+  </ItemGroup>
 </Project>

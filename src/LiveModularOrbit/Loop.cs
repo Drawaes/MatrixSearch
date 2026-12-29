@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         public sealed class LoopLane
         {
@@ -757,7 +757,7 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public List<LiveModularOrbit.LoopLane> Loops { get; set; } = [];
         public long LoopVisits { get; set; }

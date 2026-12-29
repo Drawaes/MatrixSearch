@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         public sealed record Node(int[] X,int Modulus)
         {

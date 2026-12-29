@@ -2,11 +2,11 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         private const int WalkHistory = 32;
-        private const int WalkPendingLimit = 48;
-        private long unsupportedWalks;
+        internal const int WalkPendingLimit = 48;
+        internal long unsupportedWalks;
 
         // Input is an exact odd-field walk of 48 products in ABC order. Leave
         // the caller's array and any already-dispatched batch untouched.
@@ -109,7 +109,7 @@ internal static unsafe partial class RankGpu
             return new(factors, size, [], support, [1, 1, 1]);
         }
 
-        private static bool QueueWalkSeed(Population s, Entry candidate)
+        internal static bool QueueWalkSeed(Population s, Entry candidate)
         {
             // Equal schemes have equal residuals. Compute a normalized key
             // only for possible matches, including ordinary SAT/catalog seeds.
@@ -159,7 +159,7 @@ internal static unsafe partial class RankGpu
 
         // A rank-one support is the Cartesian product of its three projections.
         // Avoid revisiting the same omissions across closely related walks.
-        private static ulong TrapMask(Entry e)
+        internal static ulong TrapMask(Entry e)
         {
             ulong mask = 0;
             foreach (int packed in e.Support)

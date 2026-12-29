@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record BalanceSeed(string Kind,long Starts=0,long Fresh=0,double? Best=null,int Wrong=4097);
-    private sealed record VarStudy(long Pairs=0,long Wins=0,long Losses=0,long Taken=0,double Ms=0,
+    internal sealed record BalanceSeed(string Kind,long Starts=0,long Fresh=0,double? Best=null,int Wrong=4097);
+    internal sealed record VarStudy(long Pairs=0,long Wins=0,long Losses=0,long Taken=0,double Ms=0,
         double? Energy=null,double? BalancedEnergy=null,double? BalancedError=null);
-    private sealed record BalanceCell(int Cap,long Starts=0,long Fresh=0,long Gauges=0,long Records=0,
+    internal sealed record BalanceCell(int Cap,long Starts=0,long Fresh=0,long Gauges=0,long Records=0,
         int Wrong=4097,double Ms=0,Candidate? Parent=null,Candidate? Leader=null,int Dry=0,double Mu=0,int Kind=0,BalanceSeed[]? Sources=null,CommStats? Commutator=null,VarStudy? Projection=null,SmoothStudy? Smooth=null);
-    private sealed record SmoothStudy(long Pairs=0,long Wins=0,long Losses=0,long Taken=0,double Gain=0,double GpuMs=0,
+    internal sealed record SmoothStudy(long Pairs=0,long Wins=0,long Losses=0,long Taken=0,double Gain=0,double GpuMs=0,
         long RawWins=0,long RawLosses=0,double Ms=0,long RefitWins=0,long RefitLosses=0,long ControlTaken=0);
 
     // For the cubic tensor map F, Jx=3F. Translate the regularized step
@@ -49,7 +49,7 @@ internal static unsafe partial class RankGpu
 
     // Minimize squared leg lengths at fixed product. This also removes
     // reciprocal rescalings before comparing the regularized objectives.
-    private static bool BalanceLengths(double[] f)
+    internal static bool BalanceLengths(double[] f)
     {
         Span<double> norms=stackalloc double[3];
         for(int i=0;i<f.Length;i+=Width){

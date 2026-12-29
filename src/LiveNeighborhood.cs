@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private static class Neighborhood
+    internal static class Neighborhood
     {
         // Indices always address the sorted multiset BEFORE the operation.
         // A split is an inverse merge. A reduction mask gives a linear

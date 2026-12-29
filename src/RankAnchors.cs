@@ -1,7 +1,7 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record Position(ulong Id, long[] Next);
-    private sealed partial class Progress
+    internal sealed record Position(ulong Id, long[] Next);
+    internal sealed partial class Progress
     {
         public ulong[] SpecificIds { get; set; } = [];
         public Position[] Positions { get; set; } = [];

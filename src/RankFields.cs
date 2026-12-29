@@ -2,7 +2,7 @@ internal static unsafe partial class RankGpu
 {
     private static readonly int[] FieldPrimes = [2, 3, 5];
 
-    private sealed record FieldState
+    internal sealed record FieldState
     {
         public ConstraintPool Repair { get; set; } = new();
         public int Modulus { get; init; }
@@ -24,26 +24,26 @@ internal static unsafe partial class RankGpu
         public int HighestPower { get; set; }
     }
 
-    private static int Mod(long value, int p)
+    internal static int Mod(long value, int p)
     {
         int residue = (int)(value % p);
         return residue < 0 ? residue + p : residue;
     }
 
-    private static int Reciprocal(int value, int p)
+    internal static int Reciprocal(int value, int p)
     {
         for (int i = 1; i < p; i++) if (value * i % p == 1) return i;
         throw new ArgumentException("No inverse in this field");
     }
 
-    private static bool HasProducts(int[] values)
+    internal static bool HasProducts(int[] values)
     {
         for (int offset = 0; offset < values.Length; offset += 16)
             if (!values.AsSpan(offset, 16).ContainsAnyExcept(0)) return false;
         return true;
     }
 
-    private static int[] FieldResidual(int[] factors, int modulus)
+    internal static int[] FieldResidual(int[] factors, int modulus)
     {
         int[] residual = Formulas.Target(4);
         for (int t = 0; t < factors.Length; t += Width)

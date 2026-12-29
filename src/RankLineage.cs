@@ -1,7 +1,7 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record Origin(string Id, string Operation, int Rank, int Round, int Lane, int Policy, string? Donor = null);
-    private sealed record Ancestry(Origin Root, Origin[] Recent, int Depth, int Arm, int ArmRank, int ArmRound,int Engines=0);
+    internal sealed record Origin(string Id, string Operation, int Rank, int Round, int Lane, int Policy, string? Donor = null);
+    internal sealed record Ancestry(Origin Root, Origin[] Recent, int Depth, int Arm, int ArmRank, int ArmRound,int Engines=0);
     private static int EngineBit(string name)=>name switch{
         "live ALS seed"=>1<<4,
         "regularized GPU L-BFGS"=>1<<2,
@@ -17,9 +17,9 @@ internal static unsafe partial class RankGpu
         foreach(var op in trace.Recent)mask|=EngineBit(op.Operation);
         return mask;
     }
-    private sealed record Wave(Candidate Seed, int Round, double Gain, int Remaining = 3);
+    internal sealed record Wave(Candidate Seed, int Round, double Gain, int Remaining = 3);
 
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public Wave? PendingWave { get; set; }
         public long LastWave { get; set; } = -1;
@@ -38,9 +38,9 @@ internal static unsafe partial class RankGpu
         public double JacobianMs { get; set; }
     }
 
-    private static string Id(Candidate c) => Fingerprint(c.Factors).ToString("X16");
+    internal static string Id(Candidate c) => Fingerprint(c.Factors).ToString("X16");
 
-    private static bool ValidTrace(Candidate c)
+    internal static bool ValidTrace(Candidate c)
     {
         if (c.Trace is not Ancestry trace) return true;
         return trace.Root != null && trace.Recent is { Length: >= 1 and <= 6 } &&
@@ -49,7 +49,7 @@ internal static unsafe partial class RankGpu
             trace.Arm is >= 0 and <= 3 && (trace.Arm == 0 || trace.ArmRank is >= 34 and <= 47);
     }
 
-    private static Candidate Link(Candidate child, Candidate? parent, string operation, int arm = 0, Candidate? donor = null)
+    internal static Candidate Link(Candidate child, Candidate? parent, string operation, int arm = 0, Candidate? donor = null)
     {
         Ancestry? prior = parent?.Trace;
         Origin last = new(Id(child), operation, child.Rank, child.Round, child.Lane, child.Policy,

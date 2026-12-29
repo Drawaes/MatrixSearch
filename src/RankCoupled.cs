@@ -8,10 +8,10 @@ internal static unsafe partial class RankGpu
     private static partial int CoupledStats(uint* samples, uint* goal, int* grades, int count, int rank);
 
     private sealed record PairChart(uint[] Products, int[][][] Basis, uint[] Packed, int[] Target, int[] Outside, int[][] Triples, uint[] Masks);
-    private sealed record PairTrial(int Chart, int Policy, long Visits = 0, long Tested = 0, long Full = 0, long Broad = 0,
+    internal sealed record PairTrial(int Chart, int Policy, long Visits = 0, long Tested = 0, long Full = 0, long Broad = 0,
         long Eligible = 0, long Four = 0, long Three = 0, long Two = 0, int MinDefect = 17, int MinErrors = 2305, int BestGap = 25, long Modular = 0,
         long Lifted = 0, int Power = 0, double Ms = 0);
-    private sealed record CoupledRun
+    internal sealed record CoupledRun
     {
         public PairTrial[] Trials { get; init; } = Enumerable.Range(0, 16).Select(i => new PairTrial(i % 4, i / 4)).ToArray();
         public int[][] Identities { get; init; } = [];

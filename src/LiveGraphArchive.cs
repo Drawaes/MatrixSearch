@@ -3,20 +3,20 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient : IDisposable
+    internal sealed partial class LiveQuotient : IDisposable
     {
-        private SqliteConnection? db;
+        internal SqliteConnection? db;
         public long[] Archived {get;set;}=new long[65];
         public long ArchivedEdges {get;set;}
         public long Reentries {get;set;}
         public long Recalled {get;set;}
         public long[] Trials {get;set;}=new long[18];
         public double[] Yield {get;set;}=new double[18];
-        private int active=-1,arm;
+        internal int active=-1,arm;
 
         public void Dispose(){db?.Dispose();db=null;}
 
-        private SqliteCommand Query(string sql,params object[] args)=>Command(db!,sql,args);
+        internal SqliteCommand Query(string sql,params object[] args)=>Command(db!,sql,args);
 
         private static SqliteCommand Command(SqliteConnection connection,string sql,params object[] args)
         {
@@ -53,9 +53,9 @@ internal static unsafe partial class RankGpu
                 foreach(var (id,count) in node.Next)Record(node,Nodes[id],count,true);
         }
 
-        private static int[] Decode(byte[] bytes)=>RankBinary.Expand(MemoryMarshal.Cast<byte,ulong>(bytes).ToArray());
+        internal static int[] Decode(byte[] bytes)=>RankBinary.Expand(MemoryMarshal.Cast<byte,ulong>(bytes).ToArray());
 
-        private void PrepareDescents()
+        internal void PrepareDescents()
         {
             // The trigger and backfill are installed atomically. A crash
             // between witness chunks cannot leave a missing queue entry.
@@ -109,7 +109,7 @@ internal static unsafe partial class RankGpu
             return 0;
         }
 
-        private long Intern(int[] x,LiveEquivalence eq,out bool added)
+        internal long Intern(int[] x,LiveEquivalence eq,out bool added)
         {
             byte[] bytes=MemoryMarshal.AsBytes(RankBinary.Pack(x).AsSpan()).ToArray();
             using var cmd=Query("SELECT id,f FROM vertices WHERE s=$p0","");

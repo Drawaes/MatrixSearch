@@ -324,11 +324,11 @@ internal sealed class FiniteBorder(int p)
 }
 internal static unsafe partial class RankGpu
 {
-    private sealed record BorderStats(int P, int Source, int Policy, long Visits = 0, long Profiles = 0, long Regular = 0, long Completed = 0,
+    internal sealed record BorderStats(int P, int Source, int Policy, long Visits = 0, long Profiles = 0, long Regular = 0, long Completed = 0,
       long Restored = 0, long Changed = 0, long Shorter = 0, long Hits = 0, long Lifts = 0, double Ms = 0, long Repeat = 0, long Repeat48 = 0, long Unseen48 = 0, long Profile48 = 0, long FourRelations = 0, long Projections = 0, long Excess = 0, long Narrow = 0, long SplitFailures = 0,
       long ControlTests = 0, long ControlRestored = 0, long ReductionTests = 0, long ReductionRegular = 0,
       long NonCommuting = 0, long NoSplit = 0, long RestoreFailures = 0, long ReductionSolved = 0);
-    private sealed record BorderRun
+    internal sealed record BorderRun
     {
         public BorderStats[] Stats { get; init; } = Enumerable.Range(0, 24).Select(i => new BorderStats(3 + 2 * (i / 2 % 3), i / 6, i % 2)).ToArray();
         public BorderStats[] Wide { get; init; } = Enumerable.Range(0, 18).Select(i => new BorderStats(3 + 2 * (i / 2 % 3), i / 6, i % 2)).ToArray();

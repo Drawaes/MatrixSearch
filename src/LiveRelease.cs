@@ -1,10 +1,10 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record ReleaseDecision(ulong FreeMask,int Orbits,int FreeOrbits,int AddedOrbits,
+    internal sealed record ReleaseDecision(ulong FreeMask,int Orbits,int FreeOrbits,int AddedOrbits,
         double BlockedNorm,double? CapturedShare,string? Label=null);
     private sealed record ReleasePlan(bool[] Free,double Sse,double[] Direction,ReleaseDecision Decision);
 
-    private sealed partial record LiveTemplate
+    internal sealed partial record LiveTemplate
     {
         // Each catalog basis column comes from one representative and its
         // invertible group images. Products linked by a column move together.

@@ -4,24 +4,24 @@ using System.Runtime.InteropServices;
 internal static unsafe partial class RankGpu
 {
     [LibraryImport("matrix_discovery", EntryPoint = "polish_matched")]
-    private static partial int PolishMatched(double* data, double* stats, int rank, int count, int steps,
+    internal static partial int PolishMatched(double* data, double* stats, int rank, int count, int steps,
         int history, out float ms, double fraction);
 
     [LibraryImport("matrix_discovery", EntryPoint = "polish_constrained")]
-    private static partial int PolishConstrained(double* data, double* stats, int rank, int count, int steps,
+    internal static partial int PolishConstrained(double* data, double* stats, int rank, int count, int steps,
         int history, out float ms, double* limits);
 
-    private static readonly string[] OrbitLayouts = ["SkewS3","Split","Cycle","Skew","SplitS3",
+    internal static readonly string[] OrbitLayouts = ["SkewS3","Split","Cycle","Skew","SplitS3",
         "C5","C15","D5","A4","S4","Q8","D4","Z2^3"];
 
-    private static string OrbitLabel(long visit, int rank)
+    internal static string OrbitLabel(long visit, int rank)
     {
         int group = (int)(visit % OrbitLayouts.Length);
         string suffix = visit / OrbitLayouts.Length % 2 == 0 ? "" : "Alt";
         return $"{OrbitLayouts[group]}{suffix}-{rank}";
     }
 
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         private static readonly string[] Engines = ["walk", "defect", "polish", "orbit", "als", "complex", "scaled", "prime", "signed"];
         public LiveScaled Scaled { get; set; } = new();
@@ -35,7 +35,7 @@ internal static unsafe partial class RankGpu
         public long AlternateRecords { get; set; }
         public LiveAllocation Allocation { get; set; } = new();
         internal bool Skip47 => Allocation.Skip47;
-        private static readonly int[] Caps = [.. NormLimits, 4096];
+        internal static readonly int[] Caps = [.. NormLimits, 4096];
         public int? ScheduleRound { get; set; }
         public double[] Device { get; set; } = new double[18];
         public double[] Wall { get; set; } = new double[9];
@@ -282,7 +282,7 @@ internal static unsafe partial class RankGpu
             return distance <= 47 * .11 * .11;
         }
 
-        private double Remember(int slot, IEnumerable<Candidate> fresh, int engine = -1)
+        internal double Remember(int slot, IEnumerable<Candidate> fresh, int engine = -1)
         {
             double improvement = 0;
             Candidate? winner = null;
@@ -370,7 +370,7 @@ internal static unsafe partial class RankGpu
             return Device[i] * 2 <= Device[i + 1] * 3 ? 0 : 1;
         }
 
-        private Candidate[] Parents(int slot, Candidate[] population) =>
+        internal Candidate[] Parents(int slot, Candidate[] population) =>
             (slot == 0 ? Alternate.OfType<Candidate>() : Enumerable.Empty<Candidate>())
                 .Concat(Leaders.Skip(slot * Caps.Length).Take(Caps.Length).OfType<Candidate>())
                 .Concat(Portfolios[slot].Champions.OfType<Candidate>()).Concat(Recent[slot]).Concat(new[] { ExploreParents[slot], Released[slot] }.OfType<Candidate>())
@@ -623,7 +623,7 @@ internal static unsafe partial class RankGpu
             return ms;
         }
 
-        private double Polish(int slot, int round, int seed, Candidate[] parents, List<Candidate> fresh)
+        internal double Polish(int slot, int round, int seed, Candidate[] parents, List<Candidate> fresh)
         {
             const int count = 256;
             int rank = 47 - slot, n = rank * Width;

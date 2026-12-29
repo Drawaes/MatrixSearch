@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Extra supports are constraints, not certificates on Root. They
         // were certified on a different representative of this digit.

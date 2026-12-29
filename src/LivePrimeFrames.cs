@@ -4,7 +4,7 @@ internal static unsafe partial class RankGpu
 {
     // Matrices on consecutive legs share a space. Conjugate by compatible
     // frames so all changes cancel when evaluating the trace tensor.
-    private static BigInteger[] PrimeFrame(BigInteger[] x,int p,BigInteger m)
+    internal static BigInteger[] PrimeFrame(BigInteger[] x,int p,BigInteger m)
     {
         var left=new BigInteger[3][];
         var right=new BigInteger[3][];
@@ -72,7 +72,7 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private static string? RecoverPrime(BigInteger[] x,int p,BigInteger m)
+    internal static string? RecoverPrime(BigInteger[] x,int p,BigInteger m)
     {
         var input=new double[x.Length];
         for(int t=0;t<x.Length;t+=Width){

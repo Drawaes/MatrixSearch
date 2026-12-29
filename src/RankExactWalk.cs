@@ -1,7 +1,7 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record ExactNode(int[] Values, ulong Key);
-    private sealed partial class Progress
+    internal sealed record ExactNode(int[] Values, ulong Key);
+    internal sealed partial class Progress
     {
         public ExactNode[] ExactPool { get; set; } = [];
         public long ExactWalks { get; set; }

@@ -75,7 +75,7 @@ internal static unsafe partial class RankGpu
         return limit >= 2 && shape.Share < .999999 ? JointPair(shape,norm) : shape;
     }
 
-    private sealed record ProtectedFit(LocalMember Member, int Remaining, int QualitySteps = 0);
+    internal sealed record ProtectedFit(LocalMember Member, int Remaining, int QualitySteps = 0);
     private sealed record Quality(int Bound, double Share, double Complexity, double Loss);
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Candidate, Quality> Qualities = new();
     private static Quality ProtectedScore(Candidate c) => Qualities.GetValue(c, static seed =>
@@ -92,7 +92,7 @@ internal static unsafe partial class RankGpu
 
     private static double QualityCost(Quality q) =>
         .1 * q.Bound + 2 * q.Share + .0005 * q.Complexity + Math.Log(1 + q.Loss);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public ProtectedFit[] Protected { get; set; } = [];
         public long ProtectedVisits { get; set; }

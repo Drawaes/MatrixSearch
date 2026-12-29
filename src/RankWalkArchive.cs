@@ -1,7 +1,7 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record Branch(int[] Values, ulong Key, int Distance, int Round);
-    private sealed partial class Progress
+    internal sealed record Branch(int[] Values, ulong Key, int Distance, int Round);
+    internal sealed partial class Progress
     {
         public Branch[] Unexplored { get; set; } = [];
         public ulong[] WalkHistory { get; set; } = [];

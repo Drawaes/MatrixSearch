@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
         public sealed record DiversityChoice(long Vertex, int Rank, string Profile, long Uses, long Observations,
             double Distance, long Supports, int FlipPairs, long Exits, bool NoReturn);
@@ -25,7 +25,7 @@ internal static unsafe partial class RankGpu
 
         // Initialize retains the five obstructed seed classes before importing
         // walk results. Resolve never evicts a reduced representative.
-        private byte[][] EndpointProfiles()
+        internal byte[][] EndpointProfiles()
         {
             return Nodes.Where(n => n.Rank == 47 && n.Obstructed).Take(5).Select(n =>
             {
@@ -39,7 +39,7 @@ internal static unsafe partial class RankGpu
         // Vertices are append-only. Cache every 256th rank-index key, never
         // the factors. A random ordinal then costs at most one page scan,
         // regardless of gaps between successive ids of the same rank.
-        private readonly Dictionary<int, List<long>> rankPages = [];
+        internal readonly Dictionary<int, List<long>> rankPages = [];
 
         private static IEnumerable<long> Ordinals(Random random, long count)
         {
@@ -53,7 +53,7 @@ internal static unsafe partial class RankGpu
             return taken;
         }
 
-        private IEnumerable<long> DiversitySample(Random random, int rank)
+        internal IEnumerable<long> DiversitySample(Random random, int rank)
         {
             if (!rankPages.TryGetValue(rank, out var pages)) rankPages[rank] = pages = [];
             using var seek = Query("""
@@ -107,7 +107,7 @@ internal static unsafe partial class RankGpu
             return pairs;
         }
 
-        private static double[] DiversityScores(IReadOnlyList<DiversityChoice> choices)
+        internal static double[] DiversityScores(IReadOnlyList<DiversityChoice> choices)
         {
             // All candidates share a rank. Normalize each signal separately
             // so a compressed range of distances can still affect selection.
@@ -133,7 +133,7 @@ internal static unsafe partial class RankGpu
         // even if every sampled profile has already returned.
         private static int Priority(DiversityChoice c) => (c.Observations == 0 ? 1 : 0) + (c.NoReturn ? 1 : 0);
 
-        private static int ChooseDiverse(IReadOnlyList<DiversityChoice> choices, Random random)
+        internal static int ChooseDiverse(IReadOnlyList<DiversityChoice> choices, Random random)
         {
             double[] scores = DiversityScores(choices);
             return Enumerable.Range(0, scores.Length)

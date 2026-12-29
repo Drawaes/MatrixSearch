@@ -3,15 +3,15 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         // A route keeps its own rank, field and grid across restarts.
-        private static readonly (int P, int Rank)[] Routes =
+        internal static readonly (int P, int Rank)[] Routes =
             [(2,47), (3,48), (0,48), (2,49), (5,48), (3,49), (7,48), (0,49), (5,49), (7,49)];
         // Keep the ten checkpoint slots. Route 3 also draws fresh binary
         // rank-48 starts, independent of the graph and its retained parents.
-        private const int DiverseSlot = 14;
-        private static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 6, 7, 4, 3, 8, 0, 6];
+        internal const int DiverseSlot = 14;
+        internal static readonly int[] Schedule = [0, 1, 2, 3, 4, 3, 6, 0, 5, 6, 7, 4, 3, 8, 0, 6];
 
         public sealed record Parent(byte[] Data, int Changed, int? Failures);
         public sealed record Hit(int P, int Denominator, int[] Factors);
@@ -78,15 +78,15 @@ internal static unsafe partial class RankGpu
             })
         };
 
-        private static sbyte[] Pack(int[] f) => Array.ConvertAll(f, x => checked((sbyte)x));
-        private static int[] Expand(ReadOnlySpan<sbyte> bytes)
+        internal static sbyte[] Pack(int[] f) => Array.ConvertAll(f, x => checked((sbyte)x));
+        internal static int[] Expand(ReadOnlySpan<sbyte> bytes)
         {
             int[] f = new int[bytes.Length];
             for (int i = 0; i < bytes.Length; i++) f[i] = bytes[i];
             return f;
         }
 
-        private static void Verify(int[] f, int p, int den)
+        internal static void Verify(int[] f, int p, int den)
         {
             if (f.Length % Width != 0 || f.Length / Width is < 2 or > 64 ||
                 f.AsSpan().ContainsAnyExceptInRange(p == 0 ? -127 : 0, p == 0 ? 127 : p - 1) || !HasProducts(f))
@@ -98,7 +98,7 @@ internal static unsafe partial class RankGpu
 
         // Exact multiset keys, including multiplicities. Pack the binary
         // returns since almost every short excursion revisits a known seed.
-        private static string Key(ReadOnlySpan<sbyte> data, int p)
+        internal static string Key(ReadOnlySpan<sbyte> data, int p)
         {
             int n = data.Length / Width;
             if (p == 2)
@@ -123,7 +123,7 @@ internal static unsafe partial class RankGpu
             return string.Concat(keys);
         }
 
-        private void Inspect(ReadOnlySpan<sbyte> data, int p, int den, int source, bool sampledKnown = false,
+        internal void Inspect(ReadOnlySpan<sbyte> data, int p, int den, int source, bool sampledKnown = false,
             HashSet<string>? observed = null, Journal? journal = null)
         {
             string key = Key(data, p);
@@ -148,7 +148,7 @@ internal static unsafe partial class RankGpu
             if (lift || f.Length < 47 * Width) Pending.Enqueue(new Hit(p, den, f));
         }
 
-        private static int Changed(int[] input, int[] output)
+        internal static int Changed(int[] input, int[] output)
         {
             ulong matched = 0;
             int changed = 0;
@@ -180,25 +180,25 @@ internal static unsafe partial class RankGpu
         }
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk")]
-        private static partial int DiscoverWalk(int p, int rank, int limit, int steps, int mode, int count,
+        internal static partial int DiscoverWalk(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known);
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_binary")]
-        private static partial int DiscoverBinary(int rank, int limit, int steps, int mode, int count,
+        internal static partial int DiscoverBinary(int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known, int rows);
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_plan")]
-        private static partial int DiscoverPlan(int p, int rank, int limit, int steps, int mode, int count,
+        internal static partial int DiscoverPlan(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent);
 
         [LibraryImport("matrix_discovery", EntryPoint = "discover_walk_circuits")]
-        private static partial int DiscoverCircuits(int p, int rank, int limit, int steps, int mode, int count,
+        internal static partial int DiscoverCircuits(int p, int rank, int limit, int steps, int mode, int count,
             int seeds, uint random, sbyte* input, sbyte* output, Stats* stats, out float ms, int* index, ulong* known,
             int rows, int offset, int descent, uint* metrics);
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct Stats
+        internal struct Stats
         {
             public int Rank, Flips, Splits, Merges, Rejected, Minimum, Known, Hit, Start;
         }
@@ -323,7 +323,7 @@ internal static unsafe partial class RankGpu
             return p == 0 ? Array.ConvertAll(hit.Factors, x => x * (Scale / hit.Denominator)) : hit.Factors;
         }
 
-        private void Batch(int seed, int count, bool affine=false)
+        internal void Batch(int seed, int count, bool affine=false)
         {
             int signedRoute=(AffineBatches%3) switch { 0=>6, 1=>4, _=>1 };
             var (route, visit, diverse, diverted) = affine

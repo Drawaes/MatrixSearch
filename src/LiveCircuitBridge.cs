@@ -2,7 +2,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
         public long CircuitRoots {get;set;}
         public long PairExchanges {get;set;}

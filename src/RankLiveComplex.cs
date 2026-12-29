@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         // Independent CPU sessions try continuations of the complex fits and
         // structured perturbations of real leaders under the same norm limits.

@@ -6,7 +6,7 @@ internal static unsafe partial class RankGpu
     private const int CompressionMode = 7;
     private const double Near = 1e-4;
 
-    private sealed record Parent(Candidate Seed)
+    internal sealed record Parent(Candidate Seed)
     {
         public double[]? ShrunkFactors { get; set; }
         public double? ShrunkLoss { get; set; }
@@ -60,7 +60,7 @@ internal static unsafe partial class RankGpu
         return true;
     }
 
-    private static bool ValidCandidate(Candidate item, int rank) =>
+    internal static bool ValidCandidate(Candidate item, int rank) =>
         item.Rank == rank && Modes.Contains(item.Mode) && item.Factors.Length == Width * rank &&
         double.IsFinite(item.Loss) && item.Loss >= 0 && Math.Abs(Loss(item.Factors) - item.Loss) <= 1e-9 * Math.Max(1, item.Loss) &&
         ValidTrace(item);

@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record NineRun(ExactRun State,long Nonminimal=0,long BasicPass=0,long Batches=0,long Skipped=0,int[]? Revisit=null);
+    internal sealed record NineRun(ExactRun State,long Nonminimal=0,long BasicPass=0,long Batches=0,long Skipped=0,int[]? Revisit=null);
     private static partial class Pencils
     {
         internal const int NineCount=1114992;

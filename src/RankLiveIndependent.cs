@@ -2,7 +2,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         // Joint and SAT job rotation, also used for Prime warm-up:
         // R46: 28%, R45: 22%, R44: 20%, R42: 18%, R43: 5%, R41: 5%, R40: 2% (R47: 0%).
@@ -319,7 +319,7 @@ internal static unsafe partial class RankGpu
             return (hit, ms, reward);
         }
 
-        private sealed record SignedPairPlan(
+        internal sealed record SignedPairPlan(
             PrimeLane SignedLane,
             int[] SignedBase,
             int[] SignedAnchor,
@@ -332,20 +332,20 @@ internal static unsafe partial class RankGpu
             bool TiedReseed,
             int TiedSeed);
 
-        private sealed record SignedBatchPlan(
+        internal sealed record SignedBatchPlan(
             int Pairs,
             int SignedTrials,
             int TiedTrials,
             long Skipped,
             SignedPairPlan[] Items);
 
-        private sealed record PreparedSignedBatch(
+        internal sealed record PreparedSignedBatch(
             SignedBatchPlan Plan,
             JointPrepared[] Preps);
 
         private Task<PreparedSignedBatch>? stagedSigned;
 
-        private SignedBatchPlan PlanSignedJobsReadOnly(int seed, int pairs, int signedTrials, int tiedTrials)
+        internal SignedBatchPlan PlanSignedJobsReadOnly(int seed, int pairs, int signedTrials, int tiedTrials)
         {
             int pairCount = Math.Clamp(pairs, 1, 6);
             var items = new SignedPairPlan[pairCount];
@@ -462,7 +462,7 @@ internal static unsafe partial class RankGpu
             return CommitAndExecuteSignedBatch(prepared, beforeLaunch);
         }
 
-        private void CommitSignedInputs(PreparedSignedBatch batch)
+        internal void CommitSignedInputs(PreparedSignedBatch batch)
         {
             var plan = batch.Plan;
             var preps = batch.Preps;

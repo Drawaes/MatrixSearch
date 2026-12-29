@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record RepairPoint(int D, int[] Values, GridCost Cost, ulong Pattern, int Round)
+    internal sealed record RepairPoint(int D, int[] Values, GridCost Cost, ulong Pattern, int Round)
     {
         internal double Energy => Cost.Energy(D);
     }
 
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public RepairPoint[] RepairPool { get; set; } = [];
         public RepairPoint? Walker { get; set; }

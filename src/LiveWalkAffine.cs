@@ -2,7 +2,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         private sealed record RationalPath(int[] Den, int[][][][] Num, int Fixed = 0);
         private sealed record MovingChart(int Fixed, int[][][][] Directions);

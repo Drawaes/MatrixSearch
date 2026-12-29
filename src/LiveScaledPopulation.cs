@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Signed bytes in the balanced residue interval, serialized as base64.
         public sealed record Elite(byte[] Data,int Errors,ulong Support,int Modulus)

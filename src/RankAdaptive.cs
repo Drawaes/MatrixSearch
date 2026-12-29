@@ -36,7 +36,7 @@ internal static unsafe partial class RankGpu
         state.DryBatches = gain > 1e-5 ? 0 : state.DryBatches + 1;
     }
 
-    private sealed record Arm
+    internal sealed record Arm
     {
         public long Starts { get; set; }
         public long Wins { get; set; }

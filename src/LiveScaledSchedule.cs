@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Each six visits contain a round-robin pass. The other three can
         // follow outstanding lifts and recent records, separately per rank.

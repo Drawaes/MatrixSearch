@@ -3,7 +3,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial record LiveTemplate
+    internal sealed partial record LiveTemplate
     {
         public (double[] Best,double Ms) Release(double[] parent,int seed,int stage)=>
             ReleaseTracked(parent,seed,stage,0,out _);

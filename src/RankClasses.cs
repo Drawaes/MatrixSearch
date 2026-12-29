@@ -13,8 +13,8 @@ internal static unsafe partial class RankGpu
         "16-6EE38ACE2EEDA43E8A5380BEAAC8C943E06CBE01DEB385B11FC1A0D0D0BDA6AD",
         "8-8E7F51137C6933105A1BD430BA2F702EEBEE05DD982CD91E2C98767908EC8F62",
     ];
-    private sealed record Association(RepairPoint Root, int[] Terms);
-    private sealed partial class Progress
+    internal sealed record Association(RepairPoint Root, int[] Terms);
+    internal sealed partial class Progress
     {
         public RepairPoint[] Representatives { get; set; } = [];
         public long SharedMaps { get; set; }

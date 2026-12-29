@@ -1,10 +1,10 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record MotionStats(int P,long Attempts=0,long Directions=0,long Poles=0,long Evaluated=0,
+    internal sealed record MotionStats(int P,long Attempts=0,long Directions=0,long Poles=0,long Evaluated=0,
         long Linear=0,long Rational=0,long Changed=0,long Different=0,long Admitted=0,long Feeds=0,
         long Shorter=0,int Dimension=0,double Ms=0,double Due=0);
-    private sealed record MotionSeed(int P,int[] Terms,string Profile);
-    private sealed record MotionRun
+    internal sealed record MotionSeed(int P,int[] Terms,string Profile);
+    internal sealed record MotionRun
     {
         public MotionStats[] Fields {get;init;}=[new(3),new(5),new(7)];
         public MotionSeed[] Pool {get;init;}=[];

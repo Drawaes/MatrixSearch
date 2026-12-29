@@ -7,7 +7,7 @@ internal static unsafe partial class RankGpu
     private static partial int FreeKernel(byte* source,byte* starts,int* scores,int p,int count,int sweeps,
         uint seed,byte* locks,byte* weights);
 
-    private sealed record FullCell(int Prime,string Method,long Visits=0,long Pairs=0,long Wins=0,long Losses=0,
+    internal sealed record FullCell(int Prime,string Method,long Visits=0,long Pairs=0,long Wins=0,long Losses=0,
         long LiftedSeeds=0,long FromPool=0,long Fresh=0,long FromRepair=0,long Skipped=0,
         long ControlChecked=0,long TrialChecked=0,long ControlDropped=0,long TrialDropped=0,
         long ControlUnits=0,long TrialUnits=0,long Empty=0,long TrialEligible=0,long ControlEligible=0,
@@ -36,10 +36,10 @@ internal static unsafe partial class RankGpu
         long PolishDeferred=0,long PolishProbes=0,long ProbeWins=0);
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FullEntry,RankSparseGrid.Move[]> SparseMoveGrids=new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FullEntry,RankSparseBatch.Pair[]> SparseMenus=new();
-    private sealed record FullEntry(int P,int[] Terms,int Errors,string Key,bool Supported=false,DirectionAudit? Audit=null,
+    internal sealed record FullEntry(int P,int[] Terms,int Errors,string Key,bool Supported=false,DirectionAudit? Audit=null,
         bool? Truncated=null,RankSampleAudit.Result? Sample=null,RankSampleAudit.Result? Confirmation=null,
         RankSampleAudit.Coverage? Coverage=null);
-    private sealed record FullRun
+    internal sealed record FullRun
     {
         public SupportStats Support {get;init;}=new();
         public CutWalk Ranks64 {get;init;}=new();

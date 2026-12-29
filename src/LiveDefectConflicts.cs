@@ -2,11 +2,11 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         private const int ConflictLimit = 8;
 
-        private struct WindowStats
+        internal struct WindowStats
         {
             internal bool Bridged, Resumed, Rejected, Cached, Escape;
             internal int Width;
@@ -14,7 +14,7 @@ internal static unsafe partial class RankGpu
             internal int Passes, Conflicts, Exchanges, Gains;
         }
 
-        private sealed partial class WindowWorkspace
+        internal sealed partial class WindowWorkspace
         {
             internal readonly int[] Pivot = new int[MaxVars];
             internal int Conflicts;
@@ -149,7 +149,7 @@ internal static unsafe partial class RankGpu
         // For a single free coefficient the nonzero fixed pair touches
         // exactly area rows. Each occupied row removes one potential new
         // error and votes for the one delta that also clears it.
-        private static int Tighten(Span<byte> factors, Span<int> support, int n, ReadOnlySpan<int> required, int p)
+        internal static int Tighten(Span<byte> factors, Span<int> support, int n, ReadOnlySpan<int> required, int p)
         {
             var inverse = InverseFor(p);
             Span<int> votes = stackalloc int[16 * p];
@@ -198,7 +198,7 @@ internal static unsafe partial class RankGpu
             return n;
         }
 
-        private static bool RefineWindow(Span<byte> initial, ReadOnlySpan<int> support,
+        internal static bool RefineWindow(Span<byte> initial, ReadOnlySpan<int> support,
             ReadOnlySpan<int> required, Span<int> legs, int p, Span<byte> dst, Random rng,
             int passes, ref WindowStats stats, out int[] residual)
         {

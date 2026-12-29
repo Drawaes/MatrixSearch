@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         // Candidate coefficients, field leaders and pair orders are immutable once published.
         // Clone the objects whose counters, collections or references the next batch mutates.

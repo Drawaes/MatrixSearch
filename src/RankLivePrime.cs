@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         private static readonly int[] TargetTensor4 = Formulas.Target(4);
         private static readonly int[] TargetMonomialIds = Enumerable.Range(0, 4096).Where(u => TargetTensor4[u] != 0).ToArray();
@@ -3537,10 +3537,10 @@ internal static unsafe partial class RankGpu
         public long PrimeStalePrefetchRebuilt { get; set; }
         public long PrimeStaleContinuations { get; set; }
 
-        private readonly Queue<(PrimeLane Lane, int[] SnapshotX, int[] BasisSnap, int Seed)> cleanPolishPending = new();
+        internal readonly Queue<(PrimeLane Lane, int[] SnapshotX, int[] BasisSnap, int Seed)> cleanPolishPending = new();
         private readonly ConcurrentQueue<(PrimeLane Lane, int[] ImprovedX, int ImprovedErr)> cleanPolishDone = new();
         private readonly object cleanPolishGate = new();
-        private Task? cleanPolishWorker;
+        internal Task? cleanPolishWorker;
         private int cleanPolishSeedCounter = 413;
 
         private static ulong HashFactors64(ReadOnlySpan<int> f)
@@ -3612,7 +3612,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private Task<(PrimeLane Lane, int[] LoopY, int LoopErr, bool LoopImp)>? tightLoopWork;
+        internal Task<(PrimeLane Lane, int[] LoopY, int LoopErr, bool LoopImp)>? tightLoopWork;
 
         private void CollectTightLoopStep(bool finish)
         {

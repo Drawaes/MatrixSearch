@@ -3,12 +3,12 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         // Keep the amplitude outside the unweighted coset images, including
         // for stabilizers that permute all three legs.
         public sealed record Block(int Id, int[] Factors, int Weight);
-        private sealed record Snapshot(string Name, int P, int Rank, int Errors, bool Fifth, Block[] Blocks);
+        internal sealed record Snapshot(string Name, int P, int Rank, int Errors, bool Fifth, Block[] Blocks);
 
         public sealed class Lane
         {
@@ -42,7 +42,7 @@ internal static unsafe partial class RankGpu
             };
         }
 
-        private static readonly string[] Actions = ["Split", "Skew", "Cycle", "SkewS3", "SplitS3"];
+        internal static readonly string[] Actions = ["Split", "Skew", "Cycle", "SkewS3", "SplitS3"];
         private readonly Dictionary<(string, int), Field> fields = [];
         private Workspace? workspace, fractionalWorkspace;
         public List<Lane> Fractional { get; set; } = [];

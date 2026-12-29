@@ -4,7 +4,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
         private const int ExactBatch=32, CachedBatch=8, WriteLimit=4;
         private Task<Expansion[]>? reducing;

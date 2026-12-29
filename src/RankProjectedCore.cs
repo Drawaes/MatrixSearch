@@ -25,7 +25,7 @@ internal static unsafe partial class RankGpu
         return bad;
     }
 
-    private sealed record DirectionTrial(long Pairs=0,long Wins=0,long Losses=0,long TrialErrors=0,long ControlErrors=0,
+    internal sealed record DirectionTrial(long Pairs=0,long Wins=0,long Losses=0,long TrialErrors=0,long ControlErrors=0,
         long Samples=0,long ControlClean=0,long TrialAdmissible=0,long ControlAdmissible=0,long Guarded=0,
         int TrialBest=513,int ControlBest=513,double TrialMs=0,double ControlMs=0,SupportStudy? Support=null)
     {

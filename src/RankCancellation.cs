@@ -13,7 +13,7 @@ internal static unsafe partial class RankGpu
             h.WarmNormLoss = [.. h.WarmNormLoss, .. new double?[NormLimits.Length - 4]];
     }
 
-    private sealed record TierState
+    internal sealed record TierState
     {
         public double RefinementRate { get; set; }
         public Refinement Jacobian { get; set; } = new();

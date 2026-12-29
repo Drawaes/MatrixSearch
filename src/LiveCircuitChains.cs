@@ -2,10 +2,10 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
-        private sealed record ExactExit(PairCircuit.Move[] Path,PairCircuit.Route Leave);
-        private sealed class Expansion(ExactRoot input,string profile,ulong[] packed)
+        internal sealed record ExactExit(PairCircuit.Move[] Path,PairCircuit.Route Leave);
+        internal sealed class Expansion(ExactRoot input,string profile,ulong[] packed)
         {
             public readonly ExactRoot Root=input;
             public readonly string Profile=profile;
@@ -29,11 +29,11 @@ internal static unsafe partial class RankGpu
             return true;
         }
 
-        private const int PivotBudget=96,ContinuationBudget=384;
+        internal const int PivotBudget=96,ContinuationBudget=384;
 
         // Interleave widths, then prefer immediate drops and pivots which
         // occur on few supports of this axis. Break ties reproducibly.
-        private static IEnumerable<(int Slot,int Pivot)> Balanced(Expansion r,Random rng,int budget)
+        internal static IEnumerable<(int Slot,int Pivot)> Balanced(Expansion r,Random rng,int budget)
         {
             int[] incidence=new int[144],frequency=new int[3*49];
             var choices=new List<(int Slot,int Pivot,bool Drop,int Tie)>();
@@ -70,7 +70,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static Expansion Explore(ExactRoot root,ulong[][] masks,int offset)
+        internal static Expansion Explore(ExactRoot root,ulong[][] masks,int offset)
         {
             ulong[] terms=root.Terms;
             PairCircuit.Check(terms);

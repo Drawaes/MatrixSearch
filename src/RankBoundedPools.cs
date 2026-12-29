@@ -1,8 +1,8 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record BoundPool(int Tier, Candidate[] Members, long Starts = 0, long Wins = 0,
+    internal sealed record BoundPool(int Tier, Candidate[] Members, long Starts = 0, long Wins = 0,
         string? ProtectedRoot=null,int Remaining=0,long Refinements=0,long Returns=0,long Admissions=0);
-    private static string RootOf(Candidate c)=>c.Trace?.Root.Id??Id(c);
+    internal static string RootOf(Candidate c)=>c.Trace?.Root.Id??Id(c);
 
     // Spread the reservation over the ordinary lanes, leaving wave, bridge,
     // grid, island, structured and adaptive-arm positions intact.
@@ -14,7 +14,7 @@ internal static unsafe partial class RankGpu
         for(int i=0;i<n;i++)indices[slots[i*slots.Length/n]]=1+i;
         return indices;
     }
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public BoundPool[] BoundPools { get; set; } = [new(2, []), new(5, []), new(8, [])];
         public long AlternativeStarts { get; set; }

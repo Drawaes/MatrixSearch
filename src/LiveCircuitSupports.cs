@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
     // Columns are the paired factors of 48 products over F2. A projection
     // with rank > 1 rules out the entire matrix being rank one. CUDA tests
     // all surviving supports against the unprojected 16 x 16 matrix.
-    private static class CircuitSupports
+    internal static class CircuitSupports
     {
         internal const ulong All=(1UL<<48)-1;
         private const int Half=12, Side=1<<Half;

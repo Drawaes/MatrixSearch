@@ -4,10 +4,10 @@ using System.Security.Cryptography;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record ParentCell(int Chart, int Kind, long Batches = 0, long Draws = 0, long Archived = 0, long Repeats = 0, long Scanned = 0,
+    internal sealed record ParentCell(int Chart, int Kind, long Batches = 0, long Draws = 0, long Archived = 0, long Repeats = 0, long Scanned = 0,
         long Eligible = 0, long Masks = 0, long Hyperplanes = 0, long Surviving = 0, long Unresolved = 0, long Modular = 0, long Lifts = 0,
         int Best = 17, int Missing = 40, double Ms = 0, double GpuMs = 0);
-    private sealed record ParentRun
+    internal sealed record ParentRun
     {
         public ParentCell[] Cells { get; init; } = Enumerable.Range(0, 16).Select(i => new ParentCell(i % 4, i / 4)).ToArray();
         public long Visits { get; init; }

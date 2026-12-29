@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record CurveEntry(ulong Key,byte[] Data,long[] Next);
-    private sealed partial class Progress
+    internal sealed record CurveEntry(ulong Key,byte[] Data,long[] Next);
+    internal sealed partial class Progress
     {
         public List<CurveEntry> CurveArchive {get;set;}=[];
         public long MergeChecks {get;set;}

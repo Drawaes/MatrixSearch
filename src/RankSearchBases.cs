@@ -42,8 +42,8 @@ internal static unsafe partial class RankGpu
         return score;
     }
 
-    private sealed record SearchBase(RepairPoint Point, ulong Key, int Score);
-    private sealed partial class Progress
+    internal sealed record SearchBase(RepairPoint Point, ulong Key, int Score);
+    internal sealed partial class Progress
     {
         public SearchBase[] Bases { get; set; } = [];
         public long InvariantWins { get; set; }

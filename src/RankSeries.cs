@@ -68,11 +68,11 @@ internal static unsafe partial class RankGpu
         return (s,[1]);
     }
 
-    private sealed record CurveStats(long Samples=0,long Poles=0,long OutsideBounds=0,long Unchanged=0,
+    internal sealed record CurveStats(long Samples=0,long Poles=0,long OutsideBounds=0,long Unchanged=0,
         long WrongRank=0,long SecondPrimeRejected=0,long ExactRejected=0,long GridPoints=0,long RationalPoints=0,
         long RescaleTrials=0,long RescaleRecoveries=0,long RescaledPoints=0,long VanishingSteps=0,
         long PolynomialPairs=0,long MergeSteps=0,long ExtraSteps=0,long PreliftTrials=0,long PreliftMerges=0);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public CurveStats Reconstruction { get; set; }=new();
         public int[][] RationalSeeds {get;set;}=[];

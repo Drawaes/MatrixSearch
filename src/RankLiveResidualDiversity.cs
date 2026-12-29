@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public sealed class ResidualStats
         {
@@ -14,7 +14,7 @@ internal static unsafe partial class RankGpu
             public double? PathCosine {get;set;}
         }
 
-        private static double[] Direction(Candidate c)
+        internal static double[] Direction(Candidate c)
         {
             var r=new double[4096];
             double loss=Loss(c.Factors,r);
@@ -26,7 +26,7 @@ internal static unsafe partial class RankGpu
 
         // Opposite signs represent the same line. Degenerate residuals
         // cannot establish novelty or justify displacing another path.
-        private static double Alignment(double[] a,double[] b)
+        internal static double Alignment(double[] a,double[] b)
         {
             if(a.Length==0 || b.Length==0)return 1;
             double sum=0;

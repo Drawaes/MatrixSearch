@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public long ShadowBridges { get; set; }
         public long ShadowReturns { get; set; }
@@ -67,7 +67,7 @@ internal static unsafe partial class RankGpu
             return null;
         }
 
-        private void ShadowWalk(int[] f, Random random, int[] buffer, int steps, Action<int[]>? check = null)
+        internal void ShadowWalk(int[] f, Random random, int[] buffer, int steps, Action<int[]>? check = null)
         {
             int changes = 0;
             int ceiling = steps < 64 ? 50 : random.Next(4) switch { 0 => 49, 1 => 50, _ => 54 };

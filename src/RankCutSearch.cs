@@ -2,14 +2,14 @@ using System.Security.Cryptography;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record CutStats(int P,long Probes=0,long New=0,long Dependent=0,long Done=0,
+    internal sealed record CutStats(int P,long Probes=0,long New=0,long Dependent=0,long Done=0,
         long Nodes=0,long Survivors=0,long Excluded=0,long Open=0,long Directions=0,long Overflow=0,
         long Reduced=0,long Unique=0,long Saved=0,long Modular=0,long Lifts=0,int Best=53,double Ms=0,double Due=0,
         long CertifiedProbes=0,long MinorBranches=0,long DirectProbes=0,long DirectNodes=0,
         long DirectSurvivors=0,long DirectExcluded=0,long DirectOpen=0,long DirectSolved=0,
         long KnownElsewhere=0,long KoszulCuts=0,long QuadraticCuts=0);
-    private sealed record CutJob(int P,int[] Fixed,string Tag,int Target,int Release,ulong After);
-    private sealed record CutRun
+    internal sealed record CutJob(int P,int[] Fixed,string Tag,int Target,int Release,ulong After);
+    internal sealed record CutRun
     {
         public CutStats[] Fields {get;init;}=[new(3),new(5),new(7)];
         public CutJob[] Jobs {get;init;}=[];

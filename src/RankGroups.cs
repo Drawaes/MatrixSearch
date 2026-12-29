@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record GroupLane(int Size, long Cursor = 0, long Screened = 0, long Rejected = 0,
+    internal sealed record GroupLane(int Size, long Cursor = 0, long Screened = 0, long Rejected = 0,
         long SliceRejected = 0, long Fitted = 0, long Wins = 0, long Visits = 0, int Dry = 0,
         double Yield = 0, long Repeats = 0, long Singular = 0, long Exterior = 0, long Guided = 0,
         long StructuralWins = 0, long Promising = 0, long BoundPruned = 0);
 
-    private sealed record WindowStats(int Size,long Visits=0,long Screened=0,long Passed=0,long Fits=0,
+    internal sealed record WindowStats(int Size,long Visits=0,long Screened=0,long Passed=0,long Fits=0,
         long Promising=0,long Structural=0,double Ms=0,long Dry=0,
         double? BestLoss=null,long Records=0,long Pursuit=0);
     private static int ChooseWindow(Progress h,int low)
@@ -23,7 +23,7 @@ internal static unsafe partial class RankGpu
             return (evidence+.03*viability)/(1+dry/6)+.04/Math.Sqrt(1+w.Visits);
         })!.Size;
     }
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public long AuditedWindowSkips {get;set;}
         public long SurvivorProposals {get;set;}

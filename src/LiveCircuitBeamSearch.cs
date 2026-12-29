@@ -4,9 +4,9 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
-        private static List<PairCircuit.Move> BeamMoves(ulong[] terms, ulong[] masks, Random rng)
+        internal static List<PairCircuit.Move> BeamMoves(ulong[] terms, ulong[] masks, Random rng)
         {
             List<PairCircuit.Move> moves = [];
             if (masks.Length != 0)
@@ -49,7 +49,7 @@ internal static unsafe partial class RankGpu
             return moves;
         }
 
-        private static IEnumerable<PairCircuit.Move> BeamSingles(List<PairCircuit.Move> moves)
+        internal static IEnumerable<PairCircuit.Move> BeamSingles(List<PairCircuit.Move> moves)
         {
             // Reserve room for both local and nonlocal branches.
             return moves.Where(m => BitOperations.PopCount(m.Mask) > 2).Take(3)
@@ -57,12 +57,12 @@ internal static unsafe partial class RankGpu
                 .Concat(moves).Distinct().Take(BeamWidth);
         }
 
-        private sealed record BeamRoute(BeamNode Parent, PairCircuit.Move[] Steps, ulong[] End);
+        internal sealed record BeamRoute(BeamNode Parent, PairCircuit.Move[] Steps, ulong[] End);
 
         // Choose a connected sequence before pruning. Each pivot must be
         // private to its support among the remaining supports, so their
         // pair sums survive unchanged. Only the free legs and order change.
-        private static BeamRoute? CoordinateBeam(BeamNode parent, List<PairCircuit.Move> moves, BeamState state, int size)
+        internal static BeamRoute? CoordinateBeam(BeamNode parent, List<PairCircuit.Move> moves, BeamState state, int size)
         {
             var sample = moves.DistinctBy(m => (m.Axis, m.Mask)).Take(64)
                 .OrderByDescending(m => BitOperations.PopCount(m.Mask) > 2).ToArray();
@@ -202,7 +202,7 @@ internal static unsafe partial class RankGpu
             return null;
         }
 
-        private static void ReplayBeam(ulong[] root, BeamNode node, int depth, bool exit)
+        internal static void ReplayBeam(ulong[] root, BeamNode node, int depth, bool exit)
         {
             var terms = root;
             int n = 0, changed = 0;
@@ -230,7 +230,7 @@ internal static unsafe partial class RankGpu
             PairCircuit.Check(terms);
         }
 
-        private static BeamResult AdvanceBeam(BeamInput input)
+        internal static BeamResult AdvanceBeam(BeamInput input)
         {
             long start = Stopwatch.GetTimestamp();
             var (state, root, masks, known) = input;

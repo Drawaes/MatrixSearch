@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         internal readonly record struct HomogeneousCheck(int NewSpill, int RatioMismatch, bool LinearCompatible)
         {

@@ -3,7 +3,7 @@ using System.Runtime.Intrinsics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // Only archive and pending entries survive a step. Factors are canonical residues.
         // Support packs a tensor address and its nonzero target-minus-current residue.
@@ -123,7 +123,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private Population[] pools =
+        internal Population[] pools =
             [new(3, 47), new(3, 46), new(5, 47), new(5, 46), new(101, 47), new(101, 46), new(7, 47), new(7, 46)];
 
         // The checkpoint serializer sees only complete batches. Normal
@@ -151,7 +151,7 @@ internal static unsafe partial class RankGpu
 
         public LiveDefect() { }
 
-        private Population Pool(int p, int rank)
+        internal Population Pool(int p, int rank)
         {
             if (p is not (3 or 5 or 7 or 101)) throw new ArgumentOutOfRangeException(nameof(p));
             if (rank is not (46 or 47)) throw new ArgumentOutOfRangeException(nameof(rank));
@@ -235,9 +235,9 @@ internal static unsafe partial class RankGpu
         }
 
         internal static byte[] Pack(int[] x) => Array.ConvertAll(x, v => checked((byte)v));
-        private static int[] Expand(byte[] x) => Array.ConvertAll(x, v => (int)v);
+        internal static int[] Expand(byte[] x) => Array.ConvertAll(x, v => (int)v);
 
-        private static int[] Sparse(int[] residual)
+        internal static int[] Sparse(int[] residual)
         {
             var support = new int[residual.Count(v => v != 0)];
             int j = 0;
@@ -280,7 +280,7 @@ internal static unsafe partial class RankGpu
 
         // Sparse trials have few occupied columns. Removing empty columns
         // preserves the ranks and avoids scanning three full flattenings.
-        private static void FlatteningRanks(ReadOnlySpan<int> support, int p, Span<int> ranks)
+        internal static void FlatteningRanks(ReadOnlySpan<int> support, int p, Span<int> ranks)
         {
             ranks.Clear();
             if (support.IsEmpty) return;
@@ -325,11 +325,11 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private ProposalBuffer foreground = new();
-        private ProposalBuffer background = new();
-        private ProposalBuffer spare = new();
+        internal ProposalBuffer foreground = new();
+        internal ProposalBuffer background = new();
+        internal ProposalBuffer spare = new();
 
-        private static int Prepare(Population s, int count, Random rng, ProposalBuffer buffer, Batch? job)
+        internal static int Prepare(Population s, int count, Random rng, ProposalBuffer buffer, Batch? job)
         {
             int pending = Math.Min(count, s.Pending.Count);
             buffer.EnsureCapacity(count);
@@ -424,7 +424,7 @@ internal static unsafe partial class RankGpu
             return x;
         }
 
-        private readonly record struct Score(int Id, int Errors, int A, int B, int C, int Tie)
+        internal readonly record struct Score(int Id, int Errors, int A, int B, int C, int Tie)
         {
             internal int Minimum => Math.Min(A, Math.Min(B, C));
             internal int Total => A + B + C;
@@ -432,7 +432,7 @@ internal static unsafe partial class RankGpu
 
         // Compare the full factor bytes on a hash collision. Negative ids address
         // the immutable archive, nonnegative ids address the current input.
-        private sealed class FactorComparer(ProposalBuffer buffer) : IEqualityComparer<int>
+        internal sealed class FactorComparer(ProposalBuffer buffer) : IEqualityComparer<int>
         {
             public Population Bank = null!;
             public ReadOnlySpan<byte> Get(int i) => i < 0 ? Bank.Archive[~i].Factors :
@@ -472,7 +472,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static int[]? Select(ProposalBuffer buffer, Population s, int count, Random rng)
+        internal static int[]? Select(ProposalBuffer buffer, Population s, int count, Random rng)
         {
             var scores = buffer.Scores;
             var comparer = buffer.Comparer;
@@ -579,7 +579,7 @@ internal static unsafe partial class RankGpu
         private static Entry[] CoupledParents(Population s) => s.Starts.Concat(s.Archive)
             .Where(e => e.Errors is >= 2 and <= 20 && !e.Trap).Distinct().ToArray();
 
-        private static Entry Parent(Population s, Entry[] parents, Random rng)
+        internal static Entry Parent(Population s, Entry[] parents, Random rng)
         {
             var pick = s.Archive.Length == 0 || s.Pending.Count > 0 && rng.Next(4) == 0
                 ? s.Pending[rng.Next(s.Pending.Count)]
@@ -590,7 +590,7 @@ internal static unsafe partial class RankGpu
             return parents[rng.Next(4) == 0 ? 0 : rng.Next(parents.Length)];
         }
 
-        private static void Evolve(Population s, Entry[] parents, List<Entry> rewrites, Span<byte> f, int lane, Random rng, ref int island)
+        internal static void Evolve(Population s, Entry[] parents, List<Entry> rewrites, Span<byte> f, int lane, Random rng, ref int island)
         {
             var parent = Parent(s, parents, rng);
             if (s.Starts.Length > 0 && lane % 16 == 11)

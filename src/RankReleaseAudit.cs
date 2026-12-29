@@ -18,8 +18,8 @@ internal static unsafe partial class RankGpu
     ];
 
     private const int AuditLimit=12;
-    private sealed record ReleaseAudit(string Id, int Size, long Offset, bool Stopped, ulong[] Supports, string Seal = "");
-    private sealed partial class Progress
+    internal sealed record ReleaseAudit(string Id, int Size, long Offset, bool Stopped, ulong[] Supports, string Seal = "");
+    internal sealed partial class Progress
     {
         public ReleaseAudit[] Audits { get; set; } = [];
         public AuditProof[] Rechecked { get; set; } = [];

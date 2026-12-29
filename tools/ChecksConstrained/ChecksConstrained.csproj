@@ -1,15 +1,3 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <StartupObject>RankGpu</StartupObject>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <UseSharedCompilation>false</UseSharedCompilation>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-  </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="Program.cs;../../src/**/*.cs" />
-    <PackageReference Include="Microsoft.Data.Sqlite" />
-    <EmbeddedResource Include="../../src/Rank*.json;../../src/Rank*.csv;../../src/Rank*.br;../../src/Rank*.txt;../../src/Rank*.bin">
-      <LogicalName>%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
-  </ItemGroup>
+  <Import Project="../SearchChecks.props" />
 </Project>

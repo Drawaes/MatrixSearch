@@ -1,13 +1,13 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record CoreArm(string Name,long Visits=0,long Starts=0,double Ms=0,double TargetMs=0,
+    internal sealed record CoreArm(string Name,long Visits=0,long Starts=0,double Ms=0,double TargetMs=0,
         double? Best=null,long Records=0,long NearFits=0,double? BestMasked=null,
         double[]? Leader=null,float[]? Parent=null,ulong BestMask=0,long LastRecord=0,long Polished=0,
         double[]? Released=null,double? ReleasedLoss=null,long Releases=0,long ReleaseGains=0);
-    private sealed record CoreFamily(ulong Mask,double Loss,int Volume,int Shape=0);
-    private sealed record CoreField(int P,long Visits=0,int Errors=513,int[]? Leader=null,long Hits=0,
+    internal sealed record CoreFamily(ulong Mask,double Loss,int Volume,int Shape=0);
+    internal sealed record CoreField(int P,long Visits=0,int Errors=513,int[]? Leader=null,long Hits=0,
         long Lifts=0,int Depth=0,long RankRejections=0,DirectionTrial? FreeTrial=null,DirectionTrial? BlockTrial=null);
-    private sealed record CorePlan
+    internal sealed record CorePlan
     {
         public SkewTrial[] Skew {get;init;}=[new(1),new(2)];
         public int AllocationVersion {get;init;}
@@ -56,7 +56,7 @@ internal static unsafe partial class RankGpu
         public long Pruned {get;init;}
         public int Rounds {get;init;}
     }
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public CorePlan? Core {get;set;}
     }

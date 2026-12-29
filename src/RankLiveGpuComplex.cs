@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public long[] GpuFits {get;set;}=new long[2];
         public long[] RealFits {get;set;}=new long[2];
@@ -12,13 +12,13 @@ internal static unsafe partial class RankGpu
         public Stream?[] GpuCapBest {get;set;}=new Stream?[2*Caps.Length];
         public long[] GpuReplayed {get;set;}=new long[2];
 
-        private const int ComplexCount=188;
-        private sealed record StartsBatch(LiveGpuComplex.Batch Data,Candidate?[] Donors,
+        internal const int ComplexCount=188;
+        internal sealed record StartsBatch(LiveGpuComplex.Batch Data,Candidate?[] Donors,
             int[] Seeds,int[] Caps,bool Real,int Steps);
-        private sealed record GpuWinner(Stream Fit,Candidate? Parent,int Seed,int Cap,double Norm);
-        private sealed record GpuRecovery(Stream Fit,Candidate? Parent,int Cap,int[]? Proof);
-        private readonly Task<StartsBatch>?[] prepared=new Task<StartsBatch>?[2];
-        private readonly Queue<Task<GpuRecovery[]>>[] gpuRecoveries=[new(),new()];
+        internal sealed record GpuWinner(Stream Fit,Candidate? Parent,int Seed,int Cap,double Norm);
+        internal sealed record GpuRecovery(Stream Fit,Candidate? Parent,int Cap,int[]? Proof);
+        internal readonly Task<StartsBatch>?[] prepared=new Task<StartsBatch>?[2];
+        internal readonly Queue<Task<GpuRecovery[]>>[] gpuRecoveries=[new(),new()];
         private readonly Queue<int[]>[] gpuProofs=[new(),new()];
 
         private Task<StartsBatch> Prepare(int slot,int seed,Candidate[] parents,long visit)
@@ -72,7 +72,7 @@ internal static unsafe partial class RankGpu
             });
         }
 
-        private double GpuExplore(int slot,int round,int seed,Candidate[] parents,List<Candidate> fresh,out int[]? hit)
+        internal double GpuExplore(int slot,int round,int seed,Candidate[] parents,List<Candidate> fresh,out int[]? hit)
         {
             long visit=Batches[10+slot];
             var pending=prepared[slot]??Prepare(slot,seed,parents,visit);
@@ -97,7 +97,7 @@ internal static unsafe partial class RankGpu
             return ms;
         }
 
-        private static GpuWinner[] SelectGpuWinners(StartsBatch batch,LiveGpuComplex.Metrics[] scores,out int rejected)
+        internal static GpuWinner[] SelectGpuWinners(StartsBatch batch,LiveGpuComplex.Metrics[] scores,out int rejected)
         {
             int[] best=new int[batch.Caps.Length];
             Array.Fill(best,-1);
@@ -129,7 +129,7 @@ internal static unsafe partial class RankGpu
             }).ToArray();
         }
 
-        private static GpuRecovery[] RecoverGpu(GpuWinner[] winners)
+        internal static GpuRecovery[] RecoverGpu(GpuWinner[] winners)
         {
             var results=new GpuRecovery[winners.Length];
             Parallel.For(0,winners.Length,new ParallelOptions{MaxDegreeOfParallelism=3},i=>{

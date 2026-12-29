@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // Keep orientation: the same shape can need a different free leg
         // after a cyclic permutation. The fiber mask marks axes along which
@@ -17,12 +17,12 @@ internal static unsafe partial class RankGpu
         }
 
         // Size includes one sentinel so a zero-residual prediction is tracked.
-        private readonly record struct Trial(int Source, Edge Edge, int Size, bool Replay);
-        private const int TransitionLimit = 256, SupportLimit = 64;
+        internal readonly record struct Trial(int Source, Edge Edge, int Size, bool Replay);
+        internal const int TransitionLimit = 256, SupportLimit = 64;
 
-        private static Structure Classify(Entry e) => Classify(e.Support, e.ResidualRanks);
+        internal static Structure Classify(Entry e) => Classify(e.Support, e.ResidualRanks);
 
-        private static Structure Classify(ReadOnlySpan<int> support, ReadOnlySpan<int> ranks)
+        internal static Structure Classify(ReadOnlySpan<int> support, ReadOnlySpan<int> ranks)
         {
             int band = support.Length switch
             {
@@ -60,7 +60,7 @@ internal static unsafe partial class RankGpu
 
         // Only Select mutates this batch-local model. Generation workers read
         // it concurrently. Neither the buffer nor a trial retains parent arrays.
-        private sealed class TransitionPlan
+        internal sealed class TransitionPlan
         {
             internal readonly Dictionary<Edge, Transition> Edges = new(TransitionLimit);
             internal readonly List<(int Index, Structure Shape)> Sources = [];
@@ -128,7 +128,7 @@ internal static unsafe partial class RankGpu
             if (novel && !edge.To.Trap && score.Errors <= parent.Errors + 6) Insert(bins[1..], score, 3);
         }
 
-        private static bool Direct(TransitionPlan plan, Population s, Span<byte> dst, Random rng, out Trial trial)
+        internal static bool Direct(TransitionPlan plan, Population s, Span<byte> dst, Random rng, out Trial trial)
         {
             trial = default;
             bool replay = plan.Targets.Count > 0 && rng.Next(2) == 0;
@@ -186,7 +186,7 @@ internal static unsafe partial class RankGpu
         // Moves 6..8 open a missing coordinate on a second leg before
         // correcting the first. This reaches pivots invisible to a linear edit.
         // Moves 9..11 eliminate the entire occupied fiber in one product.
-        private static bool Repair(Span<byte> factors, Span<int> support, ref int n,
+        internal static bool Repair(Span<byte> factors, Span<int> support, ref int n,
             int p, int axis, bool bridge, Random rng, bool fiber = false)
         {
             int item = support[rng.Next(n)];

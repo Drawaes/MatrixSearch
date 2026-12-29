@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
     private const int StagedFraction = 4096, DyadicFraction = 8192;
     private static bool IsStaged(int policy) => (policy & (SavedLimit | StagedFraction | 4)) == (StagedFraction | 4);
 
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public Island Sparse { get; set; } = new();
         public Island Cyclic { get; set; } = new();

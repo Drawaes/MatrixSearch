@@ -2,10 +2,10 @@ internal static unsafe partial class RankGpu
 {
     // One representative per free orbit. Fixed singletons never participate
     // in pair flips. Only publish new arrays so in-flight snapshots are stable.
-    private sealed record OrbitWalk(int Plan,int Prime,int[][] Reps,ulong[] Seen,
+    internal sealed record OrbitWalk(int Plan,int Prime,int[][] Reps,ulong[] Seen,
         long Visits=0,long Flips=0,long Plus=0,long Reductions=0,long Repeats=0,long Hits=0,
         long Blocked4=0,long Lifts=0,int Depth=0,int Minimum=100,int Age=0,int[]? Best=null);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public OrbitWalk[] OrbitFields { get; set; }=[];
         public long OrbitTurns { get; set; }

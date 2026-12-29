@@ -5,8 +5,8 @@ internal static unsafe partial class RankGpu
     [LibraryImport("matrix_rank", EntryPoint = "rank_blocks")]
     private static partial int BlockKernel(int* f, int* r, int k, int d, int jump, int a, int b, int* halves, int* ids, int count, long* scores, float* ms);
 
-    private sealed record BlockStats(long Calls = 0, long Tested = 0, long Wins = 0, double Ms = 0);
-    private sealed partial class Progress
+    internal sealed record BlockStats(long Calls = 0, long Tested = 0, long Wins = 0, double Ms = 0);
+    internal sealed partial class Progress
     {
         public BlockStats[] WideBlocks { get; set; } = [new(), new()];
         public BlockStats[] DenominatorStats { get; set; } = Grids.Select(_ => new BlockStats()).ToArray();

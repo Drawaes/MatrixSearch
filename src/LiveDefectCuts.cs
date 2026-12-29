@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // The fixed complement determines the target. Never reuse a cut
         // after changing the parent, including in exchanges and later steps.

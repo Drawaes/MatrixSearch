@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public long ShadowSamples { get; set; }
         public long ShadowShears { get; set; }
@@ -19,14 +19,14 @@ internal static unsafe partial class RankGpu
         // Work directly in the prime field, with each input coordinate
         // divided by its grid denominator. A modular null vector is only
         // a proposal. Reconstruct the entire sum and certify it over Q.
-        private const int ShadowPrime = 2147483647;
-        private static int Residue(long x)
+        internal const int ShadowPrime = 2147483647;
+        internal static int Residue(long x)
         {
             long r = x % ShadowPrime;
             return (int)(r < 0 ? r + ShadowPrime : r);
         }
 
-        private static int Invert(int x)
+        internal static int Invert(int x)
         {
             if (x == 0) throw new DivideByZeroException();
             int result = 1;
@@ -38,13 +38,13 @@ internal static unsafe partial class RankGpu
             return result;
         }
 
-        private static int[] ProjectShadow(int[] f, int den)
+        internal static int[] ProjectShadow(int[] f, int den)
         {
             long inv = Invert(den);
             return Array.ConvertAll(f, x => Residue(x * inv));
         }
 
-        private static IEnumerable<int[]> ShadowCharts(int[] f, bool frame)
+        internal static IEnumerable<int[]> ShadowCharts(int[] f, bool frame)
         {
             if (!HasProducts(f)) yield break;
             for (int pass = 0; pass < (frame ? 2 : 1); pass++)
@@ -89,7 +89,7 @@ internal static unsafe partial class RankGpu
             return Math.Abs(e) > 32767 ? default : ((int)b * Math.Sign(e), (int)Math.Abs(e));
         }
 
-        private static int[]? ShadowGrid(int[] f)
+        internal static int[]? ShadowGrid(int[] f)
         {
             var scaled = new int[f.Length];
             for (int i = 0; i < f.Length; i++)
@@ -103,14 +103,14 @@ internal static unsafe partial class RankGpu
             return HasProducts(scaled) && Exact(scaled) ? scaled : null;
         }
 
-        private static int[]? RecoverShadow(int[] f, bool frame = true) =>
+        internal static int[]? RecoverShadow(int[] f, bool frame = true) =>
             ShadowCharts(f, frame).Select(ShadowGrid).FirstOrDefault(x => x != null);
 
         // Larger parents still use the packed grid. A discovery may lie
         // outside it, in which case publish the exact rational proof directly.
         internal readonly Queue<string> ShadowProofs = new();
 
-        private static string? ShadowCertificate(int[] f)
+        internal static string? ShadowCertificate(int[] f)
         {
             foreach (var chart in ShadowCharts(f, true))
             {
@@ -125,7 +125,7 @@ internal static unsafe partial class RankGpu
         // Change two products sharing a projective factor. If u = r*x,
         // add t*r*v to y and subtract t*z from w. The walk can leave
         // both the signed-byte range and the dyadic grid.
-        private static bool ShadowShear(int[] f, Random random, bool cancel = false)
+        internal static bool ShadowShear(int[] f, Random random, bool cancel = false)
         {
             int n = f.Length / Width;
             int start = random.Next(n), axis = random.Next(3);
@@ -173,7 +173,7 @@ internal static unsafe partial class RankGpu
 
         // Reopen isolated sums using the same two-to-three identity as
         // the device, with non-dyadic scalars in the shadow field.
-        private static int[] ShadowSplit(int[] f, Random random)
+        internal static int[] ShadowSplit(int[] f, Random random)
         {
             int n = f.Length / Width;
             int i = random.Next(n), j = (i + random.Next(1, n)) % n;
@@ -194,7 +194,7 @@ internal static unsafe partial class RankGpu
 
         // A row stores the 256 coordinates followed by the accumulated
         // coefficients. The current column always has coefficient one.
-        private static int[]? ShadowCollapse(int[] f, int axis, int[] buffer)
+        internal static int[]? ShadowCollapse(int[] f, int axis, int[] buffer)
         {
             int n = f.Length / Width, stride = 256 + n;
             int a = (axis + 1) % 3 * 16, b = (axis + 2) % 3 * 16;

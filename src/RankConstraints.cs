@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record ConstraintPool
+    internal sealed record ConstraintPool
     {
         public int[]? Best { get; set; }
         public int Errors { get; set; } = 4097;

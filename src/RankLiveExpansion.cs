@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public sealed class ExpansionProgress
         {
@@ -24,13 +24,13 @@ internal static unsafe partial class RankGpu
         public LiveExpansion.Result?[] ExpansionModels {get;set;}=new LiveExpansion.Result?[2];
         public Candidate?[] ExpansionStarts {get;set;}=new Candidate?[4];
 
-        private sealed record ExpansionInput(Candidate[] Family,Candidate[] Pairs,int Axis,double? MinLeadingCosine);
-        private sealed record ExpansionWork(ExpansionInput Input,LiveExpansion.Result? Model,
+        internal sealed record ExpansionInput(Candidate[] Family,Candidate[] Pairs,int Axis,double? MinLeadingCosine);
+        internal sealed record ExpansionWork(ExpansionInput Input,LiveExpansion.Result? Model,
             LiveComplement.Result? Pair,int Skipped);
 
         // Snapshot before starting the CPU task. The GPU may replace any
         // champion or evict a trajectory while this work is in progress.
-        private ExpansionInput CaptureExpansion(int slot,Candidate[] leaders,long turn)
+        internal ExpansionInput CaptureExpansion(int slot,Candidate[] leaders,long turn)
         {
             var bank=Portfolios[slot];
             var caps=bank.Champions.OfType<Candidate>().DistinctBy(Id).ToArray();
@@ -63,7 +63,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static ExpansionWork AnalyzeExpansion(ExpansionInput input,int seed)
+        internal static ExpansionWork AnalyzeExpansion(ExpansionInput input,int seed)
         {
             int skipped=0;
             LiveExpansion.Result? model=null;
@@ -77,7 +77,7 @@ internal static unsafe partial class RankGpu
             return new(input,model,pair,skipped);
         }
 
-        private void RecordExpansion(int slot,int round,ExpansionWork work,List<Candidate> fresh)
+        internal void RecordExpansion(int slot,int round,ExpansionWork work,List<Candidate> fresh)
         {
             var stats=Expansions[slot];
             stats.Skipped+=work.Skipped;

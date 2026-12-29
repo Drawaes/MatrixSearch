@@ -2,11 +2,11 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         // Canonical 7-term Strassen decomposition of <2, 2, 2> in tr(U V W) convention:
         // '6' denotes -1 (mod p). Valid over Z and every prime field F_p.
-        private static readonly int[][] Strassen2x2Base =
+        internal static readonly int[][] Strassen2x2Base =
         [
             [1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1],
             [0, 0, 1, 1,  1, 0, 0, 0,  0, 1, 0, -1],

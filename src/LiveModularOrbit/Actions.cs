@@ -1,10 +1,10 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         // Signed sectors in Discovery/Catalog order. Signs[g] is a bit per
         // output leg, or -1 outside the stabilizer. Reps index left cosets.
-        private sealed record Sector(int[] Reps, int[] Signs)
+        internal sealed record Sector(int[] Reps, int[] Signs)
         {
             public int Size => Reps.Length;
         }
@@ -30,7 +30,7 @@ internal static unsafe partial class RankGpu
             new([0], [0,5,6,6,0,5]), new([0], [0,6,6,3,3,0])
         ];
 
-        private sealed class Field
+        internal sealed class Field
         {
             internal readonly int P;
             internal readonly Sector[] Types;

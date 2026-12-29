@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Affine solutions over Z/(2q). The columns span the homogeneous
         // solutions, including torsion. An inconsistent row changes nothing.

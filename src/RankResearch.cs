@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public Island Blocks { get; set; } = new();
         public Island Merged { get; set; } = new();

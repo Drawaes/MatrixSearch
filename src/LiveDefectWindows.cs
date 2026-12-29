@@ -1,12 +1,12 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // One free leg per product after the nonlinear bridge edits.
         // Each tensor equation sees at most one coefficient per product.
         // Four bits suffice for all three fields, including zero.
-        private const int WindowSize = 16, MaxWindow = 32, MaxVars = 16 * MaxWindow;
-        private static readonly int[] Widths = [16,20,24,32];
+        internal const int WindowSize = 16, MaxWindow = 32, MaxVars = 16 * MaxWindow;
+        internal static readonly int[] Widths = [16,20,24,32];
 
         private static int WindowLeg(ReadOnlySpan<byte> f, int id, ulong used, bool open, Random rng)
         {
@@ -34,7 +34,7 @@ internal static unsafe partial class RankGpu
             return pick;
         }
 
-        private static bool RepairWindow(Entry parent, int p, Span<byte> dst, Random rng,
+        internal static bool RepairWindow(Entry parent, int p, Span<byte> dst, Random rng,
             out int[] residual, out WindowStats stats, ReadOnlySpan<int> locked = default, int passes = 3, int width = WindowSize, bool direct = false)
         {
             residual = [];
@@ -109,8 +109,8 @@ internal static unsafe partial class RankGpu
 
         // Reused only within a synchronous generation worker. A window never
         // publishes scratch storage to a batch, selector or checkpoint.
-        [ThreadStatic] private static WindowWorkspace? windowWorkspace;
-        private sealed partial class WindowWorkspace
+        [ThreadStatic] internal static WindowWorkspace? windowWorkspace;
+        internal sealed partial class WindowWorkspace
         {
             internal readonly UInt128[] Rows = new UInt128[4096];
             internal readonly byte[] Rhs = new byte[4096];
@@ -119,7 +119,7 @@ internal static unsafe partial class RankGpu
             internal readonly byte[] Values = new byte[MaxVars * MaxVars];
         }
 
-        private static bool SolveWindow(ReadOnlySpan<byte> initial, ReadOnlySpan<int> support,
+        internal static bool SolveWindow(ReadOnlySpan<byte> initial, ReadOnlySpan<int> support,
             ReadOnlySpan<int> required, ReadOnlySpan<int> legs, int p, Span<byte> dst, Random rng,
             out int[] residual, bool learn = false)
         {

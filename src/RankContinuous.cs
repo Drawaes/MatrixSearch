@@ -1,10 +1,10 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record ContinuousArm(string Name,long Visits=0,long Pairs=0,long Better=0,long Worse=0,
+    internal sealed record ContinuousArm(string Name,long Visits=0,long Pairs=0,long Better=0,long Worse=0,
         long ReleasedBetter=0,long ReleasedWorse=0,long Reconstructions=0,double? Symmetric=null,
         double? Free=null,double? Followup=null,double? Control=null,double[]? Seed=null,double GpuMs=0,
         long BalancedWins=0,long BalancedLosses=0,double? Balanced=null,double? BalancedControl=null);
-    private sealed record ContinuousTrial(ContinuousArm[] Routes)
+    internal sealed record ContinuousTrial(ContinuousArm[] Routes)
     {
         public object Summary()=>Routes.Select(q=>new {q.Name,q.Visits,q.Pairs,q.Better,q.Worse,
             q.ReleasedBetter,q.ReleasedWorse,q.Reconstructions,q.GpuMs,q.BalancedWins,q.BalancedLosses,

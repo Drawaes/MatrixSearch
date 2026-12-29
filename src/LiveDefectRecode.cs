@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // Each variable edits one coefficient of a different product. Its
         // column is a slice of the other two legs, even when the free legs
         // differ across products. Distinct products make the update linear.
-        private static bool JointRecode(Entry parent, Span<byte> dst, int p, int count, Random rng, out int errors)
+        internal static bool JointRecode(Entry parent, Span<byte> dst, int p, int count, Random rng, out int errors)
         {
             errors = parent.Errors;
             if (parent.Support.Length == 0) return false;
@@ -51,7 +51,7 @@ internal static unsafe partial class RankGpu
         // Store up to six coefficients per affected tensor entry in one word.
         // An independent prefix starting at pivot interpolates the residual;
         // shorter prefixes leave free variables for full-support alternatives.
-        private static bool SolveEdits(Entry parent, Span<byte> dst, ReadOnlySpan<int> edits,
+        internal static bool SolveEdits(Entry parent, Span<byte> dst, ReadOnlySpan<int> edits,
             int pivot, int p, Random rng, out int errors,
             ReadOnlySpan<int> required = default, bool opposite = false)
         {

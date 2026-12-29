@@ -2,7 +2,7 @@ internal static unsafe partial class RankGpu
 {
     // Two signed products at finite t. At t=0 their poles cancel and three
     // first derivatives remain. Only finite rank-r evaluations can enter verification.
-    private sealed record BorderFamily(int Round, int First, int Second, double[] Rest, double[] Center,
+    internal sealed record BorderFamily(int Round, int First, int Second, double[] Rest, double[] Center,
         double[] Direction, double BaseLoss, double LimitLoss);
 
     private static double[] BorderAt(BorderFamily b, double t)

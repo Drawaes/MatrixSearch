@@ -1,33 +1,33 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         public sealed record Scout(Entry State, int Depth, long Born);
         public sealed record PartialWindow(Entry State, int[] Locked, long Born);
         public sealed record Complement(Entry Left, Entry Right, long Born, bool Mixed);
 
-        private enum Route { Climb, Solve, Reverse, Mix, Cross, Window }
+        internal enum Route { Climb, Solve, Reverse, Mix, Cross, Window }
 
         // Each generation worker owns distinct slots. Selection observes the
         // scores only after factor deduplication and constructs new arrays.
         // Checkpoints and failed batches never share mutable search state.
-        private sealed partial class Exploration
+        internal sealed partial class Exploration
         {
             internal const int ScoutLimit = 12, PairLimit = 6, Lifetime = 8;
             private const int DepthLimit = 3, Group = 256;
-            private sealed record Choice(Route Route, Entry Parent, int Depth, int[] Support, int Equations)
+            internal sealed record Choice(Route Route, Entry Parent, int Depth, int[] Support, int Equations)
             {
                 internal Score? Result;
                 internal int Novelty;
                 internal int[] Locked = [];
             }
 
-            private readonly int prime, start, ceiling;
+            internal readonly int prime, start, ceiling;
             private readonly Scout[] sources;
             private readonly int scoutStart, scoutCount;
             private readonly Dictionary<Structure, int> occupancy = [];
             private readonly Complement[] pairs;
-            private readonly Choice?[] choices;
+            internal readonly Choice?[] choices;
             private readonly Entry[] windowParents;
             private readonly Entry? independent;
             private readonly int island = -1;
@@ -89,7 +89,7 @@ internal static unsafe partial class RankGpu
             // Slots 14..19 replay stored pairs once. Slots 20..22 of each
             // group grow the uphill population, repair it and find opposites.
             // The first group's slots 23 and 24 try independent partners.
-            private int Slot(int i)
+            internal int Slot(int i)
             {
                 int local = i - start;
                 if (local < 0) return -1;

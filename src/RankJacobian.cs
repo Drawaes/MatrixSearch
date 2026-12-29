@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record Refinement
+    internal sealed record Refinement
     {
         public double Damping { get; set; } = 1e-5;
         public long Attempts { get; set; }
@@ -49,7 +49,7 @@ internal static unsafe partial class RankGpu
         r.SecantAttempts >= 0 && r.SecantAccepted >= 0 && r.SecantAccepted <= r.SecantAttempts &&
         r.SecantGain >= 0 && r.SecantGain <= r.SecantAccepted;
 
-    private static double Inner(ReadOnlySpan<double> a, ReadOnlySpan<double> b)
+    internal static double Inner(ReadOnlySpan<double> a, ReadOnlySpan<double> b)
     {
         double sum = 0;
         for (int i = 0; i < a.Length; i++) sum += a[i] * b[i];
@@ -92,7 +92,7 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private static void Adjoint(double[] u, double[] image, double[] result)
+    internal static void Adjoint(double[] u, double[] image, double[] result)
     {
         Array.Clear(result);
         for (int t = 0; t < u.Length; t += Width)
@@ -401,7 +401,7 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private static void ProjectLeg(Candidate seed, Refinement stats, int round, List<Candidate> results)
+    internal static void ProjectLeg(Candidate seed, Refinement stats, int round, List<Candidate> results)
     {
         if (seed.Loss <= Near || seed.Rank is < OrdinaryFloor or > 47) return;
         if (seed.Loss < 1 || seed.Rank < 44) ReframeSeed(seed, stats, round, results);

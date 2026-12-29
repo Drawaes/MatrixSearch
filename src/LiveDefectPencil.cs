@@ -2,10 +2,10 @@ using System.Runtime.CompilerServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         private static readonly ConditionalWeakTable<byte[], Lazy<bool>> Singles = new();
-        private static bool OneAway(Entry e, int p) => e.Errors is >= 2 and <= 6 &&
+        internal static bool OneAway(Entry e, int p) => e.Errors is >= 2 and <= 6 &&
             e.ResidualRanks.All(r => r <= 3) &&
             Singles.GetValue(e.Factors, _ => new(() => TestSingle(e, p))).Value;
 
@@ -68,7 +68,7 @@ internal static unsafe partial class RankGpu
             return r;
         }
 
-        private static bool RankTwo(int[] goal, int p)
+        internal static bool RankTwo(int[] goal, int p)
         {
             int r = Basis(goal, 256, p);
             if (r != 2) return r == 0 || r == 1 && Basis(goal.AsSpan(0, 256), 16, p) <= 2;
@@ -89,7 +89,7 @@ internal static unsafe partial class RankGpu
         // any length-k decomposition by subtracting x*S for some x.
         // Quotient by b or c to kill x*S for EVERY x. A lower bound
         // above k-1 on either quotient rules out the original window.
-        private static bool Substitute(int[] goal, int p, int limit)
+        internal static bool Substitute(int[] goal, int p, int limit)
         {
             if (limit is < 2 or > 24) return false;
             Span<int> slice = stackalloc int[256];

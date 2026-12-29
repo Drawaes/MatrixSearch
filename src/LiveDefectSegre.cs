@@ -3,19 +3,19 @@ using System.Runtime.Intrinsics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         private static readonly int[][] Inverses = [InverseTable(3), InverseTable(5), InverseTable(101), InverseTable(7), InverseTable(11), InverseTable(13)];
         private static int[] InverseFor(int p) => Inverses[p switch
         {
             3 => 0, 5 => 1, 101 => 2, 7 => 3, 11 => 4, 13 => 5, _ => throw new ArgumentOutOfRangeException(nameof(p))
         }];
-        private static int[] InverseTable(int p) =>
+        internal static int[] InverseTable(int p) =>
             Enumerable.Range(0, p).Select(x => x == 0 ? 0 : Reciprocal(x, p)).ToArray();
 
         // X[k] = a X[i] + b X[j], with optional quotient by a residual column.
         // For pairs, J = -1. For singletons both I and J are -1.
-        private readonly record struct Relation(int I, int J, int K, int A, int B);
+        internal readonly record struct Relation(int I, int J, int K, int A, int B);
 
         private static int Reduce(Span<byte> v, ReadOnlySpan<byte> u, int pivot, int p)
         {
@@ -69,7 +69,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static void Rewrites(Population s, Entry source, Random rng, List<Entry> output, int limit)
+        internal static void Rewrites(Population s, Entry source, Random rng, List<Entry> output, int limit)
         {
             int p = s.P, start = rng.Next(3);
             int[] inv = InverseFor(p);
@@ -185,7 +185,7 @@ internal static unsafe partial class RankGpu
         // For a circuit Ak = a Ai + b Aj + c U, the removed products plus
         // U x R have pair matrices Mi+a Mk, Mj+b Mk and R+c Mk in basis
         // (Ai, Aj, U). Omit absent columns for singleton and pair circuits.
-        private static byte[]? Circuit(byte[] x, Relation r, int axis, ReadOnlySpan<byte> column,
+        internal static byte[]? Circuit(byte[] x, Relation r, int axis, ReadOnlySpan<byte> column,
             ReadOnlySpan<byte> slice, int pivot, int p, int[] inv, Random rng, out bool exact)
         {
             exact = false;

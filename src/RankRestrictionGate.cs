@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record ExactWitness(int Index,int Case,int K,int Visible,int[] Factors,int[] Scores,string Result);
+    internal sealed record ExactWitness(int Index,int Case,int K,int Visible,int[] Factors,int[] Scores,string Result);
     private static partial class Pencils
     {
         // Compare the original legs across different annihilator completions.

@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record ReleaseStudy(long Measured=0,long Concentrated=0,long Repeats=0,long Shortened=0,
+    internal sealed record ReleaseStudy(long Measured=0,long Concentrated=0,long Repeats=0,long Shortened=0,
         long Controls=0,long Escapes=0,long Novel=0,double[][]? Directions=null,ulong[]? Sources=null,long Rerolls=0,long ControlEscapes=0)
     {
         public object Report()=>new {Measured,Concentrated,Repeats,Shortened,Controls,Escapes,Novel,Rerolls,ControlEscapes,
@@ -63,13 +63,13 @@ internal static unsafe partial class RankGpu
             plan=plan with{Plateau=s with{Novel=s.Novel+1,Directions=[..cache.TakeLast(31),v]}};
     }
 
-    private sealed record ProjectionCell(int Limit,long Pairs=0,long Wins=0,long Losses=0,double ProjectedMs=0,
+    internal sealed record ProjectionCell(int Limit,long Pairs=0,long Wins=0,long Losses=0,double ProjectedMs=0,
         double OrdinaryMs=0,double? Projected=null,double? Ordinary=null,int Wrong=4097,double? Rounded=null,
         int OrdinaryWrong=4097,double? OrdinaryRounded=null,long Steps=0,long OrdinarySteps=0,long Solves=0,
         long ConstrainedPairs=0,long ConstrainedWins=0,long ConstrainedLosses=0,double MatchedMs=0,double ControlMs=0,
         long Refinements=0,Candidate? Left=null,Candidate? Right=null,double LeftMs=0,double RightMs=0,
         long LeftGains=0,long RightGains=0,long Rotations=0,long Retries=0);
-    private sealed record ProjectionStudy
+    internal sealed record ProjectionStudy
     {
         public ProjectionCell[] Cells {get;init;}=[new(256),new(1024),new(3072),new(4608)];
         public BalanceCell[] Balanced {get;init;}=[new(10),new(30),new(100)];

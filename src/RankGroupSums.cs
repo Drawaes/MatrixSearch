@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record SumSearch(int Cursor=0,long Proposals=0,long NoPair=0,long RankRejected=0,
+    internal sealed record SumSearch(int Cursor=0,long Proposals=0,long NoPair=0,long RankRejected=0,
         long Stored=0,long Families=0,long FamilyRejected=0,long Repeated=0,long Screened=0,long CodeRejected=0,
         long GeometryChecks=0,long SpanRejected=0,long GeometryRejected=0,long Deferred=0,long JointRejected=0,
         long Fits=0,long Starts=0,long Checked=0,long Hits=0,long Lifts=0,int Errors=513,int OriginalErrors=513,

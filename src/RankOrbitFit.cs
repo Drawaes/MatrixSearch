@@ -21,16 +21,16 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed record Comparison(long Starts=0,long Bounded=0,long Wins=0,double? Best=null,
+    internal sealed record Comparison(long Starts=0,long Bounded=0,long Wins=0,double? Best=null,
         double? Peak=null,double? BestBounded=null,double[]? Window=null);
-    private sealed record ReleaseCell(string Source,double Noise,long Trials=0,long SmoothBetter=0,
+    internal sealed record ReleaseCell(string Source,double Noise,long Trials=0,long SmoothBetter=0,
         long SmoothWorse=0,long ImmediateBetter=0,long ImmediateWorse=0,long SmoothBeatsImmediate=0,
         long ImmediateBeatsSmooth=0,double? BestFixed=null,double? BestSmooth=null,double? BestImmediate=null);
-    private sealed record Relaxation(long Pairs=0,long Wins=0,long Improved=0,long Worse=0,
+    internal sealed record Relaxation(long Pairs=0,long Wins=0,long Improved=0,long Worse=0,
         double? BestFree=null,double? BestFixed=null,double? BestBounded=null,double GpuMs=0,ReleaseCell[]? Cells=null);
-    private sealed record OrbitFits(int Plan,long Batches,Comparison[] Arms,Candidate?[] Leaders,double GpuMs,
+    internal sealed record OrbitFits(int Plan,long Batches,Comparison[] Arms,Candidate?[] Leaders,double GpuMs,
         Relaxation? Release=null,ReleaseFollowup? Followup=null);
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public OrbitFits[] SymmetricFits { get; set; } = [];
         public long SymmetricVisits { get; set; }

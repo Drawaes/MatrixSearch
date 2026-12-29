@@ -1,8 +1,8 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record BlockParent(int P,int[] Values,int Errors,int ResidualRank,int Defects,
+    internal sealed record BlockParent(int P,int[] Values,int Errors,int ResidualRank,int Defects,
         int Independent,int Novel,int LiftErrors,ulong Key);
-    private sealed record CoreBlockStats(BlockParent[]? Pool=null,string[]? Cuts=null,long Checks=0,long Exterior=0,
+    internal sealed record CoreBlockStats(BlockParent[]? Pool=null,string[]? Cuts=null,long Checks=0,long Exterior=0,
         long Equality=0,long Cached=0,long Tested=0,long NewParents=0,long Fresh=0,long Hits=0,long Lifts=0,
         long Twelve=0,long Thirteen=0,long Fourteen=0,long Fifteen=0,long FromSpaces=0,long Confined=0,
         long TailOne=0,long TailTwo=0,long TailPass=0,long TailSolved=0,int BestOne=25,int BestTwo=25,

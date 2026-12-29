@@ -2,29 +2,29 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
-        private const int BeamPage = 128, BeamQuarantine = 32;
-        private const string BeamSeek = """
+        internal const int BeamPage = 128, BeamQuarantine = 32;
+        internal const string BeamSeek = """
             SELECT id,visits,ready FROM beam_queue INDEXED BY beam_pending
             WHERE tier=$p0 AND ready<=$p1 ORDER BY ready,visits,id LIMIT $p2
             """;
 
         private static int BeamTier(int coverage) => coverage switch { 0 => 0, <= 2 => 1, < 5 => 2, _ => 3 };
 
-        private sealed record BeamEvidence(long Root, long Visits, double MinSpanDistance,
+        internal sealed record BeamEvidence(long Root, long Visits, double MinSpanDistance,
             bool HasWitnessedSeedReturn);
 
         // Probe all five seeds independently of the capped coverage sample.
         // A miss leaves indirect paths and undiscovered returns open.
         // Reverse scans store the verified inverse in back.
-        private string BeamReturnSql() => """
+        internal string BeamReturnSql() => """
             SELECT EXISTS(SELECT 1 FROM witnesses WHERE a=$p0 AND b=$p1 AND reverse=0)
                 OR EXISTS(SELECT 1 FROM witnesses WHERE a=$p1 AND b=$p0 AND reverse=1 AND length(back)>0)
             """ + " OR " + string.Join(" OR ", BeamLedgers().Select(table =>
                 $"EXISTS(SELECT 1 FROM {table} WHERE a=$p0 AND b=$p1)"));
 
-        private const string BeamFreshSeek = """
+        internal const string BeamFreshSeek = """
             SELECT id,visits,ready FROM beam_queue INDEXED BY beam_pending
             WHERE tier=$p0 AND ready=0 AND visits=0 AND id>=$p1
             UNION ALL
@@ -64,7 +64,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private void CommitBeamStart(BeamState state)
+        internal void CommitBeamStart(BeamState state)
         {
             long ready = 0;
             if (state.Destinations == 5)
@@ -92,7 +92,7 @@ internal static unsafe partial class RankGpu
             if (update.ExecuteNonQuery() > 0 && tier == 3) state.Quarantines++;
         }
 
-        private long BeamParent(Random rng, BeamState state, string destinations)
+        internal long BeamParent(Random rng, BeamState state, string destinations)
         {
             using var tx = db!.BeginTransaction();
             StageBeam(state);

@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private static string ResearchPath(string directory, int rank) =>
+    internal static string ResearchPath(string directory, int rank) =>
         Path.Combine(directory, "certificates", "rational", rank.ToString(), $"improvement-{rank}.json");
 
     private static double[] ImportResearchIdentity(string directory, int rank)
@@ -14,7 +14,7 @@ internal static unsafe partial class RankGpu
         return factors;
     }
 
-    private static double[]? RestoreIdentity(string directory, int? saved, int highestRank = 47)
+    internal static double[]? RestoreIdentity(string directory, int? saved, int highestRank = 47)
     {
         double[]? best = null;
         bool found = !saved.HasValue;
@@ -64,7 +64,7 @@ internal static unsafe partial class RankGpu
 
     // Spend most ordinary CUDA time on the next unsolved rank, retaining
     // a weighted rotation below it. Charge structural and compression work separately.
-    private static (int Track, int Slot, int[] Weights) PromotedPlan(int solved, Progress[] history,
+    internal static (int Track, int Slot, int[] Weights) PromotedPlan(int solved, Progress[] history,
         Budget budget, int pending, int priority)
     {
         int focus = 48 - solved;

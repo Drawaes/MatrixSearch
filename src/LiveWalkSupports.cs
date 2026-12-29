@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public sealed record SupportStep(int Axis, ulong Mask, int Pivot, bool Collapse = false);
         public sealed class SupportStats
@@ -35,7 +35,7 @@ internal static unsafe partial class RankGpu
         // sum K*mask and XOR the old free leg of p into the other members.
         // For a kernel vector the replacement vanishes. Reconstruct both
         // factors during replay without depending on support enumeration.
-        private static ulong[] ApplySupport(ulong[] terms, SupportStep step)
+        internal static ulong[] ApplySupport(ulong[] terms, SupportStep step)
         {
             var (axis, mask, pivot, collapse) = step;
             if ((uint)axis >= 3 || (uint)pivot >= terms.Length || (mask >> terms.Length) != 0 ||
@@ -73,7 +73,7 @@ internal static unsafe partial class RankGpu
         // Search different orientations after each exchange. Check every
         // trial for a kernel in all three pair matrices before choosing a
         // continuation, including candidates off the selected path.
-        private (ulong[] Terms, SupportStep[] Path) SearchSupports(ulong[] root, Random random,
+        internal (ulong[] Terms, SupportStep[] Path) SearchSupports(ulong[] root, Random random,
             Action<ulong[], SupportStep[]> drop)
         {
             var search = new DependencySearch(2);

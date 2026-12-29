@@ -4,7 +4,7 @@ internal static unsafe partial class RankGpu
 {
     // A vertex represents a class of exact binary sums. Next and edges
     // record observations. Only replayed moves enter the witness index.
-    private sealed partial class LiveQuotient
+    internal sealed partial class LiveQuotient
     {
         public sealed class Node
         {
@@ -61,7 +61,7 @@ internal static unsafe partial class RankGpu
             descriptors.Add(id,eq);
         }
 
-        private static void Verify(int[] x)
+        internal static void Verify(int[] x)
         {
             if (x.Length % Width != 0 || x.Length/Width is < 2 or > 64 ||
                 x.Any(v => (uint)v > 1) || !HasProducts(x) || FieldResidual(x,2).Any(v => v != 0))

@@ -298,14 +298,9 @@ if (Test-Path proofs/Matrix-rank47-scaled-repairs.zip) {
 dotnet run --project tools/ChecksWalk -- --coplanar 100
 ```
 
-For isolated CUDA controls, build the current DLLs with `dotnet run --file Build.cs`. The checks below run from the repository root. The wide probe test uses 120 planted cases over 3, 5, 7, 11 and 13, including 17- and 64-column circuits. The cadence test verifies historical replay, the new F₇ moves and a partial second chunk. The shortlist comparison feeds identical batches to both selectors. The defect test compares expanded and single-copy device scoring and checks synchronous and asynchronous selection.
+For CUDA controls, build the native libraries with `dotnet run --file Build.cs`. Each check project copies the built libraries from `bin/` into its output directory. Run the checks below from the repository root. The wide probe test uses 120 planted cases over 3, 5, 7, 11 and 13, including 17- and 64-column circuits. The cadence test verifies historical replay, the F₇ moves and a partial second chunk. The shortlist comparison feeds identical batches to both selectors. The defect test compares expanded and single-copy device scoring and checks synchronous and asynchronous selection.
 
 ```powershell
-Copy-Item bin/matrix_discovery.dll tools/ChecksWalk/bin
-Copy-Item bin/matrix_scaled.dll tools/ChecksScaled/bin
-dotnet build tools/ChecksDefect
-Copy-Item bin/matrix_discovery.dll tmp/R9Defect/checks/bin
-Copy-Item bin/matrix_field.dll tmp/R9Defect/checks/bin
 dotnet run --project tools/ChecksDefect -- --prime
 dotnet run --project tools/ChecksWalk -- --wide
 dotnet run --project tools/ChecksWalk -- --cadence

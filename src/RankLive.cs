@@ -4,7 +4,7 @@ internal static unsafe partial class RankGpu
 {
     // Mutable solver state is copied only when the checkpoint writer accepts a snapshot.
     // Tasks and QR workspaces belong to the running process, never to its snapshot.
-    private sealed partial class LiveState : IDisposable
+    internal sealed partial class LiveState : IDisposable
     {
         public sealed record Stream(double[] Real, double[]? Imaginary, double Ridge, double Relative);
         public LiveDefect Defect { get; set; } = new();
@@ -49,7 +49,7 @@ internal static unsafe partial class RankGpu
         private readonly Task<RefinementResult>?[] refine = new Task<RefinementResult>?[2];
         private readonly Task<Recovery>?[] recovery = new Task<Recovery>?[2];
         private readonly Task<SatResult>?[] sat = new Task<SatResult>?[Primes.Length];
-        private string directory = "";
+        internal string directory = "";
         private readonly LiveSatClient[] solvers = Primes.Select(_ => new LiveSatClient()).ToArray();
         public void Dispose()
         {
@@ -73,7 +73,7 @@ internal static unsafe partial class RankGpu
                 throw new InvalidDataException("Bad prime worker endpoint");
             PendingWorkerHits.Enqueue(new(p, hit));
         }
-        private void CollectPrimeWorkers(bool finish)
+        internal void CollectPrimeWorkers(bool finish)
         {
             // Accepting a tight-loop improvement can enqueue another CPU polish.
             CollectTightLoopStep(finish);
@@ -143,7 +143,7 @@ internal static unsafe partial class RankGpu
 
         // Independent of Seeded so that established live runs get the same
         // starting points once. Validate the entire set before changing state.
-        private void SeedLab(Candidate[][] population, int round)
+        internal void SeedLab(Candidate[][] population, int round)
         {
             if (LabSeeded) return;
             var seeds = new List<Candidate>();
@@ -161,7 +161,7 @@ internal static unsafe partial class RankGpu
             LabSeeded = true;
         }
 
-        private static Candidate LabCandidate(JsonElement trial, int cap, int round)
+        internal static Candidate LabCandidate(JsonElement trial, int cap, int round)
         {
             var factors = trial.GetProperty("corrected").Deserialize<double[]>();
             if (trial.GetProperty("cap").GetInt32() != cap || factors?.Length != 47 * Width ||
@@ -277,7 +277,7 @@ internal static unsafe partial class RankGpu
             return proof;
         }
 
-        private int[]? Collect(int slot, int round, List<Candidate> candidates, bool finish)
+        internal int[]? Collect(int slot, int round, List<Candidate> candidates, bool finish)
         {
             CollectPrimeWorkers(finish);
             if (TakeWorkerProof() is { } workerHit) return workerHit;
@@ -585,7 +585,7 @@ internal static unsafe partial class RankGpu
             });
         }
 
-        private static double CombinedNorm(Stream s)
+        internal static double CombinedNorm(Stream s)
         {
             if (s.Imaginary == null) return NormRatio(s.Real);
             double sum = 0;

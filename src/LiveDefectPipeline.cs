@@ -2,12 +2,12 @@ using System.Diagnostics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // The scheduler owns committed state. The producer only sees copies of
         // the collections. Entries and their coefficient arrays are immutable
         // after publication, so snapshots share the entries themselves.
-        private sealed class Batch(Population source, int seed, int count)
+        internal sealed class Batch(Population source, int seed, int count)
         {
             internal readonly Population Bank = new(source.P, source.Rank)
             {
@@ -51,15 +51,15 @@ internal static unsafe partial class RankGpu
         // gate serializes callers, including consumption of the background
         // buffer. The producer takes only queueLock, never gate or a CUDA context.
         private readonly Lock gate = new();
-        private readonly Lock queueLock = new();
-        private Batch? forecast;
+        internal readonly Lock queueLock = new();
+        internal Batch? forecast;
         private Batch? queued;
-        private Task? producer;
+        internal Task? producer;
         private Population? scoring;
 
         // Four independent forecasts, one for each rank and projection
         // parity. Slot zero uses the replaceable primary queue below.
-        private sealed class Stage
+        internal sealed class Stage
         {
             internal ProposalBuffer Buffer = new();
             internal Batch? Job;
@@ -67,8 +67,8 @@ internal static unsafe partial class RankGpu
             internal long Hits;
         }
 
-        private readonly Stage[] ahead = [new(), new(), new()];
-        private long deferred, secondHits;
+        internal readonly Stage[] ahead = [new(), new(), new()];
+        internal long deferred, secondHits;
 
         internal void Prefetch46(int p, int seed, int count) => StageBatch(2, p, 46, seed, count);
 
@@ -147,9 +147,9 @@ internal static unsafe partial class RankGpu
 
         // Process-local telemetry. Neither tasks nor speculative credits belong
         // in the checkpoint. Committed search counters stay on the populations.
-        private long scheduled, consumed, ready, discarded, synchronous, failures, failedSteps, samePoolSkips;
+        internal long scheduled, consumed, ready, discarded, synchronous, failures, failedSteps, samePoolSkips;
         private double waitMs, prefetchedMs, foregroundMs;
-        private string? lastFailure;
+        internal string? lastFailure;
 
         public object PipelineSummary()
         {
@@ -292,11 +292,11 @@ internal static unsafe partial class RankGpu
         public int[]? Step(int p, int rank, int seed, int count) =>
             RunStep(p, rank, seed, count, ScoreDevice);
 
-        private readonly record struct Interval(long Start, long End);
-        private sealed record Selection(Population Pool, Batch Job, float GpuMs, Task<Interval> Work);
-        private Selection? selecting;
+        internal readonly record struct Interval(long Start, long End);
+        internal sealed record Selection(Population Pool, Batch Job, float GpuMs, Task<Interval> Work);
+        internal Selection? selecting;
         private readonly HashSet<Population> completed = [];
-        private long asyncSelections, failedSelections, overlappedScores;
+        internal long asyncSelections, failedSelections, overlappedScores;
         private double selectMs, selectWaitMs, selectScoreOverlapMs;
 
         // Selection may finish one scheduler turn after scoring. Consume each
@@ -334,7 +334,7 @@ internal static unsafe partial class RankGpu
             completed.Add(s);
         }
 
-        private void FinishSelection(long scoreStart = 0, long scoreEnd = 0)
+        internal void FinishSelection(long scoreStart = 0, long scoreEnd = 0)
         {
             if (selecting is not { } prior) return;
             long start = Stopwatch.GetTimestamp();
@@ -367,7 +367,7 @@ internal static unsafe partial class RankGpu
 
         // No solver hit is ever deferred. Zero defects take the synchronous
         // path, including reconstruction and full tensor validation.
-        private static bool NeedsCompletion(ReadOnlySpan<int> result)
+        internal static bool NeedsCompletion(ReadOnlySpan<int> result)
         {
             foreach (int score in result)
                 if ((score & 31) == 0) return true;
@@ -383,7 +383,7 @@ internal static unsafe partial class RankGpu
             return new(start, Stopwatch.GetTimestamp());
         }
 
-        private int[]? RunStep(int p, int rank, int seed, int count, Func<Population, int, float> score,
+        internal int[]? RunStep(int p, int rank, int seed, int count, Func<Population, int, float> score,
             bool deferSelection = true)
         {
             lock (gate)

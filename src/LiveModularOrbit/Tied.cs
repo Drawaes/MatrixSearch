@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
         // A4 moves coordinates within a leg. S3 can also permute the
         // three legs. Each block still has one independent leg per solve.
@@ -103,7 +103,7 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         public List<PrimeLane> TiedLanes { get; set; } = [];
         public long TiedVisits { get; set; }

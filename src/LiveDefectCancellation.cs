@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveDefect
+    internal sealed partial class LiveDefect
     {
         // Select independent error equations and distinct products with
         // nonzero coefficients at those coordinates. Prefer sparse columns
@@ -110,7 +110,7 @@ internal static unsafe partial class RankGpu
         // On each product at least two legs agree, so averaging the free
         // legs represents the average tensor at exactly the original rank.
         // In particular, residues of opposite sign cancel without cross terms.
-        private static bool Combine(Entry left, Entry right, Span<byte> dst, int p,
+        internal static bool Combine(Entry left, Entry right, Span<byte> dst, int p,
             out int canceled, out int[] residual)
         {
             canceled = 0;

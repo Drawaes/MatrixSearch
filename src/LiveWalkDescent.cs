@@ -3,15 +3,15 @@ using System.Runtime.InteropServices;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
-        private sealed record Edit(Relation? Relation, int Drop, Shear? Shear);
-        private sealed record PathResult(int[] Factors, int Distance, Edit[] Path);
+        internal sealed record Edit(Relation? Relation, int Drop, Shear? Shear);
+        internal sealed record PathResult(int[] Factors, int Distance, Edit[] Path);
 
         // A bounded search from a single verified sample. Each child is an
         // exact sum. Recompute all three kernels after every step because
         // changing the free leg can unlock a different orientation.
-        private sealed class Descent(int p, int denominator = 1)
+        internal sealed class Descent(int p, int denominator = 1)
         {
             private const int GridPrime = 251;
             private readonly DependencySearch search = new(p == 0 ? GridPrime : p);

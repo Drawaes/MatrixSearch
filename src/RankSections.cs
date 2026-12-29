@@ -5,10 +5,10 @@ internal static unsafe partial class RankGpu
 {
     [LibraryImport("matrix_core", EntryPoint = "section_scan")]
     private static partial int SectionScan(uint* projection, uint* codes, int count, int batches, uint* dst, int stride);
-    private sealed record SectionStats(int Chart, int Kind, long Batches = 0, long Spaces = 0, long Lines = 0, long Novel = 0,
+    internal sealed record SectionStats(int Chart, int Kind, long Batches = 0, long Spaces = 0, long Lines = 0, long Novel = 0,
         long Covered = 0, long Modular = 0, long Lifted = 0, int Best = 17, int Surplus = -32, double Ms = 0, double KernelMs = 0);
-    private sealed record SectionCase(int Chart, int S, int Mask, uint[][] Pairs);
-    private sealed record SectionRun
+    internal sealed record SectionCase(int Chart, int S, int Mask, uint[][] Pairs);
+    internal sealed record SectionRun
     {
         public ParentRun Parents { get; init; } = new();
         public SectionStats[] Stats { get; init; } = Enumerable.Range(0, 16).Select(i => new SectionStats(i % 4, i / 4)).ToArray();

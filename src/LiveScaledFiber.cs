@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Generate all one-leg directions preserving m, projected onto the
         // failed parities at 2m. The same paired-factor matrix acts on each

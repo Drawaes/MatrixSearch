@@ -3,7 +3,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // The binary derivative is the same at every lifting depth. Build
         // only its nonzero entries and eliminate 64 columns per word. The

@@ -1,10 +1,10 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         // The two original capture modes are 0 and 1. Profiling appends
         // three counters to the event buffer without changing old callers.
-        private const int BandFlag = 1, DelayFlag = 2, ProfileFlag = 4, ProfileWords = 3;
+        internal const int BandFlag = 1, DelayFlag = 2, ProfileFlag = 4, ProfileWords = 3;
 
         // Preserve historical matched-triplet telemetry separately from
         // the additional fresh route on the fixed production cadence.
@@ -84,13 +84,13 @@ internal static unsafe partial class RankGpu
         public string? LastSource { get; set; }
         public long DivertedSquares { get; set; }
 
-        private double DiversityRate(int rank) =>
+        internal double DiversityRate(int rank) =>
             Sources.GetValueOrDefault("BinaryDiverse")?.StartRanks.GetValueOrDefault(rank)?.PerGpuSecond ?? 0;
 
         // Run a complete square rotation, then reserve one in four fresh
         // opportunities even when stagnant. Compare pooled rates across
         // plans so the twelve experiments always run in order.
-        private bool DivertSquare()
+        internal bool DivertSquare()
         {
             if (Binary49Starts < 12 || (Binary49Starts + DivertedSquares) % 4 == 0) return false;
             double ms = 0;
@@ -105,7 +105,7 @@ internal static unsafe partial class RankGpu
             return novel == 0 || 1000 * novel < diverse * ms;
         }
 
-        private (int Route, long Visit, bool Diverse, bool Diverted) NextRoute()
+        internal (int Route, long Visit, bool Diverse, bool Diverted) NextRoute()
         {
             int slot = (int)((Batches-AffineBatches) % Schedule.Length);
             int route = Schedule[slot];
@@ -120,7 +120,7 @@ internal static unsafe partial class RankGpu
             return (route, visit, diverted || slot == DiverseSlot, diverted);
         }
 
-        private bool ObserveBinary(int source, int[] factors, bool endpoint, Journal? journal)
+        internal bool ObserveBinary(int source, int[] factors, bool endpoint, Journal? journal)
         {
             long prior = Graph.Equivalents;
             bool lift = Graph.Observe(source, factors, endpoint);

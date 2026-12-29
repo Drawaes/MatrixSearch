@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class Progress
+    internal sealed partial class Progress
     {
         public long ModularBlocks { get; set; }
         public long ModularMatches { get; set; }

@@ -3,7 +3,7 @@ internal static unsafe partial class RankGpu
     private sealed record PivotRow(int[] Indices, int[] Values, int Right);
 
     // Factor once, then back-substitute with several free-coordinate assignments.
-    private static int[][]? LiftCorrections(int[] x, int p, int m, bool sparse=false,int[]? supplied=null,bool[]? locked=null,int directions=2)
+    internal static int[][]? LiftCorrections(int[] x, int p, int m, bool sparse=false,int[]? supplied=null,bool[]? locked=null,int directions=2)
     {
         int[] residual = supplied??FieldResidual(x, m * p);
         bool[] pinned=locked??new bool[x.Length];
@@ -121,7 +121,7 @@ internal static unsafe partial class RankGpu
         return y;
     }
 
-    private static int[]? LiftField(int[] residues, int p, out int power, ConstraintPool? pool = null, bool fromMod4 = false, Action<string>? publish = null)
+    internal static int[]? LiftField(int[] residues, int p, out int power, ConstraintPool? pool = null, bool fromMod4 = false, Action<string>? publish = null)
     {
         power = 0;
         if (fromMod4 && p != 2) throw new ArgumentException("Expected a binary lift");

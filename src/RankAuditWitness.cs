@@ -110,7 +110,7 @@ internal static unsafe partial class RankGpu
         return !EqualityExclusion(tensor);
     }
 
-    private sealed record AuditProof(string Id,int Size,long Offset,ulong Mask,string Test);
+    internal sealed record AuditProof(string Id,int Size,long Offset,ulong Mask,string Test);
     private static void RecheckTwelve(Progress h)
     {
         for(int i=0;i<h.Audits.Length;i++)

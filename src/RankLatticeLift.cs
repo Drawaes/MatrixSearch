@@ -2,7 +2,7 @@ using System.Numerics;
 
 internal static unsafe partial class RankGpu
 {
-    private static BigInteger Canon(BigInteger v,BigInteger m)=>(v%m+m)%m;
+    internal static BigInteger Canon(BigInteger v,BigInteger m)=>(v%m+m)%m;
     private static BigInteger UnitInverse(BigInteger x,BigInteger m,int p)=>
         BigInteger.ModPow(Canon(x,m),m-m/p-1,m);
 

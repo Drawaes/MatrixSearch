@@ -2,9 +2,9 @@ using System.Diagnostics;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveModularOrbit
+    internal sealed partial class LiveModularOrbit
     {
-        private sealed class Workspace(int batchSize = 4)
+        internal sealed class Workspace(int batchSize = 4)
         {
             internal int BatchSize { get; } = batchSize;
             internal readonly int[] Order = new int[4096];
@@ -18,7 +18,7 @@ internal static unsafe partial class RankGpu
         }
 
         // Sparse Hamming scoring and projected moves adapted from Discovery/ModularCatalog.
-        private sealed class Search(Field field, Block[] blocks, Random rng, Workspace work)
+        internal sealed class Search(Field field, Block[] blocks, Random rng, Workspace work)
         {
             private static readonly int[] Target = Formulas.Target(4);
             readonly int p = field.P;

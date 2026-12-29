@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveScaled
+    internal sealed partial class LiveScaled
     {
         // Reopen bit 1 in the 4T numerator. Every binary kernel vector
         // gives a 4T identity mod 4 after that edit. Recompute the nonlinear

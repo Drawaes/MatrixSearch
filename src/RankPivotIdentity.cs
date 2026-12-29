@@ -5,7 +5,7 @@ internal static unsafe partial class RankGpu
     [LibraryImport("matrix_repair",EntryPoint="rank_shifts")]
     private static partial int ShiftKernel(byte* matrices,int* codes,int n,int prime,byte* ranks);
 
-    private sealed record PivotStats(int P,long Visits=0,long Skipped=0,long From48=0,long FromWalk=0,long FromFree=0,
+    internal sealed record PivotStats(int P,long Visits=0,long Skipped=0,long From48=0,long FromWalk=0,long FromFree=0,
         long Starts=0,long Dirty=0,long Matrices=0,long Shifts=0,long Decreased=0,long Neutral=0,long Absorbed=0,
         int Best=257,long Restored48=0,long Saved=0,long Hits=0,long Lifts=0,int Depth=0,double Ms=0,long ShareTests=0,long Joined=0,long ProductsSaved=0,long Shared48=0,long Unshared48=0,
         long JointTrials=0,long Invertible=0,long Diagonalized=0,long Same48=0,long Changed48=0,long Other48=0,long Duplicate48=0,long RandomDrop=0,long RandomSaved=0,long RandomHits=0,
@@ -22,7 +22,7 @@ internal static unsafe partial class RankGpu
         if(reader.BaseStream.ReadByte()!=-1)throw new InvalidDataException("Trailing six-term coefficients");
         return values;
     });
-    private static readonly Lazy<int[]> ExpansionControl=new(()=>{
+    internal static readonly Lazy<int[]> ExpansionControl=new(()=>{
         using var stream=typeof(RankGpu).Assembly.GetManifestResourceStream("RankOrbitSeeds.json")!;
         return System.Text.Json.JsonSerializer.Deserialize<OrbitLibrary>(stream)!.Sixteenths;
     });
@@ -34,8 +34,8 @@ internal static unsafe partial class RankGpu
         if(split==null||!ValidNode(split))throw new InvalidDataException("Invalid control split");
         return FieldPoint(split,WalkGrid,p,out _)??throw new InvalidDataException("Invalid split");
     }
-    private sealed record PivotPoint(int P,int[] Terms);
-    private sealed record PivotRun
+    internal sealed record PivotPoint(int P,int[] Terms);
+    internal sealed record PivotRun
     {
         public PivotStats[] Fields {get;init;}=[new(3),new(5),new(7)];
         public MotionRun Motion {get;init;}=new();

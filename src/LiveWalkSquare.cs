@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public sealed record Alignment(int I, int J, int Axis, int Second, int Witness);
         public sealed record SquareStart(int Seed, bool Uniform, Alignment[] Moves,
             SupportStep[]? Before = null, SupportStep[]? After = null, Alignment[]? Warm = null);
-        private readonly record struct SquarePlan(int Exchanges, int Ceiling, bool Delay)
+        internal readonly record struct SquarePlan(int Exchanges, int Ceiling, bool Delay)
         {
             // Cross both depths and both policies with each ceiling over
             // twelve fresh batches, independently of the route's pool turns.
@@ -15,7 +15,7 @@ internal static unsafe partial class RankGpu
             public string Name => $"Strassen{Exchanges}{(Delay ? "Delayed" : "Standard")}";
         }
 
-        private static ulong Leg(int axis) => 65535UL << (16 * axis);
+        internal static ulong Leg(int axis) => 65535UL << (16 * axis);
 
         // Replace x,y by (A+D)BC, D(E+B)F, DB(C+F). The first new
         // product shares its changed leg with a third surviving product.
@@ -25,7 +25,7 @@ internal static unsafe partial class RankGpu
             return (x ^ (y & ma), y ^ (x & mb), (y & ma) | (x & mb) | ((x ^ y) & mc));
         }
 
-        private static bool PairMerge(ulong x, ulong y)
+        internal static bool PairMerge(ulong x, ulong y)
         {
             ulong d = x ^ y;
             int common = (d & Leg(0)) == 0 ? 1 : 0;
@@ -34,7 +34,7 @@ internal static unsafe partial class RankGpu
             return common >= 2;
         }
 
-        private static Alignment ChooseAlignment(ulong[] terms, Random random, Alignment? first)
+        internal static Alignment ChooseAlignment(ulong[] terms, Random random, Alignment? first)
         {
             // Enumerate real alignments rather than accepting a random
             // unaligned split after a fixed number of failed trials.
@@ -79,7 +79,7 @@ internal static unsafe partial class RankGpu
             return choice ?? throw new InvalidDataException("No aligned Strassen exchange");
         }
 
-        private static ulong[] ApplyAlignment(ulong[] terms, Alignment move)
+        internal static ulong[] ApplyAlignment(ulong[] terms, Alignment move)
         {
             var (i, j, a, b, k) = move;
             if ((uint)i >= terms.Length || (uint)j >= terms.Length || (uint)k >= terms.Length ||
@@ -96,7 +96,7 @@ internal static unsafe partial class RankGpu
         private static ulong[] SquareRoot(int seed, bool uniform) =>
             RankBinary.Pack(Array.ConvertAll(Square(new Random(seed), uniform), x => x & 1));
 
-        private static ulong[] ReplaySupportPath(SquareStart start)
+        internal static ulong[] ReplaySupportPath(SquareStart start)
         {
             var terms = SquareRoot(start.Seed, start.Uniform);
             foreach (var split in start.Warm ?? []) terms = ApplyAlignment(terms, split);
@@ -107,7 +107,7 @@ internal static unsafe partial class RankGpu
             return terms;
         }
 
-        private static int[] ReplaySquare(SquareStart start)
+        internal static int[] ReplaySquare(SquareStart start)
         {
             if (start.Moves.Length is < 1 or > 2 || start.Warm?.Length > 2)
                 throw new InvalidDataException("Invalid Strassen exchange count");
@@ -128,7 +128,7 @@ internal static unsafe partial class RankGpu
             return root with { Moves = moves };
         }
 
-        private int[][] PrepareSquares(int count, Random random, SquarePlan plan, out SquareStart[] starts)
+        internal int[][] PrepareSquares(int count, Random random, SquarePlan plan, out SquareStart[] starts)
         {
             int size = Math.Min(count, 16);
             starts = new SquareStart[size];

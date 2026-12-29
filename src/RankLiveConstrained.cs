@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
-        private const int LowTiers=4, LowCount=188, LowStages=4, LowSteps=64;
+        internal const int LowTiers=4, LowCount=188, LowStages=4, LowSteps=64;
         // Keep one challenger per cap while the worker runs. A path from a
         // higher cap may need several more solves to overtake the incumbent.
-        private readonly Candidate?[] lowPaths=new Candidate?[2*LowTiers];
+        internal readonly Candidate?[] lowPaths=new Candidate?[2*LowTiers];
 
         // Perturb selected legs along their spheres. In particular, a restart
         // at a tight limit need not shrink all the products to make room.
@@ -33,7 +33,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private sealed class LowBatch(int rank)
+        internal sealed class LowBatch(int rank)
         {
             // Every fourth group uses prediction, with one vector per tier.
             private readonly double[] previous=new double[LowCount/(4*LowTiers)*LowTiers*rank*Width];
@@ -81,7 +81,7 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private LowBatch LowStarts(int slot,int seed,Candidate[] parents)
+        internal LowBatch LowStarts(int slot,int seed,Candidate[] parents)
         {
             var batch=new LowBatch(47-slot);
             var rng=new Random(seed^0x10b0ad);

@@ -5,9 +5,9 @@ internal static unsafe partial class RankGpu
 {
     // The cursor names the next unprocessed auxiliary subspace and direct sum.
     // A surviving family retains its own mixed-radix basis cursor.
-    private sealed record ExtensionJob(int Index,int Aux=0,int[]? Digits=null,int[]? Legs=null,
+    internal sealed record ExtensionJob(int Index,int Aux=0,int[]? Digits=null,int[]? Legs=null,
         long Branch=0,int Basis=-1,int Pilot=0);
-    private sealed record ExtensionRun
+    internal sealed record ExtensionRun
     {
         public int Next {get;init;}
         public ExtensionJob? Active {get;init;}

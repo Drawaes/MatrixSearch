@@ -1,6 +1,6 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed record WidePilot(ulong[]? Keys=null,long Visits=0,long Checks=0,long Bounded=0,
+    internal sealed record WidePilot(ulong[]? Keys=null,long Visits=0,long Checks=0,long Bounded=0,
         long Kernel=0,long ProjectedPairs=0,long Multi=0,long Matched=0,long Better=0,long Worse=0,
         long TestExtra=0,long ControlExtra=0,double TestMs=0,double ControlMs=0,int Coverage=0,
         long Directions=0,long Duplicates=0,long CertifiedSurplus=0,double PreparationMs=0)

@@ -12,7 +12,7 @@ internal static unsafe partial class RankGpu
     private static partial int CircuitEnumerate(ulong* roots, int count, int bits, int capacity,
         uint* counts, ulong* masks, out float ms);
 
-    private static class LiveCircuitDevice
+    internal static class LiveCircuitDevice
     {
         private static long fallbacks;
         public static long Fallbacks => Interlocked.Read(ref fallbacks);

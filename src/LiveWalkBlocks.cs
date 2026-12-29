@@ -4,7 +4,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveWalk
+    internal sealed partial class LiveWalk
     {
         public sealed record BlockMix(int Anchor, int[] Splits, SupportStep Reduction, SupportStep[] Flips);
         public sealed record BlockStart(int Rows, int Seed, BlockMix? Mix = null, bool Control = false);
@@ -35,12 +35,12 @@ internal static unsafe partial class RankGpu
 
         // Alternate with the pool on route 3. Keep fresh squares and rank-48
         // turns on their own cursors, including after checkpoint recovery.
-        private static int BlockRows(long visit) => (visit % 12) switch { 2 => 2, 8 => 3, _ => 0 };
-        private static string BlockName(int rows) => rows == 2 ? "BinaryBlock22" : "BinaryBlock31";
-        private static string BlockName(BlockStart start) => BlockName(start.Rows) +
+        internal static int BlockRows(long visit) => (visit % 12) switch { 2 => 2, 8 => 3, _ => 0 };
+        internal static string BlockName(int rows) => rows == 2 ? "BinaryBlock22" : "BinaryBlock31";
+        internal static string BlockName(BlockStart start) => BlockName(start.Rows) +
             (start.Control ? "Control" : start.Mix == null ? "" : "Mixed");
 
-        private sealed record BlockRoot(int[] Top, int[] Bottom);
+        internal sealed record BlockRoot(int[] Top, int[] Bottom);
         private static readonly Lazy<BlockRoot?> Halves = new(() => LoadBlock(2, "2x4x4_m26_ZT"));
         private static readonly Lazy<BlockRoot?> Slabs = new(() => LoadBlock(3, "3x4x4_m38_Z"));
 
@@ -92,11 +92,11 @@ internal static unsafe partial class RankGpu
             }
         }
 
-        private static BlockRoot? RootFor(int rows) => rows switch { 2 => Halves.Value, 3 => Slabs.Value, _ => null };
+        internal static BlockRoot? RootFor(int rows) => rows switch { 2 => Halves.Value, 3 => Slabs.Value, _ => null };
 
         // Only change the contraction and column bases of the bottom rows.
         // A shared B then allows a flip that mixes the two row spaces.
-        private static int[]? ComposeBlock(BlockRoot root, int seed)
+        internal static int[]? ComposeBlock(BlockRoot root, int seed)
         {
             var rng = new Random(seed);
             var bottom = root.Bottom;
@@ -127,7 +127,7 @@ internal static unsafe partial class RankGpu
             return (i, j);
         }
 
-        private static (int A, int C) BlockSpread(ReadOnlySpan<ulong> terms, int rows)
+        internal static (int A, int C) BlockSpread(ReadOnlySpan<ulong> terms, int rows)
         {
             ulong a = (1UL << (4 * rows)) - 1, c = ((1UL << rows) - 1) * 0x1111UL << 32;
             int left = 0, right = 0;
@@ -141,7 +141,7 @@ internal static unsafe partial class RankGpu
 
         // A B C = A (B+D) C + A D C. Collect products on the shared
         // middle leg D until their A or C factors have a binary dependency.
-        private static ulong[] RaiseBlock(ulong[] terms, int anchor, int[] splits)
+        internal static ulong[] RaiseBlock(ulong[] terms, int anchor, int[] splits)
         {
             if ((uint)anchor >= terms.Length) throw new InvalidDataException("Invalid block anchor");
             ulong d = terms[anchor] & Leg(1);
@@ -158,7 +158,7 @@ internal static unsafe partial class RankGpu
             return raised;
         }
 
-        private static int[] ReplayBlock(BlockStart start)
+        internal static int[] ReplayBlock(BlockStart start)
         {
             if (RootFor(start.Rows) is not { } root || ComposeBlock(root, start.Seed) is not { } f)
                 throw new InvalidDataException("Missing block root");
@@ -188,7 +188,7 @@ internal static unsafe partial class RankGpu
             return result;
         }
 
-        private static (ulong X, ulong Y, int Score) ScoreBlockFlip(ulong x, ulong y, int shared,
+        internal static (ulong X, ulong Y, int Score) ScoreBlockFlip(ulong x, ulong y, int shared,
             int rows, (int A, int C) spread)
         {
             // With one shared leg the support sum factors directly. Only this pair changes.
@@ -266,7 +266,7 @@ internal static unsafe partial class RankGpu
                 ? new(i, splits, reduction, [.. path]) : null;
         }
 
-        private bool PrepareBlocks(int rows, int count, ref int seed, ref int depth, out int[][] seeds, out BlockStart[]? starts)
+        internal bool PrepareBlocks(int rows, int count, ref int seed, ref int depth, out int[][] seeds, out BlockStart[]? starts)
         {
             long begin = Stopwatch.GetTimestamp();
             List<int[]> inputs = [];

@@ -1,11 +1,11 @@
 internal static unsafe partial class RankGpu
 {
-    private sealed partial class LiveState
+    internal sealed partial class LiveState
     {
         // These records supplement the standard caps without changing the
         // rank-major layout used by the checkpoint and complex QR engines.
-        private static readonly int[] CrossingCaps=[3300,3450,3600,3750,3900];
-        private const int PoolSize=24;
+        internal static readonly int[] CrossingCaps=[3300,3450,3600,3750,3900];
+        internal const int PoolSize=24;
 
         public sealed class Trajectory
         {

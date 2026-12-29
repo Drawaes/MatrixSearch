@@ -2,7 +2,7 @@ using System.Text.Json;
 
 internal static unsafe partial class RankGpu
 {
-    private sealed record SkewTrial(int B,long Pairs=0,long Wins=0,long Losses=0,long BelowOne=0,
+    internal sealed record SkewTrial(int B,long Pairs=0,long Wins=0,long Losses=0,long BelowOne=0,
         long ControlBelowOne=0,double? Best=null,double? ControlBest=null,double Ms=0,long Steps=0,long ControlSteps=0,
         double? FixedBest=null,double? ControlFixedBest=null,long FixedWins=0);
     private sealed record SkewTerm(int[] Coefficients,int[] Powers);

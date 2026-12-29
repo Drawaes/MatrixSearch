@@ -9,7 +9,7 @@ internal static unsafe partial class RankGpu
     // A novelty key for the three binary spaces span{X_t tensor Y_t}.
     // All measurements are dimensions of linear images of a space. Changing
     // its generating set (including redundant products) cannot affect them.
-    private sealed class LiveSpan
+    internal sealed class LiveSpan
     {
         private const int Points = 15;
         private const int Lines = 35;
