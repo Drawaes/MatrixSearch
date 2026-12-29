@@ -18,7 +18,7 @@ internal static unsafe partial class FieldKernels
         byte* outDelta, int* outScores, int* outCounts, out float ms);
 
     // MATRIX_FIELD_CAPTURE=<directory> records the first 32 batches before their launch.
-    // tools/FieldReplay.cs replays the files through field_modes_batch.
+    // tools/KernelReplay.cs replays the files through field_modes_batch.
     private static readonly string? CaptureDirectory =
         Environment.GetEnvironmentVariable("MATRIX_FIELD_CAPTURE") is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : null;
     private static int captured;

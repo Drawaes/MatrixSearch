@@ -6,8 +6,35 @@ internal static partial class RankGpu
     internal sealed partial class LiveDefect
     {
         [LibraryImport("matrix_discovery", EntryPoint = "discover_defect3")]
-        internal static unsafe partial int DiscoverDefect3(int p, int rank, int count, byte* input,
+        private static unsafe partial int Native(int p, int rank, int count, byte* input,
             int* output, out float kernelMs, out float uploadMs);
+
+        // MATRIX_DEFECT_CAPTURE=<directory> records the first 32 scored batches before
+        // their upload. tools/KernelReplay.cs replays the files through the same entry point.
+        private static readonly string? CaptureDirectory = Environment.GetEnvironmentVariable("MATRIX_DEFECT_CAPTURE");
+        private static int captured;
+
+        internal static unsafe int DiscoverDefect3(int p, int rank, int count, byte* input,
+            int* output, out float kernelMs, out float uploadMs)
+        {
+            if (CaptureDirectory != null && Volatile.Read(ref captured) < 32)
+                Capture(p, rank, count, input);
+            return Native(p, rank, count, input, output, out kernelMs, out uploadMs);
+        }
+
+        private static unsafe void Capture(int p, int rank, int count, byte* input)
+        {
+            int index = Interlocked.Increment(ref captured) - 1;
+            if (index >= 32)
+                return;
+            string target = CaptureDirectory!;
+            Directory.CreateDirectory(target);
+            using var writer = new BinaryWriter(new FileStream(Path.Combine(target, $"defect-{index:D3}.bin"), FileMode.Create));
+            writer.Write(p);
+            writer.Write(rank);
+            writer.Write(count);
+            writer.BaseStream.Write(new ReadOnlySpan<byte>(input, count * rank * Width));
+        }
 
         [LibraryImport("matrix_discovery", EntryPoint = "defect_host_alloc")]
         private static partial int HostAlloc(out nint pointer, nuint bytes);
