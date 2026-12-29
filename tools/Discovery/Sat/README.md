@@ -1,6 +1,6 @@
 # Sparse tensor SAT benchmark
 
-Run from the repository root on Windows x64 with the .NET 11 SDK. NuGet restores the locked Z3 and OR-Tools packages into this project's ignored `obj/packages`. Each invocation runs up to two simultaneous single-worker searches.
+Run from the repository root on Windows x64 with the .NET 11 SDK. NuGet restores the locked Z3 and OR-Tools packages into the shared package cache. Each invocation runs up to two simultaneous single-worker searches.
 
 ```powershell
 $env:DOTNET_PROCESSOR_COUNT = 2

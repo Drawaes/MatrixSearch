@@ -44,7 +44,7 @@ dotnet tools/ChecksQuotient/bin/ChecksQuotient.dll --allocation
 dotnet run --project tools/ChecksSat -c Release --no-build
 ```
 
-Build the standalone [rank experiments](../tools/Rank47/Rank47.slnx) or [discovery tools](../tools/Discovery/Discovery.slnx) with `dotnet build tools/Rank47/Rank47.slnx` or `dotnet build tools/Discovery/Discovery.slnx`. Some experiment commands require local archives or native libraries.
+Build the standalone [rank experiments](../tools/Rank47/Rank47.slnx) or [discovery tools](../tools/Discovery/Discovery.slnx) with `dotnet build tools/Rank47/Rank47.slnx` or `dotnet build tools/Discovery/Discovery.slnx`. Some experiment commands require local archives or native libraries. CI builds both solutions on Windows and Linux. The Linux job also checks C# formatting and compiles each file-based app with the code style analyzers enabled.
 
 Set `DOTNET_EnableHWIntrinsic=0` in the test process environment to exercise the scalar paths. Clear it before benchmarking the native instruction set.
 

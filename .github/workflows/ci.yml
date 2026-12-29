@@ -35,9 +35,23 @@ jobs:
         run: ./bin/LiveSat/LiveSat --worker < /dev/null
       - name: Build checks, tests and benchmarks
         run: dotnet build MatrixSearch.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+      - name: Build the research tools
+        shell: bash
+        run: |
+          dotnet build tools/Rank47/Rank47.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
+          dotnet build tools/Discovery/Discovery.slnx -c Release -warnaserror -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true
       - name: Check C# formatting
         if: runner.os == 'Linux'
-        run: dotnet format whitespace MatrixSearch.slnx --verify-no-changes --no-restore
+        run: |
+          dotnet format whitespace MatrixSearch.slnx --verify-no-changes --no-restore
+          dotnet format whitespace tools/Rank47/Rank47.slnx --verify-no-changes --no-restore
+          dotnet format whitespace tools/Discovery/Discovery.slnx --verify-no-changes --no-restore
+      - name: Check file-based apps
+        if: runner.os == 'Linux'
+        run: |
+          for app in Build.cs proofs/Family48/*.cs tools/*.cs tools/Discovery/*.cs tools/Rank47/*.cs tools/Rank47/Corrections/*.cs; do
+            dotnet build "$app" -c Release -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true -p:GenerateDocumentationFile=true -p:PublishAot=false
+          done
       - name: Test
         run: dotnet test tests/MatrixSearch.Tests -c Release --no-build
       - name: Test scalar paths
