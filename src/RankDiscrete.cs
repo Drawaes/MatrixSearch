@@ -51,7 +51,7 @@ internal static partial class RankGpu
             }
         }
         if (winner == null) return;
-        if (FieldResidual(winner,p).Count(x => x != 0) != best) throw new InvalidDataException("Joint residual mismatch");
+        if (CountFieldErrors(winner, p) != best) throw new InvalidDataException("Joint residual mismatch");
         // Permit a temporary uphill move. The global incumbent is protected by KeepField.
         int remaining = FieldSweep(winner, p, rng);
         if (remaining < bad.Length) state.JointWins++;

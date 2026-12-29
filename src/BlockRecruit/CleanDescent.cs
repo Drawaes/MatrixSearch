@@ -21,12 +21,12 @@ internal static partial class RankGpu
             for (int b = 0; b < 216; b++)
                 if (!IsBlockClean4Law(snapshotX, p, b, inv))
                 {
-                    improvedErrors = FieldResidual(snapshotX, p).Count(v => v != 0);
+                    improvedErrors = CountFieldErrors(snapshotX, p);
                     return false;
                 }
             if (hasDual && !IsDualFrameClean4Law(snapshotX, p, evalBasis))
             {
-                improvedErrors = FieldResidual(snapshotX, p).Count(v => v != 0);
+                improvedErrors = CountFieldErrors(snapshotX, p);
                 return false;
             }
 
@@ -328,7 +328,7 @@ internal static partial class RankGpu
             int[] swapStart = !ReferenceEquals(bestSnap, snapshotX) ? bestSnap : snapshotX;
             if (TryCompensatedCleanSwapPolish(swapStart, p, evalBasis, maxSteps: 14, rng, out int[] swapBest))
             {
-                int swErr = FieldResidual(swapBest, p).Count(v => v != 0);
+                int swErr = CountFieldErrors(swapBest, p);
                 if (swErr < bestErr)
                 {
                     bestErr = swErr;
@@ -338,7 +338,7 @@ internal static partial class RankGpu
 
             if (!ReferenceEquals(bestSnap, snapshotX))
             {
-                int exactBestErr = FieldResidual(bestSnap, p).Count(v => v != 0);
+                int exactBestErr = CountFieldErrors(bestSnap, p);
                 if (exactBestErr != bestErr)
                     throw new InvalidDataException($"PolishCleanRecordCpu residual drift ({exactBestErr} != {bestErr})");
             }

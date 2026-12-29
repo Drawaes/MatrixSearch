@@ -944,7 +944,7 @@ internal static partial class RankGpu
                 lane.TrajStall++;
             }
             int[] x = plan.Expand(z);
-            int full = FieldResidual(x, p).Count(v => v != 0);
+            int full = CountFieldErrors(x, p);
             if ((full == 0) != (errors == 0) || x.Length != lane.Rank * Width || !HasProducts(x))
                 throw new InvalidDataException("Loop and tensor disagree");
             bool fullSpans = LegRank(x, 0, p) == 16 && LegRank(x, 1, p) == 16 && LegRank(x, 2, p) == 16;

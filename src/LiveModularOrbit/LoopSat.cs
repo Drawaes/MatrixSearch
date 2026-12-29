@@ -62,7 +62,7 @@ internal static partial class RankGpu
                 if (after >= before)
                     throw new IOException("LiveSat loop solution did not reduce loop errors");
                 var expanded = Expand(y);
-                int tensor = FieldResidual(expanded, p).Count(x => x != 0);
+                int tensor = CountFieldErrors(expanded, p);
                 if ((after == 0) != (tensor == 0) || !HasProducts(expanded))
                     throw new IOException("LiveSat loop solution failed full replay");
                 return new(y, after, expanded, tensor);

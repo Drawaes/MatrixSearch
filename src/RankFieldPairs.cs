@@ -1,8 +1,15 @@
 internal static partial class RankGpu
 {
-    private static bool SingleFieldProduct(int[] residual, int p)
+    private static bool HasSingleFieldResidual(ReadOnlySpan<int> factors, int p)
     {
-        int pivot = Array.FindIndex(residual, value => value != 0);
+        Span<int> residual = stackalloc int[4096];
+        FieldResidual(factors, p, residual);
+        return SingleFieldProduct(residual, p);
+    }
+
+    private static bool SingleFieldProduct(ReadOnlySpan<int> residual, int p)
+    {
+        int pivot = residual.IndexOfAnyExcept(0);
         if (pivot < 0) return false;
         int square = residual[pivot] * residual[pivot] % p;
         for (int index = 0; index < residual.Length; index++)
@@ -138,7 +145,7 @@ internal static partial class RankGpu
             state.Errors = errors;
             state.Best = (int[])current.Clone();
         }
-        if (errors > 0 && errors <= state.AlternateErrors && !SingleFieldProduct(FieldResidual(current, state.Modulus), state.Modulus))
+        if (errors > 0 && errors <= state.AlternateErrors && !HasSingleFieldResidual(current, state.Modulus))
         {
             state.AlternateErrors = errors;
             state.Alternate = (int[])current.Clone();

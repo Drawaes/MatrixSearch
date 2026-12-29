@@ -42,7 +42,7 @@ internal static partial class RankGpu
                     int[] residual=Residual(z,q,2*m);
                     if(!ClearsAll(residual,failure))continue;
                     lane.DeepCleared++;
-                    int errors=residual.Count(v=>v!=0);
+                    int errors=CountNonzero(residual);
                     if(errors>=best)continue;
                     best=errors;
                     winner=z;

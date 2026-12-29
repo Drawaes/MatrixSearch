@@ -20,7 +20,7 @@ internal static partial class RankGpu
                 x.Any(v => v < 0 || v >= p) || !HasProducts(x))
                 throw new InvalidDataException("Invalid orbit start");
             int[] residual = FieldResidual(x, p);
-            if (residual.Count(v => v != 0) != initial) throw new InvalidDataException("Orbit error mismatch");
+            if (CountNonzero(residual) != initial) throw new InvalidDataException("Orbit error mismatch");
             int[] basisInv = IdentityFrame48();
             int errors = initial;
             var delta = new int[4096];
@@ -72,7 +72,7 @@ internal static partial class RankGpu
                         Mod(basisInv[16 * move.Axis + 4 * r + move.J] - move.Scale * basisInv[16 * move.Axis + 4 * r + move.I], p);
                 x = y;
                 residual = FieldResidual(x, p);
-                if (residual.Count(v => v != 0) != best) throw new InvalidDataException("Orbit basis replay");
+                if (CountNonzero(residual) != best) throw new InvalidDataException("Orbit basis replay");
                 errors = best;
             }
             return (x, errors, basisInv);

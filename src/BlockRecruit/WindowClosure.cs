@@ -147,7 +147,7 @@ internal static partial class RankGpu
                 }
             }
 
-            int actualErr = FieldResidual(cand, p).Count(v => v != 0);
+            int actualErr = CountFieldErrors(cand, p);
             if (actualErr != remNormal)
                 throw new InvalidDataException($"Exact window LU replay mismatch ({actualErr} != {remNormal})");
             if (actualErr > 0 && (!HasProducts(cand) || accept?.Invoke(cand) == false))

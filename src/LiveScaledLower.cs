@@ -86,7 +86,7 @@ internal static partial class RankGpu
                 }
                 int[] residual=Residual(candidate,q,2*m);
                 if(!ClearsAll(residual,failure,extra))return;
-                int errors=residual.Count(v=>v!=0);
+                int errors=CountNonzero(residual);
                 if(errors<cost){cost=errors;best=candidate;}
             }
             if(lower!=null){

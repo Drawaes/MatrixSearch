@@ -37,7 +37,7 @@ internal static partial class RankGpu
                 }
                 f[k]=Mod(x[k]+delta,p);
             }
-            int wrong=FieldResidual(f,p).Count(t=>t!=0);
+            int wrong=CountFieldErrors(f, p);
             trials++;
             if(wrong>=best)continue;
             if(wrong!=0&&(!HasProducts(f)||SingleDefect(FieldResidual(f,p),p)||!FullImage(FieldResidual(f,p),p)))continue;

@@ -83,7 +83,7 @@ internal static partial class RankGpu
                 {
                     if (PrimeLanes.Any(l => l.P == p && l.Rank == rank && l.Origin == "trace")) continue;
                     var x = TraceStart(rank, p, new Random(47 * p + rank), true);
-                    AddPrime(p, "trace", x, FieldResidual(x, p).Count(v => v != 0));
+                    AddPrime(p, "trace", x, CountFieldErrors(x, p));
                 }
                 foreach (string name in new[] { "H2", "H4" })
                 {
@@ -101,7 +101,7 @@ internal static partial class RankGpu
                     int[] best = Array.ConvertAll(row.GetProperty("Factors").GetBytesFromBase64(), b => (int)b);
                     int errors = row.GetProperty("Errors").GetInt32();
                     if (best.Length != x.Length || !HasProducts(best) || best.Any(v => v >= p) ||
-                        FieldResidual(best, p).Count(v => v != 0) != errors)
+                        CountFieldErrors(best, p) != errors)
                         throw new InvalidDataException("Signed control replay");
                     SignedLanes.Add(new() { P = p, Rank = x.Length / Width, Origin = name, Best = best, Current = x, Errors = errors });
                     OfferOrbit(p, "orbit/" + name, best, errors);

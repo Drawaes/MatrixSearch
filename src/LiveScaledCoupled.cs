@@ -182,7 +182,7 @@ internal static partial class RankGpu
             var parent=eligible[lane.CoupledAttempts++%eligible.Length];
             var x=Array.ConvertAll(parent.Data,b=>(int)(sbyte)b);
             var residual=Residual(x,q,2*q);
-            if(residual.Any(r=>r%q!=0) || residual.Count(r=>r!=0)!=parent.Errors || parent.Errors==0)
+            if(residual.Any(r=>r%q!=0) || CountNonzero(residual)!=parent.Errors || parent.Errors==0)
                 throw new InvalidDataException("Invalid coupled parent");
             int h=Enumerable.Range(0,residual.Length).Where(i=>residual[i]!=0).ElementAt(rng.Next(parent.Errors));
             int[]? best=null;

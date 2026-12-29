@@ -99,7 +99,7 @@ internal static partial class RankGpu
                     if (x.Length == rank * 48) foreach (var b in B) field.Check(b);
                 }
                 if (x.Length == 0 || !HasProducts(x) ||
-                    !FieldResidual(x, p).AsSpan().SequenceEqual(residual) || Errors != residual.Count(v => v != 0))
+                    !FieldResidual(x, p).AsSpan().SequenceEqual(residual) || Errors != CountNonzero(residual))
                     throw new InvalidDataException("Modular orbit residual mismatch");
                 return x;
             }

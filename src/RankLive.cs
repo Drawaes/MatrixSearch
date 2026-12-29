@@ -195,7 +195,7 @@ internal static partial class RankGpu
                     int[] x = blocks.EnumerateArray().SelectMany(b => b.GetProperty("Factors").Deserialize<int[]>()!
                         .Select((v, i) => i % 48 < 16 ? v * b.GetProperty("Weight").GetInt32() % p : v)).ToArray();
                     if (!HasProducts(x)) continue;
-                    if (FieldResidual(x, p).Count(v => v != 0) != e.GetProperty("Errors").GetInt32()) throw new InvalidDataException(filename);
+                    if (CountFieldErrors(x, p) != e.GetProperty("Errors").GetInt32()) throw new InvalidDataException(filename);
                     Defect.Seed(x, p); CatalogImports++;
                 }
                 CatalogSeeded = true;
@@ -577,10 +577,10 @@ internal static partial class RankGpu
             sat[index] = Task.Run(() =>
             {
                 int m = prime == 2 ? 4 : prime;
-                int errors = FieldResidual(x, m).Count(v => v != 0);
+                int errors = CountFieldErrors(x, m);
                 var y = solver.Repair(x, prime, seed, 3000, blockExplore: useBlockExplore);
                 bool changed = !x.AsSpan().SequenceEqual(y);
-                int after = changed ? FieldResidual(y, m).Count(v => v != 0) : errors;
+                int after = changed ? CountFieldErrors(y, m) : errors;
                 return new SatResult(index, prime, y, errors, after, changed, solver.TakeBinaryVariants(), island, primeOrigin, partial);
             });
         }

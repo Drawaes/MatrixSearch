@@ -34,7 +34,7 @@ internal static partial class RankGpu
     private static BlockParent ScoreBlock(int[] f,int p,int errors,int sample)
     {
         int[] residual=BlockResidual(f,p);
-        if(residual.Count(v=>v!=0)!=errors)throw new InvalidOperationException("Block score mismatch");
+        if(CountNonzero(residual)!=errors)throw new InvalidOperationException("Block score mismatch");
         int rank=0,independent=0,novel=0,defects=0;
         ulong hash=14695981039346656037UL;
         for(int axis=0;axis<3;axis++)

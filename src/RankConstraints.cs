@@ -80,7 +80,7 @@ internal static partial class RankGpu
             }
         }
         if (!HasProducts(factors)) return 4097;
-        return FieldResidual(factors, p).Count(x => x != 0);
+        return CountFieldErrors(factors, p);
     }
 
     // Refit a connected group after removing two or three complete products.
@@ -209,7 +209,7 @@ internal static partial class RankGpu
             {
                 pool.Replacements++;
                 int score = PropagateField(rebuilt, p, terms, leg, random, pool);
-                if (single && !SingleFieldProduct(FieldResidual(rebuilt, p), p)) pool.Escapes++;
+                if (single && !HasSingleFieldResidual(rebuilt, p)) pool.Escapes++;
                 KeepField(state, rebuilt, score);
                 if (score <= minimum) (minimum, best) = (score, rebuilt);
             }

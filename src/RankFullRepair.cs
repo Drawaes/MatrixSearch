@@ -156,7 +156,7 @@ internal static partial class RankGpu
         var seen=new HashSet<string>{Convert.ToHexString(state)};
         int[] full=Array.ConvertAll(state,b=>(int)b);
         int[] residual=FieldResidual(full,p);
-        if(residual.Count(v=>v!=0)!=score)throw new InvalidDataException("Pair repair seed score");
+        if(CountNonzero(residual)!=score)throw new InvalidDataException("Pair repair seed score");
         for(int step=0;step<10&&score>0&&timer.ElapsedMilliseconds<200;step++){
             bool advanced=false;
             var moves=RankNearPair.Choices(state,residual,p);
@@ -168,7 +168,7 @@ internal static partial class RankGpu
                 if(move.Score!=0&&(!RankSecondLeg.ChangedTwice(source,next,p)||!TwoDirections(spans,source,next,p)))continue;
                 full=Array.ConvertAll(next,b=>(int)b);
                 residual=FieldResidual(full,p);
-                if(residual.Count(v=>v!=0)!=move.Score)throw new InvalidDataException("Pair repair score");
+                if(CountNonzero(residual)!=move.Score)throw new InvalidDataException("Pair repair score");
                 score=move.Score;
                 state=next;
                 advanced=true;
@@ -732,7 +732,7 @@ internal static partial class RankGpu
                 if(!seen.Add((variant?"1":"0")+Convert.ToHexString(SHA256.HashData(bytes))))continue;
                 int[] full=Array.ConvertAll(bytes.ToArray(),x=>(int)x);
                 var residual=FieldResidual(full,p);
-                int score=residual.Count(x=>x!=0);
+                int score=CountNonzero(residual);
                 if(!ordinary.Contains(i))cs=cs with{ModeExtra=cs.ModeExtra+1};
                 if(corner&&SingularCorners(residual,p)!=bad[i])throw new InvalidDataException("Mismatched projected blocks");
                 if(variant&&bridge){
@@ -748,7 +748,7 @@ internal static partial class RankGpu
                         }
                     }
                 }
-                if(scores[i]!=residual.Count(x=>x!=0))throw new InvalidDataException("Bad CUDA free score");
+                if(scores[i]!=CountNonzero(residual))throw new InvalidDataException("Bad CUDA free score");
                 s=variant?s with{TrialChecked=s.TrialChecked+1}:s with{ControlChecked=s.ControlChecked+1};
                 if(score!=0&&SingleDefect(residual,p)&&HasProducts(full)){
                     int[]? repair=null;

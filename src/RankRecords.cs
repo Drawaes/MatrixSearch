@@ -127,7 +127,7 @@ internal static partial class RankGpu
                 var oldField=Read<Modular>($"r{rank}-p{f.Modulus}");
                 if(oldField==null || oldField.Errors>=f.Errors)continue;
                 if(oldField.Prime!=f.Modulus || oldField.Values.Length!=rank*Width || !HasProducts(oldField.Values) ||
-                    FieldResidual(oldField.Values,f.Modulus).Count(x=>x!=0)!=oldField.Errors){Discarded++;continue;}
+                    CountFieldErrors(oldField.Values, f.Modulus)!=oldField.Errors){Discarded++;continue;}
                 KeepField(f,oldField.Values,oldField.Errors);
                 Restored++;
             }

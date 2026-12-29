@@ -130,11 +130,13 @@ internal static partial class RankGpu
         }
     }
 
+    private static int CountNonzero(ReadOnlySpan<int> values) => values.Length - values.Count(0);
+
     internal static int CountFieldErrors(ReadOnlySpan<int> factors, int modulus)
     {
         Span<int> residual = stackalloc int[4096];
         FieldResidual(factors, modulus, residual);
-        return residual.Length - residual.Count(0);
+        return CountNonzero(residual);
     }
 
     // Every affected equation votes for the unique increment that makes it zero.
@@ -329,8 +331,9 @@ internal static partial class RankGpu
             {
                 if (values == null) return errors == 4097;
                 if (values.Length != rank * Width || values.Any(x => x < 0 || x >= f.Modulus) || !HasProducts(values)) return false;
-                int[] residual = FieldResidual(values, f.Modulus);
-                return residual.Count(x => x != 0) == errors && (!alternate || errors > 0 && !SingleFieldProduct(residual, f.Modulus));
+                Span<int> residual = stackalloc int[4096];
+                FieldResidual(values, f.Modulus, residual);
+                return CountNonzero(residual) == errors && (!alternate || errors > 0 && !SingleFieldProduct(residual, f.Modulus));
             }
         }
         return true;
