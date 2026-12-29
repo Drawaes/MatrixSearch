@@ -1,9 +1,3 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <Optimize>true</Optimize>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-  </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="Program.cs;../../src/LiveEquivalence.cs;../../src/RankBinary.cs" />
-  </ItemGroup>
+  <Import Project="../ManagedChecks.props" />
 </Project>

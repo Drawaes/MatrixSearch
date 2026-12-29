@@ -19,19 +19,40 @@
              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ChecksArc" />
     <InternalsVisibleTo Include="ChecksBeam" />
+    <InternalsVisibleTo Include="ChecksBorder" />
+    <InternalsVisibleTo Include="ChecksCircuit" />
+    <InternalsVisibleTo Include="ChecksCircuitDevice" />
+    <InternalsVisibleTo Include="ChecksCollective" />
+    <InternalsVisibleTo Include="ChecksComplement" />
+    <InternalsVisibleTo Include="ChecksComplex" />
     <InternalsVisibleTo Include="ChecksConstrained" />
+    <InternalsVisibleTo Include="ChecksContinuation" />
+    <InternalsVisibleTo Include="ChecksCrossing" />
     <InternalsVisibleTo Include="ChecksDefect" />
     <InternalsVisibleTo Include="ChecksDiversity" />
+    <InternalsVisibleTo Include="ChecksEquivalence" />
+    <InternalsVisibleTo Include="ChecksExpansion" />
+    <InternalsVisibleTo Include="ChecksFamily" />
     <InternalsVisibleTo Include="ChecksGpuComplex" />
+    <InternalsVisibleTo Include="ChecksNullEscape" />
     <InternalsVisibleTo Include="ChecksOrbits" />
     <InternalsVisibleTo Include="ChecksPipeline" />
+    <InternalsVisibleTo Include="ChecksPoles" />
+    <InternalsVisibleTo Include="ChecksPolish" />
     <InternalsVisibleTo Include="ChecksQuotient" />
+    <InternalsVisibleTo Include="ChecksRankLiveUsage" />
+    <InternalsVisibleTo Include="ChecksReconstruction" />
     <InternalsVisibleTo Include="ChecksResidualDiversity" />
     <InternalsVisibleTo Include="ChecksScaled" />
     <InternalsVisibleTo Include="ChecksSharedResidual" />
+    <InternalsVisibleTo Include="ChecksSpan" />
+    <InternalsVisibleTo Include="ChecksTrajectoryDevice" />
     <InternalsVisibleTo Include="ChecksWalk" />
     <InternalsVisibleTo Include="ChecksWide" />
+    <InternalsVisibleTo Include="LiveGauge" />
+    <InternalsVisibleTo Include="LiveQR.Tests" />
     <InternalsVisibleTo Include="MatrixSearch.Benchmarks" />
     <InternalsVisibleTo Include="MatrixSearch.Tests" />
   </ItemGroup>

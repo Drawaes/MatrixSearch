@@ -1,33 +1,39 @@
 using System.Text.Json;
+using static RankGpu;
 
-internal static unsafe partial class RankGpu
+internal static unsafe partial class PolishChecks
 {
-    private sealed partial record LiveTemplate
+    private static (ReleasePlan Plan, LiveTemplate Basis) Plan(this LiveTemplate template, double[] parent, int stage, ulong mask = 0)
     {
-        public int[][] Groups()=>ProductOrbits();
-        public (ReleasePlan Plan,LiveTemplate Basis) Plan(double[] parent,int stage,ulong mask=0){
-            var plan=SelectRelease(parent,stage,mask);
-            return (plan,Relax(plan.Free));
-        }
-        public static double Score(double[] term,double[] e)=>Sensitivity(term,e);
-        public static void CheckPhase(){
-            // (2i, -3, i/6) has unit product. Alignment must remove all
-            // three rescalings, including the phase on the output leg.
-            double[] parent=new double[48],re=new double[48],im=new double[48];
-            parent[3]=1;parent[18]=-2;parent[34]=3;
-            im[3]=2;re[18]=6;im[34]=.5;
-            RealProposal(parent,re,im,1);
-            for(int i=0;i<48;i++)Close(parent[i],re[i],"phase alignment");
-        }
-        public void CheckSeeds(double[] parent,bool[] free){
-            int n=Rank*48;
-            var re=new double[3*n];
-            var im=Enumerable.Repeat(double.NaN,n).ToArray();
-            SeedRelease(parent,42,free,re,im);
-            for(int t=0;t<Rank;t++){
-                double energy=Square(im.AsSpan(t*48,48));
-                if(!double.IsFinite(energy)||(energy>0)!=free[t])throw new Exception("Complex seed support");
-            }
+        var plan = template.SelectRelease(parent, stage, mask);
+        return (plan, template.Relax(plan.Free));
+    }
+
+    private static void CheckPhase()
+    {
+        // (2i, -3, i/6) has unit product. Alignment must remove all
+        // three rescalings, including the phase on the output leg.
+        double[] parent = new double[48], re = new double[48], im = new double[48];
+        parent[3] = 1;
+        parent[18] = -2;
+        parent[34] = 3;
+        im[3] = 2;
+        re[18] = 6;
+        im[34] = .5;
+        LiveTemplate.RealProposal(parent, re, im, 1);
+        for (int i = 0; i < 48; i++) Close(parent[i], re[i], "phase alignment");
+    }
+
+    private static void CheckSeeds(this LiveTemplate template, double[] parent, bool[] free)
+    {
+        int n = template.Rank * 48;
+        var re = new double[3 * n];
+        var im = Enumerable.Repeat(double.NaN, n).ToArray();
+        template.SeedRelease(parent, 42, free, re, im);
+        for (int t = 0; t < template.Rank; t++)
+        {
+            double energy = Square(im.AsSpan(t * 48, 48));
+            if (!double.IsFinite(energy) || (energy > 0) != free[t]) throw new Exception("Complex seed support");
         }
     }
 
@@ -63,21 +69,21 @@ internal static unsafe partial class RankGpu
     }
 
     private static void CheckRelease(string[] labels){
-        LiveTemplate.CheckPhase();
+        CheckPhase();
         // One residual entry couples exactly the factors matching its indices.
         double[] term=new double[48],e=new double[4096];
         term[3]=2;term[16+4]=-7;term[32+5]=.5;
         e[3*256+4*16+5]=2;
-        Close(12,LiveTemplate.Score(term,e),"residual contraction");
+        Close(12,LiveTemplate.Sensitivity(term,e),"residual contraction");
         e[3*256+4*16+5]=0;e[0]=2;
-        Close(0,LiveTemplate.Score(term,e),"orthogonal residual");
+        Close(0,LiveTemplate.Sensitivity(term,e),"orthogonal residual");
         var rng=new Random(52);
         int layouts=0,minGroups=int.MaxValue,gradients=0;
         foreach(string path in Directory.EnumerateFiles("tools/Discovery/GpuCatalog/templates","*.br").Order()){
             string label=Path.GetFileNameWithoutExtension(path);
             int rank=int.Parse(label[^2..]);
             var template=LiveTemplate.Read(label,rank);
-            var groups=template.Groups();
+            var groups=template.ProductOrbits();
             minGroups=Math.Min(minGroups,groups.Length);
             if(!groups.Select(g=>g.Length).SequenceEqual(CatalogSizes(label,rank)) ||
                 !groups.SelectMany(g=>g).SequenceEqual(Enumerable.Range(0,rank)))
@@ -137,7 +143,7 @@ internal static unsafe partial class RankGpu
                 var strict=Project(x,template);
                 var relaxed=Project(x,basis);
                 broken=0;
-                foreach(var group in template.Groups()){
+                foreach(var group in template.ProductOrbits()){
                     bool drift=false;
                     foreach(int t in group)for(int j=48*t;j<48*t+48;j++){
                         Close(relaxed[j],x[j],"released membership");

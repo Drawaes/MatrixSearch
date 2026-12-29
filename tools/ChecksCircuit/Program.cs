@@ -1,25 +1,35 @@
 using System.Text.Json;
+using PairCircuit = RankGpu.PairCircuit;
 
-internal static unsafe partial class RankGpu
+internal static class CircuitChecks
 {
     private sealed record Witness(ulong[] Class3,ulong[] Vertex172,ulong[] Class4,PairCircuit.Bridge? Proof,PairCircuit.Move[]? LocalPath,ulong[] Class1,ulong[] Class2,ulong[] Class5);
 
     // Independent of the production tensor builder. Compare every basis
     // product (i,j)(k,l) with its 16-bit output in trace coordinates.
-    private static int[] FieldResidual(int[] f,int modulus)
+    private static void CheckTerms(ulong[] terms)
     {
-        if(modulus!=2)throw new ArgumentException("Binary only");
-        int[] errors=new int[256];
-        for(int i=0;i<16;i++)
-        for(int j=0;j<16;j++){
-            int row=i*16+j;
-            if(i%4==j/4)errors[row]=1<<(j%4*4+i/4);
-            for(int t=0;t<f.Length;t+=48){
-                if(f[t+i]==0 || f[t+16+j]==0)continue;
-                for(int k=0;k<16;k++)errors[row]^=f[t+32+k]<<k;
+        PairCircuit.Check(terms);
+        for (int i = 0; i < 16; i++)
+            for (int j = 0; j < 16; j++)
+            {
+                int expected = i % 4 == j / 4 ? 1 << (j % 4 * 4 + i / 4) : 0;
+                int actual = 0;
+                foreach (ulong term in terms)
+                    if (((term >> i) & (term >> (16 + j)) & 1) != 0)
+                        actual ^= (ushort)(term >> 32);
+                if (actual != expected) throw new InvalidDataException($"Incorrect product at ({i}, {j}).");
             }
+    }
+
+    private static void Replay(ulong[] terms, IEnumerable<PairCircuit.Move> steps)
+    {
+        CheckTerms(terms);
+        foreach (var step in steps)
+        {
+            terms = PairCircuit.Apply(terms, step);
+            CheckTerms(terms);
         }
-        return errors;
     }
 
     // Every allowed basis action preserves each matrix rank. Sorting the
@@ -64,19 +74,20 @@ internal static unsafe partial class RankGpu
     private static void Verify(Witness w)
     {
         var bridge=w.Proof??throw new InvalidDataException("Missing path");
-        foreach(var words in new[]{w.Class3,w.Vertex172,w.Class4})PairCircuit.Check(words);
+        foreach(var words in new[]{w.Class3,w.Vertex172,w.Class4})CheckTerms(words);
         if(w.Class3.Length!=47 || w.Vertex172.Length!=48 || w.Class4.Length!=47 ||
            Profile(w.Class3).SequenceEqual(Profile(w.Class4)) || !Same(w.Class3,bridge.Into.Start) ||
            !w.Vertex172.SequenceEqual(bridge.Into.End) || !w.Class4.SequenceEqual(bridge.Out.End))
             throw new InvalidDataException("Incorrect endpoints");
         PairCircuit.Verify(bridge);
+        Replay(bridge.Into.Start, [.. bridge.Into.Steps, bridge.Exchange, .. bridge.Out.Steps]);
         var x=bridge.Into.Start;
         int peak=47,index=0;
         foreach(var move in w.LocalPath??throw new InvalidDataException("No local witness")){
             if(move.Kind is not ("split" or "flip" or "merge"))
                 throw new InvalidDataException("Expected only elementary moves");
             x=PairCircuit.Apply(x,move);
-            PairCircuit.Check(x);
+            CheckTerms(x);
             peak=Math.Max(peak,x.Length);
             if(++index==bridge.Into.Steps.Length && !x.SequenceEqual(w.Vertex172))throw new InvalidDataException("Wrong via");
             if(index<w.LocalPath.Length && x.Length<=47)throw new InvalidDataException("Intermediate rank");
@@ -92,7 +103,7 @@ internal static unsafe partial class RankGpu
         ulong[][] roots=[w.Class1,w.Class2,w.Class3,w.Class4,w.Class5];
         int pairs=0,max=0;
         foreach(var x in roots){
-            PairCircuit.Check(x);
+            CheckTerms(x);
             if(x.Length!=47 || roots.Count(y=>Profile(x).SequenceEqual(Profile(y)))!=1)
                 throw new InvalidDataException("Non-distinct reference class");
             foreach(var y in roots){
@@ -101,6 +112,7 @@ internal static unsafe partial class RankGpu
                 // the literal target multiset, with no basis change here.
                 var move=PairCircuit.Exchanges(x).First(m=>PairCircuit.Apply(x,m).SequenceEqual(y));
                 var steps=PairCircuit.Elementary(new(new(x,[],x),move,new(y,[],y)),128);
+                Replay(x, steps);
                 if(steps.Length==0)throw new InvalidDataException("Expected elementary exchange");
                 int rank=47;
                 foreach(var op in steps){

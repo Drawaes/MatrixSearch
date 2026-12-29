@@ -6,7 +6,7 @@ internal static partial class LiveGauge
     // (q, q round(M x_1) - M p_1, ..., q round(M x_k) - M p_k).
     // Use a few coordinates to propose q, then check every coordinate.
     // Fraction-free Gram-Schmidt follows src/RankLatticeLift.cs.
-    private static int Lattice(double[] x, double tolerance)
+    internal static int Lattice(double[] x, double tolerance)
     {
         long m = (long)Math.Ceiling(1 / tolerance);
         long[] values = x.Select(a => (long)Math.Round(m * Math.Abs(a)))
@@ -79,7 +79,7 @@ internal static partial class LiveGauge
         return (0, 0);
     }
 
-    private static int Height(double[] ratios, double epsilon, ref int latticeBudget)
+    internal static int Height(double[] ratios, double epsilon, ref int latticeBudget)
     {
         // Try cheap convergents first. A short simultaneous relation can fit
         // even when separate convergents have an excessive common denominator.

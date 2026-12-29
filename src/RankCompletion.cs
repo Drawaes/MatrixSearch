@@ -135,7 +135,7 @@ internal static unsafe partial class RankGpu
         return null;
     }
 
-    private static int[]? Complete(double[] factors)
+    internal static int[]? Complete(double[] factors)
     {
         int[] rounded = new int[factors.Length];
         for (int leg = 0; leg < 3; leg++)

@@ -53,7 +53,7 @@ internal static unsafe partial class RankGpu
 
         // Use one real lane for the newly available descent direction. Minimize
         // the linearized SSE along it, then verify the actual tensor and cap.
-        private static void SeedDescent(double[] parent,ReleasePlan plan,Span<double> lane){
+        internal static void SeedDescent(double[] parent,ReleasePlan plan,Span<double> lane){
             if(plan.Decision.CapturedShare is null)return;
             var image=new double[4096];
             Differential(parent,plan.Direction,image);
@@ -73,7 +73,7 @@ internal static unsafe partial class RankGpu
         }
 
         // Return the starting sum of squared product norms for the QR ridge.
-        private double SeedRelease(double[] parent,int seed,bool[] free,Span<double> data,Span<double> im){
+        internal double SeedRelease(double[] parent,int seed,bool[] free,Span<double> data,Span<double> im){
             int n=48*Rank,count=data.Length/n,complexCount=im.Length/n;
             im.Clear();
             var rng=new Random(seed);
@@ -121,7 +121,7 @@ internal static unsafe partial class RankGpu
         // Match the first two complex legs to the parent's length and phase.
         // The inverse scaling on the output leg preserves the complex tensor.
         // Use the imaginary displacement in both signs as real search starts.
-        private static void RealProposal(ReadOnlySpan<double> parent,Span<double> re,ReadOnlySpan<double> im,double slope){
+        internal static void RealProposal(ReadOnlySpan<double> parent,Span<double> re,ReadOnlySpan<double> im,double slope){
             Complex output=Complex.One;
             for(int leg=0;leg<3;leg++){
                 int start=leg*16;

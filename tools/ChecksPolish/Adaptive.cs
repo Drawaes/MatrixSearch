@@ -1,4 +1,6 @@
-internal static unsafe partial class RankGpu
+using static RankGpu;
+
+internal static unsafe partial class PolishChecks
 {
     // Scalar reference implementations of RankJacobian's adjoint and differential.
     private static void Adjoint(double[] x,double[] e,double[] g){
@@ -21,13 +23,11 @@ internal static unsafe partial class RankGpu
         }
     }
 
-    private sealed partial record LiveTemplate
+    private static double[] Descent(double[] x, ReleasePlan plan)
     {
-        public double[] Descent(double[] x,ReleasePlan plan){
-            var start=(double[])x.Clone();
-            SeedDescent(x,plan,start);
-            return start;
-        }
+        var start = (double[])x.Clone();
+        LiveTemplate.SeedDescent(x, plan, start);
+        return start;
     }
 
     // Differentiate the tensor entry by entry, then compare the old and new
@@ -76,7 +76,7 @@ internal static unsafe partial class RankGpu
         x[48]=x[96]=1;
         var (spread,_)=template.Plan(x,1);
         if(spread.Decision.FreeMask!=7)throw new Exception("Distributed gradient");
-        if(Loss(template.Descent(x,spread))>=Loss(x))throw new Exception("Transverse step did not descend");
+        if(Loss(Descent(x,spread))>=Loss(x))throw new Exception("Transverse step did not descend");
         var (saved,_)=template.Plan(x,2,128);
         if(!saved.Free[7])throw new Exception("Lost an explicitly released symmetric orbit");
         try{

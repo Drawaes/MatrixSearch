@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../ManagedChecks.props" />
   <ItemGroup>
-    <Compile Include="../../src/LiveQR.cs" />
     <None Include="../../src/RankOrbitSeeds.json" Link="RankOrbitSeeds.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

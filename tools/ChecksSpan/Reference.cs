@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Security.Cryptography;
 
-internal static unsafe partial class RankGpu
+internal static partial class SpanChecks
 {
     // Build the actual 256-coordinate spaces and contract a row-reduced
     // basis. Its vectors generally aren't simple products. Pivot from the

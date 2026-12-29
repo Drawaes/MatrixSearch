@@ -1,7 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using static RankGpu;
 
-internal static unsafe partial class RankGpu
+internal static unsafe partial class PolishChecks
 {
     [LibraryImport("matrix_discovery",EntryPoint="polish_regularized")]
     private static partial int Regular(double* x,double* s,int r,int count,int steps,int history,out float ms,double lambda);
@@ -193,8 +194,11 @@ internal static unsafe partial class RankGpu
             CheckRelease(["--cpu"]);
             return;
         }
-        var dll=NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"matrix_discovery.dll"));
-        NativeLibrary.SetDllImportResolver(typeof(RankGpu).Assembly,(name,_,_)=>name=="matrix_discovery"?dll:0);
+        var discovery = OperatingSystem.IsWindows() ? "matrix_discovery.dll" : "libmatrix_discovery.so";
+        var dll = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, discovery));
+        DllImportResolver resolve = (name, _, _) => name == "matrix_discovery" ? dll : 0;
+        NativeLibrary.SetDllImportResolver(typeof(PolishChecks).Assembly, resolve);
+        NativeLibrary.SetDllImportResolver(typeof(RankGpu).Assembly, resolve);
         if(args is ["--replay",var path]){
             Replay(path);
             return;

@@ -2,8 +2,9 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
+using static RankGpu;
 
-internal static unsafe partial class RankGpu
+internal static partial class CircuitDeviceChecks
 {
     private static ulong[][] CpuSets(ulong[][] roots)
     {

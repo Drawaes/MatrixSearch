@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using static RankGpu;
 
-internal static unsafe partial class RankGpu
+internal static partial class CircuitDeviceChecks
 {
     private const ulong All = (1UL << 48) - 1;
     private static int cases;
@@ -12,11 +14,14 @@ internal static unsafe partial class RankGpu
     {
         if (args is ["--cpu-fallback"])
         {
+            // Keep this branch CPU-only even when the build includes CUDA binaries.
+            NativeLibrary.SetDllImportResolver(typeof(RankGpu).Assembly, static (name, _, _) =>
+                name == "matrix_circuits" ? throw new DllNotFoundException(name) : 0);
             ulong[][] roots = [Fixture().Terms];
             var actual = LiveCircuitDevice.Enumerate(roots);
             VerifySets(roots, CpuSets(roots), actual);
             if (LiveCircuitDevice.Fallbacks != 3 || actual.Ms != 0)
-                throw new Exception("Run this check without the enumeration DLL.");
+                throw new Exception("Expected a CPU fallback on each axis with zero device time.");
             Console.WriteLine("CPU-only fallback passed for all three axes.");
             return;
         }
@@ -140,7 +145,7 @@ internal static unsafe partial class RankGpu
 
     private static (ulong[] Terms, int Axis, ulong Mask) Fixture()
     {
-        using var stream = typeof(RankGpu).Assembly.GetManifestResourceStream("witness.json")!;
+        using var stream = typeof(CircuitDeviceChecks).Assembly.GetManifestResourceStream("witness.json")!;
         using var file = JsonDocument.Parse(stream);
         var exchange = file.RootElement.GetProperty("Proof").GetProperty("Exchange");
         return (file.RootElement.GetProperty("Vertex172").Deserialize<ulong[]>()!,

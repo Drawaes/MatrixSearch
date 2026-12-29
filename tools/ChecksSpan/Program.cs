@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
+using LiveSpan = RankGpu.LiveSpan;
 
-internal static unsafe partial class RankGpu
+internal static partial class SpanChecks
 {
     private static int Leg(ulong term, int a) => (int)((term >> (16 * a)) & 65535);
     private static void Require(bool ok, string message)

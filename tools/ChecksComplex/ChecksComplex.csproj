@@ -1,12 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <UseSharedCompilation>false</UseSharedCompilation>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-  </PropertyGroup>
+  <Import Project="../ManagedChecks.props" />
   <ItemGroup>
-    <Compile Include="*.cs;../../src/LiveComplexExplore.cs" />
-    <Compile Include="../../src/LiveComplex.cs;../../src/LiveComplex/*.cs;../../src/LiveGauge.cs;../../src/LiveGauge/*.cs;../../src/LiveQR.cs" />
     <PackageReference Include="MathNet.Numerics" />
   </ItemGroup>
 </Project>

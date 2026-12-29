@@ -2,13 +2,13 @@ internal static unsafe partial class RankGpu
 {
     internal sealed record ReleaseDecision(ulong FreeMask,int Orbits,int FreeOrbits,int AddedOrbits,
         double BlockedNorm,double? CapturedShare,string? Label=null);
-    private sealed record ReleasePlan(bool[] Free,double Sse,double[] Direction,ReleaseDecision Decision);
+    internal sealed record ReleasePlan(bool[] Free,double Sse,double[] Direction,ReleaseDecision Decision);
 
     internal sealed partial record LiveTemplate
     {
         // Each catalog basis column comes from one representative and its
         // invertible group images. Products linked by a column move together.
-        private int[][] ProductOrbits(){
+        internal int[][] ProductOrbits(){
             var group=Enumerable.Range(0,Rank).ToArray();
             for(int j=0;j<Dim;j++){
                 int start=Offsets[j];
@@ -26,7 +26,7 @@ internal static unsafe partial class RankGpu
         // The first derivative can vanish at a symmetric stationary point.
         // Contract the residual with one unit leg at a time: these matrices
         // couple changes of the other two legs in the second derivative.
-        private static double Sensitivity(ReadOnlySpan<double> term,ReadOnlySpan<double> residual){
+        internal static double Sensitivity(ReadOnlySpan<double> term,ReadOnlySpan<double> residual){
             double score=0;
             for(int leg=0;leg<3;leg++){
                 var x=term.Slice(leg*16,16);
@@ -75,7 +75,7 @@ internal static unsafe partial class RankGpu
             return 3e-14*tensor*Math.Sqrt(jacobian);
         }
 
-        private ReleasePlan SelectRelease(double[] parent,int stage,ulong previous){
+        internal ReleasePlan SelectRelease(double[] parent,int stage,ulong previous){
             if(stage is <1 or >3)throw new ArgumentOutOfRangeException(nameof(stage));
             if(parent.Length!=48*Rank)throw new ArgumentException("Orbit parent size",nameof(parent));
             if((previous>>Rank)!=0)throw new InvalidDataException("Invalid release mask");
@@ -151,7 +151,7 @@ internal static unsafe partial class RankGpu
         // Replace the selected orbit blocks by identity columns. The remaining
         // basis columns have disjoint support from those identities, so Q stays
         // orthonormal. The GPU expects Q^T followed by Q in the same CSR arrays.
-        private LiveTemplate Relax(bool[] released){
+        internal LiveTemplate Relax(bool[] released){
             int n=Rank*48;
             var columns=new int[Dim];
             var offsets=new List<int>{0};

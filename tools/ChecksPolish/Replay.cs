@@ -1,6 +1,7 @@
 using System.Text.Json;
+using static RankGpu;
 
-internal static unsafe partial class RankGpu
+internal static unsafe partial class PolishChecks
 {
     private static void ReplayOrbits(string path){
         using var stream=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
