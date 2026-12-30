@@ -17,6 +17,7 @@ public sealed class ExactFlatTests
     [InlineData(7, 9)]
     [InlineData(11, 6)]
     [InlineData(13, 8)]
+    [InlineData(17, 4)]
     public void ExactDropSetsAreRebuiltAndPerturbedOnesAreDead(int p, int k)
     {
         int[] formula = LoadExactRank48Mod(p);
@@ -112,26 +113,74 @@ public sealed class ExactFlatTests
     }
 
     /// <summary>
-    /// A pencil without a contraction of full rank over any field: the 2 x 3 x 3 tensor whose
-    /// contractions are x_0 (e_0 (x) e_1 - e_1 (x) e_0) + x_1 (e_0 (x) e_2 - e_2 (x) e_0), of rank 4.
-    /// As a drop set of three it is reported singular, a verdict apart from dead that the replacement
-    /// bound treats the same way; as a drop set of four it has a repair and stays undecided.
+    /// Singular pencils with a shrunk subspace or bivariate mode-0 span are proven dead
+    /// deterministically over F_p: both the 2 x 3 x 3 pencil x_0 (e_0 ^ e_1) + x_1 (e_0 ^ e_2)
+    /// and a 3 x 5 x 5 tensor with a (3 -> 2) shrunk subspace whose minimal left and right
+    /// polynomial kernels have degree two (no degree-one kernel).
     /// </summary>
     [Fact]
-    public void APencilWithoutAFullRankContractionIsSingular()
+    public void BivariateAndShrunkSubspaceSingularPencilsAreProvenDead()
     {
         const int p = 7;
         int[] g1 = Term([1, 0], Unit(0), Unit(1)), g2 = Term([1, 0], Unit(1), Unit(0));
         int[] g3 = Term([0, 1], Unit(0), Unit(2)), g4 = Term([0, 1], Unit(2), Unit(0));
-        // The formula and the negated remainder are kept, so the remainder is what a repair must produce.
         int[] remainder = [.. LoadExactRank48Mod(p), .. g1, .. Negate(g2, p), .. g3, .. Negate(g4, p)];
         int[] three = [.. remainder, .. g1, .. g2, .. g3];
         int[] four = [.. remainder, .. g1, .. g2, .. g3, .. g4];
         ulong threeSet = Enumerable.Range(48 + 4, 3).Aggregate(0UL, (s, t) => s | (1UL << t));
         ulong fourSet = Enumerable.Range(48 + 4, 4).Aggregate(0UL, (s, t) => s | (1UL << t));
 
-        Assert.Equal(RankGpu.LiveState.FlatVerdict.Singular, RankGpu.LiveState.DecideExactFlat(three, threeSet, p, out _));
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Dead, RankGpu.LiveState.DecideExactFlat(three, threeSet, p, out _));
         Assert.Equal(RankGpu.LiveState.FlatVerdict.Undecided, RankGpu.LiveState.DecideExactFlat(four, fourSet, p, out _));
+
+        var degreeTwoShrunk = new List<int[]>
+        {
+            Term(Unit(0), Unit(0), Unit(0)),
+            Term(Unit(0), Unit(1), Unit(1)),
+            Term(Unit(1), Unit(0), Unit(1)),
+            Term(Unit(2), Unit(1), Unit(2)),
+            Term(Unit(0), Unit(2), Unit(3)),
+            Term(Unit(0), Unit(3), Unit(4)),
+            Term(Unit(1), Unit(3), Unit(3)),
+            Term(Unit(2), Unit(4), Unit(4)),
+        };
+        int[] base5 = [.. LoadExactRank48Mod(p), .. degreeTwoShrunk.SelectMany(t => Negate(t, p))];
+        int[] five = [.. base5, .. degreeTwoShrunk.Take(5).SelectMany(t => t)];
+        int[] eight = [.. base5, .. degreeTwoShrunk.SelectMany(t => t)];
+        ulong fiveSet = Enumerable.Range(48 + degreeTwoShrunk.Count, 5).Aggregate(0UL, (s, t) => s | (1UL << t));
+        ulong eightSet = Enumerable.Range(48 + degreeTwoShrunk.Count, 8).Aggregate(0UL, (s, t) => s | (1UL << t));
+
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Dead, RankGpu.LiveState.DecideExactFlat(five, fiveSet, p, out _));
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Undecided, RankGpu.LiveState.DecideExactFlat(eight, eightSet, p, out _));
+    }
+
+    /// <summary>
+    /// The 3 x 3 x 3 alternating tensor x_0 (e_0 ^ e_1) + x_1 (e_0 ^ e_2) + x_2 (e_1 ^ e_2) has
+    /// skew-symmetric 3 x 3 contractions in every mode (commutative rank 2) but no shrunk subspace
+    /// (non-commutative rank 3). As a drop set of three it is reported singular (diagnostic, not
+    /// proven dead); as a drop set of six it has a repair and stays undecided.
+    /// </summary>
+    [Fact]
+    public void AlternatingThreeByThreeSpaceWithoutShrunkSubspaceIsSingular()
+    {
+        const int p = 7;
+        var alternating = new List<int[]>
+        {
+            Term(Unit(0), Unit(0), Unit(1)),
+            Negate(Term(Unit(0), Unit(1), Unit(0)), p).ToArray(),
+            Term(Unit(1), Unit(0), Unit(2)),
+            Negate(Term(Unit(1), Unit(2), Unit(0)), p).ToArray(),
+            Term(Unit(2), Unit(1), Unit(2)),
+            Negate(Term(Unit(2), Unit(2), Unit(1)), p).ToArray(),
+        };
+        int[] remainder = [.. LoadExactRank48Mod(p), .. alternating.SelectMany(t => Negate(t, p))];
+        int[] three = [.. remainder, .. alternating.Take(3).SelectMany(t => t)];
+        int[] six = [.. remainder, .. alternating.SelectMany(t => t)];
+        ulong threeSet = Enumerable.Range(48 + alternating.Count, 3).Aggregate(0UL, (s, t) => s | (1UL << t));
+        ulong sixSet = Enumerable.Range(48 + alternating.Count, 6).Aggregate(0UL, (s, t) => s | (1UL << t));
+
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Singular, RankGpu.LiveState.DecideExactFlat(three, threeSet, p, out _));
+        Assert.Equal(RankGpu.LiveState.FlatVerdict.Undecided, RankGpu.LiveState.DecideExactFlat(six, sixSet, p, out _));
     }
 
     /// <summary>

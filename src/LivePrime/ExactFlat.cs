@@ -17,17 +17,18 @@ internal static partial class RankGpu
         // basis of mode-1 legs, so the spectral projectors of M split the products into blocks, each
         // either one mode-0 direction times a matrix of rank t or the same problem with fewer terms.
         // Once T(x) has full row rank, a pencil that is not diagonalizable over the field, or a block
-        // that is not reproduced, proves rank(G_S) > k*. Over F_p, no such x may exist although the
-        // tensor has rank k*: the determinant of T(x) is a form of degree k*, and such a form vanishes
-        // at every point of the space once k* >= p + 1. A run that finds no x is repeated over an
-        // extension with at least 17 elements, where a form of degree at most 16 cannot do so. The
-        // direction blocks of a decomposition are the same over both fields, so a run over the
-        // extension settles the set as well: products in F_p give the repair, a direction outside F_p
-        // proves that F_p admits no decomposition into k* products. A run that finds no x over the
-        // extension proves nothing either. Over a field with more than 16 elements it happens only for
-        // a singular pencil, whose determinant is identically zero, unless an event of probability
-        // below 10^-39 occurred. With k* = k such a set gets the verdict singular: the replacement
-        // bound drops it like a dead one, and the counters keep it apart.
+        // that is not reproduced, proves rank(G_S) > k*. When no such x is found over F_p, bivariate
+        // projective evaluation (d_0 <= 2) and Wong's shrunk-subspace sequence first look for an
+        // exact deterministic proof that det T(x) == 0 everywhere (proving rank(G_S) > k* without an
+        // extension run). Otherwise, because a form of degree k* >= p + 1 can vanish on all of
+        // F_p^{d_0} without being zero, the run is repeated over an extension with at least 25
+        // elements, where a form of degree at most 16 cannot vanish everywhere. The direction blocks
+        // of a decomposition are the same over both fields, so products in F_p give the repair and a
+        // direction outside F_p proves that F_p admits no decomposition into k* products. When no x
+        // of full rank is found over the extension either and no shrunk subspace certifies det T == 0,
+        // the determinant is zero with probability at least 1 - (16/25)^200 > 1 - 10^-39; with
+        // k* = k such a set gets the diagnostic verdict singular, counted apart and not pruned from
+        // the exact replacement bound.
         //
         // The replacement bound code screens candidate drop sets on the scheduler's critical path,
         // so verdicts are cached by candidate, set and prime: known ones are applied at once, unknown
@@ -48,10 +49,9 @@ internal static partial class RankGpu
         private const double FlatInlineBudgetMs = 2;
         // A mode span has at most 16 dimensions, so a drop set of more products is never dead.
         private const int FlatMaxProducts = 16;
-        // Draws for a contraction of full rank. Over a field with more than 16 elements a nonzero
-        // determinant, a form of degree at most 16, is zero at a random point with probability at
-        // most 16/25, so 200 draws miss it with probability below 10^-39. Over F_p with an extension
-        // the draws only spare the extension when they succeed, so there are fewer of them.
+        // Smallest field size used for extension runs so a nonzero determinant of degree at most 16
+        // vanishes at a random point with probability at most 16/25, below 10^-39 across 200 draws.
+        private const int FlatMinFieldSize = 25;
         private const int FlatDraws = 200;
         private const int FlatPrimeDraws = 64;
         private static readonly ConcurrentDictionary<ulong, FlatVerdict> flatVerdicts = [];
@@ -64,9 +64,9 @@ internal static partial class RankGpu
         private static readonly List<(int P, int[] Factors)> flatRepairs = [];
         private int flatDelivered;
         internal static long FlatExactQueued, FlatExactTried, FlatExactDead, FlatExactUndecided, FlatExactLive, FlatExactFailed, FlatExactPruned;
-        // Runs over an extension that were decisive, and runs over an extension without a contraction;
-        // drop sets and windows with the verdict singular, and singular subsets dropped from the bound.
-        internal static long FlatExactExtended, FlatExactSingular, FlatExactSingularVerdicts, FlatExactSingularPruned;
+        // Singular pencils certified dead by a shrunk subspace or bivariate exhaustion; decisive runs
+        // over an extension; uncertified singular runs over an extension and diagnostic verdicts.
+        internal static long FlatExactShrunk, FlatExactExtended, FlatExactSingular, FlatExactSingularVerdicts;
         internal static long FlatWindowTried, FlatWindowDead, FlatWindowUndecided, FlatWindowLive, FlatWindowSingular;
 
         // A search delivers the repairs found from its creation on.
@@ -110,10 +110,10 @@ internal static partial class RankGpu
             return verdict;
         }
 
-        // Applies the verdicts to the subsets a screen kept. Dead and singular ones leave, so a
-        // candidate whose subsets are all gone reaches a larger bound. Unknown subsets are settled
-        // inline while that stays within a small time budget; the rest are queued for the worker, so
-        // the bound of a candidate with many subsets tightens on a later call.
+        // Applies the proven verdicts to the subsets a screen kept. Only proven-dead ones leave, so
+        // the replacement bound stays deterministic. Unknown subsets are settled inline while that
+        // stays within a small time budget; the rest are queued for the worker, so the bound of a
+        // candidate with many subsets tightens on a later call.
         private static void ResolveExactFlats(int[] x, int p, List<ulong> viable)
         {
             long start = Stopwatch.GetTimestamp();
@@ -135,13 +135,10 @@ internal static partial class RankGpu
                     }
                     verdict = SettleExactFlat(x, set, p, key);
                 }
-                if (verdict != FlatVerdict.Dead && verdict != FlatVerdict.Singular)
+                if (verdict != FlatVerdict.Dead)
                     continue;
                 viable.RemoveAt(i);
-                if (verdict == FlatVerdict.Dead)
-                    Interlocked.Increment(ref FlatExactPruned);
-                else
-                    Interlocked.Increment(ref FlatExactSingularPruned);
+                Interlocked.Increment(ref FlatExactPruned);
             }
             Phases.Named("flat.resolve", start);
         }
@@ -463,18 +460,80 @@ internal static partial class RankGpu
             var tx = new int[t * d2];
             if (regularX == null)
             {
-                // T(x) has full row rank off the union of the hyperplanes x . alpha_r = 0. Over a small
-                // field k* hyperplanes can cover the whole space, so finding none proves nothing.
                 bool regular = false;
-                for (int attempt = 0; attempt < draws && !regular; attempt++)
+                if (d0 == 1)
                 {
-                    regularX = FlatRandom(d0, f, random);
-                    regular = FlatRightInverse(f, FlatContract(f, y, d0, t, d2, regularX, tx), t, d2, right);
+                    regularX = [1];
+                    regular = FlatRightInverse(f, FlatContract(f, y, d0, t, d2, regularX, tx), t, d2, out _, right);
+                    if (!regular)
+                    {
+                        Interlocked.Increment(ref FlatExactShrunk);
+                        return FlatOutcome.ExceedsRank;
+                    }
                 }
-                if (!regular)
-                    return FlatOutcome.NoContraction;
+                else if (d0 == 2)
+                {
+                    // In a plane, T(0, 1) and T(1, alpha) for min(size, t) values of alpha either find
+                    // an invertible contraction or, once size >= t, prove det T(x_0, x_1) == 0 by Lemma 1.
+                    int limit = Math.Min(size, t);
+                    var candidateX = new int[2];
+                    int bestRank = -1;
+                    int[]? bestTx = null;
+                    for (int step = 0; step <= limit && !regular; step++)
+                    {
+                        candidateX[0] = step == 0 ? 0 : 1;
+                        candidateX[1] = step == 0 ? 1 : step - 1;
+                        FlatContract(f, y, d0, t, d2, candidateX, tx);
+                        regular = FlatRightInverse(f, tx, t, d2, out int rk, right);
+                        if (regular)
+                            regularX = candidateX;
+                        else if (rk > bestRank)
+                        {
+                            bestRank = rk;
+                            bestTx = (int[])tx.Clone();
+                        }
+                    }
+                    if (!regular)
+                    {
+                        if (size >= t || (t == d2 && bestTx != null && FlatCertifyShrunk(f, y, d0, t, bestTx)))
+                        {
+                            Interlocked.Increment(ref FlatExactShrunk);
+                            return FlatOutcome.ExceedsRank;
+                        }
+                        return FlatOutcome.NoContraction;
+                    }
+                }
+                else
+                {
+                    // T(x) has full row rank off the union of the hyperplanes x . alpha_r = 0. Over a
+                    // small field k* hyperplanes can cover the whole space, so finding none proves
+                    // nothing unless Wong's second sequence exhibits a shrunk subspace F of f^t whose
+                    // joint image sum_i Y[i, :, :] F has dimension strictly below dim F.
+                    int bestRank = -1;
+                    int[]? bestTx = null;
+                    for (int attempt = 0; attempt < draws && !regular; attempt++)
+                    {
+                        regularX = FlatRandom(d0, f, random);
+                        FlatContract(f, y, d0, t, d2, regularX, tx);
+                        regular = FlatRightInverse(f, tx, t, d2, out int rk, right);
+                        if (!regular && rk > bestRank)
+                        {
+                            bestRank = rk;
+                            bestTx = (int[])tx.Clone();
+                        }
+                    }
+                    if (!regular)
+                    {
+                        if (t == d2 && bestTx != null && FlatCertifyShrunk(f, y, d0, t, bestTx))
+                        {
+                            Interlocked.Increment(ref FlatExactShrunk);
+                            return FlatOutcome.ExceedsRank;
+                        }
+                        return FlatOutcome.NoContraction;
+                    }
+                }
             }
-            else if (!FlatRightInverse(f, FlatContract(f, y, d0, t, d2, regularX, tx), t, d2, right))
+            else if (!FlatRightInverse(f, FlatContract(f, y, d0, t, d2, regularX, tx), t, d2, out _, right))
                 return FlatOutcome.ExceedsRank;
             // One mode-0 direction is the single block: a matrix of rank t, factored.
             if (FlatRank(f, y, d0, t * d2) == 1)
@@ -604,8 +663,9 @@ internal static partial class RankGpu
             return result;
         }
 
-        // Fills `right` with a d2 x t matrix R satisfying T R = I_t; false when T has rank below t.
-        private static bool FlatRightInverse(FlatField f, int[] matrix, int t, int d2, int[] right)
+        // Fills `right` with a d2 x t matrix R satisfying T R = I_t; false when T has rank below t,
+        // reporting T's exact rank from the pivots lying in the leading d2 columns.
+        private static bool FlatRightInverse(FlatField f, int[] matrix, int t, int d2, out int matrixRank, int[] right)
         {
             int cols = d2 + t;
             var aug = new int[t * cols];
@@ -615,14 +675,120 @@ internal static partial class RankGpu
                 aug[i * cols + d2 + i] = 1;
             }
             Span<int> pivots = stackalloc int[16];
+            int totalRank = FlatRref(f, aug, t, cols, pivots);
+            matrixRank = 0;
+            while (matrixRank < totalRank && pivots[matrixRank] < d2)
+                matrixRank++;
             // The identity block makes the augmented matrix full rank; T itself is full rank only when
             // every pivot sits in one of its columns.
-            if (FlatRref(f, aug, t, cols, pivots) < t || pivots[t - 1] >= d2)
+            if (matrixRank < t)
                 return false;
             Array.Clear(right);
             for (int s = 0; s < t; s++)
                 Array.Copy(aug, s * cols + d2, right, pivots[s] * t, t);
             return true;
+        }
+
+        // Certifies that T(x) = sum_i x_i Y[i, :, :] is singular for every x over every field extension
+        // by exhibiting a shrunk subspace on the columns or on the rows.
+        private static bool FlatCertifyShrunk(FlatField f, int[] y, int d0, int t, int[] a0)
+        {
+            if (FlatHasShrunkSubspace(f, y, d0, t, a0))
+                return true;
+            var yT = new int[y.Length];
+            var a0T = new int[t * t];
+            for (int j = 0; j < t; j++)
+                for (int l = 0; l < t; l++)
+                {
+                    a0T[l * t + j] = a0[j * t + l];
+                    for (int i = 0; i < d0; i++)
+                        yT[(i * t + l) * t + j] = y[(i * t + j) * t + l];
+                }
+            return FlatHasShrunkSubspace(f, yT, d0, t, a0T);
+        }
+
+        // Wong's second sequence from a contraction a0 of rank r < t: starts at V = ker(a0) and
+        // iterates W = sum_i Y[i, :, :] V, V = a0^-1(W). Returning true means the RREF-verified
+        // subspace V satisfies dim(sum_i Y[i, :, :] V) < dim V, which forces rank(T(x)) < t everywhere.
+        private static bool FlatHasShrunkSubspace(FlatField f, int[] y, int d0, int t, int[] a0)
+        {
+            int size = f.Size;
+            int[] add = f.Sums, sub = f.Differences, mul = f.Products;
+            var rrefA = (int[])a0.Clone();
+            Span<int> pivA = stackalloc int[16];
+            int r = FlatRref(f, rrefA, t, t, pivA);
+            if (r >= t)
+                return false;
+            Span<bool> isPivot = stackalloc bool[16];
+            for (int s = 0; s < r; s++)
+                isPivot[pivA[s]] = true;
+
+            int kerDim = t - r;
+            var ker = new int[kerDim * t];
+            int kr = 0;
+            for (int col = 0; col < t; col++)
+            {
+                if (isPivot[col])
+                    continue;
+                ker[kr * t + col] = 1;
+                for (int s = 0; s < r; s++)
+                    ker[kr * t + pivA[s]] = sub[rrefA[s * t + col]];
+                kr++;
+            }
+
+            var vBasis = (int[])ker.Clone();
+            int dimV = kerDim;
+            Span<int> pivots = stackalloc int[16];
+            for (int step = 0; step <= t; step++)
+            {
+                int wRows = d0 * dimV;
+                var wMat = new int[wRows * t];
+                int row = 0;
+                for (int vIdx = 0; vIdx < dimV; vIdx++)
+                {
+                    int vOff = vIdx * t;
+                    for (int i = 0; i < d0; i++)
+                    {
+                        int gOff = i * t * t;
+                        for (int j = 0; j < t; j++)
+                        {
+                            int s = 0;
+                            for (int l = 0; l < t; l++)
+                                s = add[s * size + mul[y[gOff + j * t + l] * size + vBasis[vOff + l]]];
+                            wMat[row * t + j] = s;
+                        }
+                        row++;
+                    }
+                }
+                int dimW = FlatRref(f, wMat, wRows, t, pivots);
+                if (dimW < dimV)
+                    return true;
+
+                int cols = t + dimW;
+                var aug = new int[t * cols];
+                for (int j = 0; j < t; j++)
+                {
+                    Array.Copy(a0, j * t, aug, j * cols, t);
+                    for (int s = 0; s < dimW; s++)
+                        aug[j * cols + t + s] = wMat[s * t + j];
+                }
+                int rkAug = FlatRref(f, aug, t, cols, pivots);
+                if (rkAug > r || (r > 0 && pivots[r - 1] >= t))
+                    return false;
+
+                int nextRows = kerDim + dimW;
+                var nextMat = new int[nextRows * t];
+                Array.Copy(ker, nextMat, ker.Length);
+                for (int s = 0; s < dimW; s++)
+                    for (int pr = 0; pr < r; pr++)
+                        nextMat[(kerDim + s) * t + pivA[pr]] = aug[pr * cols + t + s];
+                int dimNext = FlatRref(f, nextMat, nextRows, t, pivots);
+                if (dimNext <= dimV)
+                    return false;
+                vBasis = nextMat[..(dimNext * t)];
+                dimV = dimNext;
+            }
+            return false;
         }
 
         // The eigenvalues of M in the field, which is returned diagonalizable over the field exactly
@@ -940,16 +1106,17 @@ internal static partial class RankGpu
 
             public static FlatField Prime(int p) => flatPrimes.GetOrAdd(p, prime => new FlatField(prime, [0, 1]));
 
-            // The smallest extension of F_p with more than 16 elements, or null when F_p is that large:
-            // over a field with that many elements, a form of degree at most 16 that vanishes at every
-            // point of a space of dimension at least two is zero. The modulus is the first monic
-            // polynomial of that degree, in the order of its digit code, that makes the tables a field.
+            // The smallest extension of F_p with at least 25 elements, or null when F_p is that large:
+            // over a field of size at least 25, a form of degree at most 16 cannot vanish everywhere on
+            // a space of dimension at least two and is missed by 200 draws with probability below 10^-39.
+            // The modulus is the first monic polynomial of that degree, in the order of its digit code,
+            // that makes the tables a field.
             public static FlatField? Extension(int p) => flatExtensions.GetOrAdd(p, prime =>
             {
-                if (prime > FlatMaxProducts)
+                if (prime >= FlatMinFieldSize)
                     return null;
                 int degree = 1, size = prime;
-                while (size <= FlatMaxProducts)
+                while (size < FlatMinFieldSize)
                 {
                     degree++;
                     size *= prime;
